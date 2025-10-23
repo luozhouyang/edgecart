@@ -10,9 +10,10 @@ import { username } from "better-auth/plugins";
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from "pg";
 import Stripe from "stripe";
+import * as schema from './src/db/schemas';
 
 // for edgeauth-meta, just need an local sqlite db for schema generation
-const db = drizzle({ client: new Pool({ connectionString: process.env.POSTGRES_CONNECTION_URL, }) });
+const db = drizzle({ client: new Pool({ connectionString: process.env.POSTGRES_CONNECTION_URL, }), schema });
 
 // for edgeauth-meta, just need an fake stripe configs for schema generation
 const stripeClient = new Stripe('secret', {
@@ -46,12 +47,12 @@ export const auth: ReturnType<typeof betterAuth> = betterAuth({
     ],
     socialProviders: {
         github: {
-            clientId: 'github-client-id',
-            clientSecret: 'github-client-secret',
+            clientId: process.env.GITHUB_CLIENT_ID || 'github-client-id',
+            clientSecret: process.env.GITHUB_CLIENT_SECRET || 'github-client-secret',
         },
         google: {
-            clientId: 'google-client-id',
-            clientSecret: 'google-client-secret',
+            clientId: process.env.GOOGLE_CLIENT_ID || 'google-client-id',
+            clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'google-client-secret',
         },
     },
     emailAndPassword: {

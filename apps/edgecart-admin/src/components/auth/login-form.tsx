@@ -35,7 +35,7 @@ export function LoginForm() {
                 }
                 setError(result.error.message || 'Login failed');
             } else {
-                router.push('/');
+                router.push('/dashboard');
             }
         } catch (err) {
             setError('An unexpected error occurred');
@@ -48,7 +48,7 @@ export function LoginForm() {
         try {
             await signIn.social({
                 provider,
-                callbackURL: '/',
+                callbackURL: '/dashboard',
             });
         } catch (err) {
             setError(`Failed to login with ${provider}`);

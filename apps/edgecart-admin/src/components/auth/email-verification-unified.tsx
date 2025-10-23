@@ -50,7 +50,7 @@ export function EmailVerificationUnified() {
           setVerificationStatus('success');
           // Auto-redirect after successful verification
           setTimeout(() => {
-            router.push('/login?message=Email verified successfully. Please log in.');
+            router.push('/dashboard');
           }, 3000);
         }
       } catch (err) {
@@ -134,14 +134,14 @@ export function EmailVerificationUnified() {
               Email Verified Successfully!
             </h3>
             <p className="text-sm text-muted-foreground">
-              Your email has been verified. You will be redirected to the login page in a few seconds.
+              Your email has been verified. You will be redirected to the dashboard in a few seconds.
             </p>
           </div>
           <Button 
-            onClick={() => router.push('/login')}
+            onClick={() => router.push('/dashboard')}
             className="w-full"
           >
-            Continue to Login
+            Continue to Dashboard
           </Button>
         </div>
       );

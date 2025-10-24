@@ -5,6 +5,17 @@ export const authClient = createAuthClient({
     emailAndPassword: {
         enabled: true,
     },
+    advanced: {
+        database: {
+            generateId: false,
+        },
+        ipAddress: {
+            ipAddressHeaders: ["CF-Connecting-IP"],
+        },
+        rateLimit: {
+            enabled: false,
+        },
+    },
 });
 
 export const {

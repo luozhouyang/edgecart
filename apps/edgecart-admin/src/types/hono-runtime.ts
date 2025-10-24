@@ -1,6 +1,9 @@
 import { Session, User } from "better-auth";
 
-export type BetterAuthSession = Session & User;
+export type BetterAuthSession = {
+    session: Session;
+    user: User;
+}
 
 export type HonoRuntimeVariables = {
     session: BetterAuthSession | null;

@@ -24,6 +24,24 @@
 			"id": "3581f168f1044a2387b05957ccac2ea0",
 			"localConnectionString": "postgres://edgecart:edgecart@localhost:5432/edgecart"
 		}
+	],
+	"ratelimits": [
+		{
+			"name": "EDGECART_ADMIN_BASIC_RATELIMITER",
+			"namespace_id": "2001",
+			"simple": {
+				"period": 60,
+				"limit": 100
+			}
+		},
+		{
+			"name": "EDGECART_ADMIN_STRICT_RATELIMITER",
+			"namespace_id": "2002",
+			"simple": {
+				"period": 60,
+				"limit": 3
+			}
+		},
 	]
 	/**
 	 * Smart Placement

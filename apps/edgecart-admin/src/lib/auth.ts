@@ -51,6 +51,26 @@ export const authServer = async () => {
                 console.log(`Sending verification email to: ${data.user.email}`);
                 await emails.sendEmailForVerification(data, env);
             },
+        },
+        session: {
+            expiresIn: 1 * 24 * 60 * 60,
+            disableSessionRefresh: true,
+            freshAge: 0,
+            cookieCache: {
+                enabled: true,
+                maxAge: 1 * 24 * 60 * 60,
+            }
+        },
+        advanced: {
+            database: {
+                generateId: false,
+            },
+            ipAddress: {
+                ipAddressHeaders: ["CF-Connecting-IP"],
+            },
+            rateLimit: {
+                enabled: false,
+            },
         }
     });
 }

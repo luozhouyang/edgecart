@@ -1,5 +1,6 @@
-import { getSession, logout } from "@/actions/session";
-import { Button } from "@/components/ui/button";
+"use client";
+
+import { StoreInfoCard } from "@/components/store/store-selector";
 import {
   Card,
   CardContent,
@@ -7,215 +8,276 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useCurrentStore } from "@/hooks/use-stores";
+import { useSession } from "@/lib/auth-client";
 import {
-  Activity,
+  ArrowDownIcon,
+  ArrowUpIcon,
   DollarSign,
-  LogOut,
   Package,
   ShoppingCart,
-  TrendingUp,
+  TrendingUpIcon,
   Users,
 } from "lucide-react";
 import { redirect } from "next/navigation";
 
-async function signOut() {
-  "use server";
+// Mock data for demonstration
+const mockOrders = [
+  {
+    id: "ORD-001",
+    customer: "John Doe",
+    amount: 299.99,
+    status: "completed",
+    date: "2024-01-15",
+  },
+  {
+    id: "ORD-002",
+    customer: "Jane Smith",
+    amount: 149.5,
+    status: "pending",
+    date: "2024-01-14",
+  },
+  {
+    id: "ORD-003",
+    customer: "Bob Johnson",
+    amount: 89.99,
+    status: "shipped",
+    date: "2024-01-13",
+  },
+];
 
-  await logout();
-  redirect("/login");
-}
+const mockStats = {
+  totalOrders: 1234,
+  totalCustomers: 567,
+  totalProducts: 89,
+  totalRevenue: 45678.9,
+  ordersTrend: 12.5,
+  customersTrend: -3.2,
+  productsTrend: 8.1,
+  revenueTrend: 15.3,
+};
 
-export default async function Dashboard() {
-  const session = await getSession();
+export default function DashboardPage() {
+  const { data: session, isPending } = useSession();
+  const { currentStore } = useCurrentStore();
 
-  // Redirect to login if not authenticated
-  if (!session?.user) {
+  if (isPending) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-gray-900"></div>
+      </div>
+    );
+  }
+
+  if (!session) {
     redirect("/login");
   }
 
-  const user = session.user;
+  // Filter data based on current store (mock implementation)
+  const storeOrders = currentStore
+    ? mockOrders.filter(() => Math.random() > 0.3) // Mock filtering
+    : [];
 
-  // Mock dashboard data - in a real app, this would come from your database
-  const dashboardStats = {
-    totalOrders: 1234,
-    totalCustomers: 567,
-    totalProducts: 89,
-    totalRevenue: 45678.9,
-    recentOrders: [
-      {
-        id: "ORD-001",
-        customer: "John Doe",
-        amount: 129.99,
-        status: "Completed",
-      },
-      {
-        id: "ORD-002",
-        customer: "Jane Smith",
-        amount: 89.5,
-        status: "Processing",
-      },
-      {
-        id: "ORD-003",
-        customer: "Bob Johnson",
-        amount: 199.99,
-        status: "Shipped",
-      },
-    ],
+  const storeStats = currentStore
+    ? {
+        ...mockStats,
+        totalOrders: Math.floor(
+          mockStats.totalOrders * (0.5 + Math.random() * 0.5)
+        ),
+        totalCustomers: Math.floor(
+          mockStats.totalCustomers * (0.5 + Math.random() * 0.5)
+        ),
+        totalProducts: Math.floor(
+          mockStats.totalProducts * (0.5 + Math.random() * 0.5)
+        ),
+        totalRevenue: mockStats.totalRevenue * (0.5 + Math.random() * 0.5),
+      }
+    : mockStats;
+
+  const formatCurrency = (amount: number) => {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+    }).format(amount);
+  };
+
+  const getTrendIcon = (trend: number) => {
+    if (trend > 0) {
+      return <ArrowUpIcon className="h-4 w-4 text-green-500" />;
+    } else if (trend < 0) {
+      return <ArrowDownIcon className="h-4 w-4 text-red-500" />;
+    }
+    return <TrendingUpIcon className="h-4 w-4 text-gray-500" />;
+  };
+
+  const getTrendColor = (trend: number) => {
+    if (trend > 0) return "text-green-500";
+    if (trend < 0) return "text-red-500";
+    return "text-gray-500";
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <div className="flex items-center">
-              <ShoppingCart className="h-8 w-8 text-blue-600" />
-              <h1 className="ml-2 text-xl font-semibold text-gray-900">
-                EdgeCart Admin
-              </h1>
-            </div>
-            <div className="flex items-center space-x-4">
-              <span className="text-sm text-gray-700">
-                Welcome, {user.name || user.email}
-              </span>
-              <form action={signOut}>
-                <Button variant="outline" size="sm" type="submit">
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Sign Out
-                </Button>
-              </form>
-            </div>
+    <div className="p-8">
+      {/* Welcome Section with Store Info */}
+      <div className="mb-8">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">Dashboard</h2>
+            <p className="text-gray-600">
+              {currentStore
+                ? `Overview of ${currentStore.name} performance`
+                : "Select a store to view its performance"}
+            </p>
+          </div>
+          <div className="flex flex-col lg:flex-row gap-4 lg:items-start">
+            <StoreInfoCard className="w-full lg:w-80" />
           </div>
         </div>
-      </header>
+      </div>
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Welcome Section */}
-        <div className="mb-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">Dashboard</h2>
-          <p className="text-gray-600">
-            Overview of your e-commerce store performance
-          </p>
-        </div>
+      {/* Show content only if a store is selected */}
+      {currentStore ? (
+        <>
+          {/* Stats Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Total Orders
+                </CardTitle>
+                <ShoppingCart className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">
+                  {storeStats.totalOrders.toLocaleString()}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <TrendingUpIcon className="inline h-3 w-3 mr-1" />+
+                  {storeStats.ordersTrend}% from last month
+                </p>
+              </CardContent>
+            </Card>
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Total Customers
+                </CardTitle>
+                <Users className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">
+                  {storeStats.totalCustomers.toLocaleString()}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <TrendingUpIcon className="inline h-3 w-3 mr-1" />+
+                  {storeStats.customersTrend}% from last month
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Total Products
+                </CardTitle>
+                <Package className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">
+                  {storeStats.totalProducts}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <TrendingUpIcon className="inline h-3 w-3 mr-1" />+
+                  {storeStats.productsTrend}% from last month
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Total Revenue
+                </CardTitle>
+                <DollarSign className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">
+                  {formatCurrency(storeStats.totalRevenue)}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <TrendingUpIcon className="inline h-3 w-3 mr-1" />+
+                  {storeStats.revenueTrend}% from last month
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Recent Orders */}
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Total Orders
-              </CardTitle>
-              <ShoppingCart className="h-4 w-4 text-muted-foreground" />
+            <CardHeader>
+              <CardTitle>Recent Orders</CardTitle>
+              <CardDescription>
+                Latest orders from {currentStore.name}
+              </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">
-                {dashboardStats.totalOrders.toLocaleString()}
+              <div className="space-y-4">
+                {storeOrders.map((order) => (
+                  <div
+                    key={order.id}
+                    className="flex items-center justify-between p-4 border rounded-lg"
+                  >
+                    <div className="flex items-center space-x-4">
+                      <div className="bg-blue-100 p-2 rounded-full">
+                        <ShoppingCart className="h-4 w-4 text-blue-600" />
+                      </div>
+                      <div>
+                        <p className="font-medium">{order.id}</p>
+                        <p className="text-sm text-gray-600">
+                          {order.customer}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-medium">
+                        {formatCurrency(order.amount)}
+                      </p>
+                      <p
+                        className={`text-sm px-2 py-1 rounded-full capitalize ${
+                          order.status === "completed"
+                            ? "bg-green-100 text-green-800"
+                            : order.status === "pending"
+                              ? "bg-yellow-100 text-yellow-800"
+                              : "bg-blue-100 text-blue-800"
+                        }`}
+                      >
+                        {order.status}
+                      </p>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <p className="text-xs text-muted-foreground">
-                <TrendingUp className="inline h-3 w-3 mr-1" />
-                +12% from last month
-              </p>
             </CardContent>
           </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Total Customers
-              </CardTitle>
-              <Users className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {dashboardStats.totalCustomers.toLocaleString()}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                <TrendingUp className="inline h-3 w-3 mr-1" />
-                +8% from last month
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Total Products
-              </CardTitle>
-              <Package className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                {dashboardStats.totalProducts}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                <Activity className="inline h-3 w-3 mr-1" />5 new this week
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Total Revenue
-              </CardTitle>
-              <DollarSign className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                ${dashboardStats.totalRevenue.toLocaleString()}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                <TrendingUp className="inline h-3 w-3 mr-1" />
-                +15% from last month
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Recent Orders */}
+        </>
+      ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Recent Orders</CardTitle>
-            <CardDescription>Latest orders from your customers</CardDescription>
+            <CardTitle>Welcome to EdgeCart Admin</CardTitle>
+            <CardDescription>
+              Please select a store from the dropdown above to view your
+              dashboard
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {dashboardStats.recentOrders.map((order) => (
-                <div
-                  key={order.id}
-                  className="flex items-center justify-between p-4 border rounded-lg"
-                >
-                  <div className="flex items-center space-x-4">
-                    <div className="bg-blue-100 p-2 rounded-full">
-                      <ShoppingCart className="h-4 w-4 text-blue-600" />
-                    </div>
-                    <div>
-                      <p className="font-medium">{order.id}</p>
-                      <p className="text-sm text-gray-600">{order.customer}</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-medium">${order.amount}</p>
-                    <p
-                      className={`text-sm px-2 py-1 rounded-full ${
-                        order.status === "Completed"
-                          ? "bg-green-100 text-green-800"
-                          : order.status === "Processing"
-                            ? "bg-yellow-100 text-yellow-800"
-                            : "bg-blue-100 text-blue-800"
-                      }`}
-                    >
-                      {order.status}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="text-muted-foreground">
+              Once you select a store, you'll be able to see orders, customers,
+              products, and revenue data for that specific store.
+            </p>
           </CardContent>
         </Card>
-      </main>
+      )}
     </div>
   );
 }

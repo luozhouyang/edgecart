@@ -4,6 +4,7 @@
 
 # Cloudflare files
 .dev.vars
+.env.*
 
 # Dependencies
 node_modules

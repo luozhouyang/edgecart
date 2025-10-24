@@ -1,3 +1,4 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { betterAuth, User } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -5,7 +6,8 @@ import postgres from "postgres";
 import * as schema from "../../src/db/schemas";
 import { emails } from "./smtp";
 
-export const authServer = (env: CloudflareEnv) => {
+export const authServer = async () => {
+    const { env } = await getCloudflareContext({ async: true })
     const sql = postgres(env.HYPERDRIVE.connectionString, {
         max: 5,
     });

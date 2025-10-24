@@ -1,15 +1,15 @@
 import { betterAuth, User } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
 import * as schema from "../../src/db/schemas";
 import { emails } from "./smtp";
 
 export const authServer = (env: CloudflareEnv) => {
-    const db = drizzle({
-        client: new Pool({
-            connectionString: env.POSTGRES_CONNECTION_URL,
-        }),
+    const sql = postgres(env.HYPERDRIVE.connectionString, {
+        max: 5,
+    });
+    const db = drizzle(sql, {
         schema: schema,
     });
     return betterAuth({

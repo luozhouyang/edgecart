@@ -21,7 +21,6 @@ export function EmailVerificationUnified() {
   const [verificationError, setVerificationError] = useState('');
   
   // State for email guide (when email/source is present)
-  const [hasInitialSend, setHasInitialSend] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [message, setMessage] = useState('');
@@ -85,7 +84,7 @@ export function EmailVerificationUnified() {
     }, 1000);
   };
 
-  const handleSendEmail = async () => {
+  const handleResendEmail = async () => {
     if (!email) {
       showMessage('No email address found', 'error');
       return;
@@ -101,7 +100,6 @@ export function EmailVerificationUnified() {
       if (result.error) {
         showMessage(result.error.message || 'Failed to send verification email', 'error');
       } else {
-        setHasInitialSend(true);
         startCountdown();
         showMessage('Verification email sent successfully!', 'success');
       }
@@ -202,39 +200,31 @@ export function EmailVerificationUnified() {
           <Mail className="h-16 w-16 text-blue-600 mx-auto" />
           <div className="space-y-2">
             <h3 className="text-lg font-semibold">
-              {source === 'signup' ? 'Welcome! Verify Your Email' : 'Verify Your Email'}
+              {source === 'signup' ? 'Welcome! Check Your Email' : 'Check Your Email'}
             </h3>
-            {!hasInitialSend ? (
-              <p className="text-sm text-muted-foreground">
-                Click the button below to send a verification email to:
-              </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                We've sent a verification link to:
-              </p>
-            )}
+            <p className="text-sm text-muted-foreground">
+              We've sent a verification link to:
+            </p>
             <p className="text-sm font-medium text-blue-600 break-all">
               {email}
             </p>
           </div>
         </div>
 
-        {hasInitialSend && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <h4 className="text-sm font-medium text-blue-800 mb-2">
-              What to do next:
-            </h4>
-            <ol className="text-sm text-blue-700 space-y-1 list-decimal list-inside">
-              <li>Check your email inbox (and spam folder)</li>
-              <li>Click the verification link in the email</li>
-              <li>You'll be automatically redirected back here</li>
-            </ol>
-          </div>
-        )}
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+          <h4 className="text-sm font-medium text-blue-800 mb-2">
+            What to do next:
+          </h4>
+          <ol className="text-sm text-blue-700 space-y-1 list-decimal list-inside">
+            <li>Check your email inbox (and spam folder)</li>
+            <li>Click the verification link in the email</li>
+            <li>You'll be automatically redirected back here</li>
+          </ol>
+        </div>
 
         <div className="space-y-3">
           <Button
-            onClick={handleSendEmail}
+            onClick={handleResendEmail}
             disabled={isResending || countdown > 0}
             variant="outline"
             className="w-full"
@@ -249,15 +239,10 @@ export function EmailVerificationUnified() {
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Resend in {countdown}s
               </>
-            ) : hasInitialSend ? (
+            ) : (
               <>
                 <RefreshCw className="h-4 w-4 mr-2" />
                 Resend Verification Email
-              </>
-            ) : (
-              <>
-                <Mail className="h-4 w-4 mr-2" />
-                Send Verification Email
               </>
             )}
           </Button>

@@ -15,6 +15,10 @@ export const authServer = async () => {
         schema: schema,
     });
     return betterAuth({
+        appName: "edgecart",
+        baseURL: env.BETTER_AUTH_URL,
+        secret: env.BETTER_AUTH_SECRET,
+        trustedOrigins: ["http://localhost:3000", "https://edgecart.uagents.app"],
         //...
         database: drizzleAdapter(db, {
             provider: "pg"

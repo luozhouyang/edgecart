@@ -22,6 +22,13 @@
       "when": 1795525591815,
       "tag": "0002_condemned_sharon_carter",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795526577061,
+      "tag": "0003_true_angel",
+      "breakpoints": true
     }
   ]
 }

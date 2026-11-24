@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1/1.2 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList；Inventory、Cart、Order、Customer、Payment、Fulfillment 仍待后续阶段。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1/1.2/1.3 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation；Cart、Order、Customer、Payment、Fulfillment 仍待后续阶段。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -87,15 +87,18 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 |---|---|---|
 | 1.1 Catalog | ✅ | `schema/catalog.ts`、`services/catalog.ts`、`services/categories.ts`、`services/collections.ts`；API `/api/products`（含 variants 子资源）、`/api/categories`、`/api/collections`；迁移 `0001_medical_sleeper.sql` |
 | 1.2 Pricing | ✅（`calculated_price` 留到 1.7） | `schema/pricing.ts`、`dto/pricing.ts`、`services/pricing.ts`；API `/api/price-lists`、`/api/prices`、`POST /api/products/:id/variants/:variantId/prices`；迁移 `0002_condemned_sharon_carter.sql` |
+| 1.3 Inventory | ✅ | `schema/inventory.ts`、`dto/inventory.ts`、`services/inventory.ts`；API `/api/stock-locations`、`/api/inventory-items`、`/api/reservations`、variant inventory links；迁移 `0003_true_angel.sql`（含 reservation 触发器） |
 
 实现约定：
 
-- 变体 DTO 固定返回 `prices[]`（不实现 `fields` 选择器）；价格 `amount` 为整数 minor units。
+- 变体 DTO 固定返回 `prices[]` 与 `inventory_items[]`（不实现 `fields` 选择器）；价格 `amount` 为整数 minor units。
 - 价格集在首次给变体挂价时懒创建；一个变体最多一个 `price_set`。
 - 商品软删除会同时软删除 variants/options/images，partial unique index 允许重建同 handle/SKU。
-- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 建分类/集合 → 建商品（options/variants/images/tags）→ 挂价 → 跨店读取 404 → 软删除后复用 SKU。
+- **库存预留在数据库层保证并发正确**：`reservation_item` 的 `BEFORE INSERT` 触发器在库存不足时 `RAISE(ABORT, 'insufficient_stock')`；`AFTER INSERT` / 软删除触发器自动增减 `inventory_level.reserved_quantity`。API 不直接写 `reserved_quantity`。
+- 库存不足时 reservation 创建失败，不会产生预留；item/location 有活跃预留或库存层级时拒绝删除。
+- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/分类/集合/价格 → stock location/inventory item → 变体挂库存项 → 预留/超卖拒绝/backorder/释放 → 跨店 404 → 删除保护。
 
-下一步：1.3 Inventory / 1.4 Customer；1.7 Store 商品列表时实现 `calculated_price`（结合 region/currency 与 quantity）。
+下一步：1.4 Customer，然后 1.5 Cart；1.7 Store 商品列表时实现 `calculated_price`（结合 region/currency 与 quantity）。
 
 ---
 
@@ -675,6 +678,8 @@ API：`/admin/price-lists`、`/admin/price-lists/:id`、`/admin/prices`；Store 
 - 下单时创建 reservation；支付失败/取消时释放；发货时扣减 `stocked_quantity` 并释放 reservation。
 - `variant.manage_inventory=false` 时不强校验库存；`allow_backorder=true` 时允许负卖。
 - 所有库存写操作必须在事务内，且对 `inventory_level` 行加锁（`SELECT ... FOR UPDATE`）。
+
+**edgecart 落地方式（D1 无行锁）**：`reserved_quantity` 由 `reservation_item` 上的 SQLite 触发器维护。`BEFORE INSERT` 在 `allow_backorder = 0` 且可用量不足时 `RAISE(ABORT, 'insufficient_stock')`，因此并发下超卖由数据库兜底；`AFTER INSERT` 增加预留，软删除/硬删除触发器释放预留。API 只允许设置 `stocked_quantity` / `incoming_quantity`，直接写 `reserved_quantity` 返回 400。
 
 API：`/admin/inventory-items`、`/admin/inventory-items/:id/location-levels`、`/admin/stock-locations`、`/admin/reservations`。
 
@@ -1426,7 +1431,7 @@ packages/commerce/
 |---|---|---|
 | 1.1 ✅ | Product/Variant/Option/Image/Category/Collection/Tag/Type schema + Admin CRUD | 商品可创建、查询、软删除 |
 | 1.2 ✅ | PriceSet/Price/PriceList schema + Admin CRUD | 变体可挂价格（币种范围按决策 5 待定）；`calculated_price` 留到 1.7 |
-| 1.3 | InventoryItem/Level/Reservation + StockLocation | 库存可调、可预留、可释放 |
+| 1.3 ✅ | InventoryItem/Level/Reservation + StockLocation | 库存可调、可预留、可释放 |
 | 1.4 | Customer/Address schema + Admin/Store API | 顾客可创建、地址可管理 |
 | 1.5 | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
 | 1.6 | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |

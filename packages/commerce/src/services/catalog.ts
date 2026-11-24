@@ -55,6 +55,7 @@ import {
   type ProductStatus,
 } from "../schema/catalog";
 import { salesChannel } from "../schema/sales-channel";
+import { loadVariantInventoryItems } from "./inventory";
 import { loadPricesForVariantIds } from "./pricing";
 
 export interface ProductListResult {
@@ -1002,6 +1003,7 @@ async function loadProductRelations(
       optionValues: [],
       variantOptions: [],
       variantPrices: new Map(),
+      variantInventoryItems: new Map(),
       images: [],
       tags: [],
       categories: [],
@@ -1075,7 +1077,12 @@ async function loadProductRelations(
   const optionIds = options.map((option) => option.id);
   const variantIds = variants.map((variant) => variant.id);
 
-  const [optionValues, variantOptions, variantPrices] = await Promise.all([
+  const [
+    optionValues,
+    variantOptions,
+    variantPrices,
+    variantInventoryItems,
+  ] = await Promise.all([
     optionIds.length > 0
       ? db
           .select()
@@ -1099,6 +1106,7 @@ async function loadProductRelations(
           .where(inArray(productVariantOption.variantId, variantIds))
       : Promise.resolve([]),
     loadPricesForVariantIds(db, storeId, variantIds),
+    loadVariantInventoryItems(db, storeId, variantIds),
   ]);
 
   const typeIds = unique(rows.map((row) => row.typeId).filter(isString));
@@ -1139,6 +1147,7 @@ async function loadProductRelations(
     optionValues,
     variantOptions,
     variantPrices,
+    variantInventoryItems,
     images,
     tags: tagRows,
     categories: categoryRows,
@@ -1204,7 +1213,7 @@ async function loadVariantDTO(
   db: CommerceDatabase,
   row: ProductVariantRow
 ): Promise<ProductVariantDTO> {
-  const [values, pricesByVariant] = await Promise.all([
+  const [values, pricesByVariant, inventoryItemsByVariant] = await Promise.all([
     db
       .select({ value: productOptionValue })
       .from(productVariantOption)
@@ -1219,12 +1228,14 @@ async function loadVariantDTO(
         )
       ),
     loadPricesForVariantIds(db, row.storeId, [row.id]),
+    loadVariantInventoryItems(db, row.storeId, [row.id]),
   ]);
 
   return toProductVariantDTO(
     row,
     values.map((item) => toProductOptionValueDTO(item.value)),
-    pricesByVariant.get(row.id) ?? []
+    pricesByVariant.get(row.id) ?? [],
+    inventoryItemsByVariant.get(row.id) ?? []
   );
 }
 

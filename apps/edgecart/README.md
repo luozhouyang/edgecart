@@ -64,14 +64,28 @@ GET/POST/DELETE     /api/price-lists/:id
 GET                 /api/prices
 POST                /api/products/:id/variants/:variantId/prices
 POST/DELETE         /api/prices/:id
+GET/POST            /api/stock-locations
+GET/POST/DELETE     /api/stock-locations/:id
+GET/POST            /api/inventory-items
+GET/POST/DELETE     /api/inventory-items/:id
+POST                /api/inventory-items/:id/location-levels
+GET/POST            /api/reservations
+GET/DELETE          /api/reservations/:id
+POST/DELETE         /api/products/:id/variants/:variantId/inventory-items/:inventoryItemId
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
 ```
 
-Product responses include `options`, `images`, `tags`, `categories` and
-`variants[].prices`. Soft-deleted rows are filtered out; every unique index is
-partial on `deleted_at is null`, so handles/SKUs can be reused.
+Product responses include `options`, `images`, `tags`, `categories`,
+`variants[].prices` and `variants[].inventory_items`. Soft-deleted rows are
+filtered out; every unique index is partial on `deleted_at is null`, so
+handles/SKUs can be reused.
+
+Inventory reservations are guarded in SQLite: `reservation_item` triggers
+reject inserts when `stocked_quantity - reserved_quantity` is insufficient
+(unless `allow_backorder`), and maintain `reserved_quantity` on insert/release.
+The API never writes `reserved_quantity` directly.
 
 ## Development
 

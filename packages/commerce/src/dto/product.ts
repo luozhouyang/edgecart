@@ -10,6 +10,7 @@ import type {
   productType,
   productVariant,
 } from "../schema/catalog";
+import type { ProductVariantInventoryItemDTO } from "./inventory";
 import type { PriceDTO } from "./pricing";
 
 export type ProductRow = InferSelectModel<typeof product>;
@@ -116,6 +117,7 @@ export interface ProductVariantDTO {
   metadata: Record<string, unknown>;
   options: ProductOptionValueDTO[];
   prices: PriceDTO[];
+  inventory_items: ProductVariantInventoryItemDTO[];
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -235,7 +237,8 @@ export function toProductImageDTO(row: ProductImageRow): ProductImageDTO {
 export function toProductVariantDTO(
   row: ProductVariantRow,
   options: ProductOptionValueDTO[],
-  prices: PriceDTO[] = []
+  prices: PriceDTO[] = [],
+  inventoryItems: ProductVariantInventoryItemDTO[] = []
 ): ProductVariantDTO {
   return {
     id: row.id,
@@ -260,6 +263,7 @@ export function toProductVariantDTO(
     metadata: row.metadata ?? {},
     options,
     prices,
+    inventory_items: inventoryItems,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     deleted_at: iso(row.deletedAt),
@@ -272,6 +276,7 @@ export interface ProductRelations {
   optionValues: ProductOptionValueRow[];
   variantOptions: { variantId: string; optionValueId: string }[];
   variantPrices: Map<string, PriceDTO[]>;
+  variantInventoryItems: Map<string, ProductVariantInventoryItemDTO[]>;
   images: ProductImageRow[];
   tags: { productId: string; tag: ProductTagRow }[];
   categories: { productId: string; category: ProductCategoryRow }[];
@@ -319,7 +324,8 @@ export function toProductDTO(
           .map((id) => optionValueById.get(id))
           .filter((value): value is ProductOptionValueRow => Boolean(value))
           .map(toProductOptionValueDTO),
-        relations.variantPrices.get(variant.id) ?? []
+        relations.variantPrices.get(variant.id) ?? [],
+        relations.variantInventoryItems.get(variant.id) ?? []
       );
     });
 

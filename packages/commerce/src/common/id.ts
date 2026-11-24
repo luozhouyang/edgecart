@@ -34,6 +34,11 @@ export const ID_PREFIX = {
   priceRule: "prule",
   priceList: "plist",
   priceListRule: "plrule",
+  stockLocation: "sloc",
+  stockLocationAddress: "slocaddr",
+  inventoryItem: "iitem",
+  inventoryLevel: "ilev",
+  reservationItem: "resitem",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

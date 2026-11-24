@@ -39,6 +39,8 @@ export const ID_PREFIX = {
   inventoryItem: "iitem",
   inventoryLevel: "ilev",
   reservationItem: "resitem",
+  customer: "cus",
+  customerAddress: "cuaddr",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

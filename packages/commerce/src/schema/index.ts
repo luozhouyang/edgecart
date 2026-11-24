@@ -1,6 +1,7 @@
 export * from "./api-key";
 export * from "./catalog";
 export * from "./currency";
+export * from "./customer";
 export * from "./inventory";
 export * from "./pricing";
 export * from "./region";

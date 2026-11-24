@@ -72,6 +72,10 @@ POST                /api/inventory-items/:id/location-levels
 GET/POST            /api/reservations
 GET/DELETE          /api/reservations/:id
 POST/DELETE         /api/products/:id/variants/:variantId/inventory-items/:inventoryItemId
+GET/POST            /api/customers
+GET/POST/DELETE     /api/customers/:id
+POST                /api/customers/:id/addresses
+GET/POST/DELETE     /api/customers/:id/addresses/:addressId
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
@@ -86,6 +90,10 @@ Inventory reservations are guarded in SQLite: `reservation_item` triggers
 reject inserts when `stocked_quantity - reserved_quantity` is insufficient
 (unless `allow_backorder`), and maintain `reserved_quantity` on insert/release.
 The API never writes `reserved_quantity` directly.
+
+Customers are separate from Better Auth `user`. Emails are stored lowercase
+and unique per store (partial index), and at most one address per customer can
+be the default shipping or billing address.
 
 ## Development
 

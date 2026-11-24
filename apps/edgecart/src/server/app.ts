@@ -6,6 +6,7 @@ import { router as authRouter } from "./auth";
 import { router as categoryRouter } from "./categories";
 import { router as collectionRouter } from "./collections";
 import { router as currencyRouter } from "./currencies";
+import { router as customerRouter } from "./customers";
 import { router as inventoryRouter } from "./inventory";
 import { router as pricingRouter } from "./pricing";
 import { router as productRouter } from "./products";
@@ -40,6 +41,7 @@ app.route("/", categoryRouter);
 app.route("/", collectionRouter);
 app.route("/", pricingRouter);
 app.route("/", inventoryRouter);
+app.route("/", customerRouter);
 
 app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
 

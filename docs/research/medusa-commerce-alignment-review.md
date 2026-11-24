@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1–1.6 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation/Customer/CustomerAddress/Cart/CartLineItem/CartAddress/CartShippingMethod/SalesChannel/ApiKey/Order/OrderLineItem/OrderItem/OrderSummary；Payment、Fulfillment 仍待 Phase 2。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1 全部完成：Catalog、Pricing、Inventory、Customer、Cart、Order/checkout、Storefront catalog（含 `calculated_price`）。Phase 2 的 Payment、Fulfillment、Tax、Promotion、售后仍待实施。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -91,6 +91,7 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 | 1.4 Customer | ✅（Admin；Store 端随 1.5 cart 接入） | `schema/customer.ts`、`dto/customer.ts`、`services/customer.ts`；API `/api/customers` 与地址子资源；迁移 `0004_last_centennial.sql` |
 | 1.5 Cart | ✅（checkout 留到 1.6） | `schema/cart.ts`、`dto/cart.ts`、`services/cart.ts`、`services/api-keys.ts`、`services/sales-channels.ts`；Store API `/api/store/carts/*` + `/api/api-keys`、`/api/sales-channels`；迁移 `0005_fearless_sentinel.sql` |
 | 1.6 Order | ✅ | `schema/order.ts`、`schema/idempotency.ts`、`dto/order.ts`、`services/order.ts`；`POST /api/store/carts/:id/complete`、`GET /api/store/orders/:id`、`/api/orders`；迁移 `0006_daily_famine.sql` |
+| 1.7 Storefront catalog | ✅ | `services/storefront.ts`、`server/store-catalog.ts`；`GET /api/store/products[/:id]`、`/store/categories`、`/store/collections`、`/store/regions`；variant DTO 增加 `calculated_price` / `inventory_quantity` |
 
 实现约定：
 
@@ -105,9 +106,10 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 - Checkout 用单个 `db.batch()` 原子写入：条件更新 `cart.completed_at`、order 全套行、reservation；`(store_id, cart_id)` 唯一索引兜底并发重复下单。`Idempotency-Key` 记录成功响应并在失败时删除，允许同 key 重试。
 - `display_id` 用 `store_sequence` 的 upsert + `RETURNING` 原子分配，每个 store 从 1 开始，允许失败产生空洞。`order_summary` 按版本保存 totals 快照，`order_item` 首版 version 1。
 - 结账时按变体关联的 inventory item 选择可用量最高的 location 预留库存；`allow_backorder` 时允许超卖，否则由触发器兜底。
-- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/价格/库存 → publishable key → 购物车 → checkout → 幂等重放/重复 complete → 库存不足回滚 → display_id 递增 → 跨店 404。
+- Storefront 商品端点只返回 `status = published` 的商品；`calculated_price` 按 region/currency + quantity 解析 active sale/override price list，`inventory_quantity` 取各库存项可用量 / required_quantity 的最小值（不管理库存时为 null）。分类端点只返回 active 且非 internal 的分类。
+- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/价格/库存 → storefront 列表/详情 → sale 价与 original 价 → 库存数量 → draft 404 → 跨店 404。
 
-下一步：1.7 Store 商品列表与 `calculated_price`，然后进入 Phase 2（Payment / Fulfillment / Tax / Promotion）。
+下一步：Phase 2（Payment / Fulfillment / Tax / Promotion / 售后）。
 
 ---
 
@@ -1450,7 +1452,7 @@ packages/commerce/
 | 1.4 ✅ | Customer/Address schema + Admin/Store API | 顾客可创建、地址可管理 |
 | 1.5 ✅ | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
 | 1.6 ✅ | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |
-| 1.7 | Store 商品列表（`calculated_price`） | storefront 可拿区域价 |
+| 1.7 ✅ | Store 商品列表（`calculated_price`） | storefront 可拿区域价 |
 | 1.8 | 契约测试 + 并发测试 + 金额测试 | 见第 9 节 |
 
 ### Phase 2：Payment + Fulfillment + Tax + Promotion + 售后（P2，约 2-3 周）

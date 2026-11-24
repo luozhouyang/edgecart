@@ -15,6 +15,7 @@ import { router as pricingRouter } from "./pricing";
 import { router as productRouter } from "./products";
 import { router as regionRouter } from "./regions";
 import { router as salesChannelRouter } from "./sales-channels";
+import { router as storeCatalogRouter } from "./store-catalog";
 import { router as storeRouter } from "./stores";
 
 const app = new Hono<HonoRuntimeContext>().basePath("/api");
@@ -50,6 +51,7 @@ app.route("/", salesChannelRouter);
 app.route("/", apiKeyRouter);
 app.route("/", cartRouter);
 app.route("/", orderRouter);
+app.route("/", storeCatalogRouter);
 
 app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
 

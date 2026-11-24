@@ -87,6 +87,11 @@ POST/DELETE         /api/store/carts/:id/shipping-methods[/:methodId]
 POST                /api/store/carts/:id/customer
 POST                /api/store/carts/:id/complete
 GET                 /api/store/orders/:id
+GET                 /api/store/products
+GET                 /api/store/products/:id
+GET                 /api/store/categories
+GET                 /api/store/collections
+GET                 /api/store/regions
 GET                 /api/orders
 GET                 /api/orders/:id
 GET/POST            /api/regions
@@ -97,6 +102,11 @@ GET                 /api/currencies
 Storefront routes (`/api/store/*`) use `x-publishable-api-key`, never the
 admin session. Create a key with `POST /api/api-keys`; the raw token is only
 returned once. A missing sales channel is created lazily as "Default".
+
+Storefront product responses expose only published products and include
+`variants[].calculated_price` (region/currency + quantity aware) and
+`variants[].inventory_quantity`. Pass `region_id` or `currency_code`, plus
+optional `quantity`, to control pricing.
 
 Product responses include `options`, `images`, `tags`, `categories`,
 `variants[].prices` and `variants[].inventory_items`. Soft-deleted rows are

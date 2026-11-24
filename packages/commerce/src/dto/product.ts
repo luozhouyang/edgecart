@@ -79,6 +79,14 @@ export interface ProductOptionValueDTO {
   metadata: Record<string, unknown>;
 }
 
+export interface CalculatedPriceDTO {
+  calculated_amount: number;
+  original_amount: number;
+  currency_code: string;
+  price_list_id: string | null;
+  price_list_type: string | null;
+}
+
 export interface ProductOptionDTO {
   id: string;
   title: string;
@@ -117,7 +125,9 @@ export interface ProductVariantDTO {
   metadata: Record<string, unknown>;
   options: ProductOptionValueDTO[];
   prices: PriceDTO[];
+  calculated_price: CalculatedPriceDTO | null;
   inventory_items: ProductVariantInventoryItemDTO[];
+  inventory_quantity: number | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -238,7 +248,8 @@ export function toProductVariantDTO(
   row: ProductVariantRow,
   options: ProductOptionValueDTO[],
   prices: PriceDTO[] = [],
-  inventoryItems: ProductVariantInventoryItemDTO[] = []
+  inventoryItems: ProductVariantInventoryItemDTO[] = [],
+  calculatedPrice: CalculatedPriceDTO | null = null
 ): ProductVariantDTO {
   return {
     id: row.id,
@@ -263,7 +274,9 @@ export function toProductVariantDTO(
     metadata: row.metadata ?? {},
     options,
     prices,
+    calculated_price: calculatedPrice,
     inventory_items: inventoryItems,
+    inventory_quantity: computeInventoryQuantity(row, inventoryItems),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     deleted_at: iso(row.deletedAt),
@@ -276,6 +289,7 @@ export interface ProductRelations {
   optionValues: ProductOptionValueRow[];
   variantOptions: { variantId: string; optionValueId: string }[];
   variantPrices: Map<string, PriceDTO[]>;
+  variantCalculatedPrices: Map<string, CalculatedPriceDTO>;
   variantInventoryItems: Map<string, ProductVariantInventoryItemDTO[]>;
   images: ProductImageRow[];
   tags: { productId: string; tag: ProductTagRow }[];
@@ -325,7 +339,8 @@ export function toProductDTO(
           .filter((value): value is ProductOptionValueRow => Boolean(value))
           .map(toProductOptionValueDTO),
         relations.variantPrices.get(variant.id) ?? [],
-        relations.variantInventoryItems.get(variant.id) ?? []
+        relations.variantInventoryItems.get(variant.id) ?? [],
+        relations.variantCalculatedPrices.get(variant.id) ?? null
       );
     });
 
@@ -370,4 +385,29 @@ export function toProductDTO(
     updated_at: row.updatedAt.toISOString(),
     deleted_at: iso(row.deletedAt),
   };
+}
+
+function computeInventoryQuantity(
+  row: ProductVariantRow,
+  inventoryItems: ProductVariantInventoryItemDTO[]
+): number | null {
+  if (!row.manageInventory || inventoryItems.length === 0) {
+    return null;
+  }
+
+  let minimum = Number.POSITIVE_INFINITY;
+
+  for (const link of inventoryItems) {
+    if (!link.inventory_item) {
+      continue;
+    }
+    const available = link.inventory_item.location_levels.reduce(
+      (sum, level) => sum + level.available_quantity,
+      0
+    );
+    const required = Math.max(1, link.required_quantity);
+    minimum = Math.min(minimum, Math.floor(available / required));
+  }
+
+  return Number.isFinite(minimum) ? Math.max(0, minimum) : null;
 }

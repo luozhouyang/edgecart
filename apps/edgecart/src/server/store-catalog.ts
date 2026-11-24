@@ -1,0 +1,160 @@
+import { requirePublishableKey } from "@/server/middlewares/publishable-key";
+import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import {
+    CommerceError,
+    entityResponse,
+    getStorefrontProduct,
+    listResponse,
+    listStorefrontCategories,
+    listStorefrontCollections,
+    listStorefrontProducts,
+    listStorefrontRegions,
+    parseListParams,
+    resolveStorefrontContext,
+} from "@edgecart/commerce";
+import { Hono } from "hono";
+
+const router = new Hono<HonoRuntimeContext>();
+
+function readQuantity(value: string | undefined): number | undefined {
+    if (value === undefined || value === "") {
+        return undefined;
+    }
+    const quantity = Number(value);
+    if (!Number.isInteger(quantity) || quantity < 1) {
+        throw new CommerceError(
+            "invalid_data",
+            "quantity must be an integer >= 1"
+        );
+    }
+    return quantity;
+}
+
+router.get("/store/products", requirePublishableKey, async (c) => {
+    const params = parseListParams(c.req.query(), {
+        defaultLimit: 20,
+        allowedOrder: ["created_at", "updated_at", "title", "handle"],
+        defaultOrder: { field: "created_at", direction: "desc" },
+    });
+    const context = await resolveStorefrontContext(
+        c.get("db"),
+        c.get("storeId")!,
+        {
+            regionId: c.req.query("region_id") || undefined,
+            currencyCode: c.req.query("currency_code") || undefined,
+            quantity: readQuantity(c.req.query("quantity")),
+        }
+    );
+
+    const result = await listStorefrontProducts(
+        c.get("db"),
+        c.get("storeId")!,
+        params,
+        {
+            handle: c.req.query("handle") || undefined,
+            typeId: c.req.query("type_id") || undefined,
+            collectionId: c.req.query("collection_id") || undefined,
+            categoryId: c.req.query("category_id") || undefined,
+        },
+        context
+    );
+
+    return c.json(
+        listResponse("products", result.products, result.count, params)
+    );
+});
+
+router.get("/store/products/:id", requirePublishableKey, async (c) => {
+    const context = await resolveStorefrontContext(
+        c.get("db"),
+        c.get("storeId")!,
+        {
+            regionId: c.req.query("region_id") || undefined,
+            currencyCode: c.req.query("currency_code") || undefined,
+            quantity: readQuantity(c.req.query("quantity")),
+        }
+    );
+
+    const product = await getStorefrontProduct(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        context
+    );
+
+    return c.json(entityResponse("product", product));
+});
+
+router.get(
+    "/store/categories",
+    requirePublishableKey,
+    async (c) => {
+        const params = parseListParams(c.req.query(), {
+            defaultLimit: 20,
+            allowedOrder: ["created_at", "updated_at", "name", "rank"],
+            defaultOrder: { field: "created_at", direction: "desc" },
+        });
+
+        const result = await listStorefrontCategories(
+            c.get("db"),
+            c.get("storeId")!,
+            params
+        );
+
+        return c.json(
+            listResponse(
+                "categories",
+                result.categories,
+                result.count,
+                params
+            )
+        );
+    }
+);
+
+router.get(
+    "/store/collections",
+    requirePublishableKey,
+    async (c) => {
+        const params = parseListParams(c.req.query(), {
+            defaultLimit: 20,
+            allowedOrder: ["created_at", "updated_at", "title"],
+            defaultOrder: { field: "created_at", direction: "desc" },
+        });
+
+        const result = await listStorefrontCollections(
+            c.get("db"),
+            c.get("storeId")!,
+            params
+        );
+
+        return c.json(
+            listResponse(
+                "collections",
+                result.collections,
+                result.count,
+                params
+            )
+        );
+    }
+);
+
+router.get("/store/regions", requirePublishableKey, async (c) => {
+    const params = parseListParams(c.req.query(), {
+        defaultLimit: 20,
+        allowedOrder: ["created_at", "updated_at", "name"],
+        defaultOrder: { field: "created_at", direction: "asc" },
+    });
+
+    const result = await listStorefrontRegions(
+        c.get("db"),
+        c.get("storeId")!,
+        params
+    );
+
+    return c.json(
+        listResponse("regions", result.regions, result.count, params)
+    );
+});
+
+export { router };

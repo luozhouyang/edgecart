@@ -28,6 +28,7 @@ import {
   type PriceDTO,
   type PriceListDTO,
   type PriceListRuleRow,
+  type PriceRow,
   type PriceRuleRow,
 } from "../dto/pricing";
 import { productVariant } from "../schema/catalog";
@@ -429,8 +430,10 @@ export async function loadPricesForVariantIds(
 
 export interface ResolvedVariantPrice {
   amount: number;
+  originalAmount: number;
   currencyCode: string;
   priceListId: string | null;
+  priceListType: string | null;
 }
 
 /**
@@ -504,6 +507,109 @@ export async function resolvePriceForVariant(
     }
   }
 
+  return choosePrice(rows, activeLists, quantity);
+}
+
+/**
+ * Batch variant used by the storefront product list; one query per relation
+ * table instead of one per variant.
+ */
+export async function resolvePricesForVariantIds(
+  db: CommerceDatabase,
+  storeId: string,
+  variantIds: string[],
+  currencyCode: string,
+  quantity: number,
+  at: Date = new Date()
+): Promise<Map<string, ResolvedVariantPrice>> {
+  const result = new Map<string, ResolvedVariantPrice>();
+  if (variantIds.length === 0) {
+    return result;
+  }
+
+  const links = await db
+    .select()
+    .from(productVariantPriceSet)
+    .where(inArray(productVariantPriceSet.variantId, variantIds));
+
+  if (links.length === 0) {
+    return result;
+  }
+
+  const setIds = Array.from(new Set(links.map((link) => link.priceSetId)));
+  const rows = await db
+    .select()
+    .from(price)
+    .where(
+      and(
+        eq(price.storeId, storeId),
+        inArray(price.priceSetId, setIds),
+        eq(price.currencyCode, currencyCode.toLowerCase()),
+        isNull(price.deletedAt)
+      )
+    )
+    .orderBy(asc(price.amount));
+
+  if (rows.length === 0) {
+    return result;
+  }
+
+  const listIds = Array.from(
+    new Set(
+      rows
+        .map((row) => row.priceListId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const activeLists = new Map<string, string>();
+  if (listIds.length > 0) {
+    const lists = await db
+      .select()
+      .from(priceList)
+      .where(
+        and(
+          eq(priceList.storeId, storeId),
+          inArray(priceList.id, listIds),
+          eq(priceList.status, "active"),
+          isNull(priceList.deletedAt)
+        )
+      );
+
+    for (const list of lists) {
+      if (list.startsAt && list.startsAt > at) continue;
+      if (list.endsAt && list.endsAt < at) continue;
+      activeLists.set(list.id, list.type);
+    }
+  }
+
+  const chosenBySet = new Map<string, ResolvedVariantPrice>();
+  for (const setId of setIds) {
+    const chosen = choosePrice(
+      rows.filter((row) => row.priceSetId === setId),
+      activeLists,
+      quantity
+    );
+    if (chosen) {
+      chosenBySet.set(setId, chosen);
+    }
+  }
+
+  for (const link of links) {
+    const chosen = chosenBySet.get(link.priceSetId);
+    if (chosen) {
+      result.set(link.variantId, chosen);
+    }
+  }
+
+  return result;
+}
+
+function choosePrice(
+  rows: PriceRow[],
+  activeLists: Map<string, string>,
+  quantity: number
+): ResolvedVariantPrice | null {
   const applicable = rows.filter((row) => {
     if (row.rulesCount > 0) {
       return false;
@@ -533,12 +639,24 @@ export async function resolvePriceForVariant(
     row.amount < lowest.amount ? row : lowest
   );
 
+  const basePool = applicable.filter((row) => !row.priceListId);
+  const originalAmount = basePool.length
+    ? basePool.reduce((lowest, row) =>
+        row.amount < lowest.amount ? row : lowest
+      ).amount
+    : chosen.amount;
+
   return {
     amount: chosen.amount,
+    originalAmount,
     currencyCode: chosen.currencyCode,
     priceListId: chosen.priceListId ?? null,
+    priceListType: chosen.priceListId
+      ? activeLists.get(chosen.priceListId) ?? null
+      : null,
   };
 }
+
 
 // ---------------------------------------------------------------------------
 // Price lists

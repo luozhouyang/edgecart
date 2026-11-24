@@ -30,6 +30,7 @@ import {
   toProductDTO,
   toProductOptionValueDTO,
   toProductVariantDTO,
+  type CalculatedPriceDTO,
   type ProductDTO,
   type ProductRelations,
   type ProductRow,
@@ -55,7 +56,11 @@ import {
 } from "../schema/catalog";
 import { salesChannel } from "../schema/sales-channel";
 import { loadVariantInventoryItems } from "./inventory";
-import { loadPricesForVariantIds } from "./pricing";
+import {
+  loadPricesForVariantIds,
+  resolvePricesForVariantIds,
+  type ResolvedVariantPrice,
+} from "./pricing";
 
 export interface ProductListResult {
   products: ProductDTO[];
@@ -67,7 +72,13 @@ export interface ProductListFilters {
   handle?: string;
   typeId?: string;
   collectionId?: string;
+  categoryId?: string;
   externalId?: string;
+}
+
+export interface ProductPricingContext {
+  currencyCode: string;
+  quantity: number;
 }
 
 interface ParsedOption {
@@ -178,7 +189,8 @@ export async function listProductsForStore(
   db: CommerceDatabase,
   storeId: string,
   params: ListParams,
-  filters: ProductListFilters = {}
+  filters: ProductListFilters = {},
+  pricingContext?: ProductPricingContext
 ): Promise<ProductListResult> {
   const conditions: SQL[] = [
     eq(product.storeId, storeId),
@@ -210,6 +222,25 @@ export async function listProductsForStore(
   if (filters.collectionId) {
     conditions.push(eq(product.collectionId, filters.collectionId));
   }
+  if (filters.categoryId) {
+    const categoryProducts = await db
+      .select({ id: productCategoryProduct.productId })
+      .from(productCategoryProduct)
+      .where(
+        eq(productCategoryProduct.categoryId, filters.categoryId)
+      );
+
+    if (categoryProducts.length === 0) {
+      return { products: [], count: 0 };
+    }
+
+    conditions.push(
+      inArray(
+        product.id,
+        categoryProducts.map((row) => row.id)
+      )
+    );
+  }
   if (filters.externalId) {
     conditions.push(eq(product.externalId, filters.externalId));
   }
@@ -233,7 +264,12 @@ export async function listProductsForStore(
     .limit(params.limit)
     .offset(params.offset);
 
-  const relations = await loadProductRelations(db, storeId, rows);
+  const relations = await loadProductRelations(
+    db,
+    storeId,
+    rows,
+    pricingContext
+  );
 
   return {
     products: rows.map((row) => toProductDTO(row, relations)),
@@ -244,7 +280,8 @@ export async function listProductsForStore(
 export async function getProductById(
   db: CommerceDatabase,
   storeId: string,
-  productId: string
+  productId: string,
+  pricingContext?: ProductPricingContext
 ): Promise<ProductDTO> {
   const [row] = await db
     .select()
@@ -262,7 +299,12 @@ export async function getProductById(
     throw new CommerceError("not_found", "Product not found");
   }
 
-  const relations = await loadProductRelations(db, storeId, [row]);
+  const relations = await loadProductRelations(
+    db,
+    storeId,
+    [row],
+    pricingContext
+  );
   return toProductDTO(row, relations);
 }
 
@@ -991,7 +1033,8 @@ export async function deleteVariantForStore(
 async function loadProductRelations(
   db: CommerceDatabase,
   storeId: string,
-  rows: ProductRow[]
+  rows: ProductRow[],
+  pricingContext?: ProductPricingContext
 ): Promise<ProductRelations> {
   const productIds = rows.map((row) => row.id);
 
@@ -1002,6 +1045,7 @@ async function loadProductRelations(
       optionValues: [],
       variantOptions: [],
       variantPrices: new Map(),
+      variantCalculatedPrices: new Map(),
       variantInventoryItems: new Map(),
       images: [],
       tags: [],
@@ -1140,18 +1184,49 @@ async function loadProductRelations(
       : Promise.resolve([]),
   ]);
 
+  const variantCalculatedPrices = new Map<string, CalculatedPriceDTO>();
+
+  if (pricingContext && variantIds.length > 0) {
+    const resolved = await resolvePricesForVariantIds(
+      db,
+      storeId,
+      variantIds,
+      pricingContext.currencyCode,
+      pricingContext.quantity
+    );
+    for (const [variantId, price] of resolved) {
+      variantCalculatedPrices.set(
+        variantId,
+        toCalculatedPriceDTO(price)
+      );
+    }
+  }
+
   return {
     variants,
     options,
     optionValues,
     variantOptions,
     variantPrices,
+    variantCalculatedPrices,
     variantInventoryItems,
     images,
     tags: tagRows,
     categories: categoryRows,
     types: new Map(types.map((row) => [row.id, row])),
     collections: new Map(collections.map((row) => [row.id, row])),
+  };
+}
+
+function toCalculatedPriceDTO(
+  price: ResolvedVariantPrice
+): CalculatedPriceDTO {
+  return {
+    calculated_amount: price.amount,
+    original_amount: price.originalAmount,
+    currency_code: price.currencyCode,
+    price_list_id: price.priceListId,
+    price_list_type: price.priceListType,
   };
 }
 

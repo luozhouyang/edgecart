@@ -31,3 +31,4 @@ export * from "./services/pricing";
 export * from "./services/region";
 export * from "./services/sales-channels";
 export * from "./services/store";
+export * from "./services/storefront";

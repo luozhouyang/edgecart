@@ -1,0 +1,1252 @@
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+} from "drizzle-orm";
+import { CommerceError } from "../common/errors";
+import { ID_PREFIX, newId } from "../common/id";
+import { mergeMetadata, type Metadata } from "../common/metadata";
+import {
+  expectObject,
+  optionalBoolean,
+  optionalMetadata,
+  optionalString,
+  requiredString,
+} from "../common/validation";
+import type { CommerceDatabase } from "../db";
+import {
+  toCartDTO,
+  toCartLineItemDTO,
+  toCartShippingMethodDTO,
+  type CartAddressRow,
+  type CartDTO,
+  type CartLineItemAdjustmentRow,
+  type CartLineItemRow,
+  type CartLineItemTaxLineRow,
+  type CartLineItemTotals,
+  type CartRow,
+  type CartShippingMethodAdjustmentRow,
+  type CartShippingMethodRow,
+  type CartShippingMethodTaxLineRow,
+  type CartShippingMethodTotals,
+  type CartTotalsDTO,
+} from "../dto/cart";
+import {
+  product,
+  productCollection,
+  productOptionValue,
+  productType,
+  productVariant,
+  productVariantOption,
+} from "../schema/catalog";
+import {
+  cart,
+  cartAddress,
+  cartLineItem,
+  cartLineItemAdjustment,
+  cartLineItemTaxLine,
+  cartShippingMethod,
+  cartShippingMethodAdjustment,
+  cartShippingMethodTaxLine,
+} from "../schema/cart";
+import { storeCurrency } from "../schema/store";
+import { region } from "../schema/region";
+import { inventoryItem, productVariantInventoryItem } from "../schema/inventory";
+import { assertCurrencyExists } from "./currency";
+import { getCustomerById } from "./customer";
+import { resolvePriceForVariant } from "./pricing";
+import { assertSalesChannelsForStore } from "./sales-channels";
+
+export async function createCartForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  allowedSalesChannelIds: string[],
+  body: unknown
+): Promise<CartDTO> {
+  const input = parseCreateCartInput(body);
+
+  if (input.customerId) {
+    await getCustomerById(db, storeId, input.customerId);
+  }
+
+  const currencyCode = await resolveCartCurrency(
+    db,
+    storeId,
+    input.regionId,
+    input.currencyCode
+  );
+  const salesChannelId = await resolveCartSalesChannel(
+    db,
+    storeId,
+    allowedSalesChannelIds,
+    input.salesChannelId
+  );
+
+  const cartId = newId(ID_PREFIX.cart);
+
+  await db.insert(cart).values({
+    id: cartId,
+    storeId,
+    regionId: input.regionId ?? null,
+    customerId: input.customerId ?? null,
+    salesChannelId,
+    email: input.email ? input.email.toLowerCase() : null,
+    currencyCode,
+    locale: input.locale ?? null,
+    metadata: input.metadata ?? null,
+  });
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function getCartForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<CartDTO> {
+  const row = await getCartRow(db, storeId, cartId);
+
+  const [itemRows, methodRows] = await Promise.all([
+    db
+      .select()
+      .from(cartLineItem)
+      .where(
+        and(
+          eq(cartLineItem.storeId, storeId),
+          eq(cartLineItem.cartId, cartId),
+          isNull(cartLineItem.deletedAt)
+        )
+      )
+      .orderBy(asc(cartLineItem.createdAt)),
+    db
+      .select()
+      .from(cartShippingMethod)
+      .where(
+        and(
+          eq(cartShippingMethod.storeId, storeId),
+          eq(cartShippingMethod.cartId, cartId),
+          isNull(cartShippingMethod.deletedAt)
+        )
+      )
+      .orderBy(asc(cartShippingMethod.createdAt)),
+  ]);
+
+  const itemIds = itemRows.map((item) => item.id);
+  const methodIds = methodRows.map((method) => method.id);
+
+  const [
+    itemAdjustments,
+    itemTaxLines,
+    methodAdjustments,
+    methodTaxLines,
+    shippingAddress,
+    billingAddress,
+  ] = await Promise.all([
+    itemIds.length > 0
+      ? db
+          .select()
+          .from(cartLineItemAdjustment)
+          .where(inArray(cartLineItemAdjustment.itemId, itemIds))
+      : Promise.resolve([]),
+    itemIds.length > 0
+      ? db
+          .select()
+          .from(cartLineItemTaxLine)
+          .where(inArray(cartLineItemTaxLine.itemId, itemIds))
+      : Promise.resolve([]),
+    methodIds.length > 0
+      ? db
+          .select()
+          .from(cartShippingMethodAdjustment)
+          .where(
+            inArray(
+              cartShippingMethodAdjustment.shippingMethodId,
+              methodIds
+            )
+          )
+      : Promise.resolve([]),
+    methodIds.length > 0
+      ? db
+          .select()
+          .from(cartShippingMethodTaxLine)
+          .where(
+            inArray(cartShippingMethodTaxLine.shippingMethodId, methodIds)
+          )
+      : Promise.resolve([]),
+    row.shippingAddressId
+      ? getCartAddressRow(db, storeId, row.shippingAddressId)
+      : Promise.resolve(null),
+    row.billingAddressId
+      ? getCartAddressRow(db, storeId, row.billingAddressId)
+      : Promise.resolve(null),
+  ]);
+
+  const items = itemRows.map((item) => {
+    const adjustments = itemAdjustments.filter(
+      (adjustment) => adjustment.itemId === item.id
+    );
+    const taxLines = itemTaxLines.filter((line) => line.itemId === item.id);
+    return toCartLineItemDTO(
+      item,
+      computeLineTotals(item, adjustments, taxLines),
+      adjustments,
+      taxLines
+    );
+  });
+
+  const shippingMethods = methodRows.map((method) => {
+    const adjustments = methodAdjustments.filter(
+      (adjustment) => adjustment.shippingMethodId === method.id
+    );
+    const taxLines = methodTaxLines.filter(
+      (line) => line.shippingMethodId === method.id
+    );
+    return toCartShippingMethodDTO(
+      method,
+      computeShippingTotals(method, adjustments, taxLines),
+      adjustments,
+      taxLines
+    );
+  });
+
+  const totals = computeCartTotals(items, shippingMethods);
+
+  return toCartDTO(
+    row,
+    items,
+    shippingMethods,
+    totals,
+    shippingAddress,
+    billingAddress
+  );
+}
+
+export async function updateCartForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  body: unknown
+): Promise<CartDTO> {
+  const row = await getCartRow(db, storeId, cartId);
+  assertCartOpen(row);
+  const input = parseUpdateCartInput(body);
+
+  const set: Record<string, unknown> = {};
+
+  if (input.email !== undefined) {
+    set.email = input.email ? input.email.toLowerCase() : null;
+  }
+  if (input.locale !== undefined) set.locale = input.locale;
+
+  if (input.customerId !== undefined) {
+    if (input.customerId) {
+      await getCustomerById(db, storeId, input.customerId);
+    }
+    set.customerId = input.customerId;
+  }
+
+  if (input.regionId !== undefined) {
+    if (input.regionId) {
+      const nextRegion = await getRegionRow(db, storeId, input.regionId);
+      if (
+        nextRegion.currencyCode !== row.currencyCode &&
+        (await hasLineItems(db, storeId, cartId))
+      ) {
+        throw new CommerceError(
+          "conflict",
+          "Cannot change currency of a cart that already has items"
+        );
+      }
+      set.regionId = nextRegion.id;
+      set.currencyCode = nextRegion.currencyCode;
+    } else {
+      set.regionId = null;
+    }
+  }
+
+  if (input.metadata !== undefined) {
+    set.metadata = mergeMetadata(row.metadata, input.metadata);
+  }
+
+  const statements: unknown[] = [];
+
+  if (input.shippingAddress !== undefined) {
+    if (input.shippingAddress === null) {
+      set.shippingAddressId = null;
+    } else {
+      const addressId = await upsertCartAddress(
+        db,
+        storeId,
+        row.shippingAddressId,
+        row.customerId,
+        input.shippingAddress,
+        statements
+      );
+      set.shippingAddressId = addressId;
+    }
+  }
+
+  if (input.billingAddress !== undefined) {
+    if (input.billingAddress === null) {
+      set.billingAddressId = null;
+    } else {
+      const addressId = await upsertCartAddress(
+        db,
+        storeId,
+        row.billingAddressId,
+        row.customerId,
+        input.billingAddress,
+        statements
+      );
+      set.billingAddressId = addressId;
+    }
+  }
+
+  if (Object.keys(set).length > 0) {
+    statements.push(
+      db
+        .update(cart)
+        .set(set as never)
+        .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)))
+    );
+  }
+
+  if (statements.length > 0) {
+    await db.batch(statements as never);
+  }
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function addLineItemToCart(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  body: unknown
+): Promise<CartDTO> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+  const input = parseAddLineItemInput(body);
+
+  const [variantRow] = await db
+    .select({ variant: productVariant, product })
+    .from(productVariant)
+    .innerJoin(product, eq(product.id, productVariant.productId))
+    .where(
+      and(
+        eq(productVariant.id, input.variantId),
+        eq(productVariant.storeId, storeId),
+        eq(product.storeId, storeId),
+        isNull(productVariant.deletedAt),
+        isNull(product.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!variantRow) {
+    throw new CommerceError("not_found", "Variant not found");
+  }
+
+  const { variant, product: productRow } = variantRow;
+
+  if (productRow.status !== "published") {
+    throw new CommerceError("invalid_data", "Product is not published");
+  }
+
+  const price = await resolvePriceForVariant(
+    db,
+    storeId,
+    variant.id,
+    cartRow.currencyCode,
+    input.quantity
+  );
+
+  if (!price) {
+    throw new CommerceError(
+      "invalid_data",
+      `No price found for variant ${variant.id} in ${cartRow.currencyCode}`
+    );
+  }
+
+  const [existing] = await db
+    .select()
+    .from(cartLineItem)
+    .where(
+      and(
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId),
+        eq(cartLineItem.variantId, variant.id),
+        eq(cartLineItem.unitPrice, price.amount),
+        eq(cartLineItem.isCustomPrice, false),
+        isNull(cartLineItem.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (existing) {
+    await db
+      .update(cartLineItem)
+      .set({ quantity: existing.quantity + input.quantity })
+      .where(eq(cartLineItem.id, existing.id));
+    return await getCartForStore(db, storeId, cartId);
+  }
+
+  const [optionValues, inventory] = await Promise.all([
+    db
+      .select({ value: productOptionValue })
+      .from(productVariantOption)
+      .innerJoin(
+        productOptionValue,
+        eq(productOptionValue.id, productVariantOption.optionValueId)
+      )
+      .where(
+        and(
+          eq(productVariantOption.variantId, variant.id),
+          isNull(productOptionValue.deletedAt)
+        )
+      ),
+    db
+      .select({ requiresShipping: inventoryItem.requiresShipping })
+      .from(productVariantInventoryItem)
+      .innerJoin(
+        inventoryItem,
+        eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
+      )
+      .where(
+        and(
+          eq(productVariantInventoryItem.variantId, variant.id),
+          isNull(inventoryItem.deletedAt)
+        )
+      )
+      .limit(1),
+  ]);
+
+  const [typeRow] = productRow.typeId
+    ? await db
+        .select({ value: productType.value })
+        .from(productType)
+        .where(eq(productType.id, productRow.typeId))
+        .limit(1)
+    : [];
+
+  const [collectionRow] = productRow.collectionId
+    ? await db
+        .select({ title: productCollection.title })
+        .from(productCollection)
+        .where(eq(productCollection.id, productRow.collectionId))
+        .limit(1)
+    : [];
+
+  await db.insert(cartLineItem).values({
+    id: newId(ID_PREFIX.cartLineItem),
+    storeId,
+    cartId,
+    title: productRow.title,
+    subtitle: productRow.subtitle ?? null,
+    thumbnail: variant.thumbnail ?? productRow.thumbnail ?? null,
+    quantity: input.quantity,
+    variantId: variant.id,
+    productId: productRow.id,
+    productTitle: productRow.title,
+    productDescription: productRow.description ?? null,
+    productSubtitle: productRow.subtitle ?? null,
+    productType: typeRow?.value ?? null,
+    productTypeId: productRow.typeId ?? null,
+    productCollection: collectionRow?.title ?? null,
+    productHandle: productRow.handle,
+    variantSku: variant.sku ?? null,
+    variantBarcode: variant.barcode ?? null,
+    variantTitle: variant.title,
+    variantOptionValues: optionValues.map((row) => ({
+      id: row.value.id,
+      option_id: row.value.optionId,
+      value: row.value.value,
+    })),
+    requiresShipping: inventory[0]?.requiresShipping ?? true,
+    isDiscountable: productRow.discountable,
+    isGiftcard: productRow.isGiftcard,
+    isTaxInclusive: false,
+    isCustomPrice: false,
+    compareAtUnitPrice: null,
+    unitPrice: price.amount,
+    metadata: input.metadata ?? null,
+  });
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function updateCartLineItem(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  lineId: string,
+  body: unknown
+): Promise<CartDTO> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+  await getLineItemRow(db, storeId, cartId, lineId);
+  const input = parseUpdateLineItemInput(body);
+
+  await db
+    .update(cartLineItem)
+    .set({ quantity: input.quantity })
+    .where(
+      and(
+        eq(cartLineItem.id, lineId),
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId)
+      )
+    );
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function deleteCartLineItem(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  lineId: string
+): Promise<string> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+  await getLineItemRow(db, storeId, cartId, lineId);
+
+  await db
+    .update(cartLineItem)
+    .set({ deletedAt: new Date() })
+    .where(
+      and(
+        eq(cartLineItem.id, lineId),
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId)
+      )
+    );
+
+  return lineId;
+}
+
+export async function addCartShippingMethod(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  body: unknown
+): Promise<CartDTO> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+  const input = parseShippingMethodInput(body);
+
+  await db.insert(cartShippingMethod).values({
+    id: newId(ID_PREFIX.cartShippingMethod),
+    storeId,
+    cartId,
+    name: input.name,
+    description: input.description ?? null,
+    amount: input.amount,
+    isTaxInclusive: input.isTaxInclusive,
+    metadata: input.metadata ?? null,
+  });
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function deleteCartShippingMethod(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  methodId: string
+): Promise<string> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+
+  const [method] = await db
+    .select({ id: cartShippingMethod.id })
+    .from(cartShippingMethod)
+    .where(
+      and(
+        eq(cartShippingMethod.id, methodId),
+        eq(cartShippingMethod.storeId, storeId),
+        eq(cartShippingMethod.cartId, cartId),
+        isNull(cartShippingMethod.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!method) {
+    throw new CommerceError("not_found", "Shipping method not found");
+  }
+
+  await db
+    .update(cartShippingMethod)
+    .set({ deletedAt: new Date() })
+    .where(eq(cartShippingMethod.id, methodId));
+
+  return methodId;
+}
+
+export async function setCartCustomer(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  body: unknown
+): Promise<CartDTO> {
+  const cartRow = await getCartRow(db, storeId, cartId);
+  assertCartOpen(cartRow);
+  const input = parseCartCustomerInput(body);
+
+  const set: Record<string, unknown> = {};
+  if (input.customerId !== undefined) {
+    if (input.customerId) {
+      const customerRow = await getCustomerById(
+        db,
+        storeId,
+        input.customerId
+      );
+      set.customerId = customerRow.id;
+      if (input.email === undefined && customerRow.email) {
+        set.email = customerRow.email;
+      }
+    } else {
+      set.customerId = null;
+    }
+  }
+  if (input.email !== undefined) {
+    set.email = input.email ? input.email.toLowerCase() : null;
+  }
+
+  if (Object.keys(set).length > 0) {
+    await db
+      .update(cart)
+      .set(set as never)
+      .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)));
+  }
+
+  return await getCartForStore(db, storeId, cartId);
+}
+
+// ---------------------------------------------------------------------------
+// totals
+// ---------------------------------------------------------------------------
+
+function lineTaxAmount(
+  amount: number,
+  rate: number,
+  inclusive: boolean
+): number {
+  if (amount <= 0 || rate <= 0) {
+    return 0;
+  }
+  if (inclusive) {
+    return Math.round(amount - amount / (1 + rate / 100));
+  }
+  return Math.round((amount * rate) / 100);
+}
+
+function computeLineTotals(
+  row: CartLineItemRow,
+  adjustments: CartLineItemAdjustmentRow[],
+  taxLines: CartLineItemTaxLineRow[]
+): CartLineItemTotals {
+  const subtotal = row.unitPrice * row.quantity;
+  const discountTotal = adjustments.reduce(
+    (sum, adjustment) => sum + adjustment.amount,
+    0
+  );
+  const taxable = Math.max(0, subtotal - discountTotal);
+  const taxTotal = taxLines.reduce(
+    (sum, line) => sum + lineTaxAmount(taxable, line.rate, row.isTaxInclusive),
+    0
+  );
+  const total = row.isTaxInclusive ? taxable : taxable + taxTotal;
+
+  return {
+    subtotal,
+    discount_total: discountTotal,
+    tax_total: taxTotal,
+    total,
+    original_subtotal: subtotal,
+    original_total: subtotal + (row.isTaxInclusive ? 0 : taxTotal),
+    original_tax_total: taxTotal,
+  };
+}
+
+function computeShippingTotals(
+  row: CartShippingMethodRow,
+  adjustments: CartShippingMethodAdjustmentRow[],
+  taxLines: CartShippingMethodTaxLineRow[]
+): CartShippingMethodTotals {
+  const subtotal = row.amount;
+  const discountTotal = adjustments.reduce(
+    (sum, adjustment) => sum + adjustment.amount,
+    0
+  );
+  const taxable = Math.max(0, subtotal - discountTotal);
+  const taxTotal = taxLines.reduce(
+    (sum, line) => sum + lineTaxAmount(taxable, line.rate, row.isTaxInclusive),
+    0
+  );
+  const total = row.isTaxInclusive ? taxable : taxable + taxTotal;
+
+  return {
+    subtotal,
+    discount_total: discountTotal,
+    tax_total: taxTotal,
+    total,
+    original_subtotal: subtotal,
+    original_total: subtotal + (row.isTaxInclusive ? 0 : taxTotal),
+    original_tax_total: taxTotal,
+  };
+}
+
+function computeCartTotals(
+  items: ReturnType<typeof toCartLineItemDTO>[],
+  methods: ReturnType<typeof toCartShippingMethodDTO>[]
+): CartTotalsDTO {
+  const sum = <T>(
+    rows: T[],
+    pick: (row: T) => number
+  ): number => rows.reduce((total, row) => total + pick(row), 0);
+
+  const itemSubtotal = sum(items, (item) => item.subtotal);
+  const itemTotal = sum(items, (item) => item.total);
+  const itemTaxTotal = sum(items, (item) => item.tax_total);
+  const originalItemSubtotal = sum(items, (item) => item.original_subtotal);
+  const originalItemTotal = sum(items, (item) => item.original_total);
+  const originalItemTaxTotal = sum(items, (item) => item.original_tax_total);
+
+  const shippingSubtotal = sum(methods, (method) => method.subtotal);
+  const shippingTotal = sum(methods, (method) => method.total);
+  const shippingTaxTotal = sum(methods, (method) => method.tax_total);
+  const originalShippingSubtotal = sum(
+    methods,
+    (method) => method.original_subtotal
+  );
+  const originalShippingTotal = sum(
+    methods,
+    (method) => method.original_total
+  );
+  const originalShippingTaxTotal = sum(
+    methods,
+    (method) => method.original_tax_total
+  );
+
+  const discountTotal =
+    sum(items, (item) => item.discount_total) +
+    sum(methods, (method) => method.discount_total);
+
+  return {
+    item_total: itemTotal,
+    item_subtotal: itemSubtotal,
+    item_tax_total: itemTaxTotal,
+    original_item_total: originalItemTotal,
+    original_item_subtotal: originalItemSubtotal,
+    original_item_tax_total: originalItemTaxTotal,
+    shipping_total: shippingTotal,
+    shipping_subtotal: shippingSubtotal,
+    shipping_tax_total: shippingTaxTotal,
+    original_shipping_total: originalShippingTotal,
+    original_shipping_subtotal: originalShippingSubtotal,
+    original_shipping_tax_total: originalShippingTaxTotal,
+    discount_total: discountTotal,
+    discount_tax_total: 0,
+    gift_card_total: 0,
+    gift_card_tax_total: 0,
+    total: itemTotal + shippingTotal,
+    subtotal: itemSubtotal + shippingSubtotal,
+    tax_total: itemTaxTotal + shippingTaxTotal,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// internals
+// ---------------------------------------------------------------------------
+
+async function getCartRow(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<CartRow> {
+  const [row] = await db
+    .select()
+    .from(cart)
+    .where(
+      and(
+        eq(cart.id, cartId),
+        eq(cart.storeId, storeId),
+        isNull(cart.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("not_found", "Cart not found");
+  }
+
+  return row;
+}
+
+function assertCartOpen(row: CartRow): void {
+  if (row.completedAt) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
+}
+
+async function getLineItemRow(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  lineId: string
+): Promise<CartLineItemRow> {
+  const [row] = await db
+    .select()
+    .from(cartLineItem)
+    .where(
+      and(
+        eq(cartLineItem.id, lineId),
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId),
+        isNull(cartLineItem.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("not_found", "Line item not found");
+  }
+
+  return row;
+}
+
+async function getCartAddressRow(
+  db: CommerceDatabase,
+  storeId: string,
+  addressId: string
+): Promise<CartAddressRow | null> {
+  const [row] = await db
+    .select()
+    .from(cartAddress)
+    .where(
+      and(
+        eq(cartAddress.id, addressId),
+        eq(cartAddress.storeId, storeId),
+        isNull(cartAddress.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return row ?? null;
+}
+
+async function getRegionRow(
+  db: CommerceDatabase,
+  storeId: string,
+  regionId: string
+) {
+  const [row] = await db
+    .select()
+    .from(region)
+    .where(
+      and(
+        eq(region.id, regionId),
+        eq(region.storeId, storeId),
+        isNull(region.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("invalid_data", "Unknown region");
+  }
+
+  return row;
+}
+
+async function resolveCartCurrency(
+  db: CommerceDatabase,
+  storeId: string,
+  regionId?: string,
+  currencyCode?: string
+): Promise<string> {
+  if (regionId) {
+    const regionRow = await getRegionRow(db, storeId, regionId);
+    return regionRow.currencyCode;
+  }
+
+  if (currencyCode) {
+    return await assertCurrencyExists(db, currencyCode);
+  }
+
+  const [defaultCurrency] = await db
+    .select({ code: storeCurrency.currencyCode })
+    .from(storeCurrency)
+    .where(
+      and(
+        eq(storeCurrency.storeId, storeId),
+        eq(storeCurrency.isDefault, true)
+      )
+    )
+    .limit(1);
+
+  if (defaultCurrency) {
+    return defaultCurrency.code;
+  }
+
+  const [anyCurrency] = await db
+    .select({ code: storeCurrency.currencyCode })
+    .from(storeCurrency)
+    .where(eq(storeCurrency.storeId, storeId))
+    .limit(1);
+
+  if (!anyCurrency) {
+    throw new CommerceError(
+      "invalid_data",
+      "Store has no currency configured"
+    );
+  }
+
+  return anyCurrency.code;
+}
+
+async function resolveCartSalesChannel(
+  db: CommerceDatabase,
+  storeId: string,
+  allowedSalesChannelIds: string[],
+  requestedId?: string
+): Promise<string | null> {
+  if (requestedId) {
+    if (
+      allowedSalesChannelIds.length > 0 &&
+      !allowedSalesChannelIds.includes(requestedId)
+    ) {
+      throw new CommerceError(
+        "unauthorized",
+        "Sales channel is not allowed for this API key"
+      );
+    }
+    await assertSalesChannelsForStore(db, storeId, [requestedId]);
+    return requestedId;
+  }
+
+  return allowedSalesChannelIds[0] ?? null;
+}
+
+async function hasLineItems(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: cartLineItem.id })
+    .from(cartLineItem)
+    .where(
+      and(
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId),
+        isNull(cartLineItem.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return Boolean(row);
+}
+
+async function upsertCartAddress(
+  db: CommerceDatabase,
+  storeId: string,
+  existingAddressId: string | null,
+  customerId: string | null,
+  address: CartAddressInput,
+  statements: unknown[]
+): Promise<string> {
+  if (existingAddressId) {
+    const [existing] = await db
+      .select({ id: cartAddress.id })
+      .from(cartAddress)
+      .where(
+        and(
+          eq(cartAddress.id, existingAddressId),
+          eq(cartAddress.storeId, storeId),
+          isNull(cartAddress.deletedAt)
+        )
+      )
+      .limit(1);
+
+    if (existing) {
+      statements.push(
+        db
+          .update(cartAddress)
+          .set(address as never)
+          .where(eq(cartAddress.id, existingAddressId))
+      );
+      return existingAddressId;
+    }
+  }
+
+  const addressId = newId(ID_PREFIX.cartAddress);
+  statements.push(
+    db.insert(cartAddress).values({
+      id: addressId,
+      storeId,
+      customerId,
+      ...(address as object),
+    } as never)
+  );
+  return addressId;
+}
+
+// ---------------------------------------------------------------------------
+// parsers
+// ---------------------------------------------------------------------------
+
+interface CreateCartInput {
+  regionId?: string;
+  customerId?: string;
+  email?: string;
+  currencyCode?: string;
+  locale?: string;
+  salesChannelId?: string;
+  metadata?: Metadata;
+}
+
+interface UpdateCartInput {
+  email?: string | null;
+  locale?: string | null;
+  customerId?: string | null;
+  regionId?: string | null;
+  metadata?: Metadata;
+  shippingAddress?: CartAddressInput | null;
+  billingAddress?: CartAddressInput | null;
+}
+
+interface CartAddressInput {
+  company?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  address1?: string | null;
+  address2?: string | null;
+  city?: string | null;
+  countryCode?: string | null;
+  province?: string | null;
+  postalCode?: string | null;
+  phone?: string | null;
+  metadata?: Metadata;
+}
+
+interface AddLineItemInput {
+  variantId: string;
+  quantity: number;
+  metadata?: Metadata;
+}
+
+interface UpdateLineItemInput {
+  quantity: number;
+}
+
+interface ShippingMethodInput {
+  name: string;
+  description?: string;
+  amount: number;
+  isTaxInclusive: boolean;
+  metadata?: Metadata;
+}
+
+interface CartCustomerInput {
+  customerId?: string | null;
+  email?: string | null;
+}
+
+function parseCreateCartInput(input: unknown): CreateCartInput {
+  const body = expectObject(input);
+  const metadata = optionalMetadata(body);
+
+  return {
+    ...(optionalString(body, "region_id", { maxLength: 64 }) !== undefined
+      ? { regionId: optionalString(body, "region_id", { maxLength: 64 }) }
+      : {}),
+    ...(optionalString(body, "customer_id", { maxLength: 64 }) !== undefined
+      ? { customerId: optionalString(body, "customer_id", { maxLength: 64 }) }
+      : {}),
+    ...(optionalString(body, "email", { maxLength: 320 }) !== undefined
+      ? { email: optionalString(body, "email", { maxLength: 320 }) }
+      : {}),
+    ...(optionalString(body, "currency_code", { maxLength: 3 }) !== undefined
+      ? {
+          currencyCode: optionalString(body, "currency_code", {
+            maxLength: 3,
+          }),
+        }
+      : {}),
+    ...(optionalString(body, "locale", { maxLength: 35 }) !== undefined
+      ? { locale: optionalString(body, "locale", { maxLength: 35 }) }
+      : {}),
+    ...(optionalString(body, "sales_channel_id", { maxLength: 64 }) !==
+    undefined
+      ? {
+          salesChannelId: optionalString(body, "sales_channel_id", {
+            maxLength: 64,
+          }),
+        }
+      : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
+  };
+}
+
+function parseUpdateCartInput(input: unknown): UpdateCartInput {
+  const body = expectObject(input);
+  const result: UpdateCartInput = {};
+
+  assignNullable(result, "email", body, "email", 320);
+  assignNullable(result, "locale", body, "locale", 35);
+  assignNullable(result, "customerId", body, "customer_id", 64);
+  assignNullable(result, "regionId", body, "region_id", 64);
+
+  if (body.metadata !== undefined) {
+    const metadata = optionalMetadata(body);
+    if (metadata !== undefined) result.metadata = metadata;
+  }
+
+  if (body.shipping_address !== undefined) {
+    result.shippingAddress =
+      body.shipping_address === null
+        ? null
+        : parseCartAddress(body.shipping_address);
+  }
+  if (body.billing_address !== undefined) {
+    result.billingAddress =
+      body.billing_address === null
+        ? null
+        : parseCartAddress(body.billing_address);
+  }
+
+  return result;
+}
+
+function parseAddLineItemInput(input: unknown): AddLineItemInput {
+  const body = expectObject(input);
+  const quantity =
+    body.quantity === undefined
+      ? 1
+      : parseQuantity(body, "quantity", 1);
+  const metadata = optionalMetadata(body);
+
+  return {
+    variantId: requiredString(body, "variant_id", { maxLength: 64 }),
+    quantity: quantity as number,
+    ...(metadata !== undefined ? { metadata } : {}),
+  };
+}
+
+function parseUpdateLineItemInput(input: unknown): UpdateLineItemInput {
+  const body = expectObject(input);
+  return {
+    quantity: parseQuantity(body, "quantity", 1) as number,
+  };
+}
+
+function parseShippingMethodInput(input: unknown): ShippingMethodInput {
+  const body = expectObject(input);
+  const metadata = optionalMetadata(body);
+
+  return {
+    name: requiredString(body, "name", { maxLength: 200 }),
+    ...(optionalString(body, "description", { maxLength: 500 }) !== undefined
+      ? {
+          description: optionalString(body, "description", { maxLength: 500 }),
+        }
+      : {}),
+    amount: parseQuantity(body, "amount", 0) as number,
+    isTaxInclusive: optionalBoolean(body, "is_tax_inclusive") ?? false,
+    ...(metadata !== undefined ? { metadata } : {}),
+  };
+}
+
+function parseCartCustomerInput(input: unknown): CartCustomerInput {
+  const body = expectObject(input);
+  const result: CartCustomerInput = {};
+
+  assignNullable(result, "customerId", body, "customer_id", 64);
+  assignNullable(result, "email", body, "email", 320);
+
+  return result;
+}
+
+function parseCartAddress(input: unknown): CartAddressInput {
+  const body = expectObject(input, "address");
+  const result: CartAddressInput = {};
+
+  const nullable = (
+    key: keyof CartAddressInput,
+    field: string,
+    maxLength?: number
+  ) => {
+    if (body[field] === undefined) {
+      return;
+    }
+    if (body[field] === null || body[field] === "") {
+      (result as Record<string, unknown>)[key] = null;
+      return;
+    }
+    (result as Record<string, unknown>)[key] =
+      optionalString(body, field, { maxLength }) ?? null;
+  };
+
+  nullable("company", "company", 200);
+  nullable("firstName", "first_name", 100);
+  nullable("lastName", "last_name", 100);
+  nullable("address1", "address_1", 500);
+  nullable("address2", "address_2", 500);
+  nullable("city", "city", 100);
+  nullable("countryCode", "country_code", 2);
+  nullable("province", "province", 100);
+  nullable("postalCode", "postal_code", 32);
+  nullable("phone", "phone", 32);
+
+  if (typeof result.countryCode === "string") {
+    result.countryCode = result.countryCode.toUpperCase();
+  }
+
+  if (body.metadata !== undefined) {
+    const metadata = optionalMetadata(body);
+    if (metadata !== undefined) result.metadata = metadata;
+  }
+
+  return result;
+}
+
+function parseQuantity(
+  body: Record<string, unknown>,
+  field: string,
+  minimum: number
+): number {
+  const value = body[field];
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < minimum
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must be an integer >= ${minimum}`
+    );
+  }
+  return value;
+}
+
+function assignNullable(
+  target: object,
+  key: string,
+  body: Record<string, unknown>,
+  field: string,
+  maxLength?: number
+): void {
+  if (body[field] === undefined) {
+    return;
+  }
+  const store = target as Record<string, unknown>;
+  if (body[field] === null || body[field] === "") {
+    store[key] = null;
+    return;
+  }
+  store[key] = optionalString(body, field, { maxLength }) ?? null;
+}

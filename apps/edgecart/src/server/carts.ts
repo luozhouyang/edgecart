@@ -1,0 +1,123 @@
+import { readJson } from "@/server/http";
+import { requirePublishableKey } from "@/server/middlewares/publishable-key";
+import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import {
+    addCartShippingMethod,
+    addLineItemToCart,
+    createCartForStore,
+    deleteCartLineItem,
+    deleteCartShippingMethod,
+    deletedResponse,
+    entityResponse,
+    getCartForStore,
+    setCartCustomer,
+    updateCartForStore,
+    updateCartLineItem,
+} from "@edgecart/commerce";
+import { Hono } from "hono";
+
+const router = new Hono<HonoRuntimeContext>();
+
+router.use("/store/carts/*", requirePublishableKey);
+router.use("/store/carts", requirePublishableKey);
+
+router.post("/store/carts", async (c) => {
+    const body = await readJson(c);
+    const cart = await createCartForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        c.get("salesChannelIds")!,
+        body
+    );
+    return c.json(entityResponse("cart", cart), 201);
+});
+
+router.get("/store/carts/:id", async (c) => {
+    const cart = await getCartForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id")
+    );
+    return c.json(entityResponse("cart", cart));
+});
+
+router.post("/store/carts/:id", async (c) => {
+    const body = await readJson(c);
+    const cart = await updateCartForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        body
+    );
+    return c.json(entityResponse("cart", cart));
+});
+
+router.post("/store/carts/:id/line-items", async (c) => {
+    const body = await readJson(c);
+    const cart = await addLineItemToCart(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        body
+    );
+    return c.json(entityResponse("cart", cart), 201);
+});
+
+router.post("/store/carts/:id/line-items/:lineId", async (c) => {
+    const body = await readJson(c);
+    const cart = await updateCartLineItem(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        c.req.param("lineId"),
+        body
+    );
+    return c.json(entityResponse("cart", cart));
+});
+
+router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
+    const id = await deleteCartLineItem(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        c.req.param("lineId")
+    );
+    return c.json(deletedResponse(id, "line_item"));
+});
+
+router.post("/store/carts/:id/shipping-methods", async (c) => {
+    const body = await readJson(c);
+    const cart = await addCartShippingMethod(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        body
+    );
+    return c.json(entityResponse("cart", cart), 201);
+});
+
+router.delete(
+    "/store/carts/:id/shipping-methods/:methodId",
+    async (c) => {
+        const id = await deleteCartShippingMethod(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            c.req.param("methodId")
+        );
+        return c.json(deletedResponse(id, "shipping_method"));
+    }
+);
+
+router.post("/store/carts/:id/customer", async (c) => {
+    const body = await readJson(c);
+    const cart = await setCartCustomer(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        body
+    );
+    return c.json(entityResponse("cart", cart));
+});
+
+export { router };

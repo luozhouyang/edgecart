@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1/1.2/1.3/1.4 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation/Customer/CustomerAddress；Cart、Order、Payment、Fulfillment 仍待后续阶段。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1/1.2/1.3/1.4/1.5 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation/Customer/CustomerAddress/Cart/CartLineItem/CartAddress/CartShippingMethod/SalesChannel/ApiKey；Order、Payment、Fulfillment 仍待后续阶段。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -89,6 +89,7 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 | 1.2 Pricing | ✅（`calculated_price` 留到 1.7） | `schema/pricing.ts`、`dto/pricing.ts`、`services/pricing.ts`；API `/api/price-lists`、`/api/prices`、`POST /api/products/:id/variants/:variantId/prices`；迁移 `0002_condemned_sharon_carter.sql` |
 | 1.3 Inventory | ✅ | `schema/inventory.ts`、`dto/inventory.ts`、`services/inventory.ts`；API `/api/stock-locations`、`/api/inventory-items`、`/api/reservations`、variant inventory links；迁移 `0003_true_angel.sql`（含 reservation 触发器） |
 | 1.4 Customer | ✅（Admin；Store 端随 1.5 cart 接入） | `schema/customer.ts`、`dto/customer.ts`、`services/customer.ts`；API `/api/customers` 与地址子资源；迁移 `0004_last_centennial.sql` |
+| 1.5 Cart | ✅（checkout 留到 1.6） | `schema/cart.ts`、`dto/cart.ts`、`services/cart.ts`、`services/api-keys.ts`、`services/sales-channels.ts`；Store API `/api/store/carts/*` + `/api/api-keys`、`/api/sales-channels`；迁移 `0005_fearless_sentinel.sql` |
 
 实现约定：
 
@@ -98,9 +99,11 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 - **库存预留在数据库层保证并发正确**：`reservation_item` 的 `BEFORE INSERT` 触发器在库存不足时 `RAISE(ABORT, 'insufficient_stock')`；`AFTER INSERT` / 软删除触发器自动增减 `inventory_level.reserved_quantity`。API 不直接写 `reserved_quantity`。
 - 库存不足时 reservation 创建失败，不会产生预留；item/location 有活跃预留或库存层级时拒绝删除。
 - Customer 与 Better Auth `user` 分离；邮箱统一小写后按 `(store_id, email)` partial unique 去重，软删除后可复用；默认收货/账单地址由 partial unique index 保证每个 customer 最多一个。
-- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/分类/集合/价格 → 库存/预留 → 客户与地址 → 跨店 404 → 软删除与复用。
+- Storefront 鉴权用 `x-publishable-api-key`：token 只存 SHA-256 哈希，明文只在创建响应返回一次；key → sales channel → store。没有 channel 时懒创建 "Default" 并写入 `store.default_sales_channel_id`。
+- Cart 合计在读取时计算，不落库；line item 快照商品/变体字段，改价/改名不影响已加入购物车的行。加购价按 active price list 的 sale/override 选最低适用价；Phase 1 不评估 price rules / price list rules。
+- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/价格 → publishable key → 建购物车 → 加购/合并/改数量 → 运费/地址/客户 → 合计 → 跨店 404 → 撤销 key 401。
 
-下一步：1.5 Cart（含 storefront 购物车 API），然后 1.6 Order；1.7 Store 商品列表时实现 `calculated_price`（结合 region/currency 与 quantity）。
+下一步：1.6 Order / checkout（幂等 + 库存预留 + display_id），然后 1.7 Store 商品列表与 `calculated_price`。
 
 ---
 
@@ -725,6 +728,8 @@ Store 端鉴权流程：
 
 Admin 端：Better Auth JWT/cookie；secret API key 可选（L1 不做 Basic 兼容）。Medusa v2 已废弃 `x-medusa-access-token`，不要实现。
 
+**edgecart 已实现（1.5）**：`services/api-keys.ts` 生成 `pk_` / `sk_` token，只存 SHA-256 哈希，明文仅在创建响应返回一次；`x-publishable-api-key` 中间件解析 key → active sales channels → store，不信任后台 session。没有 sales channel 的 store 在首次创建 key 时自动创建 "Default"。
+
 ### 4.9 Cart（P1）
 
 #### Cart
@@ -790,6 +795,8 @@ Medusa 的 Cart 合计是计算属性，不是数据库列：
 `item_total`、`item_subtotal`、`item_tax_total`、`original_item_total`、`original_item_subtotal`、`original_item_tax_total`、`shipping_total`、`shipping_subtotal`、`shipping_tax_total`、`original_shipping_total`、`original_shipping_subtotal`、`original_shipping_tax_total`、`discount_total`、`discount_tax_total`、`gift_card_total`、`gift_card_tax_total`、`total`、`subtotal`、`tax_total`。
 
 建议：**Phase 1 不落库，服务层用 SQL + 整数/显式舍入计算后拼进 DTO**，与 Medusa 的计算属性语义一致。若后续购物车列表性能不够，再加 1:1 `cart_totals` 投影表；不要一开始就散落 20 多个合计列。
+
+**edgecart 已实现（1.5）**：`services/cart.ts` 在 `GET /api/store/carts/:id` 时计算全部合计；line item 快照商品/变体字段；加购按 active price list 的 `sale`/`override` 选择最低适用价（`override` 优先），Phase 1 不评估 price rules / price list rules。运费先支持手动 `name + amount`，shipping option 留到 Phase 2。`POST /api/store/carts/:id/complete` 尚未实现，留给 1.6。
 
 #### API
 
@@ -1435,7 +1442,7 @@ packages/commerce/
 | 1.2 ✅ | PriceSet/Price/PriceList schema + Admin CRUD | 变体可挂价格（币种范围按决策 5 待定）；`calculated_price` 留到 1.7 |
 | 1.3 ✅ | InventoryItem/Level/Reservation + StockLocation | 库存可调、可预留、可释放 |
 | 1.4 ✅ | Customer/Address schema + Admin/Store API | 顾客可创建、地址可管理 |
-| 1.5 | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
+| 1.5 ✅ | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
 | 1.6 | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |
 | 1.7 | Store 商品列表（`calculated_price`） | storefront 可拿区域价 |
 | 1.8 | 契约测试 + 并发测试 + 金额测试 | 见第 9 节 |

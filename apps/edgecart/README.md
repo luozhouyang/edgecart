@@ -76,10 +76,23 @@ GET/POST            /api/customers
 GET/POST/DELETE     /api/customers/:id
 POST                /api/customers/:id/addresses
 GET/POST/DELETE     /api/customers/:id/addresses/:addressId
+GET/POST            /api/sales-channels
+GET/POST            /api/api-keys
+GET/POST/DELETE     /api/api-keys/:id
+POST                /api/store/carts
+GET/POST            /api/store/carts/:id
+POST                /api/store/carts/:id/line-items
+POST/DELETE         /api/store/carts/:id/line-items/:lineId
+POST/DELETE         /api/store/carts/:id/shipping-methods[/:methodId]
+POST                /api/store/carts/:id/customer
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
 ```
+
+Storefront routes (`/api/store/*`) use `x-publishable-api-key`, never the
+admin session. Create a key with `POST /api/api-keys`; the raw token is only
+returned once. A missing sales channel is created lazily as "Default".
 
 Product responses include `options`, `images`, `tags`, `categories`,
 `variants[].prices` and `variants[].inventory_items`. Soft-deleted rows are
@@ -94,6 +107,11 @@ The API never writes `reserved_quantity` directly.
 Customers are separate from Better Auth `user`. Emails are stored lowercase
 and unique per store (partial index), and at most one address per customer can
 be the default shipping or billing address.
+
+Cart totals are computed on read (never stored). Line items snapshot product
+and variant fields, so later catalog changes do not rewrite existing carts.
+Adding a line item resolves the active `sale` / `override` price for the cart
+currency; price-rule evaluation is deferred.
 
 ## Development
 

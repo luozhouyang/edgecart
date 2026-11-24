@@ -428,6 +428,119 @@ export async function loadPricesForVariantIds(
   return result;
 }
 
+export interface ResolvedVariantPrice {
+  amount: number;
+  currencyCode: string;
+  priceListId: string | null;
+}
+
+/**
+ * Resolve the price a cart should snapshot for a variant.
+ *
+ * Phase 1 intentionally does not evaluate price rules / price-list rules:
+ * prices with `rules_count > 0` are skipped until a customer/region context
+ * exists. Active overrides win over sale/base prices.
+ */
+export async function resolvePriceForVariant(
+  db: CommerceDatabase,
+  storeId: string,
+  variantId: string,
+  currencyCode: string,
+  quantity: number,
+  at: Date = new Date()
+): Promise<ResolvedVariantPrice | null> {
+  const [link] = await db
+    .select({ priceSetId: productVariantPriceSet.priceSetId })
+    .from(productVariantPriceSet)
+    .where(eq(productVariantPriceSet.variantId, variantId))
+    .limit(1);
+
+  if (!link) {
+    return null;
+  }
+
+  const rows = await db
+    .select()
+    .from(price)
+    .where(
+      and(
+        eq(price.storeId, storeId),
+        eq(price.priceSetId, link.priceSetId),
+        eq(price.currencyCode, currencyCode.toLowerCase()),
+        isNull(price.deletedAt)
+      )
+    )
+    .orderBy(asc(price.amount));
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const listIds = Array.from(
+    new Set(
+      rows
+        .map((row) => row.priceListId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const activeLists = new Map<string, string>();
+  if (listIds.length > 0) {
+    const lists = await db
+      .select()
+      .from(priceList)
+      .where(
+        and(
+          eq(priceList.storeId, storeId),
+          inArray(priceList.id, listIds),
+          eq(priceList.status, "active"),
+          isNull(priceList.deletedAt)
+        )
+      );
+
+    for (const list of lists) {
+      if (list.startsAt && list.startsAt > at) continue;
+      if (list.endsAt && list.endsAt < at) continue;
+      activeLists.set(list.id, list.type);
+    }
+  }
+
+  const applicable = rows.filter((row) => {
+    if (row.rulesCount > 0) {
+      return false;
+    }
+    if (row.priceListId && !activeLists.has(row.priceListId)) {
+      return false;
+    }
+    if (row.minQuantity !== null && quantity < row.minQuantity) {
+      return false;
+    }
+    if (row.maxQuantity !== null && quantity > row.maxQuantity) {
+      return false;
+    }
+    return true;
+  });
+
+  if (applicable.length === 0) {
+    return null;
+  }
+
+  const overrides = applicable.filter(
+    (row) =>
+      row.priceListId && activeLists.get(row.priceListId) === "override"
+  );
+  const pool = overrides.length > 0 ? overrides : applicable;
+  const chosen = pool.reduce((lowest, row) =>
+    row.amount < lowest.amount ? row : lowest
+  );
+
+  return {
+    amount: chosen.amount,
+    currencyCode: chosen.currencyCode,
+    priceListId: chosen.priceListId ?? null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Price lists
 // ---------------------------------------------------------------------------

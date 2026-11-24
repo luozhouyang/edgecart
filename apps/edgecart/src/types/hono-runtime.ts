@@ -20,6 +20,8 @@ export type HonoRuntimeVariables = {
     db: CommerceDatabase;
     storeId?: string;
     membership?: StoreMembership;
+    salesChannelIds?: string[];
+    apiKeyId?: string;
 };
 
 export type HonoRuntimeContext = {

@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "edgecart",
+  "compatibility_date": "2026-11-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "@tanstack/react-start/server-entry",
+  "observability": {
+    "enabled": true
+  },
+  // `pnpm bootstrap` creates this database and fills database_id if it is
+  // the all-zero placeholder.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "edgecart",
+      "database_id": "ae91017b-8b0f-4ae5-a20e-d09a5be4438f",
+      "migrations_dir": "drizzle/migrations"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "EDGECART_ADMIN_BASIC_RATELIMITER",
+      "namespace_id": "2001",
+      "simple": {
+        "period": 60,
+        "limit": 100
+      }
+    },
+    {
+      "name": "EDGECART_ADMIN_STRICT_RATELIMITER",
+      "namespace_id": "2002",
+      "simple": {
+        "period": 60,
+        "limit": 3
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+import { errorBody, isCommerceError } from "@edgecart/commerce";
+import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { router as authRouter } from "./auth";
+import { router as categoryRouter } from "./categories";
+import { router as collectionRouter } from "./collections";
+import { router as currencyRouter } from "./currencies";
+import { router as pricingRouter } from "./pricing";
+import { router as productRouter } from "./products";
+import { router as regionRouter } from "./regions";
+import { router as storeRouter } from "./stores";
+
+const app = new Hono<HonoRuntimeContext>().basePath("/api");
+
+app.use(
+    "*",
+    cors({
+        origin: ["http://localhost:3000", "https://edgecart.uagents.app"],
+        allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowHeaders: [
+            "Content-Type",
+            "Authorization",
+            "x-store-id",
+            "x-publishable-api-key",
+            "x-medusa-locale",
+            "Idempotency-Key",
+        ],
+        credentials: true,
+    })
+);
+
+app.route("/", authRouter);
+app.route("/", storeRouter);
+app.route("/", regionRouter);
+app.route("/", currencyRouter);
+app.route("/", productRouter);
+app.route("/", categoryRouter);
+app.route("/", collectionRouter);
+app.route("/", pricingRouter);
+
+app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
+
+app.onError((error, c) => {
+    if (isCommerceError(error)) {
+        return c.json(
+            errorBody(error.type, error.message, error.code),
+            error.status as 400
+        );
+    }
+
+    console.error(error);
+    return c.json(errorBody("unknown_error", "Internal Server Error"), 500);
+});
+
+export default app;

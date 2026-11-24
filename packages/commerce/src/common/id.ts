@@ -1,0 +1,39 @@
+import { ulid } from "ulid";
+
+/**
+ * Commerce entity IDs are `prefix_<ULID>`.
+ *
+ * The existing Better Auth IDs (`usr-<uuidv7>` etc.) are intentionally left
+ * untouched; only new commerce tables use this format.
+ */
+export function newId(prefix: string): string {
+  return `${prefix}_${ulid()}`;
+}
+
+export const ID_PREFIX = {
+  store: "store",
+  storeCurrency: "stocur",
+  storeLocale: "stloc",
+  storeMember: "stmem",
+  region: "reg",
+  regionCountry: "regcountry",
+  currency: "cur",
+  salesChannel: "sc",
+  apiKey: "apk",
+  product: "prod",
+  productVariant: "variant",
+  productOption: "opt",
+  productOptionValue: "optval",
+  productImage: "img",
+  productCategory: "pcat",
+  productCollection: "pcol",
+  productTag: "ptag",
+  productType: "ptyp",
+  priceSet: "pset",
+  price: "price",
+  priceRule: "prule",
+  priceList: "plist",
+  priceListRule: "plrule",
+} as const;
+
+export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

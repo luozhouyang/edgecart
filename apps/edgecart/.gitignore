@@ -1,0 +1,20 @@
+# deps
+node_modules
+
+# build output
+dist/
+.wrangler/
+.output/
+
+# env
+.env
+.env.*
+.dev.vars
+
+# misc
+.DS_Store
+*.tsbuildinfo
+
+# Removed framework artifacts (sandbox could not unlink)
+/.next-removed/
+/old-drizzle-sandboxed/

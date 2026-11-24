@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795496034074,
+      "tag": "0000_blue_post",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795524660683,
+      "tag": "0001_medical_sleeper",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795525591815,
+      "tag": "0002_condemned_sharon_carter",
+      "breakpoints": true
+    }
+  ]
+}

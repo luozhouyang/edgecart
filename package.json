@@ -1,13 +1,22 @@
 {
   "name": "edgecart",
   "version": "0.1.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "description": "EdgeCart — commerce admin + storefront on Cloudflare",
+  "packageManager": "pnpm@10.15.0",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "bootstrap": "bash scripts/setup-local.sh",
+    "dev": "pnpm --filter edgecart dev",
+    "build": "pnpm --filter edgecart build",
+    "preview": "pnpm --filter edgecart preview",
+    "deploy": "pnpm --filter edgecart deploy",
+    "typecheck": "pnpm --filter @edgecart/commerce exec tsc --noEmit && pnpm --filter edgecart typecheck",
+    "ba:generate": "pnpm --filter edgecart ba:generate",
+    "db:generate": "pnpm --filter edgecart db:generate",
+    "db:migrate:local": "pnpm --filter edgecart db:migrate:local",
+    "db:migrate:remote": "pnpm --filter edgecart db:migrate:remote"
   },
   "keywords": [],
   "author": "",
-  "license": "",
-  "packageManager": "pnpm@10.15.0"
+  "license": ""
 }

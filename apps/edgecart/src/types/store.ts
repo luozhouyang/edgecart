@@ -1,0 +1,75 @@
+export type StoreStatus = "active" | "inactive" | "suspended";
+
+export interface StoreCurrency {
+  id: string;
+  currency_code: string;
+  is_default: boolean;
+}
+
+export interface StoreLocale {
+  id: string;
+  locale_code: string;
+}
+
+export interface Store {
+  id: string;
+  name: string;
+  handle: string;
+  domain: string | null;
+  description: string | null;
+  logo_url: string | null;
+  status: StoreStatus;
+  timezone: string;
+  default_region_id: string | null;
+  default_sales_channel_id: string | null;
+  default_location_id: string | null;
+  supported_currencies: StoreCurrency[];
+  supported_locales: StoreLocale[];
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateStoreRequest {
+  name: string;
+  handle?: string;
+  description?: string;
+  domain?: string;
+  logo_url?: string;
+  status?: StoreStatus;
+  timezone?: string;
+  currency_code?: string;
+  locale_code?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateStoreRequest {
+  name?: string;
+  handle?: string;
+  description?: string;
+  domain?: string;
+  logo_url?: string;
+  status?: StoreStatus;
+  timezone?: string;
+  default_region_id?: string;
+  default_sales_channel_id?: string;
+  default_location_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface StoreListResponse {
+  stores: Store[];
+  count: number;
+  offset: number;
+  limit: number;
+}
+
+/** @deprecated use StoreListResponse */
+export type StoreApiResponse = StoreListResponse;
+
+export interface StoreState {
+  currentStore: Store | null;
+  stores: Store[];
+  isLoading: boolean;
+  error: string | null;
+}

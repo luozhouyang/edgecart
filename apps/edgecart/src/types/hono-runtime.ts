@@ -1,0 +1,28 @@
+import type { CommerceDatabase, StoreRole } from "@edgecart/commerce";
+import type { Session, User } from "better-auth";
+
+export type BetterAuthSession = {
+    session: Session;
+    user: User;
+};
+
+export type StoreMembership = {
+    id: string;
+    storeId: string;
+    userId: string;
+    role: StoreRole;
+    createdAt: Date;
+    updatedAt: Date;
+};
+
+export type HonoRuntimeVariables = {
+    session: BetterAuthSession | null;
+    db: CommerceDatabase;
+    storeId?: string;
+    membership?: StoreMembership;
+};
+
+export type HonoRuntimeContext = {
+    Variables: HonoRuntimeVariables;
+    Bindings: CloudflareEnv;
+};

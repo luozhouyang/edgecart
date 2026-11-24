@@ -18,7 +18,6 @@ import {
   expectObject,
   optionalEnum,
   optionalMetadata,
-  optionalNumber,
   optionalString,
   requiredString,
 } from "../common/validation";
@@ -184,7 +183,7 @@ export async function updatePriceForStore(
   priceId: string,
   body: unknown
 ): Promise<PriceDTO> {
-  const current = await getPriceById(db, storeId, priceId);
+  await getPriceById(db, storeId, priceId);
   const input = parseUpdatePriceInput(body);
 
   const set: Record<string, unknown> = {};

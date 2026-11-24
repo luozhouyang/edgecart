@@ -49,6 +49,19 @@ export const ID_PREFIX = {
   cartLineItemTaxLine: "calitl",
   cartShippingMethodAdjustment: "casma",
   cartShippingMethodTaxLine: "casmtl",
+  order: "order",
+  orderLineItem: "ordli",
+  orderItem: "orditem",
+  orderSummary: "ordsum",
+  orderAddress: "ordaddr",
+  orderShippingMethod: "ordsm",
+  orderShipping: "ordspmv",
+  orderTransaction: "ordtrx",
+  orderLineItemAdjustment: "ordlia",
+  orderLineItemTaxLine: "ordlitl",
+  orderShippingMethodAdjustment: "ordsma",
+  orderShippingMethodTaxLine: "ordsmtl",
+  idempotencyKey: "idem",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

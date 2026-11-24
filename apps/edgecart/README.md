@@ -85,6 +85,10 @@ POST                /api/store/carts/:id/line-items
 POST/DELETE         /api/store/carts/:id/line-items/:lineId
 POST/DELETE         /api/store/carts/:id/shipping-methods[/:methodId]
 POST                /api/store/carts/:id/customer
+POST                /api/store/carts/:id/complete
+GET                 /api/store/orders/:id
+GET                 /api/orders
+GET                 /api/orders/:id
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
@@ -112,6 +116,13 @@ Cart totals are computed on read (never stored). Line items snapshot product
 and variant fields, so later catalog changes do not rewrite existing carts.
 Adding a line item resolves the active `sale` / `override` price for the cart
 currency; price-rule evaluation is deferred.
+
+Checkout (`POST /api/store/carts/:id/complete`) writes the cart completion,
+order rows and inventory reservations in one atomic D1 batch. `(store_id,
+cart_id)` is unique, so concurrent/repeated completions return the same order.
+Pass `Idempotency-Key` to replay the exact stored response; the key row is
+removed if checkout fails so it can be retried. `display_id` is allocated per
+store from `store_sequence`, starting at 1.
 
 ## Development
 

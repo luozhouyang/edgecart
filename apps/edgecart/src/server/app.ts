@@ -10,6 +10,7 @@ import { router as collectionRouter } from "./collections";
 import { router as currencyRouter } from "./currencies";
 import { router as customerRouter } from "./customers";
 import { router as inventoryRouter } from "./inventory";
+import { router as orderRouter } from "./orders";
 import { router as pricingRouter } from "./pricing";
 import { router as productRouter } from "./products";
 import { router as regionRouter } from "./regions";
@@ -48,6 +49,7 @@ app.route("/", customerRouter);
 app.route("/", salesChannelRouter);
 app.route("/", apiKeyRouter);
 app.route("/", cartRouter);
+app.route("/", orderRouter);
 
 app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
 

@@ -4,12 +4,14 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     addCartShippingMethod,
     addLineItemToCart,
+    completeCartForStore,
     createCartForStore,
     deleteCartLineItem,
     deleteCartShippingMethod,
     deletedResponse,
     entityResponse,
     getCartForStore,
+    getOrderById,
     setCartCustomer,
     updateCartForStore,
     updateCartLineItem,
@@ -20,6 +22,7 @@ const router = new Hono<HonoRuntimeContext>();
 
 router.use("/store/carts/*", requirePublishableKey);
 router.use("/store/carts", requirePublishableKey);
+router.use("/store/orders/*", requirePublishableKey);
 
 router.post("/store/carts", async (c) => {
     const body = await readJson(c);
@@ -118,6 +121,30 @@ router.post("/store/carts/:id/customer", async (c) => {
         body
     );
     return c.json(entityResponse("cart", cart));
+});
+
+router.post("/store/carts/:id/complete", async (c) => {
+    const order = await completeCartForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        {
+            idempotencyKey: c.req.header("Idempotency-Key"),
+            requestPath: c.req.path,
+            requestMethod: "POST",
+            actorId: c.get("apiKeyId"),
+        }
+    );
+    return c.json(entityResponse("order", order));
+});
+
+router.get("/store/orders/:id", async (c) => {
+    const order = await getOrderById(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id")
+    );
+    return c.json(entityResponse("order", order));
 });
 
 export { router };

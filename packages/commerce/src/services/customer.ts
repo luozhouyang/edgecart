@@ -20,7 +20,6 @@ import {
   optionalBoolean,
   optionalMetadata,
   optionalString,
-  requiredString,
 } from "../common/validation";
 import type { CommerceDatabase } from "../db";
 import {
@@ -29,7 +28,6 @@ import {
   type CustomerAddressDTO,
   type CustomerAddressRow,
   type CustomerDTO,
-  type CustomerRow,
 } from "../dto/customer";
 import { customer, customerAddress } from "../schema/customer";
 

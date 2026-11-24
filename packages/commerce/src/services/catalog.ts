@@ -31,7 +31,6 @@ import {
   toProductOptionValueDTO,
   toProductVariantDTO,
   type ProductDTO,
-  type ProductOptionValueDTO,
   type ProductRelations,
   type ProductRow,
   type ProductVariantDTO,

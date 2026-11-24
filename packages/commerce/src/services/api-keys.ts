@@ -14,7 +14,6 @@ import type { ListParams } from "../common/pagination";
 import {
   expectObject,
   optionalEnum,
-  optionalString,
   requiredString,
 } from "../common/validation";
 import type { CommerceDatabase } from "../db";

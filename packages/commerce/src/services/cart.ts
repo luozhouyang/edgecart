@@ -9,6 +9,10 @@ import { CommerceError } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
 import {
+  computeAggregateTotals,
+  computeAmountTotals,
+} from "../common/totals";
+import {
   expectObject,
   optionalBoolean,
   optionalMetadata,
@@ -22,16 +26,8 @@ import {
   toCartShippingMethodDTO,
   type CartAddressRow,
   type CartDTO,
-  type CartLineItemAdjustmentRow,
   type CartLineItemRow,
-  type CartLineItemTaxLineRow,
-  type CartLineItemTotals,
   type CartRow,
-  type CartShippingMethodAdjustmentRow,
-  type CartShippingMethodRow,
-  type CartShippingMethodTaxLineRow,
-  type CartShippingMethodTotals,
-  type CartTotalsDTO,
 } from "../dto/cart";
 import {
   product,
@@ -190,7 +186,13 @@ export async function getCartForStore(
     const taxLines = itemTaxLines.filter((line) => line.itemId === item.id);
     return toCartLineItemDTO(
       item,
-      computeLineTotals(item, adjustments, taxLines),
+      computeAmountTotals({
+        unitAmount: item.unitPrice,
+        quantity: item.quantity,
+        isTaxInclusive: item.isTaxInclusive,
+        adjustments,
+        taxLines,
+      }),
       adjustments,
       taxLines
     );
@@ -205,13 +207,19 @@ export async function getCartForStore(
     );
     return toCartShippingMethodDTO(
       method,
-      computeShippingTotals(method, adjustments, taxLines),
+      computeAmountTotals({
+        unitAmount: method.amount,
+        quantity: 1,
+        isTaxInclusive: method.isTaxInclusive,
+        adjustments,
+        taxLines,
+      }),
       adjustments,
       taxLines
     );
   });
 
-  const totals = computeCartTotals(items, shippingMethods);
+  const totals = computeAggregateTotals(items, shippingMethods);
 
   return toCartDTO(
     row,
@@ -628,135 +636,6 @@ export async function setCartCustomer(
 // ---------------------------------------------------------------------------
 // totals
 // ---------------------------------------------------------------------------
-
-function lineTaxAmount(
-  amount: number,
-  rate: number,
-  inclusive: boolean
-): number {
-  if (amount <= 0 || rate <= 0) {
-    return 0;
-  }
-  if (inclusive) {
-    return Math.round(amount - amount / (1 + rate / 100));
-  }
-  return Math.round((amount * rate) / 100);
-}
-
-function computeLineTotals(
-  row: CartLineItemRow,
-  adjustments: CartLineItemAdjustmentRow[],
-  taxLines: CartLineItemTaxLineRow[]
-): CartLineItemTotals {
-  const subtotal = row.unitPrice * row.quantity;
-  const discountTotal = adjustments.reduce(
-    (sum, adjustment) => sum + adjustment.amount,
-    0
-  );
-  const taxable = Math.max(0, subtotal - discountTotal);
-  const taxTotal = taxLines.reduce(
-    (sum, line) => sum + lineTaxAmount(taxable, line.rate, row.isTaxInclusive),
-    0
-  );
-  const total = row.isTaxInclusive ? taxable : taxable + taxTotal;
-
-  return {
-    subtotal,
-    discount_total: discountTotal,
-    tax_total: taxTotal,
-    total,
-    original_subtotal: subtotal,
-    original_total: subtotal + (row.isTaxInclusive ? 0 : taxTotal),
-    original_tax_total: taxTotal,
-  };
-}
-
-function computeShippingTotals(
-  row: CartShippingMethodRow,
-  adjustments: CartShippingMethodAdjustmentRow[],
-  taxLines: CartShippingMethodTaxLineRow[]
-): CartShippingMethodTotals {
-  const subtotal = row.amount;
-  const discountTotal = adjustments.reduce(
-    (sum, adjustment) => sum + adjustment.amount,
-    0
-  );
-  const taxable = Math.max(0, subtotal - discountTotal);
-  const taxTotal = taxLines.reduce(
-    (sum, line) => sum + lineTaxAmount(taxable, line.rate, row.isTaxInclusive),
-    0
-  );
-  const total = row.isTaxInclusive ? taxable : taxable + taxTotal;
-
-  return {
-    subtotal,
-    discount_total: discountTotal,
-    tax_total: taxTotal,
-    total,
-    original_subtotal: subtotal,
-    original_total: subtotal + (row.isTaxInclusive ? 0 : taxTotal),
-    original_tax_total: taxTotal,
-  };
-}
-
-function computeCartTotals(
-  items: ReturnType<typeof toCartLineItemDTO>[],
-  methods: ReturnType<typeof toCartShippingMethodDTO>[]
-): CartTotalsDTO {
-  const sum = <T>(
-    rows: T[],
-    pick: (row: T) => number
-  ): number => rows.reduce((total, row) => total + pick(row), 0);
-
-  const itemSubtotal = sum(items, (item) => item.subtotal);
-  const itemTotal = sum(items, (item) => item.total);
-  const itemTaxTotal = sum(items, (item) => item.tax_total);
-  const originalItemSubtotal = sum(items, (item) => item.original_subtotal);
-  const originalItemTotal = sum(items, (item) => item.original_total);
-  const originalItemTaxTotal = sum(items, (item) => item.original_tax_total);
-
-  const shippingSubtotal = sum(methods, (method) => method.subtotal);
-  const shippingTotal = sum(methods, (method) => method.total);
-  const shippingTaxTotal = sum(methods, (method) => method.tax_total);
-  const originalShippingSubtotal = sum(
-    methods,
-    (method) => method.original_subtotal
-  );
-  const originalShippingTotal = sum(
-    methods,
-    (method) => method.original_total
-  );
-  const originalShippingTaxTotal = sum(
-    methods,
-    (method) => method.original_tax_total
-  );
-
-  const discountTotal =
-    sum(items, (item) => item.discount_total) +
-    sum(methods, (method) => method.discount_total);
-
-  return {
-    item_total: itemTotal,
-    item_subtotal: itemSubtotal,
-    item_tax_total: itemTaxTotal,
-    original_item_total: originalItemTotal,
-    original_item_subtotal: originalItemSubtotal,
-    original_item_tax_total: originalItemTaxTotal,
-    shipping_total: shippingTotal,
-    shipping_subtotal: shippingSubtotal,
-    shipping_tax_total: shippingTaxTotal,
-    original_shipping_total: originalShippingTotal,
-    original_shipping_subtotal: originalShippingSubtotal,
-    original_shipping_tax_total: originalShippingTaxTotal,
-    discount_total: discountTotal,
-    discount_tax_total: 0,
-    gift_card_total: 0,
-    gift_card_tax_total: 0,
-    total: itemTotal + shippingTotal,
-    subtotal: itemSubtotal + shippingSubtotal,
-    tax_total: itemTaxTotal + shippingTaxTotal,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // internals

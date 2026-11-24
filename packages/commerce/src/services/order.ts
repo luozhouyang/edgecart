@@ -1,0 +1,1030 @@
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  like,
+  sql,
+} from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import { CommerceError, isUniqueViolation } from "../common/errors";
+import { ID_PREFIX, newId } from "../common/id";
+import type { ListParams } from "../common/pagination";
+import {
+  computeAggregateTotals,
+  computeAmountTotals,
+} from "../common/totals";
+import type { CommerceDatabase } from "../db";
+import type {
+  CartAddressDTO,
+  CartLineItemDTO,
+  CartShippingMethodDTO,
+} from "../dto/cart";
+import {
+  toOrderDTO,
+  toOrderLineItemDTO,
+  toOrderShippingMethodDTO,
+  toOrderSummaryDTO,
+  type OrderDTO,
+  type OrderRow,
+  type OrderSummaryRow,
+  type OrderTotalsDTO,
+} from "../dto/order";
+import { cart as cartTable } from "../schema/cart";
+import { idempotencyKey } from "../schema/idempotency";
+import {
+  inventoryItem,
+  inventoryLevel,
+  productVariantInventoryItem,
+  reservationItem,
+} from "../schema/inventory";
+import { productVariant } from "../schema/catalog";
+import {
+  order,
+  orderAddress,
+  orderItem,
+  orderLineItem,
+  orderLineItemAdjustment,
+  orderLineItemTaxLine,
+  orderShipping,
+  orderShippingMethod,
+  orderShippingMethodAdjustment,
+  orderShippingMethodTaxLine,
+  orderSummary,
+  storeSequence,
+} from "../schema/order";
+import { getCartForStore } from "./cart";
+
+const DISPLAY_ID_SEQUENCE = "order_display_id";
+const IDEMPOTENCY_LOCK_MS = 60_000;
+
+export interface OrderListResult {
+  orders: OrderDTO[];
+  count: number;
+}
+
+export interface OrderListFilters {
+  status?: string;
+  customerId?: string;
+  email?: string;
+}
+
+export interface CompleteCartOptions {
+  idempotencyKey?: string;
+  requestPath: string;
+  requestMethod: string;
+  actorId?: string;
+}
+
+export async function completeCartForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  options: CompleteCartOptions
+): Promise<OrderDTO> {
+  const key = options.idempotencyKey?.trim();
+  let idemId: string | null = null;
+
+  if (key) {
+    const existing = await findIdempotency(
+      db,
+      storeId,
+      key,
+      options.requestPath
+    );
+
+    if (existing) {
+      if (existing.responseBody) {
+        return JSON.parse(existing.responseBody) as OrderDTO;
+      }
+
+      const lockedAt = existing.lockedAt?.getTime() ?? 0;
+      if (Date.now() - lockedAt < IDEMPOTENCY_LOCK_MS) {
+        throw new CommerceError(
+          "conflict",
+          "A request with this Idempotency-Key is already in progress"
+        );
+      }
+
+      await db
+        .update(idempotencyKey)
+        .set({ lockedAt: new Date() })
+        .where(eq(idempotencyKey.id, existing.id));
+      idemId = existing.id;
+    } else {
+      const id = newId(ID_PREFIX.idempotencyKey);
+      try {
+        await db.insert(idempotencyKey).values({
+          id,
+          storeId,
+          key,
+          requestPath: options.requestPath,
+          requestMethod: options.requestMethod,
+          lockedAt: new Date(),
+        });
+        idemId = id;
+      } catch (error) {
+        if (!isUniqueViolation(error)) {
+          throw error;
+        }
+        const raced = await findIdempotency(
+          db,
+          storeId,
+          key,
+          options.requestPath
+        );
+        if (raced?.responseBody) {
+          return JSON.parse(raced.responseBody) as OrderDTO;
+        }
+        throw new CommerceError(
+          "conflict",
+          "A request with this Idempotency-Key is already in progress"
+        );
+      }
+    }
+  }
+
+  try {
+    const result = await performCheckout(
+      db,
+      storeId,
+      cartId,
+      options.actorId
+    );
+
+    if (idemId) {
+      await db
+        .update(idempotencyKey)
+        .set({
+          responseCode: 200,
+          responseBody: JSON.stringify(result),
+          lockedAt: null,
+        })
+        .where(eq(idempotencyKey.id, idemId));
+    }
+
+    return result;
+  } catch (error) {
+    if (idemId) {
+      try {
+        await db
+          .delete(idempotencyKey)
+          .where(eq(idempotencyKey.id, idemId));
+      } catch {
+        // Best effort: allow the caller to retry with the same key.
+      }
+    }
+    throw error;
+  }
+}
+
+export async function getOrderById(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<OrderDTO> {
+  const [row] = await db
+    .select()
+    .from(order)
+    .where(
+      and(
+        eq(order.id, orderId),
+        eq(order.storeId, storeId),
+        isNull(order.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
+  const [dto] = await loadOrderDTOs(db, storeId, [row]);
+  return dto;
+}
+
+export async function listOrdersForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  params: ListParams,
+  filters: OrderListFilters = {}
+): Promise<OrderListResult> {
+  const conditions: SQL[] = [
+    eq(order.storeId, storeId),
+    isNull(order.deletedAt),
+  ];
+
+  if (params.q) {
+    conditions.push(like(order.email, `%${params.q}%`));
+  }
+  if (filters.status) {
+    conditions.push(eq(order.status, filters.status as never));
+  }
+  if (filters.customerId) {
+    conditions.push(eq(order.customerId, filters.customerId));
+  }
+  if (filters.email) {
+    conditions.push(eq(order.email, filters.email.toLowerCase()));
+  }
+
+  const where = and(...conditions);
+
+  const [{ value }] = await db
+    .select({ value: count() })
+    .from(order)
+    .where(where);
+
+  const orderColumn =
+    params.order?.field === "updated_at"
+      ? order.updatedAt
+      : params.order?.field === "display_id"
+        ? order.displayId
+        : order.createdAt;
+  const orderDirection =
+    params.order?.direction === "asc" ? asc(orderColumn) : desc(orderColumn);
+
+  const rows = await db
+    .select()
+    .from(order)
+    .where(where)
+    .orderBy(orderDirection)
+    .limit(params.limit)
+    .offset(params.offset);
+
+  return {
+    orders: await loadOrderDTOs(db, storeId, rows),
+    count: Number(value),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// checkout
+// ---------------------------------------------------------------------------
+
+async function performCheckout(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  actorId?: string
+): Promise<OrderDTO> {
+  const cart = await getCartForStore(db, storeId, cartId);
+
+  if (cart.completed_at) {
+    const existing = await getOrderByCartId(db, storeId, cartId);
+    if (existing) {
+      return existing;
+    }
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
+
+  if (cart.items.length === 0) {
+    throw new CommerceError("invalid_data", "Cannot complete an empty cart");
+  }
+
+  if (!cart.email) {
+    throw new CommerceError(
+      "invalid_data",
+      "Cart email is required before checkout"
+    );
+  }
+
+  const requiresShipping = cart.items.some((item) => item.requires_shipping);
+  if (requiresShipping && !cart.shipping_address) {
+    throw new CommerceError(
+      "invalid_data",
+      "Cart shipping address is required before checkout"
+    );
+  }
+
+  const lineIdByItem = new Map<string, string>();
+  for (const item of cart.items) {
+    lineIdByItem.set(item.id, newId(ID_PREFIX.orderLineItem));
+  }
+
+  const reservationPlans = await planReservations(
+    db,
+    storeId,
+    cart.items,
+    lineIdByItem,
+    actorId
+  );
+
+  const displayId = await nextDisplayId(db, storeId);
+  const now = new Date();
+
+  const orderId = newId(ID_PREFIX.order);
+  const shippingAddressId = cart.shipping_address
+    ? newId(ID_PREFIX.orderAddress)
+    : null;
+  const billingAddressId = cart.billing_address
+    ? newId(ID_PREFIX.orderAddress)
+    : null;
+
+  const statements: unknown[] = [
+    db
+      .update(cartTable)
+      .set({ completedAt: now })
+      .where(
+        and(
+          eq(cartTable.id, cartId),
+          eq(cartTable.storeId, storeId),
+          isNull(cartTable.completedAt)
+        )
+      ),
+  ];
+
+  if (shippingAddressId && cart.shipping_address) {
+    statements.push(
+      db.insert(orderAddress).values(
+        orderAddressValues(
+          shippingAddressId,
+          storeId,
+          cart.customer_id,
+          cart.shipping_address
+        )
+      )
+    );
+  }
+  if (billingAddressId && cart.billing_address) {
+    statements.push(
+      db.insert(orderAddress).values(
+        orderAddressValues(
+          billingAddressId,
+          storeId,
+          cart.customer_id,
+          cart.billing_address
+        )
+      )
+    );
+  }
+
+  statements.push(
+    db.insert(order).values({
+      id: orderId,
+      storeId,
+      cartId,
+      displayId,
+      customDisplayId: null,
+      regionId: cart.region_id,
+      customerId: cart.customer_id,
+      salesChannelId: cart.sales_channel_id,
+      version: 1,
+      status: "pending",
+      isDraftOrder: false,
+      email: cart.email.toLowerCase(),
+      currencyCode: cart.currency_code,
+      locale: cart.locale,
+      noNotification: null,
+      metadata: cart.metadata,
+      shippingAddressId,
+      billingAddressId,
+    })
+  );
+
+  for (const item of cart.items) {
+    const lineId = lineIdByItem.get(item.id)!;
+
+    statements.push(
+      db.insert(orderLineItem).values(
+        orderLineItemValues(lineId, orderId, storeId, item)
+      )
+    );
+    statements.push(
+      db.insert(orderItem).values({
+        id: newId(ID_PREFIX.orderItem),
+        storeId,
+        orderId,
+        itemId: lineId,
+        version: 1,
+        unitPrice: item.unit_price,
+        compareAtUnitPrice: item.compare_at_unit_price,
+        quantity: item.quantity,
+      })
+    );
+
+    for (const adjustment of item.adjustments) {
+      statements.push(
+        db.insert(orderLineItemAdjustment).values({
+          id: newId(ID_PREFIX.orderLineItemAdjustment),
+          storeId,
+          orderId,
+          itemId: lineId,
+          code: adjustment.code,
+          promotionId: adjustment.promotion_id,
+          amount: adjustment.amount,
+          isTaxInclusive: adjustment.is_tax_inclusive,
+          description: adjustment.description,
+          providerId: adjustment.provider_id,
+        })
+      );
+    }
+    for (const taxLine of item.tax_lines) {
+      statements.push(
+        db.insert(orderLineItemTaxLine).values({
+          id: newId(ID_PREFIX.orderLineItemTaxLine),
+          storeId,
+          orderId,
+          itemId: lineId,
+          description: taxLine.description,
+          code: taxLine.code,
+          rate: taxLine.rate,
+          providerId: taxLine.provider_id,
+          taxRateId: taxLine.tax_rate_id,
+        })
+      );
+    }
+  }
+
+  const totals: OrderTotalsDTO = {
+    item_total: cart.item_total,
+    item_subtotal: cart.item_subtotal,
+    item_tax_total: cart.item_tax_total,
+    original_item_total: cart.original_item_total,
+    original_item_subtotal: cart.original_item_subtotal,
+    original_item_tax_total: cart.original_item_tax_total,
+    shipping_total: cart.shipping_total,
+    shipping_subtotal: cart.shipping_subtotal,
+    shipping_tax_total: cart.shipping_tax_total,
+    original_shipping_total: cart.original_shipping_total,
+    original_shipping_subtotal: cart.original_shipping_subtotal,
+    original_shipping_tax_total: cart.original_shipping_tax_total,
+    discount_total: cart.discount_total,
+    discount_tax_total: cart.discount_tax_total,
+    gift_card_total: cart.gift_card_total,
+    gift_card_tax_total: cart.gift_card_tax_total,
+    total: cart.total,
+    subtotal: cart.subtotal,
+    tax_total: cart.tax_total,
+  };
+
+  statements.push(
+    db.insert(orderSummary).values({
+      id: newId(ID_PREFIX.orderSummary),
+      storeId,
+      orderId,
+      version: 1,
+      totals: totals as unknown as Record<string, unknown>,
+    })
+  );
+
+  for (const method of cart.shipping_methods) {
+    const methodId = newId(ID_PREFIX.orderShippingMethod);
+
+    statements.push(
+      db.insert(orderShippingMethod).values(
+        orderShippingMethodValues(
+          methodId,
+          orderId,
+          storeId,
+          method
+        )
+      )
+    );
+    statements.push(
+      db.insert(orderShipping).values({
+        id: newId(ID_PREFIX.orderShipping),
+        storeId,
+        orderId,
+        version: 1,
+        shippingMethodId: methodId,
+      })
+    );
+
+    for (const adjustment of method.adjustments) {
+      statements.push(
+        db.insert(orderShippingMethodAdjustment).values({
+          id: newId(ID_PREFIX.orderShippingMethodAdjustment),
+          storeId,
+          orderId,
+          shippingMethodId: methodId,
+          code: adjustment.code,
+          promotionId: adjustment.promotion_id,
+          amount: adjustment.amount,
+          isTaxInclusive: adjustment.is_tax_inclusive,
+          description: adjustment.description,
+          providerId: adjustment.provider_id,
+        })
+      );
+    }
+    for (const taxLine of method.tax_lines) {
+      statements.push(
+        db.insert(orderShippingMethodTaxLine).values({
+          id: newId(ID_PREFIX.orderShippingMethodTaxLine),
+          storeId,
+          orderId,
+          shippingMethodId: methodId,
+          description: taxLine.description,
+          code: taxLine.code,
+          rate: taxLine.rate,
+          providerId: taxLine.provider_id,
+          taxRateId: taxLine.tax_rate_id,
+        })
+      );
+    }
+  }
+
+  for (const plan of reservationPlans) {
+    statements.push(
+      db.insert(reservationItem).values({
+        id: plan.id,
+        storeId,
+        inventoryItemId: plan.inventoryItemId,
+        lineItemId: plan.lineItemId,
+        locationId: plan.locationId,
+        quantity: plan.quantity,
+        allowBackorder: plan.allowBackorder,
+        description: `Reservation for order ${orderId}`,
+        createdBy: actorId ?? null,
+      })
+    );
+  }
+
+  try {
+    // D1 batch() is atomic: cart completion, order rows and reservations
+    // either all commit or all roll back.
+    await db.batch(statements as never);
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      const existing = await getOrderByCartId(db, storeId, cartId);
+      if (existing) {
+        return existing;
+      }
+      throw new CommerceError(
+        "duplicate_error",
+        "An order already exists for this cart"
+      );
+    }
+    if (isInsufficientStock(error)) {
+      throw new CommerceError("conflict", "Insufficient stock");
+    }
+    throw error;
+  }
+
+  return await getOrderById(db, storeId, orderId);
+}
+
+interface ReservationPlan {
+  id: string;
+  inventoryItemId: string;
+  lineItemId: string;
+  locationId: string;
+  quantity: number;
+  allowBackorder: boolean;
+}
+
+async function planReservations(
+  db: CommerceDatabase,
+  storeId: string,
+  items: CartLineItemDTO[],
+  lineIdByItem: Map<string, string>,
+  actorId?: string
+): Promise<ReservationPlan[]> {
+  const variantIds = Array.from(
+    new Set(
+      items
+        .map((item) => item.variant_id)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  if (variantIds.length === 0) {
+    return [];
+  }
+
+  const [variants, links] = await Promise.all([
+    db
+      .select({ id: productVariant.id, allowBackorder: productVariant.allowBackorder })
+      .from(productVariant)
+      .where(inArray(productVariant.id, variantIds)),
+    db
+      .select({
+        variantId: productVariantInventoryItem.variantId,
+        inventoryItemId: productVariantInventoryItem.inventoryItemId,
+        requiredQuantity: productVariantInventoryItem.requiredQuantity,
+      })
+      .from(productVariantInventoryItem)
+      .innerJoin(
+        inventoryItem,
+        eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
+      )
+      .where(
+        and(
+          inArray(productVariantInventoryItem.variantId, variantIds),
+          isNull(inventoryItem.deletedAt)
+        )
+      ),
+  ]);
+
+  const allowBackorderByVariant = new Map(
+    variants.map((variant) => [variant.id, variant.allowBackorder])
+  );
+
+  const plans: ReservationPlan[] = [];
+
+  for (const item of items) {
+    if (!item.variant_id) continue;
+    const itemLinks = links.filter(
+      (link) => link.variantId === item.variant_id
+    );
+    if (itemLinks.length === 0) continue;
+
+    const lineItemId = lineIdByItem.get(item.id)!;
+    const allowBackorder =
+      allowBackorderByVariant.get(item.variant_id) ?? false;
+
+    for (const link of itemLinks) {
+      const required = item.quantity * link.requiredQuantity;
+      const levels = await db
+        .select()
+        .from(inventoryLevel)
+        .where(
+          and(
+            eq(inventoryLevel.storeId, storeId),
+            eq(inventoryLevel.inventoryItemId, link.inventoryItemId),
+            isNull(inventoryLevel.deletedAt)
+          )
+        )
+        .orderBy(
+          desc(
+            sql`${inventoryLevel.stockedQuantity} - ${inventoryLevel.reservedQuantity}`
+          )
+        );
+
+      if (levels.length === 0) {
+        throw new CommerceError(
+          "invalid_data",
+          `No inventory level configured for ${item.variant_sku ?? item.title}`
+        );
+      }
+
+      const withEnough = levels.find(
+        (level) => level.stockedQuantity - level.reservedQuantity >= required
+      );
+      const chosen = withEnough ?? (allowBackorder ? levels[0] : undefined);
+
+      if (!chosen) {
+        const available =
+          levels[0].stockedQuantity - levels[0].reservedQuantity;
+        throw new CommerceError(
+          "conflict",
+          `Insufficient stock for ${item.variant_sku ?? item.title}: required ${required}, available ${available}`
+        );
+      }
+
+      plans.push({
+        id: newId(ID_PREFIX.reservationItem),
+        inventoryItemId: link.inventoryItemId,
+        lineItemId,
+        locationId: chosen.locationId,
+        quantity: required,
+        allowBackorder,
+      });
+    }
+  }
+
+  return plans;
+}
+
+async function nextDisplayId(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<number> {
+  const [row] = await db
+    .insert(storeSequence)
+    .values({ storeId, name: DISPLAY_ID_SEQUENCE, value: 1 })
+    .onConflictDoUpdate({
+      target: [storeSequence.storeId, storeSequence.name],
+      set: { value: sql`${storeSequence.value} + 1` },
+    })
+    .returning({ value: storeSequence.value });
+
+  if (!row) {
+    throw new CommerceError(
+      "unexpected_state",
+      "Could not allocate an order display_id"
+    );
+  }
+
+  return row.value;
+}
+
+async function getOrderByCartId(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<OrderDTO | null> {
+  const [row] = await db
+    .select()
+    .from(order)
+    .where(
+      and(
+        eq(order.storeId, storeId),
+        eq(order.cartId, cartId),
+        isNull(order.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const [dto] = await loadOrderDTOs(db, storeId, [row]);
+  return dto ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// loaders
+// ---------------------------------------------------------------------------
+
+async function loadOrderDTOs(
+  db: CommerceDatabase,
+  storeId: string,
+  rows: OrderRow[]
+): Promise<OrderDTO[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const orderIds = rows.map((row) => row.id);
+
+  const [lineRows, methodRows, summaryRows, orderItemRows] =
+    await Promise.all([
+      db
+        .select()
+        .from(orderLineItem)
+        .where(inArray(orderLineItem.orderId, orderIds))
+        .orderBy(asc(orderLineItem.createdAt)),
+      db
+        .select()
+        .from(orderShippingMethod)
+        .where(inArray(orderShippingMethod.orderId, orderIds)),
+      db
+        .select()
+        .from(orderSummary)
+        .where(inArray(orderSummary.orderId, orderIds)),
+      db
+        .select()
+        .from(orderItem)
+        .where(inArray(orderItem.orderId, orderIds)),
+    ]);
+
+  const lineIds = lineRows.map((line) => line.id);
+  const methodIds = methodRows.map((method) => method.id);
+  const addressIds = Array.from(
+    new Set(
+      rows
+        .flatMap((row) => [row.shippingAddressId, row.billingAddressId])
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const [
+    lineAdjustments,
+    lineTaxLines,
+    methodAdjustments,
+    methodTaxLines,
+    addressRows,
+  ] = await Promise.all([
+    lineIds.length > 0
+      ? db
+          .select()
+          .from(orderLineItemAdjustment)
+          .where(inArray(orderLineItemAdjustment.itemId, lineIds))
+      : Promise.resolve([]),
+    lineIds.length > 0
+      ? db
+          .select()
+          .from(orderLineItemTaxLine)
+          .where(inArray(orderLineItemTaxLine.itemId, lineIds))
+      : Promise.resolve([]),
+    methodIds.length > 0
+      ? db
+          .select()
+          .from(orderShippingMethodAdjustment)
+          .where(
+            inArray(
+              orderShippingMethodAdjustment.shippingMethodId,
+              methodIds
+            )
+          )
+      : Promise.resolve([]),
+    methodIds.length > 0
+      ? db
+          .select()
+          .from(orderShippingMethodTaxLine)
+          .where(
+            inArray(orderShippingMethodTaxLine.shippingMethodId, methodIds)
+          )
+      : Promise.resolve([]),
+    addressIds.length > 0
+      ? db
+          .select()
+          .from(orderAddress)
+          .where(inArray(orderAddress.id, addressIds))
+      : Promise.resolve([]),
+  ]);
+
+  const addressById = new Map(addressRows.map((row) => [row.id, row]));
+  const versionByItem = new Map<string, number>();
+  for (const item of orderItemRows) {
+    const key = `${item.orderId}:${item.itemId}`;
+    if ((versionByItem.get(key) ?? 0) < item.version) {
+      versionByItem.set(key, item.version);
+    }
+  }
+
+  const latestSummary = new Map<string, OrderSummaryRow>();
+  for (const summary of summaryRows) {
+    const current = latestSummary.get(summary.orderId);
+    if (!current || summary.version > current.version) {
+      latestSummary.set(summary.orderId, summary);
+    }
+  }
+
+  return rows.map((row) => {
+    const orderLines = lineRows.filter((line) => line.orderId === row.id);
+    const orderMethods = methodRows.filter(
+      (method) => method.orderId === row.id
+    );
+
+    const items = orderLines.map((line) => {
+      const adjustments = lineAdjustments.filter(
+        (adjustment) => adjustment.itemId === line.id
+      );
+      const taxLines = lineTaxLines.filter(
+        (taxLine) => taxLine.itemId === line.id
+      );
+      return toOrderLineItemDTO(
+        line,
+        versionByItem.get(`${row.id}:${line.id}`) ?? 1,
+        computeAmountTotals({
+          unitAmount: line.unitPrice,
+          quantity: line.quantity,
+          isTaxInclusive: line.isTaxInclusive,
+          adjustments,
+          taxLines,
+        }),
+        adjustments,
+        taxLines
+      );
+    });
+
+    const shippingMethods = orderMethods.map((method) => {
+      const adjustments = methodAdjustments.filter(
+        (adjustment) => adjustment.shippingMethodId === method.id
+      );
+      const taxLines = methodTaxLines.filter(
+        (taxLine) => taxLine.shippingMethodId === method.id
+      );
+      return toOrderShippingMethodDTO(
+        method,
+        computeAmountTotals({
+          unitAmount: method.amount,
+          quantity: 1,
+          isTaxInclusive: method.isTaxInclusive,
+          adjustments,
+          taxLines,
+        }),
+        adjustments,
+        taxLines
+      );
+    });
+
+    const summaryRow = latestSummary.get(row.id) ?? null;
+    const totals = summaryRow
+      ? (summaryRow.totals as unknown as OrderTotalsDTO)
+      : computeAggregateTotals(items, shippingMethods);
+
+    return toOrderDTO(
+      row,
+      items,
+      shippingMethods,
+      summaryRow ? toOrderSummaryDTO(summaryRow, totals) : null,
+      totals,
+      row.shippingAddressId
+        ? addressById.get(row.shippingAddressId) ?? null
+        : null,
+      row.billingAddressId ? addressById.get(row.billingAddressId) ?? null : null
+    );
+  });
+}
+
+async function findIdempotency(
+  db: CommerceDatabase,
+  storeId: string,
+  key: string,
+  path: string
+) {
+  const [row] = await db
+    .select()
+    .from(idempotencyKey)
+    .where(
+      and(
+        eq(idempotencyKey.storeId, storeId),
+        eq(idempotencyKey.key, key),
+        eq(idempotencyKey.requestPath, path)
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// row mapping
+// ---------------------------------------------------------------------------
+
+function orderAddressValues(
+  id: string,
+  storeId: string,
+  customerId: string | null,
+  address: CartAddressDTO
+) {
+  return {
+    id,
+    storeId,
+    customerId,
+    company: address.company,
+    firstName: address.first_name,
+    lastName: address.last_name,
+    address1: address.address_1,
+    address2: address.address_2,
+    city: address.city,
+    countryCode: address.country_code,
+    province: address.province,
+    postalCode: address.postal_code,
+    phone: address.phone,
+    metadata: address.metadata,
+  };
+}
+
+function orderLineItemValues(
+  id: string,
+  orderId: string,
+  storeId: string,
+  item: CartLineItemDTO
+) {
+  return {
+    id,
+    storeId,
+    orderId,
+    title: item.title,
+    subtitle: item.subtitle,
+    thumbnail: item.thumbnail,
+    quantity: item.quantity,
+    variantId: item.variant_id,
+    productId: item.product_id,
+    productTitle: item.product_title,
+    productDescription: item.product_description,
+    productSubtitle: item.product_subtitle,
+    productType: item.product_type,
+    productTypeId: item.product_type_id,
+    productCollection: item.product_collection,
+    productHandle: item.product_handle,
+    variantSku: item.variant_sku,
+    variantBarcode: item.variant_barcode,
+    variantTitle: item.variant_title,
+    variantOptionValues: item.variant_option_values,
+    requiresShipping: item.requires_shipping,
+    isDiscountable: item.is_discountable,
+    isGiftcard: item.is_giftcard,
+    isTaxInclusive: item.is_tax_inclusive,
+    isCustomPrice: item.is_custom_price,
+    compareAtUnitPrice: item.compare_at_unit_price,
+    unitPrice: item.unit_price,
+    metadata: item.metadata,
+  };
+}
+
+function orderShippingMethodValues(
+  id: string,
+  orderId: string,
+  storeId: string,
+  method: CartShippingMethodDTO
+) {
+  return {
+    id,
+    storeId,
+    orderId,
+    name: method.name,
+    description: method.description,
+    amount: method.amount,
+    isTaxInclusive: method.is_tax_inclusive,
+    isCustomAmount: true,
+    shippingOptionId: method.shipping_option_id,
+    data: method.data,
+    metadata: method.metadata,
+  };
+}
+
+function isInsufficientStock(error: unknown): boolean {
+  const message = String(
+    (error as { message?: string; cause?: { message?: string } })?.message ??
+      (error as { cause?: { message?: string } })?.cause?.message ??
+      ""
+  );
+  return /insufficient_stock/i.test(message);
+}

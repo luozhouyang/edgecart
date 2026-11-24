@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1/1.2/1.3/1.4/1.5 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation/Customer/CustomerAddress/Cart/CartLineItem/CartAddress/CartShippingMethod/SalesChannel/ApiKey；Order、Payment、Fulfillment 仍待后续阶段。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1.1–1.6 已补齐 Product/Variant/Option/Image/Category/Collection/Tag/Type/PriceSet/Price/PriceList/InventoryItem/InventoryLevel/Reservation/StockLocation/Customer/CustomerAddress/Cart/CartLineItem/CartAddress/CartShippingMethod/SalesChannel/ApiKey/Order/OrderLineItem/OrderItem/OrderSummary；Payment、Fulfillment 仍待 Phase 2。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -90,6 +90,7 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 | 1.3 Inventory | ✅ | `schema/inventory.ts`、`dto/inventory.ts`、`services/inventory.ts`；API `/api/stock-locations`、`/api/inventory-items`、`/api/reservations`、variant inventory links；迁移 `0003_true_angel.sql`（含 reservation 触发器） |
 | 1.4 Customer | ✅（Admin；Store 端随 1.5 cart 接入） | `schema/customer.ts`、`dto/customer.ts`、`services/customer.ts`；API `/api/customers` 与地址子资源；迁移 `0004_last_centennial.sql` |
 | 1.5 Cart | ✅（checkout 留到 1.6） | `schema/cart.ts`、`dto/cart.ts`、`services/cart.ts`、`services/api-keys.ts`、`services/sales-channels.ts`；Store API `/api/store/carts/*` + `/api/api-keys`、`/api/sales-channels`；迁移 `0005_fearless_sentinel.sql` |
+| 1.6 Order | ✅ | `schema/order.ts`、`schema/idempotency.ts`、`dto/order.ts`、`services/order.ts`；`POST /api/store/carts/:id/complete`、`GET /api/store/orders/:id`、`/api/orders`；迁移 `0006_daily_famine.sql` |
 
 实现约定：
 
@@ -101,9 +102,12 @@ Phase 0 已完成。Phase 1 已落地 1.1 与 1.2：
 - Customer 与 Better Auth `user` 分离；邮箱统一小写后按 `(store_id, email)` partial unique 去重，软删除后可复用；默认收货/账单地址由 partial unique index 保证每个 customer 最多一个。
 - Storefront 鉴权用 `x-publishable-api-key`：token 只存 SHA-256 哈希，明文只在创建响应返回一次；key → sales channel → store。没有 channel 时懒创建 "Default" 并写入 `store.default_sales_channel_id`。
 - Cart 合计在读取时计算，不落库；line item 快照商品/变体字段，改价/改名不影响已加入购物车的行。加购价按 active price list 的 sale/override 选最低适用价；Phase 1 不评估 price rules / price list rules。
-- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/价格 → publishable key → 建购物车 → 加购/合并/改数量 → 运费/地址/客户 → 合计 → 跨店 404 → 撤销 key 401。
+- Checkout 用单个 `db.batch()` 原子写入：条件更新 `cart.completed_at`、order 全套行、reservation；`(store_id, cart_id)` 唯一索引兜底并发重复下单。`Idempotency-Key` 记录成功响应并在失败时删除，允许同 key 重试。
+- `display_id` 用 `store_sequence` 的 upsert + `RETURNING` 原子分配，每个 store 从 1 开始，允许失败产生空洞。`order_summary` 按版本保存 totals 快照，`order_item` 首版 version 1。
+- 结账时按变体关联的 inventory item 选择可用量最高的 location 预留库存；`allow_backorder` 时允许超卖，否则由触发器兜底。
+- 迁移与验证：`tsc --noEmit`、`vite build`、`wrangler d1 migrations apply --local` 全部通过；端到端冒烟覆盖 登录 → 建店 → 商品/价格/库存 → publishable key → 购物车 → checkout → 幂等重放/重复 complete → 库存不足回滚 → display_id 递增 → 跨店 404。
 
-下一步：1.6 Order / checkout（幂等 + 库存预留 + display_id），然后 1.7 Store 商品列表与 `calculated_price`。
+下一步：1.7 Store 商品列表与 `calculated_price`，然后进入 Phase 2（Payment / Fulfillment / Tax / Promotion）。
 
 ---
 
@@ -902,6 +906,8 @@ credit_line_subtotal, credit_line_tax_total, *items, *credit_lines, *items.tax_l
 
 API：`/admin/orders`、`/admin/orders/:id`、`/admin/orders/:id/fulfillments`、`/store/orders/:id`。
 
+**edgecart 已实现（1.6）**：`POST /api/store/carts/:id/complete` 在一个 `db.batch()` 内条件完成 cart、写 order/order_line_item/order_item/order_summary/order_address/order_shipping_method/order_shipping、并按 variant 的 inventory item 创建 reservation。`order` 有 `(store_id, cart_id)` partial unique 防止重复下单；`Idempotency-Key` 命中后直接重放已保存的 order DTO。`display_id` 由 `store_sequence` upsert + RETURNING 分配，每个 store 独立。订单初始 `status = pending`，payment/fulfillment 留到 Phase 2。
+
 ### 4.11 Payment（P2）
 
 | 实体 | 核心字段 | 说明 |
@@ -1443,7 +1449,7 @@ packages/commerce/
 | 1.3 ✅ | InventoryItem/Level/Reservation + StockLocation | 库存可调、可预留、可释放 |
 | 1.4 ✅ | Customer/Address schema + Admin/Store API | 顾客可创建、地址可管理 |
 | 1.5 ✅ | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
-| 1.6 | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |
+| 1.6 ✅ | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |
 | 1.7 | Store 商品列表（`calculated_price`） | storefront 可拿区域价 |
 | 1.8 | 契约测试 + 并发测试 + 金额测试 | 见第 9 节 |
 

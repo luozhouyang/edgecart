@@ -92,6 +92,7 @@ POST                /api/store/orders/:id/claim
 GET/POST            /api/store/payment-collections
 GET                 /api/store/payment-collections/:id
 POST                /api/store/payment-collections/:id/sessions
+GET                 /api/store/payment-providers
 POST                /api/store/payment-sessions/:id/authorize
 GET                 /api/payment-collections
 GET                 /api/payment-collections/:id
@@ -207,8 +208,17 @@ be the default shipping or billing address.
 
 Cart totals are computed on read (never stored). Line items snapshot product
 and variant fields, so later catalog changes do not rewrite existing carts.
-Adding a line item resolves the active `sale` / `override` price for the cart
-currency; price-rule evaluation is deferred.
+Adding or updating a line item resolves the active `sale` / `override` price
+for the cart currency and evaluates `price_rule` rows against the cart's
+region, currency, and customer. Empty cart lines are not repriced later; the
+snapshot changes when the line is updated.
+
+Price rules support `region.id`, `currency_code`, `customer.id`, and
+`customer.groups.id` attributes with `eq/gte/lte/gt/lt` (ANDed, with
+`priority` ordering). Unknown attributes, missing context, and unloadable rules
+fail closed. `price_list_rule` rows use the same context with membership
+semantics; a list only activates when all its rules match. No customer-group
+model exists yet, so group-scoped rules and lists do not apply.
 
 Checkout (`POST /api/store/carts/:id/complete`) writes the cart completion,
 order rows and inventory reservations in one atomic D1 batch. `(store_id,
@@ -236,15 +246,31 @@ soft-delete terminal orders with `DELETE /api/orders/:id` (only
 orders disappear from lists and reads unless an admin passes
 `with_deleted=true`.
 
-Payments use a manual provider for now (`SUPPORTED_PAYMENT_PROVIDERS` is the
-allow-list for future adapters). `POST /api/store/payment-collections` with
-`order_id` (or `cart_id`) creates a collection; add a session with
-`{"provider_id":"manual"}` and authorize it. Admin capture/refund accept an
-optional integer `amount` in minor units; capture is cumulative, refund cannot
-exceed captured minus refunded. The order's `payment_status` tracks
+Payments support `manual` and `stripe` providers. `POST
+/api/store/payment-collections` with `order_id` (or `cart_id`) creates a
+collection; add a session with `{"provider_id":"manual"}` or
+`{"provider_id":"stripe"}` and authorize it. `GET
+/api/store/payment-providers` lists configured providers. Admin capture/refund
+accept an optional integer `amount` in minor units; capture is cumulative for
+manual payments, refund cannot exceed captured minus refunded. Capture and
+refund endpoints accept `idempotency_key` (or `Idempotency-Key`); the key is
+unique per payment and replays never move money twice. The order's
+`payment_status` tracks
 `authorized/partially_captured/captured/partially_refunded/refunded`, and a
-fully captured collection marks the order `completed`. Webhooks require
-`x-webhook-secret: $PAYMENT_WEBHOOK_SECRET` and are idempotent on
+fully captured collection marks the order `completed`.
+
+Stripe sessions create a manual-capture PaymentIntent and return
+`client_secret` in the session `data` for the storefront's Stripe.js
+confirmation. Authorization is webhook-driven (`payment_intent.
+amount_capturable_updated`) or can be synced with `POST
+/api/store/payment-sessions/:id/authorize`. Stripe captures a PaymentIntent
+exactly once, so the Stripe path rejects a second capture; use the manual
+provider when cumulative partial captures are required. Stripe refunds and
+captures use provider idempotency keys, and webhook handlers repair a capture
+or refund whose provider call succeeded but whose D1 write did not.
+`POST /api/payments/webhooks/stripe` verifies `Stripe-Signature` with
+`STRIPE_WEBHOOK_SECRET` over the raw body; the manual webhook route keeps
+`x-webhook-secret: $PAYMENT_WEBHOOK_SECRET`. Both are idempotent on
 `(provider_id, event_id)`.
 
 Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
@@ -296,7 +322,11 @@ shipping adjustments (code promotions first, then automatic by creation order),
 the taxable base is reduced before tax, and `cart.promotions` lists each
 promotion's amount. Checkout increments `promotion.used` and campaign budget
 atomically; limits, campaign windows, and exhausted budgets stop further use.
-`buyget` promotion type is reserved but not computed yet.
+`buyget` promotions discount `apply_to_quantity` units for every complete
+group of `buy_rules_min_quantity` qualifying units, capped by `max_quantity`.
+`target_selection_strategy` accepts Medusa's `most_expensive_first` (default)
+or `cheapest_first`; discounts never exceed a line's remaining discountable
+amount.
 
 Returns, claims, and exchanges are staged as `order_change` records. Creating
 one stores the requested items and leaves the order untouched; confirming via
@@ -332,10 +362,39 @@ domain events (`order.created`, `order.canceled`, `order.archived`,
 `GET /api/audit-logs`, `GET /api/outbox-events`, and
 `POST /api/outbox-events/drain` to inspect and mark events processed. Drain
 publishes each event to an `OUTBOX_QUEUE` producer binding when one is
-configured (create the queue and add the binding to deploy it); otherwise it
-only marks events processed. Unlike Medusa's post-workflow event bus, the
-outbox survives a crash between commit and publish; delivery is at-least-once.
-`GET /api/health` checks the database.
+configured; otherwise it only marks events processed.
+
+The `apps/edgecart/workers/outbox` Worker runs a one-minute cron that drains
+every store with pending events and publishes them to `edgecart-outbox`; its
+queue consumer validates and acks messages, retrying malformed ones into
+`edgecart-outbox-dlq`. A row is marked `processed` when the queue accepts the
+message, so queue delivery is at-least-once and consumers must dedupe by the
+event `id`. Unlike Medusa's post-workflow event bus, the outbox survives a
+crash between commit and publish. Run it locally with `pnpm --filter edgecart
+outbox:dev` (add `outbox:dev:scheduled` to trigger the cron via
+`/__scheduled`). The queue and DLQ must be created before deploying the worker;
+local Wrangler emulates them. `GET /api/health` checks the database.
+
+## Known limitations
+
+- Stripe supports one capture per PaymentIntent; partial capture releases the
+  remainder. The manual provider supports cumulative captures.
+- Provider refunds are recorded after Stripe accepts them. A refund that later
+  transitions to `failed` (for example a pending bank refund) is not yet
+  reversed from the local counters.
+- Customer groups are not modelled, so `customer.groups.id` price rules and
+  group-scoped price lists fail closed.
+- Cart line prices are snapshotted when the line is added or updated. Changing
+  the cart customer or region does not retroactively reprice existing lines.
+- Order-change additional items resolve prices without region/customer context.
+- The outbox queue is configured for local emulation only. Remote deployment
+  requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
+  `workers/outbox`. Its consumer currently logs events; downstream handlers
+  should be added when integrations need them.
+- Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
+- The admin store selector does not create stores yet, and there is no
+  storefront checkout/payment UI; Stripe returns `client_secret` for a future
+  client.
 
 ## Development
 
@@ -344,8 +403,14 @@ pnpm dev      # vite dev on http://localhost:3000
 pnpm build    # production build
 pnpm preview  # preview the Worker build
 pnpm deploy   # build + wrangler deploy
-pnpm test     # node --test over tests/**/*.test.ts
+pnpm test              # node --test over tests/*.test.ts
+pnpm test:integration  # D1 service flows inside the Workers runtime
+pnpm test:all          # both suites
 ```
+
+CI (`.github/workflows/ci.yml`) typechecks, runs both suites, checks for
+Drizzle migration drift, and builds the Worker. The integration suite applies
+the real migration files to an in-memory D1 database for each run.
 
 Tests use Node's built-in runner with type stripping, so they run without a
 build step (`tests/register-hooks.mjs` resolves extensionless imports). They

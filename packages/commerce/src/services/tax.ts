@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import {
@@ -53,6 +54,14 @@ export interface TaxableShippingMethod {
 export interface CartTaxLines {
   items: Map<string, ComputedTaxLine[]>;
   shippingMethods: Map<string, ComputedTaxLine[]>;
+}
+
+export interface CartTaxCalculationOptions {
+  /**
+   * Mirrors `region.automatic_taxes`. When false, no rates are applied
+   * automatically; callers can still attach explicit/manual tax lines.
+   */
+  automaticTaxes?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -326,12 +335,19 @@ export async function calculateCartTaxLinesForStore(
   storeId: string,
   address: { countryCode?: string | null; provinceCode?: string | null },
   items: TaxableItem[],
-  shippingMethods: TaxableShippingMethod[]
+  shippingMethods: TaxableShippingMethod[],
+  options: CartTaxCalculationOptions = {}
 ): Promise<CartTaxLines> {
   const result: CartTaxLines = {
     items: new Map(),
     shippingMethods: new Map(),
   };
+
+  // `automatic_taxes = false` means the merchant is responsible for tax:
+  // applying region rates here would silently override their setup.
+  if (options.automaticTaxes === false) {
+    return result;
+  }
 
   const countryCode = address.countryCode?.trim().toLowerCase();
   if (!countryCode) {
@@ -502,17 +518,19 @@ async function loadRatesForRegions(
     return map;
   }
 
-  const rates = await db
-    .select()
-    .from(taxRate)
-    .where(
-      and(
-        eq(taxRate.storeId, storeId),
-        inArray(taxRate.taxRegionId, regionIds),
-        isNull(taxRate.deletedAt)
+  const rates = await inChunks(regionIds, (part) =>
+    db
+      .select()
+      .from(taxRate)
+      .where(
+        and(
+          eq(taxRate.storeId, storeId),
+          inArray(taxRate.taxRegionId, part),
+          isNull(taxRate.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(taxRate.createdAt));
+      .orderBy(asc(taxRate.createdAt))
+  );
 
   const rules = await loadRulesForRates(
     db,
@@ -539,16 +557,18 @@ async function loadRulesForRates(
     return map;
   }
 
-  const rules = await db
-    .select()
-    .from(taxRateRule)
-    .where(
-      and(
-        eq(taxRateRule.storeId, storeId),
-        inArray(taxRateRule.taxRateId, rateIds)
+  const rules = await inChunks(rateIds, (part) =>
+    db
+      .select()
+      .from(taxRateRule)
+      .where(
+        and(
+          eq(taxRateRule.storeId, storeId),
+          inArray(taxRateRule.taxRateId, part)
+        )
       )
-    )
-    .orderBy(asc(taxRateRule.createdAt));
+      .orderBy(asc(taxRateRule.createdAt))
+  );
 
   for (const rule of rules) {
     const list = map.get(rule.taxRateId) ?? [];

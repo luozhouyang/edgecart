@@ -1,10 +1,4 @@
-import {
-  and,
-  asc,
-  eq,
-  inArray,
-  isNull,
-} from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { CommerceError } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
@@ -42,11 +36,7 @@ import {
   cart,
   cartAddress,
   cartLineItem,
-  cartLineItemAdjustment,
-  cartLineItemTaxLine,
   cartShippingMethod,
-  cartShippingMethodAdjustment,
-  cartShippingMethodTaxLine,
 } from "../schema/cart";
 import { storeCurrency } from "../schema/store";
 import { region } from "../schema/region";
@@ -115,7 +105,13 @@ export async function getCartForStore(
 ): Promise<CartDTO> {
   const row = await getCartRow(db, storeId, cartId);
 
-  const [itemRows, methodRows] = await Promise.all([
+  const [
+    itemRows,
+    methodRows,
+    shippingAddress,
+    billingAddress,
+    automaticTaxes,
+  ] = await Promise.all([
     db
       .select()
       .from(cartLineItem)
@@ -138,90 +134,47 @@ export async function getCartForStore(
         )
       )
       .orderBy(asc(cartShippingMethod.createdAt)),
-  ]);
-
-  const itemIds = itemRows.map((item) => item.id);
-  const methodIds = methodRows.map((method) => method.id);
-
-  const [
-    itemAdjustments,
-    itemTaxLines,
-    methodAdjustments,
-    methodTaxLines,
-    shippingAddress,
-    billingAddress,
-  ] = await Promise.all([
-    itemIds.length > 0
-      ? db
-          .select()
-          .from(cartLineItemAdjustment)
-          .where(inArray(cartLineItemAdjustment.itemId, itemIds))
-      : Promise.resolve([]),
-    itemIds.length > 0
-      ? db
-          .select()
-          .from(cartLineItemTaxLine)
-          .where(inArray(cartLineItemTaxLine.itemId, itemIds))
-      : Promise.resolve([]),
-    methodIds.length > 0
-      ? db
-          .select()
-          .from(cartShippingMethodAdjustment)
-          .where(
-            inArray(
-              cartShippingMethodAdjustment.shippingMethodId,
-              methodIds
-            )
-          )
-      : Promise.resolve([]),
-    methodIds.length > 0
-      ? db
-          .select()
-          .from(cartShippingMethodTaxLine)
-          .where(
-            inArray(cartShippingMethodTaxLine.shippingMethodId, methodIds)
-          )
-      : Promise.resolve([]),
     row.shippingAddressId
       ? getCartAddressRow(db, storeId, row.shippingAddressId)
       : Promise.resolve(null),
     row.billingAddressId
       ? getCartAddressRow(db, storeId, row.billingAddressId)
       : Promise.resolve(null),
+    getRegionAutomaticTaxes(db, storeId, row.regionId),
   ]);
 
-  const computedTaxLines = await calculateCartTaxLinesForStore(
-    db,
-    storeId,
-    {
-      countryCode: shippingAddress?.countryCode ?? null,
-      provinceCode: shippingAddress?.province ?? null,
-    },
-    itemRows.map((item) => ({
-      id: item.id,
-      productId: item.productId ?? null,
-      productTypeId: item.productTypeId ?? null,
-      variantId: item.variantId ?? null,
-    })),
-    methodRows.map((method) => ({
-      id: method.id,
-      shippingOptionId: method.shippingOptionId ?? null,
-    }))
-  );
-
-  const computedPromotions = await calculateCartPromotionsForStore(
-    db,
-    storeId,
-    row,
-    itemRows,
-    methodRows
-  );
+  // Tax and promotion calculations are independent of each other; both only
+  // depend on the cart lines and shipping methods loaded above.
+  const [computedTaxLines, computedPromotions] = await Promise.all([
+    calculateCartTaxLinesForStore(
+      db,
+      storeId,
+      {
+        countryCode: shippingAddress?.countryCode ?? null,
+        provinceCode: shippingAddress?.province ?? null,
+      },
+      itemRows.map((item) => ({
+        id: item.id,
+        productId: item.productId ?? null,
+        productTypeId: item.productTypeId ?? null,
+        variantId: item.variantId ?? null,
+      })),
+      methodRows.map((method) => ({
+        id: method.id,
+        shippingOptionId: method.shippingOptionId ?? null,
+      })),
+      { automaticTaxes }
+    ),
+    calculateCartPromotionsForStore(
+      db,
+      storeId,
+      row,
+      itemRows,
+      methodRows
+    ),
+  ]);
 
   const items = itemRows.map((item) => {
-    const adjustments = itemAdjustments.filter(
-      (adjustment) => adjustment.itemId === item.id
-    );
-    const taxLines = itemTaxLines.filter((line) => line.itemId === item.id);
     const computedTax = (computedTaxLines.items.get(item.id) ??
       []) as CartTaxLineDTO[];
     const computedAdjustments =
@@ -232,23 +185,17 @@ export async function getCartForStore(
         unitAmount: item.unitPrice,
         quantity: item.quantity,
         isTaxInclusive: item.isTaxInclusive,
-        adjustments: [...adjustments, ...computedAdjustments],
-        taxLines: [...taxLines, ...computedTax],
+        adjustments: computedAdjustments,
+        taxLines: computedTax,
       }),
-      adjustments,
-      taxLines,
+      [],
+      [],
       computedTax,
       computedAdjustments
     );
   });
 
   const shippingMethods = methodRows.map((method) => {
-    const adjustments = methodAdjustments.filter(
-      (adjustment) => adjustment.shippingMethodId === method.id
-    );
-    const taxLines = methodTaxLines.filter(
-      (line) => line.shippingMethodId === method.id
-    );
     const computedTax = (computedTaxLines.shippingMethods.get(method.id) ??
       []) as CartTaxLineDTO[];
     const computedAdjustments =
@@ -259,11 +206,11 @@ export async function getCartForStore(
         unitAmount: method.amount,
         quantity: 1,
         isTaxInclusive: method.isTaxInclusive,
-        adjustments: [...adjustments, ...computedAdjustments],
-        taxLines: [...taxLines, ...computedTax],
+        adjustments: computedAdjustments,
+        taxLines: computedTax,
       }),
-      adjustments,
-      taxLines,
+      [],
+      [],
       computedTax,
       computedAdjustments
     );
@@ -414,12 +361,33 @@ export async function addLineItemToCart(
     throw new CommerceError("invalid_data", "Product is not published");
   }
 
+  const [existing] = await db
+    .select()
+    .from(cartLineItem)
+    .where(
+      and(
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartId),
+        eq(cartLineItem.variantId, variant.id),
+        eq(cartLineItem.isCustomPrice, false),
+        isNull(cartLineItem.deletedAt)
+      )
+    )
+    .orderBy(asc(cartLineItem.createdAt))
+    .limit(1);
+
+  const quantity = existing
+    ? existing.quantity + input.quantity
+    : input.quantity;
+
+  // Quantity tiers live on the price list, so the unit price must be
+  // re-resolved for the resulting line quantity, not just the new quantity.
   const price = await resolvePriceForVariant(
     db,
     storeId,
     variant.id,
     cartRow.currencyCode,
-    input.quantity
+    quantity
   );
 
   if (!price) {
@@ -429,26 +397,16 @@ export async function addLineItemToCart(
     );
   }
 
-  const [existing] = await db
-    .select()
-    .from(cartLineItem)
-    .where(
-      and(
-        eq(cartLineItem.storeId, storeId),
-        eq(cartLineItem.cartId, cartId),
-        eq(cartLineItem.variantId, variant.id),
-        eq(cartLineItem.unitPrice, price.amount),
-        eq(cartLineItem.isCustomPrice, false),
-        isNull(cartLineItem.deletedAt)
-      )
-    )
-    .limit(1);
-
   if (existing) {
     await db
       .update(cartLineItem)
-      .set({ quantity: existing.quantity + input.quantity })
-      .where(eq(cartLineItem.id, existing.id));
+      .set({ quantity, unitPrice: price.amount })
+      .where(
+        and(
+          eq(cartLineItem.id, existing.id),
+          eq(cartLineItem.storeId, storeId)
+        )
+      );
     return await getCartForStore(db, storeId, cartId);
   }
 
@@ -545,12 +503,35 @@ export async function updateCartLineItem(
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
   assertCartOpen(cartRow);
-  await getLineItemRow(db, storeId, cartId, lineId);
+  const lineItem = await getLineItemRow(db, storeId, cartId, lineId);
   const input = parseUpdateLineItemInput(body);
+
+  let unitPrice = lineItem.unitPrice;
+
+  // Custom prices are merchant-provided and must survive quantity changes;
+  // regular lines follow price-list quantity tiers.
+  if (!lineItem.isCustomPrice && lineItem.variantId) {
+    const price = await resolvePriceForVariant(
+      db,
+      storeId,
+      lineItem.variantId,
+      cartRow.currencyCode,
+      input.quantity
+    );
+
+    if (!price) {
+      throw new CommerceError(
+        "invalid_data",
+        `No price found for variant ${lineItem.variantId} in ${cartRow.currencyCode}`
+      );
+    }
+
+    unitPrice = price.amount;
+  }
 
   await db
     .update(cartLineItem)
-    .set({ quantity: input.quantity })
+    .set({ quantity: input.quantity, unitPrice })
     .where(
       and(
         eq(cartLineItem.id, lineId),
@@ -854,6 +835,34 @@ async function getCartAddressRow(
     .limit(1);
 
   return row ?? null;
+}
+
+/**
+ * Reads the cart region's `automatic_taxes` flag. A cart without a region (or
+ * whose region was removed) keeps the schema default of automatic taxes.
+ */
+async function getRegionAutomaticTaxes(
+  db: CommerceDatabase,
+  storeId: string,
+  regionId: string | null
+): Promise<boolean> {
+  if (!regionId) {
+    return true;
+  }
+
+  const [row] = await db
+    .select({ automaticTaxes: region.automaticTaxes })
+    .from(region)
+    .where(
+      and(
+        eq(region.id, regionId),
+        eq(region.storeId, storeId),
+        isNull(region.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return row?.automaticTaxes ?? true;
 }
 
 async function getRegionRow(

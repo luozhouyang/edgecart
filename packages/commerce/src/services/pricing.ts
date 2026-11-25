@@ -10,6 +10,7 @@ import {
   ne,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
@@ -384,29 +385,33 @@ export async function loadPricesForVariantIds(
     return result;
   }
 
-  const links = await db
-    .select()
-    .from(productVariantPriceSet)
-    .where(inArray(productVariantPriceSet.variantId, variantIds));
+  const links = await inChunks(variantIds, (part) =>
+    db
+      .select()
+      .from(productVariantPriceSet)
+      .where(inArray(productVariantPriceSet.variantId, part))
+  );
 
   if (links.length === 0) {
     return result;
   }
 
-  const priceRows = await db
-    .select()
-    .from(price)
-    .where(
-      and(
-        eq(price.storeId, storeId),
-        inArray(
-          price.priceSetId,
-          links.map((link) => link.priceSetId)
-        ),
-        isNull(price.deletedAt)
+  const priceSetIds = Array.from(
+    new Set(links.map((link) => link.priceSetId))
+  );
+  const priceRows = await inChunks(priceSetIds, (part) =>
+    db
+      .select()
+      .from(price)
+      .where(
+        and(
+          eq(price.storeId, storeId),
+          inArray(price.priceSetId, part),
+          isNull(price.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(price.createdAt));
+      .orderBy(asc(price.createdAt))
+  );
 
   const rules = await loadPriceRules(
     db,
@@ -488,17 +493,19 @@ export async function resolvePriceForVariant(
 
   const activeLists = new Map<string, string>();
   if (listIds.length > 0) {
-    const lists = await db
-      .select()
-      .from(priceList)
-      .where(
-        and(
-          eq(priceList.storeId, storeId),
-          inArray(priceList.id, listIds),
-          eq(priceList.status, "active"),
-          isNull(priceList.deletedAt)
+    const lists = await inChunks(listIds, (part) =>
+      db
+        .select()
+        .from(priceList)
+        .where(
+          and(
+            eq(priceList.storeId, storeId),
+            inArray(priceList.id, part),
+            eq(priceList.status, "active"),
+            isNull(priceList.deletedAt)
+          )
         )
-      );
+    );
 
     for (const list of lists) {
       if (list.startsAt && list.startsAt > at) continue;
@@ -527,28 +534,32 @@ export async function resolvePricesForVariantIds(
     return result;
   }
 
-  const links = await db
-    .select()
-    .from(productVariantPriceSet)
-    .where(inArray(productVariantPriceSet.variantId, variantIds));
+  const links = await inChunks(variantIds, (part) =>
+    db
+      .select()
+      .from(productVariantPriceSet)
+      .where(inArray(productVariantPriceSet.variantId, part))
+  );
 
   if (links.length === 0) {
     return result;
   }
 
   const setIds = Array.from(new Set(links.map((link) => link.priceSetId)));
-  const rows = await db
-    .select()
-    .from(price)
-    .where(
-      and(
-        eq(price.storeId, storeId),
-        inArray(price.priceSetId, setIds),
-        eq(price.currencyCode, currencyCode.toLowerCase()),
-        isNull(price.deletedAt)
+  const rows = await inChunks(setIds, (part) =>
+    db
+      .select()
+      .from(price)
+      .where(
+        and(
+          eq(price.storeId, storeId),
+          inArray(price.priceSetId, part),
+          eq(price.currencyCode, currencyCode.toLowerCase()),
+          isNull(price.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(price.amount));
+      .orderBy(asc(price.amount))
+  );
 
   if (rows.length === 0) {
     return result;
@@ -564,17 +575,19 @@ export async function resolvePricesForVariantIds(
 
   const activeLists = new Map<string, string>();
   if (listIds.length > 0) {
-    const lists = await db
-      .select()
-      .from(priceList)
-      .where(
-        and(
-          eq(priceList.storeId, storeId),
-          inArray(priceList.id, listIds),
-          eq(priceList.status, "active"),
-          isNull(priceList.deletedAt)
+    const lists = await inChunks(listIds, (part) =>
+      db
+        .select()
+        .from(priceList)
+        .where(
+          and(
+            eq(priceList.storeId, storeId),
+            inArray(priceList.id, part),
+            eq(priceList.status, "active"),
+            isNull(priceList.deletedAt)
+          )
         )
-      );
+    );
 
     for (const list of lists) {
       if (list.startsAt && list.startsAt > at) continue;
@@ -938,17 +951,19 @@ async function loadPriceRules(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(priceRule)
-    .where(
-      and(
-        eq(priceRule.storeId, storeId),
-        inArray(priceRule.priceId, priceIds),
-        isNull(priceRule.deletedAt)
+  const rows = await inChunks(priceIds, (part) =>
+    db
+      .select()
+      .from(priceRule)
+      .where(
+        and(
+          eq(priceRule.storeId, storeId),
+          inArray(priceRule.priceId, part),
+          isNull(priceRule.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(priceRule.priority));
+      .orderBy(asc(priceRule.priority))
+  );
 
   for (const row of rows) {
     const list = result.get(row.priceId) ?? [];
@@ -969,15 +984,17 @@ async function loadPriceListRules(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(priceListRule)
-    .where(
-      and(
-        eq(priceListRule.storeId, storeId),
-        inArray(priceListRule.priceListId, priceListIds)
+  const rows = await inChunks(priceListIds, (part) =>
+    db
+      .select()
+      .from(priceListRule)
+      .where(
+        and(
+          eq(priceListRule.storeId, storeId),
+          inArray(priceListRule.priceListId, part)
+        )
       )
-    );
+  );
 
   for (const row of rows) {
     const list = result.get(row.priceListId) ?? [];

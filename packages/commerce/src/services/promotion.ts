@@ -6,6 +6,7 @@ import {
   isNull,
   or,
 } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import {
@@ -594,46 +595,35 @@ export async function calculateCartPromotionsForStore(
     return result;
   }
 
-  const linkedIds = links.map((link) => link.promotionId);
-  const applicableCondition =
-    linkedIds.length > 0
-      ? or(
-          inArray(promotion.id, linkedIds),
-          eq(promotion.isAutomatic, true)
-        )
-      : eq(promotion.isAutomatic, true);
-  const promotions = await db
-    .select()
-    .from(promotion)
-    .where(
-      and(
-        eq(promotion.storeId, storeId),
-        eq(promotion.status, "active"),
-        isNull(promotion.deletedAt),
-        applicableCondition
-      )
-    );
+  const linkedIds = Array.from(
+    new Set(links.map((link) => link.promotionId))
+  );
+  const promotions = await loadApplicablePromotions(db, storeId, linkedIds);
 
   if (promotions.length === 0) {
     return result;
   }
 
+  const campaignIds = Array.from(
+    new Set(
+      promotions
+        .map((row) => row.campaignId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
   const campaigns =
-    promotions.some((row) => row.campaignId)
-      ? await db
-          .select()
-          .from(campaign)
-          .where(
-            and(
-              eq(campaign.storeId, storeId),
-              inArray(
-                campaign.id,
-                promotions
-                  .map((row) => row.campaignId)
-                  .filter((id): id is string => Boolean(id))
+    campaignIds.length > 0
+      ? await inChunks(campaignIds, (part) =>
+          db
+            .select()
+            .from(campaign)
+            .where(
+              and(
+                eq(campaign.storeId, storeId),
+                inArray(campaign.id, part)
               )
             )
-          )
+        )
       : [];
   const campaignById = new Map(campaigns.map((row) => [row.id, row]));
 
@@ -736,8 +726,13 @@ export async function calculateCartPromotionsForStore(
     const itemRules = promotionRules.filter((rule) =>
       rule.attribute.startsWith("item.")
     );
-    const qualifyingItems = items.filter((item) =>
-      itemRules.every((rule) => evaluateItemRule(rule, item))
+    // Non-discountable lines can never receive an item-level discount, and
+    // item rules are eligibility filters for every item-targeted campaign,
+    // including order-target campaigns that allocate across line items.
+    const qualifyingItems = items.filter(
+      (item) =>
+        item.isDiscountable &&
+        itemRules.every((rule) => evaluateItemRule(rule, item))
     );
 
     const methodRules = promotionRules.filter((rule) =>
@@ -784,8 +779,9 @@ export async function calculateCartPromotionsForStore(
         promotionAmount += discount.amount;
       }
     } else {
-      const targetItems =
-        method.targetType === "items" ? qualifyingItems : items;
+      // "items" targets only qualifying lines; "order" targets allocate
+      // across the same eligible lines (never non-discountable items).
+      const targetItems = qualifyingItems;
       if (targetItems.length === 0) {
         continue;
       }
@@ -1034,6 +1030,44 @@ function looseEquals(
 // internals
 // ---------------------------------------------------------------------------
 
+/**
+ * Loads manually linked promotions plus every automatic promotion. The ID
+ * list is chunked to stay inside D1's bound-parameter limit; the automatic
+ * branch is repeated per chunk, so duplicates are collapsed by id.
+ */
+async function loadApplicablePromotions(
+  db: CommerceDatabase,
+  storeId: string,
+  linkedIds: string[]
+): Promise<PromotionRow[]> {
+  const conditions = [
+    eq(promotion.storeId, storeId),
+    eq(promotion.status, "active"),
+    isNull(promotion.deletedAt),
+  ];
+
+  if (linkedIds.length === 0) {
+    return await db
+      .select()
+      .from(promotion)
+      .where(and(...conditions, eq(promotion.isAutomatic, true)));
+  }
+
+  const rows = await inChunks(linkedIds, (part) =>
+    db
+      .select()
+      .from(promotion)
+      .where(
+        and(
+          ...conditions,
+          or(inArray(promotion.id, part), eq(promotion.isAutomatic, true))
+        )
+      )
+  );
+
+  return Array.from(new Map(rows.map((row) => [row.id, row])).values());
+}
+
 async function loadPromotionChildren(
   db: CommerceDatabase,
   storeId: string,
@@ -1051,25 +1085,29 @@ async function loadPromotionChildren(
   }
 
   const [methodRows, ruleRows] = await Promise.all([
-    db
-      .select()
-      .from(applicationMethod)
-      .where(
-        and(
-          eq(applicationMethod.storeId, storeId),
-          inArray(applicationMethod.promotionId, promotionIds)
+    inChunks(promotionIds, (part) =>
+      db
+        .select()
+        .from(applicationMethod)
+        .where(
+          and(
+            eq(applicationMethod.storeId, storeId),
+            inArray(applicationMethod.promotionId, part)
+          )
         )
-      ),
-    db
-      .select()
-      .from(promotionRule)
-      .where(
-        and(
-          eq(promotionRule.storeId, storeId),
-          inArray(promotionRule.promotionId, promotionIds)
+    ),
+    inChunks(promotionIds, (part) =>
+      db
+        .select()
+        .from(promotionRule)
+        .where(
+          and(
+            eq(promotionRule.storeId, storeId),
+            inArray(promotionRule.promotionId, part)
+          )
         )
-      )
-      .orderBy(asc(promotionRule.createdAt)),
+        .orderBy(asc(promotionRule.createdAt))
+    ),
   ]);
 
   for (const method of methodRows) {

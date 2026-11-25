@@ -8,11 +8,22 @@ export interface LineTotals {
   original_tax_total: number;
 }
 
+/**
+ * Adjustments can arrive either as service rows (`isTaxInclusive`) or as cart
+ * DTOs (`is_tax_inclusive`); both dialects are accepted so totals stay
+ * consistent regardless of which representation the caller holds.
+ */
+export interface TotalsAdjustment {
+  amount: number;
+  isTaxInclusive?: boolean;
+  is_tax_inclusive?: boolean;
+}
+
 export interface AmountTotalsInput {
   unitAmount: number;
   quantity: number;
   isTaxInclusive: boolean;
-  adjustments: { amount: number }[];
+  adjustments: TotalsAdjustment[];
   taxLines: { rate: number }[];
 }
 
@@ -24,6 +35,28 @@ function taxAmount(amount: number, rate: number, inclusive: boolean): number {
     return Math.round(amount - amount / (1 + rate / 100));
   }
   return Math.round((amount * rate) / 100);
+}
+
+/**
+ * Sums tax per line. `inclusive` means the amount already contains the tax,
+ * so the result is the tax portion inside it; otherwise it is the tax charged
+ * on top of the amount.
+ */
+function sumTax(
+  amount: number,
+  taxLines: { rate: number }[],
+  inclusive: boolean
+): number {
+  return taxLines.reduce(
+    (sum, line) => sum + taxAmount(amount, line.rate, inclusive),
+    0
+  );
+}
+
+function isInclusiveAdjustment(adjustment: TotalsAdjustment): boolean {
+  return (
+    adjustment.isTaxInclusive === true || adjustment.is_tax_inclusive === true
+  );
 }
 
 /**
@@ -115,11 +148,53 @@ export function computeAmountTotals(input: AmountTotalsInput): LineTotals {
     (sum, adjustment) => sum + adjustment.amount,
     0
   );
-  const taxable = Math.max(0, subtotal - discountTotal);
-  const taxTotal = input.taxLines.reduce(
-    (sum, line) => sum + taxAmount(taxable, line.rate, input.isTaxInclusive),
-    0
+
+  // "original" totals describe the line before any adjustment, so tax is
+  // computed on the undiscounted subtotal, in the line's own tax basis.
+  const originalTaxTotal = sumTax(
+    subtotal,
+    input.taxLines,
+    input.isTaxInclusive
   );
+  const originalTotal = input.isTaxInclusive
+    ? subtotal
+    : subtotal + originalTaxTotal;
+
+  let taxable: number;
+  let taxTotal: number;
+
+  if (input.isTaxInclusive) {
+    // The subtotal already contains tax, so bring tax-exclusive adjustments
+    // up to a gross basis before subtracting them.
+    const grossDiscountTotal = input.adjustments.reduce(
+      (sum, adjustment) =>
+        sum +
+        (isInclusiveAdjustment(adjustment)
+          ? adjustment.amount
+          : adjustment.amount +
+            sumTax(adjustment.amount, input.taxLines, false)),
+      0
+    );
+
+    taxable = Math.max(0, subtotal - grossDiscountTotal);
+    taxTotal = sumTax(taxable, input.taxLines, true);
+  } else {
+    // The subtotal is tax-exclusive, so reduce tax-inclusive adjustments to
+    // their net portion before subtracting them.
+    const netDiscountTotal = input.adjustments.reduce(
+      (sum, adjustment) =>
+        sum +
+        (isInclusiveAdjustment(adjustment)
+          ? adjustment.amount -
+            sumTax(adjustment.amount, input.taxLines, true)
+          : adjustment.amount),
+      0
+    );
+
+    taxable = Math.max(0, subtotal - netDiscountTotal);
+    taxTotal = sumTax(taxable, input.taxLines, false);
+  }
+
   const total = input.isTaxInclusive ? taxable : taxable + taxTotal;
 
   return {
@@ -128,7 +203,7 @@ export function computeAmountTotals(input: AmountTotalsInput): LineTotals {
     tax_total: taxTotal,
     total,
     original_subtotal: subtotal,
-    original_total: subtotal + (input.isTaxInclusive ? 0 : taxTotal),
-    original_tax_total: taxTotal,
+    original_total: originalTotal,
+    original_tax_total: originalTaxTotal,
   };
 }

@@ -19,8 +19,10 @@ const sqlite = new Database(":memory:");
 const db = drizzle(sqlite, { schema });
 
 // fake stripe configs for schema generation
+// Pinned to the version bundled with the installed SDK. This config is only
+// loaded by the Better Auth CLI (schema generation), not at runtime.
 const stripeClient = new Stripe('secret', {
-    apiVersion: '2025-09-30.clover',
+    apiVersion: '2026-11-18.endive',
 })
 const stripePlugin = stripe({
     stripeClient,

@@ -113,6 +113,12 @@ GET                 /api/fulfillments/:id
 POST                /api/fulfillments/:id/ship
 POST                /api/fulfillments/:id/deliver
 POST                /api/fulfillments/:id/cancel
+GET/POST            /api/tax-regions
+GET/DELETE          /api/tax-regions/:id
+GET/POST            /api/tax-rates
+GET/DELETE          /api/tax-rates/:id
+GET/POST            /api/tax-rate-rules
+DELETE              /api/tax-rate-rules/:id
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -189,6 +195,16 @@ decrements `stocked_quantity`, and increments `order_item.fulfilled_quantity`.
 stock plus reservations. The order's `fulfillment_status` is derived from the
 line quantities (`not_fulfilled`, `partially_*`, `fulfilled`, `shipped`,
 `delivered`).
+
+Tax is computed on cart reads from the shipping address. Create a
+`tax_region` per country (optionally per `province_code`; the exact province
+wins over the country region) and `tax_rate` rows with a percentage `rate`
+(`8.25` = 8.25%). Default rates apply to all line items and shipping; rates
+with `is_default: false` only apply when a `tax_rate_rule` matches
+`product`, `product_type`, `variant`, or `shipping_option`. Combinable rates
+stack; only the highest non-combinable rate applies. Tax lines are returned on
+cart items/shipping methods with `tax_total`, and checkout snapshots them into
+`order_line_item_tax_line` / `order_shipping_method_tax_line`.
 
 ## Development
 

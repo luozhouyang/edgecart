@@ -28,6 +28,7 @@ import {
   type CartDTO,
   type CartLineItemRow,
   type CartRow,
+  type CartTaxLineDTO,
 } from "../dto/cart";
 import {
   product,
@@ -57,6 +58,7 @@ import { inventoryItem, productVariantInventoryItem } from "../schema/inventory"
 import { assertCurrencyExists } from "./currency";
 import { getCustomerById } from "./customer";
 import { resolvePriceForVariant } from "./pricing";
+import { calculateCartTaxLinesForStore } from "./tax";
 import { assertSalesChannelsForStore } from "./sales-channels";
 
 export async function createCartForStore(
@@ -183,11 +185,32 @@ export async function getCartForStore(
       : Promise.resolve(null),
   ]);
 
+  const computedTaxLines = await calculateCartTaxLinesForStore(
+    db,
+    storeId,
+    {
+      countryCode: shippingAddress?.countryCode ?? null,
+      provinceCode: shippingAddress?.province ?? null,
+    },
+    itemRows.map((item) => ({
+      id: item.id,
+      productId: item.productId ?? null,
+      productTypeId: item.productTypeId ?? null,
+      variantId: item.variantId ?? null,
+    })),
+    methodRows.map((method) => ({
+      id: method.id,
+      shippingOptionId: method.shippingOptionId ?? null,
+    }))
+  );
+
   const items = itemRows.map((item) => {
     const adjustments = itemAdjustments.filter(
       (adjustment) => adjustment.itemId === item.id
     );
     const taxLines = itemTaxLines.filter((line) => line.itemId === item.id);
+    const computed = (computedTaxLines.items.get(item.id) ??
+      []) as CartTaxLineDTO[];
     return toCartLineItemDTO(
       item,
       computeAmountTotals({
@@ -195,10 +218,11 @@ export async function getCartForStore(
         quantity: item.quantity,
         isTaxInclusive: item.isTaxInclusive,
         adjustments,
-        taxLines,
+        taxLines: [...taxLines, ...computed],
       }),
       adjustments,
-      taxLines
+      taxLines,
+      computed
     );
   });
 
@@ -209,6 +233,8 @@ export async function getCartForStore(
     const taxLines = methodTaxLines.filter(
       (line) => line.shippingMethodId === method.id
     );
+    const computed = (computedTaxLines.shippingMethods.get(method.id) ??
+      []) as CartTaxLineDTO[];
     return toCartShippingMethodDTO(
       method,
       computeAmountTotals({
@@ -216,10 +242,11 @@ export async function getCartForStore(
         quantity: 1,
         isTaxInclusive: method.isTaxInclusive,
         adjustments,
-        taxLines,
+        taxLines: [...taxLines, ...computed],
       }),
       adjustments,
-      taxLines
+      taxLines,
+      computed
     );
   });
 

@@ -19,6 +19,7 @@ import { router as regionRouter } from "./regions";
 import { router as salesChannelRouter } from "./sales-channels";
 import { router as storeCatalogRouter } from "./store-catalog";
 import { router as storeRouter } from "./stores";
+import { router as taxRouter } from "./tax";
 
 const app = new Hono<HonoRuntimeContext>().basePath("/api");
 
@@ -49,6 +50,7 @@ app.route("/", collectionRouter);
 app.route("/", pricingRouter);
 app.route("/", inventoryRouter);
 app.route("/", fulfillmentRouter);
+app.route("/", taxRouter);
 app.route("/", customerRouter);
 app.route("/", salesChannelRouter);
 app.route("/", apiKeyRouter);

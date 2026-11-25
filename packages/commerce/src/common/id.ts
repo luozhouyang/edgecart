@@ -78,6 +78,9 @@ export const ID_PREFIX = {
   fulfillmentItem: "fulitem",
   fulfillmentLabel: "fullabel",
   fulfillmentAddress: "fuladdr",
+  taxRegion: "txreg",
+  taxRate: "txrate",
+  taxRateRule: "txrule",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

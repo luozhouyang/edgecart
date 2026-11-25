@@ -9,8 +9,10 @@ import {
   like,
   ne,
   or,
+  sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { chunk, inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
@@ -26,6 +28,8 @@ import {
   requiredString,
 } from "../common/validation";
 import type { CommerceDatabase } from "../db";
+import type { ProductVariantInventoryItemDTO } from "../dto/inventory";
+import type { PriceDTO } from "../dto/pricing";
 import {
   toProductDTO,
   toProductOptionValueDTO,
@@ -74,6 +78,13 @@ export interface ProductListFilters {
   collectionId?: string;
   categoryId?: string;
   externalId?: string;
+  /**
+   * Storefront scope: keep only products linked to at least one of these
+   * sales channels. `undefined` means no channel restriction (admin reads);
+   * an empty array means nothing is visible, matching Medusa's requirement
+   * that a storefront product belongs to a channel.
+   */
+  salesChannelIds?: readonly string[];
   extra?: SQL[];
 }
 
@@ -169,6 +180,7 @@ interface UpdateProductInput {
   images?: ParsedImage[];
   tags?: string[];
   categoryIds?: string[];
+  salesChannelIds?: string[];
 }
 
 function productOrderColumn(field: string | undefined) {
@@ -224,21 +236,30 @@ export async function listProductsForStore(
     conditions.push(eq(product.collectionId, filters.collectionId));
   }
   if (filters.categoryId) {
-    const categoryProducts = await db
-      .select({ id: productCategoryProduct.productId })
-      .from(productCategoryProduct)
-      .where(
-        eq(productCategoryProduct.categoryId, filters.categoryId)
-      );
-
-    if (categoryProducts.length === 0) {
+    // A subquery keeps the statement well below D1's bound-parameter limit
+    // even when a category contains thousands of products.
+    conditions.push(
+      inArray(
+        product.id,
+        db
+          .select({ id: productCategoryProduct.productId })
+          .from(productCategoryProduct)
+          .where(eq(productCategoryProduct.categoryId, filters.categoryId))
+      )
+    );
+  }
+  if (filters.salesChannelIds !== undefined) {
+    if (filters.salesChannelIds.length === 0) {
       return { products: [], count: 0 };
     }
 
     conditions.push(
       inArray(
         product.id,
-        categoryProducts.map((row) => row.id)
+        db
+          .select({ id: productSalesChannel.productId })
+          .from(productSalesChannel)
+          .where(productSalesChannelCondition(filters.salesChannelIds))
       )
     );
   }
@@ -310,6 +331,60 @@ export async function getProductById(
     pricingContext
   );
   return toProductDTO(row, relations);
+}
+
+/**
+ * Builds the `product_sales_channel.sales_channel_id in (...)` predicate used
+ * by storefront scoping. IDs are chunked so each statement stays under D1's
+ * bound-parameter limit; an empty list matches nothing.
+ */
+export function productSalesChannelCondition(
+  salesChannelIds: readonly string[]
+): SQL {
+  if (salesChannelIds.length === 0) {
+    // Fail closed: a key without active channels sees no products.
+    return sql`0 = 1`;
+  }
+
+  const groups = chunk(salesChannelIds).map((ids) =>
+    inArray(productSalesChannel.salesChannelId, ids)
+  );
+  const condition = or(...groups);
+  return condition ?? sql`0 = 1`;
+}
+
+/**
+ * True when the product is linked to at least one of `salesChannelIds`.
+ * Queries stop at the first matching chunk, so a product visible through the
+ * first channels avoids the remaining round trips.
+ */
+export async function isProductVisibleInSalesChannels(
+  db: CommerceDatabase,
+  productId: string,
+  salesChannelIds: readonly string[]
+): Promise<boolean> {
+  if (salesChannelIds.length === 0) {
+    return false;
+  }
+
+  for (const part of chunk(salesChannelIds)) {
+    const [row] = await db
+      .select({ productId: productSalesChannel.productId })
+      .from(productSalesChannel)
+      .where(
+        and(
+          eq(productSalesChannel.productId, productId),
+          inArray(productSalesChannel.salesChannelId, part)
+        )
+      )
+      .limit(1);
+
+    if (row) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export async function createProductForStore(
@@ -569,6 +644,9 @@ export async function updateProductForStore(
   if (input.categoryIds !== undefined) {
     await assertCategories(db, storeId, input.categoryIds);
   }
+  if (input.salesChannelIds !== undefined) {
+    await assertSalesChannels(db, storeId, input.salesChannelIds);
+  }
 
   const set: Record<string, unknown> = {};
 
@@ -665,6 +743,20 @@ export async function updateProductForStore(
     for (const categoryId of input.categoryIds) {
       statements.push(
         db.insert(productCategoryProduct).values({ productId, categoryId })
+      );
+    }
+  }
+
+  if (input.salesChannelIds !== undefined) {
+    statements.push(
+      db
+        .delete(productSalesChannel)
+        .where(eq(productSalesChannel.productId, productId))
+    );
+
+    for (const salesChannelId of input.salesChannelIds) {
+      statements.push(
+        db.insert(productSalesChannel).values({ productId, salesChannelId })
       );
     }
   }
@@ -1060,65 +1152,75 @@ async function loadProductRelations(
   }
 
   const [variants, options, images, tagRows, categoryRows] = await Promise.all([
-    db
-      .select()
-      .from(productVariant)
-      .where(
-        and(
-          eq(productVariant.storeId, storeId),
-          inArray(productVariant.productId, productIds),
-          isNull(productVariant.deletedAt)
+    inChunks(productIds, (part) =>
+      db
+        .select()
+        .from(productVariant)
+        .where(
+          and(
+            eq(productVariant.storeId, storeId),
+            inArray(productVariant.productId, part),
+            isNull(productVariant.deletedAt)
+          )
         )
-      )
-      .orderBy(asc(productVariant.variantRank), asc(productVariant.createdAt)),
-    db
-      .select()
-      .from(productOption)
-      .where(
-        and(
-          eq(productOption.storeId, storeId),
-          inArray(productOption.productId, productIds),
-          isNull(productOption.deletedAt)
+        .orderBy(asc(productVariant.variantRank), asc(productVariant.createdAt))
+    ),
+    inChunks(productIds, (part) =>
+      db
+        .select()
+        .from(productOption)
+        .where(
+          and(
+            eq(productOption.storeId, storeId),
+            inArray(productOption.productId, part),
+            isNull(productOption.deletedAt)
+          )
         )
-      )
-      .orderBy(asc(productOption.createdAt)),
-    db
-      .select()
-      .from(productImage)
-      .where(
-        and(
-          eq(productImage.storeId, storeId),
-          inArray(productImage.productId, productIds),
-          isNull(productImage.deletedAt)
+        .orderBy(asc(productOption.createdAt))
+    ),
+    inChunks(productIds, (part) =>
+      db
+        .select()
+        .from(productImage)
+        .where(
+          and(
+            eq(productImage.storeId, storeId),
+            inArray(productImage.productId, part),
+            isNull(productImage.deletedAt)
+          )
         )
-      )
-      .orderBy(asc(productImage.rank), asc(productImage.createdAt)),
-    db
-      .select({ productId: productTags.productId, tag: productTag })
-      .from(productTags)
-      .innerJoin(productTag, eq(productTag.id, productTags.tagId))
-      .where(
-        and(
-          inArray(productTags.productId, productIds),
-          isNull(productTag.deletedAt)
+        .orderBy(asc(productImage.rank), asc(productImage.createdAt))
+    ),
+    inChunks(productIds, (part) =>
+      db
+        .select({ productId: productTags.productId, tag: productTag })
+        .from(productTags)
+        .innerJoin(productTag, eq(productTag.id, productTags.tagId))
+        .where(
+          and(
+            inArray(productTags.productId, part),
+            isNull(productTag.deletedAt)
+          )
         )
-      ),
-    db
-      .select({
-        productId: productCategoryProduct.productId,
-        category: productCategory,
-      })
-      .from(productCategoryProduct)
-      .innerJoin(
-        productCategory,
-        eq(productCategory.id, productCategoryProduct.categoryId)
-      )
-      .where(
-        and(
-          inArray(productCategoryProduct.productId, productIds),
-          isNull(productCategory.deletedAt)
+    ),
+    inChunks(productIds, (part) =>
+      db
+        .select({
+          productId: productCategoryProduct.productId,
+          category: productCategory,
+        })
+        .from(productCategoryProduct)
+        .innerJoin(
+          productCategory,
+          eq(productCategory.id, productCategoryProduct.categoryId)
         )
-      ),
+        .where(
+          and(
+            inArray(productCategoryProduct.productId, part),
+            isNull(productCategory.deletedAt)
+          )
+        )
+    ),
   ]);
 
   const optionIds = options.map((option) => option.id);
@@ -1129,31 +1231,41 @@ async function loadProductRelations(
     variantOptions,
     variantPrices,
     variantInventoryItems,
+    variantCalculatedPrices,
   ] = await Promise.all([
-    optionIds.length > 0
-      ? db
-          .select()
-          .from(productOptionValue)
-          .where(
-            and(
-              eq(productOptionValue.storeId, storeId),
-              inArray(productOptionValue.optionId, optionIds),
-              isNull(productOptionValue.deletedAt)
-            )
+    inChunks(optionIds, (part) =>
+      db
+        .select()
+        .from(productOptionValue)
+        .where(
+          and(
+            eq(productOptionValue.storeId, storeId),
+            inArray(productOptionValue.optionId, part),
+            isNull(productOptionValue.deletedAt)
           )
-          .orderBy(asc(productOptionValue.rank))
-      : Promise.resolve([]),
-    variantIds.length > 0
-      ? db
-          .select({
-            variantId: productVariantOption.variantId,
-            optionValueId: productVariantOption.optionValueId,
-          })
-          .from(productVariantOption)
-          .where(inArray(productVariantOption.variantId, variantIds))
-      : Promise.resolve([]),
-    loadPricesForVariantIds(db, storeId, variantIds),
-    loadVariantInventoryItems(db, storeId, variantIds),
+        )
+        .orderBy(asc(productOptionValue.rank))
+    ),
+    inChunks(variantIds, (part) =>
+      db
+        .select({
+          variantId: productVariantOption.variantId,
+          optionValueId: productVariantOption.optionValueId,
+        })
+        .from(productVariantOption)
+        .where(inArray(productVariantOption.variantId, part))
+    ),
+    loadPricesForVariantIdsInChunks(db, storeId, variantIds),
+    loadVariantInventoryItemsInChunks(db, storeId, variantIds),
+    pricingContext
+      ? resolveCalculatedPricesInChunks(
+          db,
+          storeId,
+          variantIds,
+          pricingContext.currencyCode,
+          pricingContext.quantity
+        )
+      : Promise.resolve(new Map<string, CalculatedPriceDTO>()),
   ]);
 
   const typeIds = unique(rows.map((row) => row.typeId).filter(isString));
@@ -1162,49 +1274,31 @@ async function loadProductRelations(
   );
 
   const [types, collections] = await Promise.all([
-    typeIds.length > 0
-      ? db
-          .select()
-          .from(productType)
-          .where(
-            and(
-              eq(productType.storeId, storeId),
-              inArray(productType.id, typeIds),
-              isNull(productType.deletedAt)
-            )
+    inChunks(typeIds, (part) =>
+      db
+        .select()
+        .from(productType)
+        .where(
+          and(
+            eq(productType.storeId, storeId),
+            inArray(productType.id, part),
+            isNull(productType.deletedAt)
           )
-      : Promise.resolve([]),
-    collectionIds.length > 0
-      ? db
-          .select()
-          .from(productCollection)
-          .where(
-            and(
-              eq(productCollection.storeId, storeId),
-              inArray(productCollection.id, collectionIds),
-              isNull(productCollection.deletedAt)
-            )
+        )
+    ),
+    inChunks(collectionIds, (part) =>
+      db
+        .select()
+        .from(productCollection)
+        .where(
+          and(
+            eq(productCollection.storeId, storeId),
+            inArray(productCollection.id, part),
+            isNull(productCollection.deletedAt)
           )
-      : Promise.resolve([]),
+        )
+    ),
   ]);
-
-  const variantCalculatedPrices = new Map<string, CalculatedPriceDTO>();
-
-  if (pricingContext && variantIds.length > 0) {
-    const resolved = await resolvePricesForVariantIds(
-      db,
-      storeId,
-      variantIds,
-      pricingContext.currencyCode,
-      pricingContext.quantity
-    );
-    for (const [variantId, price] of resolved) {
-      variantCalculatedPrices.set(
-        variantId,
-        toCalculatedPriceDTO(price)
-      );
-    }
-  }
 
   return {
     variants,
@@ -1234,6 +1328,65 @@ function toCalculatedPriceDTO(
   };
 }
 
+async function loadPricesForVariantIdsInChunks(
+  db: CommerceDatabase,
+  storeId: string,
+  variantIds: string[]
+): Promise<Map<string, PriceDTO[]>> {
+  const result = new Map<string, PriceDTO[]>();
+
+  for (const part of chunk(variantIds)) {
+    const prices = await loadPricesForVariantIds(db, storeId, part);
+    for (const [variantId, rows] of prices) {
+      result.set(variantId, rows);
+    }
+  }
+
+  return result;
+}
+
+async function loadVariantInventoryItemsInChunks(
+  db: CommerceDatabase,
+  storeId: string,
+  variantIds: string[]
+): Promise<Map<string, ProductVariantInventoryItemDTO[]>> {
+  const result = new Map<string, ProductVariantInventoryItemDTO[]>();
+
+  for (const part of chunk(variantIds)) {
+    const items = await loadVariantInventoryItems(db, storeId, part);
+    for (const [variantId, rows] of items) {
+      result.set(variantId, rows);
+    }
+  }
+
+  return result;
+}
+
+async function resolveCalculatedPricesInChunks(
+  db: CommerceDatabase,
+  storeId: string,
+  variantIds: string[],
+  currencyCode: string,
+  quantity: number
+): Promise<Map<string, CalculatedPriceDTO>> {
+  const result = new Map<string, CalculatedPriceDTO>();
+
+  for (const part of chunk(variantIds)) {
+    const prices = await resolvePricesForVariantIds(
+      db,
+      storeId,
+      part,
+      currencyCode,
+      quantity
+    );
+    for (const [variantId, price] of prices) {
+      result.set(variantId, toCalculatedPriceDTO(price));
+    }
+  }
+
+  return result;
+}
+
 async function loadProductOptionRecords(
   db: CommerceDatabase,
   storeId: string,
@@ -1260,19 +1413,20 @@ async function loadProductOptionRecords(
     return [];
   }
 
-  const values = await db
-    .select()
-    .from(productOptionValue)
-    .where(
-      and(
-        eq(productOptionValue.storeId, storeId),
-        inArray(
-          productOptionValue.optionId,
-          options.map((option) => option.id)
-        ),
-        isNull(productOptionValue.deletedAt)
-      )
-    );
+  const values = await inChunks(
+    options.map((option) => option.id),
+    (part) =>
+      db
+        .select()
+        .from(productOptionValue)
+        .where(
+          and(
+            eq(productOptionValue.storeId, storeId),
+            inArray(productOptionValue.optionId, part),
+            isNull(productOptionValue.deletedAt)
+          )
+        )
+  );
 
   return options.map((option) => ({
     id: option.id,
@@ -1426,16 +1580,18 @@ async function assertCategories(
   const ids = unique(categoryIds);
   if (ids.length === 0) return;
 
-  const rows = await db
-    .select({ id: productCategory.id })
-    .from(productCategory)
-    .where(
-      and(
-        eq(productCategory.storeId, storeId),
-        inArray(productCategory.id, ids),
-        isNull(productCategory.deletedAt)
+  const rows = await inChunks(ids, (part) =>
+    db
+      .select({ id: productCategory.id })
+      .from(productCategory)
+      .where(
+        and(
+          eq(productCategory.storeId, storeId),
+          inArray(productCategory.id, part),
+          isNull(productCategory.deletedAt)
+        )
       )
-    );
+  );
 
   if (rows.length !== ids.length) {
     throw new CommerceError("invalid_data", "Unknown product category");
@@ -1450,16 +1606,18 @@ async function assertSalesChannels(
   const ids = unique(salesChannelIds);
   if (ids.length === 0) return;
 
-  const rows = await db
-    .select({ id: salesChannel.id })
-    .from(salesChannel)
-    .where(
-      and(
-        eq(salesChannel.storeId, storeId),
-        inArray(salesChannel.id, ids),
-        isNull(salesChannel.deletedAt)
+  const rows = await inChunks(ids, (part) =>
+    db
+      .select({ id: salesChannel.id })
+      .from(salesChannel)
+      .where(
+        and(
+          eq(salesChannel.storeId, storeId),
+          inArray(salesChannel.id, part),
+          isNull(salesChannel.deletedAt)
+        )
       )
-    );
+  );
 
   if (rows.length !== ids.length) {
     throw new CommerceError("invalid_data", "Unknown sales channel");
@@ -1474,16 +1632,18 @@ async function resolveTagRecords(
   const uniqueValues = unique(values);
   if (uniqueValues.length === 0) return [];
 
-  const existing = await db
-    .select()
-    .from(productTag)
-    .where(
-      and(
-        eq(productTag.storeId, storeId),
-        inArray(productTag.value, uniqueValues),
-        isNull(productTag.deletedAt)
+  const existing = await inChunks(uniqueValues, (part) =>
+    db
+      .select()
+      .from(productTag)
+      .where(
+        and(
+          eq(productTag.storeId, storeId),
+          inArray(productTag.value, part),
+          isNull(productTag.deletedAt)
+        )
       )
-    );
+  );
 
   const byValue = new Map(existing.map((row) => [row.value, row.id]));
 
@@ -1627,6 +1787,11 @@ function parseUpdateProductInput(input: unknown): UpdateProductInput {
     result.tags = parseStringArray(body.tags, "tags");
   if (body.category_ids !== undefined)
     result.categoryIds = parseStringArray(body.category_ids, "category_ids");
+  if (body.sales_channel_ids !== undefined)
+    result.salesChannelIds = parseStringArray(
+      body.sales_channel_ids,
+      "sales_channel_ids"
+    );
 
   return result;
 }

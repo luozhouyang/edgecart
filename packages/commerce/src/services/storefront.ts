@@ -1,36 +1,67 @@
-import { and, eq } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  isNull,
+  like,
+  or,
+} from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { CommerceError } from "../common/errors";
 import type { ListParams } from "../common/pagination";
 import type { CommerceDatabase } from "../db";
-import type {
-  ProductCategoryDTO,
-  ProductCollectionDTO,
-  ProductDTO,
+import {
+  toProductCategoryDTO,
+  toProductCollectionDTO,
+  type ProductCategoryDTO,
+  type ProductCollectionDTO,
+  type ProductDTO,
 } from "../dto/product";
 import type { RegionDTO } from "../dto/region";
+import {
+  product,
+  productCategory,
+  productCategoryProduct,
+  productCollection,
+  productSalesChannel,
+} from "../schema/catalog";
 import { storeCurrency } from "../schema/store";
 import {
   getProductById,
+  isProductVisibleInSalesChannels,
   listProductsForStore,
+  productSalesChannelCondition,
   type ProductListFilters,
   type ProductPricingContext,
 } from "./catalog";
-import { listCategoriesForStore } from "./categories";
-import { listCollectionsForStore } from "./collections";
 import { assertCurrencyExists } from "./currency";
 import { getRegionById, listRegionsForStore } from "./region";
-import { applyProductTranslationsForStore } from "./translation";
+import {
+  applyCategoryTranslationsForStore,
+  applyCollectionTranslationsForStore,
+  applyProductTranslationsForStore,
+} from "./translation";
 
 export interface StorefrontContext {
   regionId: string | null;
   currencyCode: string;
   quantity: number;
+  /**
+   * Sales channels bound to the publishable API key. Storefront reads are
+   * limited to products linked to at least one of these channels; an empty
+   * list exposes nothing (fail closed).
+   */
+  salesChannelIds: string[];
 }
 
 export interface StorefrontContextInput {
   regionId?: string;
   currencyCode?: string;
   quantity?: number;
+  salesChannelIds?: string[];
 }
 
 export async function resolveStorefrontContext(
@@ -42,6 +73,7 @@ export async function resolveStorefrontContext(
     input.quantity === undefined
       ? 1
       : Math.max(1, Math.floor(input.quantity));
+  const salesChannelIds = input.salesChannelIds ?? [];
 
   if (input.regionId) {
     const region = await getRegionById(db, storeId, input.regionId);
@@ -49,6 +81,7 @@ export async function resolveStorefrontContext(
       regionId: region.id,
       currencyCode: region.currency_code,
       quantity,
+      salesChannelIds,
     };
   }
 
@@ -57,6 +90,7 @@ export async function resolveStorefrontContext(
       regionId: null,
       currencyCode: await assertCurrencyExists(db, input.currencyCode),
       quantity,
+      salesChannelIds,
     };
   }
 
@@ -64,6 +98,7 @@ export async function resolveStorefrontContext(
     regionId: null,
     currencyCode: await resolveDefaultStoreCurrency(db, storeId),
     quantity,
+    salesChannelIds,
   };
 }
 
@@ -89,7 +124,11 @@ export async function listStorefrontProducts(
     db,
     storeId,
     params,
-    { ...filters, status: "published" },
+    {
+      ...filters,
+      status: "published",
+      salesChannelIds: context.salesChannelIds,
+    },
     pricingContext
   );
 
@@ -116,7 +155,14 @@ export async function getStorefrontProduct(
     quantity: context.quantity,
   });
 
-  if (product.status !== "published") {
+  if (
+    product.status !== "published" ||
+    !(await isProductVisibleInSalesChannels(
+      db,
+      productId,
+      context.salesChannelIds
+    ))
+  ) {
     throw new CommerceError("not_found", "Product not found");
   }
 
@@ -129,23 +175,181 @@ export async function getStorefrontProduct(
   return translated;
 }
 
+/**
+ * Lists active, non-internal categories that contain at least one published
+ * product in one of the caller's sales channels, mirroring Medusa's store
+ * category scoping. Categories without a channel-visible product are hidden.
+ */
 export async function listStorefrontCategories(
   db: CommerceDatabase,
   storeId: string,
-  params: ListParams
+  params: ListParams,
+  salesChannelIds: readonly string[],
+  locale?: string
 ): Promise<{ categories: ProductCategoryDTO[]; count: number }> {
-  return await listCategoriesForStore(db, storeId, params, {
-    isActive: true,
-    isInternal: false,
-  });
+  if (salesChannelIds.length === 0) {
+    return { categories: [], count: 0 };
+  }
+
+  const conditions: SQL[] = [
+    eq(productCategory.storeId, storeId),
+    isNull(productCategory.deletedAt),
+    eq(productCategory.isActive, true),
+    eq(productCategory.isInternal, false),
+    exists(
+      db
+        .select({ productId: productCategoryProduct.productId })
+        .from(productCategoryProduct)
+        .innerJoin(
+          product,
+          eq(product.id, productCategoryProduct.productId)
+        )
+        .innerJoin(
+          productSalesChannel,
+          eq(productSalesChannel.productId, product.id)
+        )
+        .where(
+          and(
+            eq(productCategoryProduct.categoryId, productCategory.id),
+            eq(product.storeId, storeId),
+            eq(product.status, "published"),
+            isNull(product.deletedAt),
+            productSalesChannelCondition(salesChannelIds)
+          )
+        )
+    ),
+  ];
+
+  if (params.q) {
+    const pattern = `%${params.q}%`;
+    const filter = or(
+      like(productCategory.name, pattern),
+      like(productCategory.handle, pattern)
+    );
+    if (filter) {
+      conditions.push(filter);
+    }
+  }
+
+  const where = and(...conditions);
+
+  const [{ value }] = await db
+    .select({ value: count() })
+    .from(productCategory)
+    .where(where);
+
+  const orderColumn =
+    params.order?.field === "name"
+      ? productCategory.name
+      : params.order?.field === "handle"
+        ? productCategory.handle
+        : params.order?.field === "rank"
+          ? productCategory.rank
+          : productCategory.createdAt;
+  const orderDirection =
+    params.order?.direction === "asc" ? asc(orderColumn) : desc(orderColumn);
+
+  const rows = await db
+    .select()
+    .from(productCategory)
+    .where(where)
+    .orderBy(orderDirection)
+    .limit(params.limit)
+    .offset(params.offset);
+
+  return {
+    categories: await applyCategoryTranslationsForStore(
+      db,
+      storeId,
+      locale,
+      rows.map(toProductCategoryDTO)
+    ),
+    count: Number(value),
+  };
 }
 
+/**
+ * Lists collections that contain at least one published product in one of the
+ * caller's sales channels.
+ */
 export async function listStorefrontCollections(
   db: CommerceDatabase,
   storeId: string,
-  params: ListParams
+  params: ListParams,
+  salesChannelIds: readonly string[],
+  locale?: string
 ): Promise<{ collections: ProductCollectionDTO[]; count: number }> {
-  return await listCollectionsForStore(db, storeId, params);
+  if (salesChannelIds.length === 0) {
+    return { collections: [], count: 0 };
+  }
+
+  const conditions: SQL[] = [
+    eq(productCollection.storeId, storeId),
+    isNull(productCollection.deletedAt),
+    exists(
+      db
+        .select({ productId: product.id })
+        .from(product)
+        .innerJoin(
+          productSalesChannel,
+          eq(productSalesChannel.productId, product.id)
+        )
+        .where(
+          and(
+            eq(product.collectionId, productCollection.id),
+            eq(product.storeId, storeId),
+            eq(product.status, "published"),
+            isNull(product.deletedAt),
+            productSalesChannelCondition(salesChannelIds)
+          )
+        )
+    ),
+  ];
+
+  if (params.q) {
+    const pattern = `%${params.q}%`;
+    const filter = or(
+      like(productCollection.title, pattern),
+      like(productCollection.handle, pattern)
+    );
+    if (filter) {
+      conditions.push(filter);
+    }
+  }
+
+  const where = and(...conditions);
+
+  const [{ value }] = await db
+    .select({ value: count() })
+    .from(productCollection)
+    .where(where);
+
+  const orderColumn =
+    params.order?.field === "title"
+      ? productCollection.title
+      : params.order?.field === "handle"
+        ? productCollection.handle
+        : productCollection.createdAt;
+  const orderDirection =
+    params.order?.direction === "asc" ? asc(orderColumn) : desc(orderColumn);
+
+  const rows = await db
+    .select()
+    .from(productCollection)
+    .where(where)
+    .orderBy(orderDirection)
+    .limit(params.limit)
+    .offset(params.offset);
+
+  return {
+    collections: await applyCollectionTranslationsForStore(
+      db,
+      storeId,
+      locale,
+      rows.map(toProductCollectionDTO)
+    ),
+    count: Number(value),
+  };
 }
 
 export async function listStorefrontRegions(

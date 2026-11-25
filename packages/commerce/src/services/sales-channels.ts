@@ -1,5 +1,6 @@
 import { and, asc, count, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { Metadata } from "../common/metadata";
@@ -181,16 +182,18 @@ export async function assertSalesChannelsForStore(
     return [];
   }
 
-  const rows = await db
-    .select()
-    .from(salesChannel)
-    .where(
-      and(
-        eq(salesChannel.storeId, storeId),
-        inArray(salesChannel.id, ids),
-        isNull(salesChannel.deletedAt)
+  const rows = await inChunks(ids, (part) =>
+    db
+      .select()
+      .from(salesChannel)
+      .where(
+        and(
+          eq(salesChannel.storeId, storeId),
+          inArray(salesChannel.id, part),
+          isNull(salesChannel.deletedAt)
+        )
       )
-    );
+  );
 
   if (rows.length !== ids.length) {
     throw new CommerceError("invalid_data", "Unknown sales channel");

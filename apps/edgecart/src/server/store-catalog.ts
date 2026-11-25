@@ -12,7 +12,7 @@ import {
     parseListParams,
     resolveStorefrontContext,
 } from "@edgecart/commerce";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
 
@@ -30,6 +30,10 @@ function readQuantity(value: string | undefined): number | undefined {
     return quantity;
 }
 
+function readLocale(c: Context<HonoRuntimeContext>): string | undefined {
+    return c.req.header("x-medusa-locale") || c.req.query("locale") || undefined;
+}
+
 router.get("/store/products", requirePublishableKey, async (c) => {
     const params = parseListParams(c.req.query(), {
         defaultLimit: 20,
@@ -43,6 +47,7 @@ router.get("/store/products", requirePublishableKey, async (c) => {
             regionId: c.req.query("region_id") || undefined,
             currencyCode: c.req.query("currency_code") || undefined,
             quantity: readQuantity(c.req.query("quantity")),
+            salesChannelIds: c.get("salesChannelIds") ?? [],
         }
     );
 
@@ -57,7 +62,7 @@ router.get("/store/products", requirePublishableKey, async (c) => {
             categoryId: c.req.query("category_id") || undefined,
         },
         context,
-        c.req.header("x-medusa-locale") || c.req.query("locale") || undefined
+        readLocale(c)
     );
 
     return c.json(
@@ -73,6 +78,7 @@ router.get("/store/products/:id", requirePublishableKey, async (c) => {
             regionId: c.req.query("region_id") || undefined,
             currencyCode: c.req.query("currency_code") || undefined,
             quantity: readQuantity(c.req.query("quantity")),
+            salesChannelIds: c.get("salesChannelIds") ?? [],
         }
     );
 
@@ -81,7 +87,7 @@ router.get("/store/products/:id", requirePublishableKey, async (c) => {
         c.get("storeId")!,
         c.req.param("id"),
         context,
-        c.req.header("x-medusa-locale") || c.req.query("locale") || undefined
+        readLocale(c)
     );
 
     return c.json(entityResponse("product", product));
@@ -100,7 +106,9 @@ router.get(
         const result = await listStorefrontCategories(
             c.get("db"),
             c.get("storeId")!,
-            params
+            params,
+            c.get("salesChannelIds") ?? [],
+            readLocale(c)
         );
 
         return c.json(
@@ -127,7 +135,9 @@ router.get(
         const result = await listStorefrontCollections(
             c.get("db"),
             c.get("storeId")!,
-            params
+            params,
+            c.get("salesChannelIds") ?? [],
+            readLocale(c)
         );
 
         return c.json(

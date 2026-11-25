@@ -1,9 +1,15 @@
 import { getDb } from "@/server/db";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { recordAuditLog } from "@edgecart/commerce";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+interface AuditResource {
+    resource: string | null;
+    resourceId: string | null;
+}
 
 /**
  * Adds `x-request-id` and emits one structured log line per request so
@@ -33,9 +39,51 @@ export const requestObservability = createMiddleware<HonoRuntimeContext>(
     }
 );
 
+function pathSegments(path: string): string[] {
+    return path.split("/").filter(Boolean);
+}
+
 /**
- * Records successful mutations in `audit_log`. Auth routes are skipped
- * because they handle credentials; failed requests are not audited.
+ * Resolve the audited resource from the matched route pattern rather than raw
+ * path slicing. The first static segment (after an optional `store` prefix)
+ * is the resource, and a `:id` param in the same route identifies the row.
+ * Unmatched requests (the router fell back to `*`) have no resource.
+ */
+function deriveAuditResource(
+    c: Context<HonoRuntimeContext>
+): AuditResource | null {
+    const routeSegments = pathSegments(c.req.routePath);
+    if (routeSegments.length === 0 || routeSegments.includes("*")) {
+        return null;
+    }
+
+    const segments =
+        routeSegments[0] === "api" ? routeSegments.slice(1) : routeSegments;
+    const storefront = segments[0] === "store";
+    const resourceIndex = storefront ? 1 : 0;
+    const resourceSegment = segments[resourceIndex];
+
+    if (!resourceSegment && !storefront) {
+        return { resource: null, resourceId: null };
+    }
+
+    const resource = resourceSegment?.startsWith(":")
+        ? resourceSegment.slice(1)
+        : resourceSegment ?? "store";
+    const hasIdParam = segments
+        .slice(resourceIndex + 1)
+        .some((segment) => segment === ":id");
+
+    return {
+        resource,
+        resourceId: hasIdParam ? c.req.param("id") ?? null : null,
+    };
+}
+
+/**
+ * Records mutations in `audit_log`, including requests that ended in a 4xx or
+ * 5xx response. Auth routes are skipped because they handle credentials, and
+ * unmatched routes are ignored because they have no resource to audit.
  */
 export const auditMutations = createMiddleware<HonoRuntimeContext>(
     async (c, next) => {
@@ -43,20 +91,18 @@ export const auditMutations = createMiddleware<HonoRuntimeContext>(
 
         if (
             !MUTATING_METHODS.has(c.req.method) ||
-            c.res.status >= 400 ||
             c.req.path.startsWith("/api/auth")
         ) {
             return;
         }
 
+        const derived = deriveAuditResource(c);
+        if (!derived) {
+            return;
+        }
+
         const session = c.get("session");
         const apiKeyId = c.get("apiKeyId");
-        const segments = c.req.path.split("/").filter(Boolean);
-        const resource =
-            segments[1] === "store"
-                ? segments[2] ?? "store"
-                : segments[1] ?? null;
-        const last = segments[segments.length - 1];
         const actorType = session
             ? "user"
             : apiKeyId
@@ -77,25 +123,41 @@ export const auditMutations = createMiddleware<HonoRuntimeContext>(
             }
         }
 
+        let started = false;
+        const writeAudit = async () => {
+            if (started) {
+                return;
+            }
+            started = true;
+
+            try {
+                await recordAuditLog(getDb(), {
+                    storeId,
+                    actorId: session?.user.id ?? apiKeyId ?? null,
+                    actorType,
+                    method: c.req.method,
+                    path: c.req.path,
+                    resource: derived.resource,
+                    resourceId: derived.resourceId,
+                    statusCode: c.res.status,
+                    requestId: c.get("requestId") ?? null,
+                    ip:
+                        c.req.header("cf-connecting-ip") ??
+                        c.req.header("x-forwarded-for") ??
+                        null,
+                    userAgent: c.req.header("user-agent") ?? null,
+                });
+            } catch (error) {
+                console.error("Failed to write audit log", error);
+            }
+        };
+
+        // `executionCtx` throws when the app runs outside a Worker (e.g.
+        // `app.request()`), so fall back to awaiting the insert.
         try {
-            await recordAuditLog(getDb(), {
-                storeId,
-                actorId: session?.user.id ?? apiKeyId ?? null,
-                actorType,
-                method: c.req.method,
-                path: c.req.path,
-                resource,
-                resourceId: last && last !== resource ? last : null,
-                statusCode: c.res.status,
-                requestId: c.get("requestId") ?? null,
-                ip:
-                    c.req.header("cf-connecting-ip") ??
-                    c.req.header("x-forwarded-for") ??
-                    null,
-                userAgent: c.req.header("user-agent") ?? null,
-            });
-        } catch (error) {
-            console.error("Failed to write audit log", error);
+            c.executionCtx.waitUntil(writeAudit());
+        } catch {
+            await writeAudit();
         }
     }
 );

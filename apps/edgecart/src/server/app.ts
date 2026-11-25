@@ -5,10 +5,12 @@ import {
 } from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { fieldSelection } from "@/server/middlewares/fields";
+import { idempotentAdminMutations } from "@/server/middlewares/idempotency";
 import {
     auditMutations,
     requestObservability,
 } from "@/server/middlewares/observability";
+import { rateLimit } from "@/server/middlewares/ratelimit";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { router as apiKeyRouter } from "./api-keys";
@@ -55,6 +57,8 @@ app.use(
 
 app.use("*", requestObservability);
 app.use("*", auditMutations);
+app.use("*", idempotentAdminMutations);
+app.use("/store/*", rateLimit("basic"));
 app.use("*", fieldSelection);
 
 app.route("/", authRouter);

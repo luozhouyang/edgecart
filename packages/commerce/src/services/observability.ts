@@ -8,6 +8,7 @@ import {
   toOutboxEventDTO,
   type AuditLogDTO,
   type OutboxEventDTO,
+  type OutboxEventRow,
 } from "../dto/observability";
 import { auditLog, outboxEvent } from "../schema/observability";
 
@@ -125,16 +126,131 @@ export async function listOutboxEventsForStore(
   return rows.map(toOutboxEventDTO);
 }
 
+/** How long a claimed event stays invisible to other drainers. */
+export const OUTBOX_LEASE_MS = 60_000;
+/** Failed deliveries are retried until this many attempts, then marked failed. */
+export const OUTBOX_MAX_ATTEMPTS = 5;
+/** First retry delay; doubles on every failed attempt. */
+const OUTBOX_BACKOFF_MS = 30_000;
+
+export interface DrainOutboxOptions {
+  /**
+   * Publishes one event (queue producer, webhook, ...). Defaults to a no-op.
+   * When it throws, the row is retried with exponential backoff.
+   */
+  deliver?: (event: OutboxEventDTO) => Promise<void>;
+}
+
 /**
- * Marks pending events as processed. Delivery to an external queue/publisher
- * is intentionally out of scope; callers can swap this for a Queue producer.
+ * Drizzle's D1 driver returns the raw `D1Result`; SQLite-backed test drivers
+ * expose `changes` directly. Treat anything unrecognized as "not applied" so
+ * an unclaimed row is never delivered.
+ */
+function appliedRowCount(result: unknown): number {
+  if (typeof result !== "object" || result === null) {
+    return 0;
+  }
+
+  const meta = (result as { meta?: { changes?: unknown } }).meta;
+  if (typeof meta?.changes === "number") {
+    return meta.changes;
+  }
+
+  const changes = (result as { changes?: unknown }).changes;
+  return typeof changes === "number" ? changes : 0;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message.slice(0, 1000);
+  }
+  return String(error).slice(0, 1000);
+}
+
+/**
+ * Claim a single pending event for this drainer with an optimistic CAS:
+ * bump `available_at` into the future only while the row is still pending,
+ * has the same attempt count and is currently available. D1 serializes
+ * writes, so exactly one concurrent drainer sees `changes === 1`.
+ */
+async function claimOutboxEvent(
+  db: CommerceDatabase,
+  storeId: string,
+  row: OutboxEventRow,
+  now: Date,
+  leaseUntil: Date
+): Promise<boolean> {
+  const result = await db
+    .update(outboxEvent)
+    .set({ availableAt: leaseUntil })
+    .where(
+      and(
+        eq(outboxEvent.id, row.id),
+        eq(outboxEvent.storeId, storeId),
+        eq(outboxEvent.status, "pending"),
+        eq(outboxEvent.attempts, row.attempts),
+        lte(outboxEvent.availableAt, now)
+      )
+    )
+    .run();
+
+  return appliedRowCount(result) === 1;
+}
+
+async function recordOutboxFailure(
+  db: CommerceDatabase,
+  storeId: string,
+  row: OutboxEventRow,
+  error: unknown
+): Promise<void> {
+  const attempts = row.attempts + 1;
+  const exhausted = attempts >= OUTBOX_MAX_ATTEMPTS;
+  const backoffMs = OUTBOX_BACKOFF_MS * 2 ** Math.max(attempts - 1, 0);
+
+  try {
+    await db
+      .update(outboxEvent)
+      .set({
+        status: exhausted ? "failed" : "pending",
+        attempts,
+        error: errorMessage(error),
+        availableAt: new Date(Date.now() + backoffMs),
+      })
+      .where(
+        and(
+          eq(outboxEvent.id, row.id),
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.status, "pending"),
+          eq(outboxEvent.attempts, row.attempts)
+        )
+      );
+  } catch (updateError) {
+    // The lease expires on its own, so the event becomes deliverable again.
+    console.error(
+      `Failed to record outbox delivery failure for ${row.id}`,
+      updateError
+    );
+  }
+}
+
+/**
+ * Drains pending events for one store. Each row is claimed through a
+ * conditional UPDATE before delivery, so concurrent drains never deliver the
+ * same row twice. A row is only marked `processed` after `deliver` (when
+ * provided) succeeds; failed deliveries keep the row pending with a
+ * backoff (or mark it `failed` after `OUTBOX_MAX_ATTEMPTS`).
+ *
+ * Delivery is at-least-once: if a worker dies after delivery but before the
+ * `processed` update, the lease expires and the event is delivered again.
  */
 export async function drainOutboxEventsForStore(
   db: CommerceDatabase,
   storeId: string,
-  limit = 20
+  limit = 20,
+  options: DrainOutboxOptions = {}
 ): Promise<{ drained: number; events: OutboxEventDTO[] }> {
   const now = new Date();
+  const leaseUntil = new Date(now.getTime() + OUTBOX_LEASE_MS);
   const rows = await db
     .select()
     .from(outboxEvent)
@@ -148,31 +264,73 @@ export async function drainOutboxEventsForStore(
     .orderBy(asc(outboxEvent.createdAt))
     .limit(Math.min(Math.max(limit, 1), 100));
 
-  if (rows.length > 0) {
-    await db.batch(
-      rows.map((row) =>
-        db
-          .update(outboxEvent)
-          .set({
-            status: "processed",
-            processedAt: now,
-            attempts: row.attempts + 1,
-          })
-          .where(eq(outboxEvent.id, row.id))
-      ) as never
-    );
-  }
+  const drained: OutboxEventDTO[] = [];
 
-  return {
-    drained: rows.length,
-    events: rows.map((row) =>
+  for (const row of rows) {
+    if (!(await claimOutboxEvent(db, storeId, row, now, leaseUntil))) {
+      // Another drainer won the claim or the row changed underneath us.
+      continue;
+    }
+
+    const event = toOutboxEventDTO(row);
+
+    try {
+      if (options.deliver) {
+        await options.deliver(event);
+      }
+    } catch (error) {
+      console.error(`Outbox delivery failed for ${row.id}`, error);
+      await recordOutboxFailure(db, storeId, row, error);
+      continue;
+    }
+
+    const processedAt = new Date();
+    const attempts = row.attempts + 1;
+
+    try {
+      const result = await db
+        .update(outboxEvent)
+        .set({
+          status: "processed",
+          processedAt,
+          attempts,
+          error: null,
+        })
+        .where(
+          and(
+            eq(outboxEvent.id, row.id),
+            eq(outboxEvent.storeId, storeId),
+            eq(outboxEvent.status, "pending"),
+            eq(outboxEvent.attempts, row.attempts)
+          )
+        );
+
+      if (appliedRowCount(result) !== 1) {
+        console.error(
+          `Outbox event ${row.id} changed before it was marked processed`
+        );
+        continue;
+      }
+    } catch (error) {
+      // Leave the row claimed (the lease expires) so it is retried.
+      console.error(
+        `Failed to mark outbox event ${row.id} processed`,
+        error
+      );
+      continue;
+    }
+
+    drained.push(
       toOutboxEventDTO({
         ...row,
         status: "processed",
-        processedAt: now,
-        attempts: row.attempts + 1,
-        updatedAt: now,
+        processedAt,
+        attempts,
+        updatedAt: processedAt,
       })
-    ),
-  };
+    );
+  }
+
+  return { drained: drained.length, events: drained };
 }
+

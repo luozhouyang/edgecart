@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { chunk } from "../common/chunks";
 import { CommerceError } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import {
@@ -7,7 +8,11 @@ import {
   requiredString,
 } from "../common/validation";
 import type { CommerceDatabase } from "../db";
-import type { ProductDTO } from "../dto/product";
+import type {
+  ProductCategoryDTO,
+  ProductCollectionDTO,
+  ProductDTO,
+} from "../dto/product";
 import {
   toTranslationDTO,
   type TranslationDTO,
@@ -21,8 +26,8 @@ import {
 const ALLOWED_FIELDS: Record<TranslationEntityType, string[]> = {
   product: ["title", "subtitle", "description", "handle"],
   product_variant: ["title"],
-  product_collection: ["title"],
-  product_category: ["name"],
+  product_collection: ["title", "handle"],
+  product_category: ["name", "description", "handle"],
 };
 
 export async function upsertTranslationsForStore(
@@ -135,63 +140,207 @@ export async function applyProductTranslationsForStore(
   const variantIds = products.flatMap((product) =>
     product.variants.map((variant) => variant.id)
   );
+  const collectionIds = products
+    .map((product) => product.collection?.id)
+    .filter(isString);
+  const categoryIds = products.flatMap((product) =>
+    product.categories.map((category) => category.id)
+  );
 
-  const rows = await db
-    .select()
-    .from(translation)
-    .where(
-      and(
-        eq(translation.storeId, storeId),
-        eq(translation.locale, locale),
-        or(
-          and(
-            eq(translation.entityType, "product"),
-            inArray(translation.entityId, productIds)
-          ),
-          variantIds.length > 0
-            ? and(
-                eq(translation.entityType, "product_variant"),
-                inArray(translation.entityId, variantIds)
-              )
-            : undefined
-        )
-      )
-    );
+  const [
+    productValues,
+    variantValues,
+    collectionValues,
+    categoryValues,
+  ] = await Promise.all([
+    loadTranslationValuesForStore(db, storeId, locale, "product", productIds),
+    loadTranslationValuesForStore(
+      db,
+      storeId,
+      locale,
+      "product_variant",
+      variantIds
+    ),
+    loadTranslationValuesForStore(
+      db,
+      storeId,
+      locale,
+      "product_collection",
+      collectionIds
+    ),
+    loadTranslationValuesForStore(
+      db,
+      storeId,
+      locale,
+      "product_category",
+      categoryIds
+    ),
+  ]);
 
-  const byKey = new Map<string, string>();
-  for (const row of rows) {
-    byKey.set(`${row.entityType}:${row.entityId}:${row.field}`, row.value);
-  }
-
-  if (byKey.size === 0) {
+  if (
+    productValues.size === 0 &&
+    variantValues.size === 0 &&
+    collectionValues.size === 0 &&
+    categoryValues.size === 0
+  ) {
     return products;
   }
 
   return products.map((product) => ({
     ...product,
-    ...(byKey.has(`product:${product.id}:title`)
-      ? { title: byKey.get(`product:${product.id}:title`)! }
+    ...(productValues.has(`${product.id}:title`)
+      ? { title: productValues.get(`${product.id}:title`)! }
       : {}),
-    ...(byKey.has(`product:${product.id}:subtitle`)
-      ? { subtitle: byKey.get(`product:${product.id}:subtitle`)! }
+    ...(productValues.has(`${product.id}:subtitle`)
+      ? { subtitle: productValues.get(`${product.id}:subtitle`)! }
       : {}),
-    ...(byKey.has(`product:${product.id}:description`)
-      ? { description: byKey.get(`product:${product.id}:description`)! }
+    ...(productValues.has(`${product.id}:description`)
+      ? { description: productValues.get(`${product.id}:description`)! }
       : {}),
-    ...(byKey.has(`product:${product.id}:handle`)
-      ? { handle: byKey.get(`product:${product.id}:handle`)! }
+    ...(productValues.has(`${product.id}:handle`)
+      ? { handle: productValues.get(`${product.id}:handle`)! }
       : {}),
+    collection: product.collection
+      ? translateCollection(product.collection, collectionValues)
+      : null,
+    categories: product.categories.map((category) =>
+      translateCategory(category, categoryValues)
+    ),
     variants: product.variants.map((variant) => ({
       ...variant,
-      ...(byKey.has(`product_variant:${variant.id}:title`)
-        ? {
-            title: byKey.get(
-              `product_variant:${variant.id}:title`
-            )!,
-          }
+      ...(variantValues.has(`${variant.id}:title`)
+        ? { title: variantValues.get(`${variant.id}:title`)! }
         : {}),
     })),
   }));
+}
+
+export async function applyCategoryTranslationsForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  locale: string | undefined,
+  categories: ProductCategoryDTO[]
+): Promise<ProductCategoryDTO[]> {
+  if (!locale || categories.length === 0) {
+    return categories;
+  }
+
+  const values = await loadTranslationValuesForStore(
+    db,
+    storeId,
+    locale,
+    "product_category",
+    categories.map((category) => category.id)
+  );
+
+  if (values.size === 0) {
+    return categories;
+  }
+
+  return categories.map((category) => translateCategory(category, values));
+}
+
+export async function applyCollectionTranslationsForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  locale: string | undefined,
+  collections: ProductCollectionDTO[]
+): Promise<ProductCollectionDTO[]> {
+  if (!locale || collections.length === 0) {
+    return collections;
+  }
+
+  const values = await loadTranslationValuesForStore(
+    db,
+    storeId,
+    locale,
+    "product_collection",
+    collections.map((collection) => collection.id)
+  );
+
+  if (values.size === 0) {
+    return collections;
+  }
+
+  return collections.map((collection) =>
+    translateCollection(collection, values)
+  );
+}
+
+function translateCategory(
+  category: ProductCategoryDTO,
+  values: Map<string, string>
+): ProductCategoryDTO {
+  return {
+    ...category,
+    ...(values.has(`${category.id}:name`)
+      ? { name: values.get(`${category.id}:name`)! }
+      : {}),
+    ...(values.has(`${category.id}:description`)
+      ? { description: values.get(`${category.id}:description`)! }
+      : {}),
+    ...(values.has(`${category.id}:handle`)
+      ? { handle: values.get(`${category.id}:handle`)! }
+      : {}),
+  };
+}
+
+function translateCollection(
+  collection: ProductCollectionDTO,
+  values: Map<string, string>
+): ProductCollectionDTO {
+  return {
+    ...collection,
+    ...(values.has(`${collection.id}:title`)
+      ? { title: values.get(`${collection.id}:title`)! }
+      : {}),
+    ...(values.has(`${collection.id}:handle`)
+      ? { handle: values.get(`${collection.id}:handle`)! }
+      : {}),
+  };
+}
+
+function isString(value: string | null | undefined): value is string {
+  return typeof value === "string";
+}
+
+/**
+ * Loads `entityId:field -> value` for one locale/entity type. Entity IDs are
+ * chunked so translation reads stay under D1's bound-parameter limit.
+ */
+async function loadTranslationValuesForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  locale: string,
+  entityType: TranslationEntityType,
+  entityIds: readonly string[]
+): Promise<Map<string, string>> {
+  const values = new Map<string, string>();
+  const ids = Array.from(new Set(entityIds));
+
+  for (const part of chunk(ids)) {
+    const rows = await db
+      .select({
+        entityId: translation.entityId,
+        field: translation.field,
+        value: translation.value,
+      })
+      .from(translation)
+      .where(
+        and(
+          eq(translation.storeId, storeId),
+          eq(translation.locale, locale),
+          eq(translation.entityType, entityType),
+          inArray(translation.entityId, part)
+        )
+      );
+
+    for (const row of rows) {
+      values.set(`${row.entityId}:${row.field}`, row.value);
+    }
+  }
+
+  return values;
 }
 
 function parseTranslationInput(input: unknown): {

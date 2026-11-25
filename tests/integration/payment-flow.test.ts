@@ -1133,6 +1133,94 @@ describe("stripe webhook reconciliation", () => {
     expect(collection.payments[0].refunds[0].error).toBeNull();
   });
 
+  test("ignores a late success that would exceed the captured amount", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+
+    const refundObject = (id: string) => ({
+      id,
+      object: "refund",
+      status: "succeeded",
+      amount: 6_000,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: id.replace("re_", "ref_"),
+      },
+    });
+
+    const send = async (
+      eventId: string,
+      type: string,
+      object: Record<string, unknown>
+    ) => {
+      await handlePaymentWebhookEvent(db, "stripe", {
+        id: eventId,
+        type,
+        data: { object },
+        raw: { id: eventId, type, data: { object } },
+      });
+    };
+
+    const first = refundObject("re_first");
+    await send("evt_first_succeeded", "refund.created", first);
+    await send("evt_first_failed", "refund.updated", {
+      ...first,
+      status: "failed",
+    });
+
+    // Another refund now consumes the whole captured amount.
+    await send("evt_second_succeeded", "refund.created", refundObject("re_second"));
+
+    // A late success for the reversed refund cannot be recorded. The trigger
+    // aborts the batch; the handler acknowledges the event without retrying
+    // forever and without corrupting the counters.
+    await send("evt_first_late_success", "refund.updated", first);
+
+    const collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(6_000);
+    expect(
+      collection.payments[0].refunds.map((row) => row.status).sort()
+    ).toEqual(["failed", "succeeded"]);
+
+    const [lateEvent] = await db
+      .select()
+      .from(paymentWebhookEvent)
+      .where(eq(paymentWebhookEvent.eventId, "evt_first_late_success"));
+    expect(lateEvent.processedAt).not.toBeNull();
+  });
+
   test("resolves a dashboard refund from the provider intent id", async () => {
     const { db, storeId, collectionId } = await seedPaymentCollection();
     const fake = createFakeExternalProvider();

@@ -1,10 +1,13 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import {
+  deliverPendingWebhookDeliveries,
   drainAllPendingOutbox,
+  fanOutWebhookDeliveriesForEvent,
   OUTBOX_PURGE_MAX_ROWS,
   OUTBOX_RETENTION_DAYS,
   purgeOutboxEvents,
+  WEBHOOK_DELIVERY_BATCH,
   type CommerceDatabase,
   type OutboxEventDTO,
 } from "@edgecart/commerce";
@@ -35,14 +38,7 @@ export interface OutboxWorkerEnv {
   OUTBOX_QUEUE: OutboxProducer;
 }
 
-interface ValidatedOutboxMessage {
-  id: string;
-  event_type: string;
-  store_id: string;
-  aggregate_type: string | null;
-  aggregate_id: string | null;
-  attempts: number | null;
-}
+type ValidatedOutboxMessage = OutboxEventDTO;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -71,13 +67,24 @@ function validateOutboxMessage(body: unknown): ValidatedOutboxMessage | null {
     return null;
   }
 
+  const createdAt =
+    nonEmptyString(body.created_at) ?? new Date().toISOString();
+
   return {
     id,
     event_type: eventType,
     store_id: storeId,
-    aggregate_type: nonEmptyString(body.aggregate_type),
-    aggregate_id: nonEmptyString(body.aggregate_id),
-    attempts: typeof body.attempts === "number" ? body.attempts : null,
+    aggregate_type: nonEmptyString(body.aggregate_type) ?? "",
+    aggregate_id: nonEmptyString(body.aggregate_id) ?? "",
+    payload: isRecord(body.payload) ? body.payload : {},
+    status: nonEmptyString(body.status) ?? "processed",
+    attempts: typeof body.attempts === "number" ? body.attempts : 0,
+    available_at: nonEmptyString(body.available_at) ?? createdAt,
+    processed_at: nonEmptyString(body.processed_at),
+    error: nonEmptyString(body.error),
+    metadata: isRecord(body.metadata) ? body.metadata : {},
+    created_at: createdAt,
+    updated_at: nonEmptyString(body.updated_at) ?? createdAt,
   };
 }
 
@@ -97,11 +104,20 @@ export default {
     _ctx: ExecutionContext
   ): Promise<void> {
     const db = drizzle(env.DB) as unknown as CommerceDatabase;
+    let webhookDeliveries = 0;
 
     const result = await drainAllPendingOutbox(db, {
       storeLimit: 20,
       perStoreLimit: 10,
       deliver: async (event: OutboxEventDTO): Promise<void> => {
+        // Fan out webhook rows before the outbox marks the event processed:
+        // a D1 failure here keeps the event pending so the next tick retries
+        // it. The unique (endpoint_id, event_id) index makes this idempotent
+        // when the queue redelivers the same event.
+        webhookDeliveries += await fanOutWebhookDeliveriesForEvent(
+          db,
+          event
+        );
         // A successful send marks the row processed; a failed send is retried
         // by the outbox with exponential backoff.
         await env.OUTBOX_QUEUE.send(event);
@@ -117,10 +133,34 @@ export default {
         event: "outbox.drain",
         stores: result.stores,
         drained: result.drained,
+        webhook_deliveries: webhookDeliveries,
         error_count: result.errorCount,
         failed_store_ids: failedStoreIds,
       })
     );
+
+    try {
+      const deliveries = await deliverPendingWebhookDeliveries(db, {
+        limit: WEBHOOK_DELIVERY_BATCH,
+      });
+      console.log(
+        JSON.stringify({
+          event: "webhook.deliver",
+          attempted: deliveries.attempted,
+          delivered: deliveries.delivered,
+          failed: deliveries.failed,
+        })
+      );
+    } catch (error) {
+      // Outbox rows are already durable; a delivery failure is retried by the
+      // next tick from the webhook_delivery table.
+      console.error(
+        JSON.stringify({
+          event: "webhook.deliver.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
 
     try {
       const purge = await purgeOutboxEvents(db, {

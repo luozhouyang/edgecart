@@ -36,6 +36,7 @@ import { router as storeCatalogRouter } from "./store-catalog";
 import { router as storeRouter } from "./stores";
 import { router as taxRouter } from "./tax";
 import { router as translationRouter } from "./translations";
+import { router as webhookRouter } from "./webhooks";
 
 const app = new Hono<HonoRuntimeContext>().basePath("/api");
 
@@ -83,6 +84,7 @@ app.route("/", cartRouter);
 app.route("/", orderRouter);
 app.route("/", orderChangeRouter);
 app.route("/", observabilityRouter);
+app.route("/", webhookRouter);
 app.route("/", paymentRouter);
 app.route("/", storeCatalogRouter);
 

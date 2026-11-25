@@ -427,6 +427,20 @@ domain events (`order.created`, `order.canceled`, `order.archived`,
 publishes each event to an `OUTBOX_QUEUE` producer binding when one is
 configured; otherwise it only marks events processed.
 
+Stores can subscribe external webhooks with `POST /api/webhook-endpoints`
+(`url`, `events`, optional `description`/`active`; `["*"]` means all events).
+The full signing secret is returned only by create and
+`POST /api/webhook-endpoints/:id/rotate-secret`; reads expose a redacted
+form, and `GET /api/webhook-deliveries` lists delivery attempts. URLs must be
+absolute `http(s)` and cannot target localhost or private addresses.
+Delivery is driven by the outbox worker: when an event is drained, one
+`webhook_delivery` row is inserted per matching endpoint in the same tick
+(unique per endpoint and event), then the cron posts the event with an
+`x-edgecart-signature: t=<unix>,v1=<hmac-sha256(t + "." + body)>` header.
+Non-2xx responses and network errors retry with exponential backoff up to
+five attempts; `410 Gone` deactivates the endpoint. Delivery is
+at-least-once, so receivers must dedupe by the event `id`.
+
 The `apps/edgecart/workers/outbox` Worker runs a one-minute cron that drains
 stores with pending events and publishes them to `edgecart-outbox`; its queue
 consumer validates and acks messages, retrying malformed ones into
@@ -440,7 +454,10 @@ Unlike Medusa's post-workflow event bus, the outbox survives a crash between
 commit and publish. Run it locally with `pnpm --filter edgecart
 outbox:dev` (add `outbox:dev:scheduled` to trigger the cron via
 `/__scheduled`). The queue and DLQ must be created before deploying the worker;
-local Wrangler emulates them. `GET /api/health` checks the database.
+local Wrangler emulates them. For remote rollout, after the remote D1
+migration: `wrangler queues create edgecart-outbox`, `wrangler queues create
+edgecart-outbox-dlq`, then `pnpm --filter edgecart outbox:deploy` and deploy
+the main app. `GET /api/health` checks the database.
 
 ## Known limitations
 
@@ -465,8 +482,9 @@ local Wrangler emulates them. `GET /api/health` checks the database.
   Medusa).
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
-  `workers/outbox`. Its consumer currently logs events; downstream handlers
-  should be added when integrations need them.
+  `workers/outbox`. Its consumer currently logs events; external webhook
+  subscribers are the supported downstream integration, and additional queue
+  handlers should be added when other integrations need them.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
 - The admin store selector creates stores, but there is no storefront
   checkout/payment UI; Stripe returns `client_secret` for a future client.

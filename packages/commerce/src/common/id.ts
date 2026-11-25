@@ -99,6 +99,8 @@ export const ID_PREFIX = {
   translation: "trans",
   auditLog: "audit",
   outboxEvent: "obx",
+  webhookEndpoint: "whook",
+  webhookDelivery: "whdel",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

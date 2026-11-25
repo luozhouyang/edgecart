@@ -126,6 +126,19 @@ GET/POST            /api/promotions
 GET/POST/DELETE     /api/promotions/:id
 POST                /api/promotions/:id/rules
 DELETE              /api/promotion-rules/:id
+GET/POST            /api/orders/:id/returns
+GET                 /api/returns/:id
+POST                /api/returns/:id/receive
+POST                /api/returns/:id/cancel
+GET/POST            /api/orders/:id/claims
+GET                 /api/claims/:id
+GET/POST            /api/orders/:id/exchanges
+GET                 /api/exchanges/:id
+GET                 /api/orders/:id/order-changes
+GET                 /api/order-changes/:id
+POST                /api/order-changes/:id/confirm
+POST                /api/order-changes/:id/decline
+POST                /api/order-changes/:id/cancel
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -227,6 +240,18 @@ the taxable base is reduced before tax, and `cart.promotions` lists each
 promotion's amount. Checkout increments `promotion.used` and campaign budget
 atomically; limits, campaign windows, and exhausted budgets stop further use.
 `buyget` promotion type is reserved but not computed yet.
+
+Returns, claims, and exchanges are staged as `order_change` records. Creating
+one stores the requested items and leaves the order untouched; confirming via
+`POST /api/order-changes/:id/confirm` bumps `order.version` and writes new
+`order_item` version rows (`return_requested_quantity`) inside one batch, so
+older versions remain intact. `POST /api/returns/:id/receive` records received
+and damaged quantities and restocks inventory from the order's fulfillment
+allocations, refusing over-receipt. Exchange `additional_items` resolve the
+current price, create new order line/version rows with inventory reservations,
+and extend the latest `order_summary` totals. Declining or canceling a change
+is limited to unconfirmed/unreceived states; canceling a confirmed return
+bumps the order again and reverts `return_requested_quantity`.
 
 ## Development
 

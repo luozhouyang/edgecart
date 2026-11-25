@@ -7,6 +7,7 @@ export * from "./fulfillment";
 export * from "./idempotency";
 export * from "./inventory";
 export * from "./order";
+export * from "./order-change";
 export * from "./payment";
 export * from "./pricing";
 export * from "./promotion";

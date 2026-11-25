@@ -86,6 +86,14 @@ export const ID_PREFIX = {
   applicationMethod: "appmeth",
   promotionRule: "promrule",
   cartPromotion: "cartpromo",
+  orderChange: "ordchg",
+  orderChangeAction: "ordchga",
+  orderReturn: "ordret",
+  orderReturnItem: "ordreti",
+  orderClaim: "ordclm",
+  orderClaimItem: "ordclmi",
+  orderExchange: "ordexc",
+  orderExchangeItem: "ordexci",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

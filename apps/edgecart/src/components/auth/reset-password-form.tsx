@@ -41,6 +41,7 @@ export function ResetPasswordForm() {
         try {
             const result = await resetPassword({
                 newPassword: password,
+                token,
             });
 
             if (result.error) {

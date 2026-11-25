@@ -1537,25 +1537,60 @@ async function planReservations(
       const withEnough = levels.find(
         (level) => level.stockedQuantity - level.reservedQuantity >= required
       );
-      const chosen = withEnough ?? (allowBackorder ? levels[0] : undefined);
 
-      if (!chosen) {
-        const available =
-          levels[0].stockedQuantity - levels[0].reservedQuantity;
-        throw new CommerceError(
-          "conflict",
-          `Insufficient stock for ${item.variant_sku ?? item.title}: required ${required}, available ${available}`
-        );
+      if (withEnough) {
+        plans.push({
+          id: newId(ID_PREFIX.reservationItem),
+          inventoryItemId: link.inventoryItemId,
+          lineItemId,
+          locationId: withEnough.locationId,
+          quantity: required,
+          allowBackorder,
+        });
+        continue;
       }
 
-      plans.push({
-        id: newId(ID_PREFIX.reservationItem),
-        inventoryItemId: link.inventoryItemId,
-        lineItemId,
-        locationId: chosen.locationId,
-        quantity: required,
-        allowBackorder,
-      });
+      if (allowBackorder) {
+        plans.push({
+          id: newId(ID_PREFIX.reservationItem),
+          inventoryItemId: link.inventoryItemId,
+          lineItemId,
+          locationId: levels[0].locationId,
+          quantity: required,
+          allowBackorder,
+        });
+        continue;
+      }
+
+      // No single location has enough stock; split the reservation across
+      // locations so total availability, not per-location availability, is
+      // what limits the order.
+      let remaining = required;
+      let totalAvailable = 0;
+      for (const level of levels) {
+        const available = level.stockedQuantity - level.reservedQuantity;
+        totalAvailable += Math.max(0, available);
+        if (remaining <= 0 || available <= 0) {
+          continue;
+        }
+        const take = Math.min(remaining, available);
+        plans.push({
+          id: newId(ID_PREFIX.reservationItem),
+          inventoryItemId: link.inventoryItemId,
+          lineItemId,
+          locationId: level.locationId,
+          quantity: take,
+          allowBackorder,
+        });
+        remaining -= take;
+      }
+
+      if (remaining > 0) {
+        throw new CommerceError(
+          "conflict",
+          `Insufficient stock for ${item.variant_sku ?? item.title}: required ${required}, available ${totalAvailable}`
+        );
+      }
     }
   }
 

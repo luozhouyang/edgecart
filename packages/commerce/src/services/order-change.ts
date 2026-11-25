@@ -1873,30 +1873,66 @@ async function buildAddedLineStatements(
     const withEnough = levels.find(
       (level) => level.stockedQuantity - level.reservedQuantity >= required
     );
-    const chosen =
-      withEnough ??
-      (variant.variant.allowBackorder ? levels[0] : undefined);
 
-    if (!chosen) {
-      const available =
-        levels[0].stockedQuantity - levels[0].reservedQuantity;
-      throw new CommerceError(
-        "conflict",
-        `Insufficient stock for variant ${variantId}: required ${required}, available ${available}`
+    if (withEnough) {
+      statements.push(
+        db.insert(reservationItem).values({
+          id: newId(ID_PREFIX.reservationItem),
+          storeId,
+          inventoryItemId: link.inventoryItemId,
+          lineItemId: lineId,
+          locationId: withEnough.locationId,
+          quantity: required,
+          allowBackorder: variant.variant.allowBackorder,
+        })
       );
+      continue;
     }
 
-    statements.push(
-      db.insert(reservationItem).values({
-        id: newId(ID_PREFIX.reservationItem),
-        storeId,
-        inventoryItemId: link.inventoryItemId,
-        lineItemId: lineId,
-        locationId: chosen.locationId,
-        quantity: required,
-        allowBackorder: variant.variant.allowBackorder,
-      })
-    );
+    if (variant.variant.allowBackorder) {
+      statements.push(
+        db.insert(reservationItem).values({
+          id: newId(ID_PREFIX.reservationItem),
+          storeId,
+          inventoryItemId: link.inventoryItemId,
+          lineItemId: lineId,
+          locationId: levels[0].locationId,
+          quantity: required,
+          allowBackorder: true,
+        })
+      );
+      continue;
+    }
+
+    let remaining = required;
+    let totalAvailable = 0;
+    for (const level of levels) {
+      const available = level.stockedQuantity - level.reservedQuantity;
+      totalAvailable += Math.max(0, available);
+      if (remaining <= 0 || available <= 0) {
+        continue;
+      }
+      const take = Math.min(remaining, available);
+      statements.push(
+        db.insert(reservationItem).values({
+          id: newId(ID_PREFIX.reservationItem),
+          storeId,
+          inventoryItemId: link.inventoryItemId,
+          lineItemId: lineId,
+          locationId: level.locationId,
+          quantity: take,
+          allowBackorder: false,
+        })
+      );
+      remaining -= take;
+    }
+
+    if (remaining > 0) {
+      throw new CommerceError(
+        "conflict",
+        `Insufficient stock for variant ${variantId}: required ${required}, available ${totalAvailable}`
+      );
+    }
   }
 
   return { statements, lineId, amount, totals };

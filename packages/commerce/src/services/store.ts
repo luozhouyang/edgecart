@@ -91,15 +91,18 @@ export async function assertStoreMembership(
   required: StoreRole = "viewer"
 ) {
   const [membership] = await db
-    .select()
+    .select({ member: storeMember })
     .from(storeMember)
+    .innerJoin(store, eq(store.id, storeMember.storeId))
     .where(
       and(
         eq(storeMember.storeId, storeId),
-        eq(storeMember.userId, userId)
+        eq(storeMember.userId, userId),
+        isNull(store.deletedAt)
       )
     )
-    .limit(1);
+    .limit(1)
+    .then((rows) => rows.map((row) => row.member));
 
   if (!membership || !hasStoreRole(membership.role, required)) {
     // Do not leak whether the store exists to non-members.

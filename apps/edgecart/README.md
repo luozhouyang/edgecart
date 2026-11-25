@@ -76,6 +76,9 @@ GET/POST            /api/customers
 GET/POST/DELETE     /api/customers/:id
 POST                /api/customers/:id/addresses
 GET/POST/DELETE     /api/customers/:id/addresses/:addressId
+GET/POST            /api/customer-groups
+GET/POST/DELETE     /api/customer-groups/:id
+GET/POST            /api/customer-groups/:id/customers
 GET/POST            /api/sales-channels
 GET/POST            /api/api-keys
 GET/POST/DELETE     /api/api-keys/:id
@@ -204,7 +207,9 @@ The API never writes `reserved_quantity` directly.
 
 Customers are separate from Better Auth `user`. Emails are stored lowercase
 and unique per store (partial index), and at most one address per customer can
-be the default shipping or billing address.
+be the default shipping or billing address. Customer groups are store-scoped;
+membership changes are idempotent (`add`/`remove` arrays), and soft-deleted
+groups disappear from pricing context.
 
 Cart totals are computed on read (never stored). Line items snapshot product
 and variant fields, so later catalog changes do not rewrite existing carts.
@@ -217,8 +222,14 @@ Price rules support `region.id`, `currency_code`, `customer.id`, and
 `customer.groups.id` attributes with `eq/gte/lte/gt/lt` (ANDed, with
 `priority` ordering). Unknown attributes, missing context, and unloadable rules
 fail closed. `price_list_rule` rows use the same context with membership
-semantics; a list only activates when all its rules match. No customer-group
-model exists yet, so group-scoped rules and lists do not apply.
+semantics; a list only activates when all its rules match.
+
+Customer groups are managed with `/api/customer-groups` and
+`POST /api/customer-groups/:id/customers` (`add`/`remove` arrays). Cart pricing
+loads the buyer's groups, and storefront product reads resolve an optional
+signed-in buyer (guests simply have no customer context). Changing a cart's
+customer or region re-resolves existing non-custom line prices so region,
+customer, and group rules take effect on lines added earlier.
 
 Checkout (`POST /api/store/carts/:id/complete`) writes the cart completion,
 order rows and inventory reservations in one atomic D1 batch. `(store_id,
@@ -382,10 +393,9 @@ local Wrangler emulates them. `GET /api/health` checks the database.
 - Provider refunds are recorded after Stripe accepts them. A refund that later
   transitions to `failed` (for example a pending bank refund) is not yet
   reversed from the local counters.
-- Customer groups are not modelled, so `customer.groups.id` price rules and
-  group-scoped price lists fail closed.
-- Cart line prices are snapshotted when the line is added or updated. Changing
-  the cart customer or region does not retroactively reprice existing lines.
+- Cart line prices are snapshotted when the line is added or updated, and when
+  the cart customer or region changes. Other catalog or price-list changes do
+  not retroactively reprice existing lines.
 - Order-change additional items resolve prices without region/customer context.
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying

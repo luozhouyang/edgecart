@@ -34,6 +34,7 @@ export * from "./services/categories";
 export * from "./services/collections";
 export * from "./services/currency";
 export * from "./services/customer";
+export * from "./services/customer-group";
 export * from "./services/fulfillment";
 export * from "./services/inventory";
 export * from "./services/observability";

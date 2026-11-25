@@ -1,8 +1,26 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { customer, customerAddress } from "../schema/customer";
+import type {
+  customer,
+  customerAddress,
+  customerGroup,
+  customerGroupCustomer,
+} from "../schema/customer";
 
 export type CustomerRow = InferSelectModel<typeof customer>;
 export type CustomerAddressRow = InferSelectModel<typeof customerAddress>;
+export type CustomerGroupRow = InferSelectModel<typeof customerGroup>;
+export type CustomerGroupCustomerRow = InferSelectModel<
+  typeof customerGroupCustomer
+>;
+
+export interface CustomerGroupDTO {
+  id: string;
+  name: string;
+  metadata: Record<string, unknown>;
+  customers_count: number;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface CustomerAddressDTO {
   id: string;
@@ -61,6 +79,20 @@ export function toCustomerAddressDTO(
     postal_code: row.postalCode ?? null,
     phone: row.phone ?? null,
     metadata: row.metadata ?? {},
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export function toCustomerGroupDTO(
+  row: CustomerGroupRow,
+  customersCount = 0
+): CustomerGroupDTO {
+  return {
+    id: row.id,
+    name: row.name,
+    metadata: row.metadata ?? {},
+    customers_count: customersCount,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };

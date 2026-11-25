@@ -47,6 +47,7 @@ import {
 import { inventoryItem, productVariantInventoryItem } from "../schema/inventory";
 import { assertCurrencyExists } from "./currency";
 import { getCustomerById } from "./customer";
+import { getCustomerGroupIdsForCustomer } from "./customer-group";
 import { isProductVisibleInSalesChannels } from "./catalog";
 import { resolvePriceForVariant } from "./pricing";
 import {
@@ -324,6 +325,11 @@ export async function updateCartForStore(
     await db.batch(statements as never);
   }
 
+  if (set.customerId !== undefined || set.regionId !== undefined) {
+    const refreshed = await getCartRow(db, storeId, cartId);
+    await repriceCartLinesForStore(db, storeId, refreshed);
+  }
+
   return await getCartForStore(db, storeId, cartId);
 }
 
@@ -396,10 +402,16 @@ export async function addLineItemToCart(
 
   // Quantity tiers live on the price list, so the unit price must be
   // re-resolved for the resulting line quantity, not just the new quantity.
-  // Rule context comes from the cart: region and buyer identity, plus the
-  // resulting line quantity. Customer groups are not modelled yet, so
-  // group-scoped rules fail closed. The resolved amount is snapshotted onto
-  // the line; cart reads do not reprice existing lines.
+  // Rule context comes from the cart: region, buyer identity, customer
+  // groups, and the resulting line quantity. The resolved amount is
+  // snapshotted onto the line; cart reads do not reprice existing lines.
+  const customerGroupIds = cartRow.customerId
+    ? await getCustomerGroupIdsForCustomer(
+        db,
+        storeId,
+        cartRow.customerId
+      )
+    : [];
   const price = await resolvePriceForVariant(
     db,
     storeId,
@@ -410,6 +422,7 @@ export async function addLineItemToCart(
       context: {
         regionId: cartRow.regionId,
         customerId: cartRow.customerId,
+        customerGroupIds,
         quantity,
       },
     }
@@ -535,8 +548,15 @@ export async function updateCartLineItem(
 
   // Custom prices are merchant-provided and must survive quantity changes;
   // regular lines follow price-list quantity tiers and the cart's pricing
-  // context (region and buyer, with the new line quantity).
+  // context (region, buyer, customer groups, and the new line quantity).
   if (!lineItem.isCustomPrice && lineItem.variantId) {
+    const customerGroupIds = cartRow.customerId
+      ? await getCustomerGroupIdsForCustomer(
+          db,
+          storeId,
+          cartRow.customerId
+        )
+      : [];
     const price = await resolvePriceForVariant(
       db,
       storeId,
@@ -547,6 +567,7 @@ export async function updateCartLineItem(
         context: {
           regionId: cartRow.regionId,
           customerId: cartRow.customerId,
+          customerGroupIds,
           quantity: input.quantity,
         },
       }
@@ -781,9 +802,90 @@ export async function setCartCustomer(
       .update(cart)
       .set(set as never)
       .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)));
+
+    if (set.customerId !== undefined) {
+      const refreshed = await getCartRow(db, storeId, cartId);
+      await repriceCartLinesForStore(db, storeId, refreshed);
+    }
   }
 
   return await getCartForStore(db, storeId, cartId);
+}
+
+/**
+ * Re-resolves snapshotted line prices after the buyer or region changes, so
+ * region/customer/customer-group price rules apply to lines added earlier.
+ * Custom prices and lines whose variant no longer has an applicable price are
+ * left untouched.
+ */
+async function repriceCartLinesForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  cartRow: CartRow
+): Promise<void> {
+  const lines = await db
+    .select()
+    .from(cartLineItem)
+    .where(
+      and(
+        eq(cartLineItem.storeId, storeId),
+        eq(cartLineItem.cartId, cartRow.id),
+        eq(cartLineItem.isCustomPrice, false),
+        isNull(cartLineItem.deletedAt)
+      )
+    );
+
+  const linesWithVariants = lines.filter(
+    (line) => line.variantId !== null
+  ) as ((typeof lines)[number] & { variantId: string })[];
+  if (linesWithVariants.length === 0) {
+    return;
+  }
+
+  const customerGroupIds = cartRow.customerId
+    ? await getCustomerGroupIdsForCustomer(
+        db,
+        storeId,
+        cartRow.customerId
+      )
+    : [];
+
+  const statements: unknown[] = [];
+  for (const line of linesWithVariants) {
+    const price = await resolvePriceForVariant(
+      db,
+      storeId,
+      line.variantId,
+      cartRow.currencyCode,
+      line.quantity,
+      {
+        context: {
+          regionId: cartRow.regionId,
+          customerId: cartRow.customerId,
+          customerGroupIds,
+          quantity: line.quantity,
+        },
+      }
+    );
+
+    if (price && price.amount !== line.unitPrice) {
+      statements.push(
+        db
+          .update(cartLineItem)
+          .set({ unitPrice: price.amount })
+          .where(
+            and(
+              eq(cartLineItem.id, line.id),
+              eq(cartLineItem.storeId, storeId)
+            )
+          )
+      );
+    }
+  }
+
+  if (statements.length > 0) {
+    await db.batch(statements as never);
+  }
 }
 
 // ---------------------------------------------------------------------------

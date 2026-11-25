@@ -57,6 +57,64 @@ export const customer = sqliteTable(
   ]
 );
 
+export const customerGroup = sqliteTable(
+  "customer_group",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+    deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("ix_customer_group_store_id").on(table.storeId),
+    index("ix_customer_group_deleted_at").on(table.deletedAt),
+  ]
+);
+
+export const customerGroupCustomer = sqliteTable(
+  "customer_group_customer",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    customerGroupId: text("customer_group_id")
+      .notNull()
+      .references(() => customerGroup.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_customer_group_customer").on(
+      table.customerGroupId,
+      table.customerId
+    ),
+    index("ix_customer_group_customer_group_id").on(table.customerGroupId),
+    index("ix_customer_group_customer_customer_id").on(table.customerId),
+    index("ix_customer_group_customer_store_id").on(table.storeId),
+  ]
+);
+
 export const customerAddress = sqliteTable(
   "customer_address",
   {

@@ -1,3 +1,4 @@
+import { resolveCustomer } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
@@ -34,64 +35,76 @@ function readLocale(c: Context<HonoRuntimeContext>): string | undefined {
     return c.req.header("x-medusa-locale") || c.req.query("locale") || undefined;
 }
 
-router.get("/store/products", requirePublishableKey, async (c) => {
-    const params = parseListParams(c.req.query(), {
-        defaultLimit: 20,
-        allowedOrder: ["created_at", "updated_at", "title", "handle"],
-        defaultOrder: { field: "created_at", direction: "desc" },
-    });
-    const context = await resolveStorefrontContext(
-        c.get("db"),
-        c.get("storeId")!,
-        {
-            regionId: c.req.query("region_id") || undefined,
-            currencyCode: c.req.query("currency_code") || undefined,
-            quantity: readQuantity(c.req.query("quantity")),
-            salesChannelIds: c.get("salesChannelIds") ?? [],
-        }
-    );
+router.get(
+    "/store/products",
+    requirePublishableKey,
+    resolveCustomer,
+    async (c) => {
+        const params = parseListParams(c.req.query(), {
+            defaultLimit: 20,
+            allowedOrder: ["created_at", "updated_at", "title", "handle"],
+            defaultOrder: { field: "created_at", direction: "desc" },
+        });
+        const context = await resolveStorefrontContext(
+            c.get("db"),
+            c.get("storeId")!,
+            {
+                regionId: c.req.query("region_id") || undefined,
+                currencyCode: c.req.query("currency_code") || undefined,
+                quantity: readQuantity(c.req.query("quantity")),
+                customerId: c.get("customerId"),
+                salesChannelIds: c.get("salesChannelIds") ?? [],
+            }
+        );
 
-    const result = await listStorefrontProducts(
-        c.get("db"),
-        c.get("storeId")!,
-        params,
-        {
-            handle: c.req.query("handle") || undefined,
-            typeId: c.req.query("type_id") || undefined,
-            collectionId: c.req.query("collection_id") || undefined,
-            categoryId: c.req.query("category_id") || undefined,
-        },
-        context,
-        readLocale(c)
-    );
+        const result = await listStorefrontProducts(
+            c.get("db"),
+            c.get("storeId")!,
+            params,
+            {
+                handle: c.req.query("handle") || undefined,
+                typeId: c.req.query("type_id") || undefined,
+                collectionId: c.req.query("collection_id") || undefined,
+                categoryId: c.req.query("category_id") || undefined,
+            },
+            context,
+            readLocale(c)
+        );
 
-    return c.json(
-        listResponse("products", result.products, result.count, params)
-    );
-});
+        return c.json(
+            listResponse("products", result.products, result.count, params)
+        );
+    }
+);
 
-router.get("/store/products/:id", requirePublishableKey, async (c) => {
-    const context = await resolveStorefrontContext(
-        c.get("db"),
-        c.get("storeId")!,
-        {
-            regionId: c.req.query("region_id") || undefined,
-            currencyCode: c.req.query("currency_code") || undefined,
-            quantity: readQuantity(c.req.query("quantity")),
-            salesChannelIds: c.get("salesChannelIds") ?? [],
-        }
-    );
+router.get(
+    "/store/products/:id",
+    requirePublishableKey,
+    resolveCustomer,
+    async (c) => {
+        const context = await resolveStorefrontContext(
+            c.get("db"),
+            c.get("storeId")!,
+            {
+                regionId: c.req.query("region_id") || undefined,
+                currencyCode: c.req.query("currency_code") || undefined,
+                quantity: readQuantity(c.req.query("quantity")),
+                customerId: c.get("customerId"),
+                salesChannelIds: c.get("salesChannelIds") ?? [],
+            }
+        );
 
-    const product = await getStorefrontProduct(
-        c.get("db"),
-        c.get("storeId")!,
-        c.req.param("id"),
-        context,
-        readLocale(c)
-    );
+        const product = await getStorefrontProduct(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            context,
+            readLocale(c)
+        );
 
-    return c.json(entityResponse("product", product));
-});
+        return c.json(entityResponse("product", product));
+    }
+);
 
 router.get(
     "/store/categories",

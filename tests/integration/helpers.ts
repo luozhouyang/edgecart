@@ -8,7 +8,18 @@ import {
 import { env } from "cloudflare:workers";
 import {
   currency,
+  customer,
+  customerGroup,
+  customerGroupCustomer,
   paymentCollection,
+  price,
+  priceList,
+  priceRule,
+  priceSet,
+  product,
+  productVariant,
+  productVariantPriceSet,
+  region,
   store,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
@@ -92,6 +103,176 @@ export async function seedPaymentCollection(
   ] as never);
 
   return { db, storeId, collectionId, amount, currencyCode };
+}
+
+export interface SeededVariant {
+  db: CommerceDatabase;
+  storeId: string;
+  regionId: string;
+  productId: string;
+  variantId: string;
+  basePriceId: string;
+  regionalPriceId: string;
+}
+
+/**
+ * Seeds a store, USD currency, region, published product, non-inventory
+ * variant, a $50 base price, and a $40 override price that only applies when
+ * the buyer context matches the region.
+ */
+export async function seedPricedVariant(): Promise<SeededVariant> {
+  const db = testDb();
+  const storeId = "str_test";
+  const regionId = "reg_test";
+  const productId = "prod_test";
+  const variantId = "var_test";
+  const basePriceId = "price_base";
+  const regionalPriceId = "price_region";
+
+  await db.batch([
+    db.insert(store).values({
+      id: storeId,
+      name: "Test store",
+      handle: "test-store",
+    }),
+    db.insert(currency).values({
+      code: "usd",
+      symbol: "$",
+      symbolNative: "$",
+      name: "US Dollar",
+      decimalDigits: 2,
+    }),
+    db.insert(region).values({
+      id: regionId,
+      storeId,
+      name: "US",
+      currencyCode: "usd",
+    }),
+    db.insert(product).values({
+      id: productId,
+      storeId,
+      title: "Test product",
+      handle: "test-product",
+      status: "published",
+    }),
+    db.insert(productVariant).values({
+      id: variantId,
+      storeId,
+      productId,
+      title: "Default",
+      manageInventory: false,
+    }),
+    db.insert(priceSet).values({ id: "pset_test", storeId }),
+    db.insert(productVariantPriceSet).values({
+      variantId,
+      priceSetId: "pset_test",
+    }),
+    db.insert(price).values({
+      id: basePriceId,
+      storeId,
+      priceSetId: "pset_test",
+      currencyCode: "usd",
+      amount: 5_000,
+    }),
+    db.insert(priceList).values({
+      id: "plist_test",
+      storeId,
+      title: "Regional",
+      status: "active",
+      type: "override",
+    }),
+    db.insert(price).values({
+      id: regionalPriceId,
+      storeId,
+      priceSetId: "pset_test",
+      priceListId: "plist_test",
+      currencyCode: "usd",
+      amount: 4_000,
+      rulesCount: 1,
+    }),
+    db.insert(priceRule).values({
+      id: "prule_test",
+      storeId,
+      priceId: regionalPriceId,
+      attribute: "region.id",
+      value: regionId,
+      operator: "eq",
+    }),
+  ] as never);
+
+  return {
+    db,
+    storeId,
+    regionId,
+    productId,
+    variantId,
+    basePriceId,
+    regionalPriceId,
+  };
+}
+
+export interface SeededCustomerGroup {
+  customerId: string;
+  groupId: string;
+  groupPriceId: string;
+}
+
+/**
+ * Adds a buyer, a customer group, and a $30 override price gated on that
+ * group. Requires the store/prices seeded by {@link seedPricedVariant}.
+ */
+export async function seedCustomerGroupPricing(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<SeededCustomerGroup> {
+  const customerId = "cus_test";
+  const groupId = "cusgrp_test";
+  const groupPriceId = "price_group";
+
+  await db.batch([
+    db.insert(customer).values({
+      id: customerId,
+      storeId,
+      email: "buyer@example.com",
+    }),
+    db.insert(customerGroup).values({
+      id: groupId,
+      storeId,
+      name: "VIP",
+    }),
+    db.insert(customerGroupCustomer).values({
+      id: "cusgrpmem_test",
+      storeId,
+      customerGroupId: groupId,
+      customerId,
+    }),
+    db.insert(priceList).values({
+      id: "plist_group",
+      storeId,
+      title: "Group",
+      status: "active",
+      type: "override",
+    }),
+    db.insert(price).values({
+      id: groupPriceId,
+      storeId,
+      priceSetId: "pset_test",
+      priceListId: "plist_group",
+      currencyCode: "usd",
+      amount: 3_000,
+      rulesCount: 1,
+    }),
+    db.insert(priceRule).values({
+      id: "prule_group",
+      storeId,
+      priceId: groupPriceId,
+      attribute: "customer.groups.id",
+      value: groupId,
+      operator: "eq",
+    }),
+  ] as never);
+
+  return { customerId, groupId, groupPriceId };
 }
 
 /** A provider fake that records calls and returns deterministic references. */

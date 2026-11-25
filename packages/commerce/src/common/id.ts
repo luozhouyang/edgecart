@@ -41,6 +41,8 @@ export const ID_PREFIX = {
   reservationItem: "resitem",
   customer: "cus",
   customerAddress: "cuaddr",
+  customerGroup: "cusgrp",
+  customerGroupCustomer: "cusgrpmem",
   cart: "cart",
   cartLineItem: "cali",
   cartAddress: "caaddr",

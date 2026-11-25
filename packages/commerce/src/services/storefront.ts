@@ -38,6 +38,7 @@ import {
   type ProductPricingContext,
 } from "./catalog";
 import { assertCurrencyExists } from "./currency";
+import { getCustomerGroupIdsForCustomer } from "./customer-group";
 import { getRegionById, listRegionsForStore } from "./region";
 import {
   applyCategoryTranslationsForStore,
@@ -46,15 +47,17 @@ import {
 } from "./translation";
 
 /**
- * Storefront reads run on publishable keys only; no buyer identity is
- * available without auth middleware. `customer.id` and `customer.groups.id`
- * price rules and customer-scoped price lists therefore fail closed here.
- * Cart pricing supplies the customer from the cart row instead.
+ * Storefront reads are public on a publishable key, but routes may resolve an
+ * optional buyer from a Better Auth session. When present, customer and
+ * customer-group price rules and price lists participate in pricing; guests
+ * simply get an empty customer context (fail closed for buyer-scoped rules).
  */
 export interface StorefrontContext {
   regionId: string | null;
   currencyCode: string;
   quantity: number;
+  customerId: string | null;
+  customerGroupIds: string[];
   /**
    * Sales channels bound to the publishable API key. Storefront reads are
    * limited to products linked to at least one of these channels; an empty
@@ -67,6 +70,7 @@ export interface StorefrontContextInput {
   regionId?: string;
   currencyCode?: string;
   quantity?: number;
+  customerId?: string;
   salesChannelIds?: string[];
 }
 
@@ -80,6 +84,10 @@ export async function resolveStorefrontContext(
       ? 1
       : Math.max(1, Math.floor(input.quantity));
   const salesChannelIds = input.salesChannelIds ?? [];
+  const customerId = input.customerId ?? null;
+  const customerGroupIds = customerId
+    ? await getCustomerGroupIdsForCustomer(db, storeId, customerId)
+    : [];
 
   if (input.regionId) {
     const region = await getRegionById(db, storeId, input.regionId);
@@ -87,6 +95,8 @@ export async function resolveStorefrontContext(
       regionId: region.id,
       currencyCode: region.currency_code,
       quantity,
+      customerId,
+      customerGroupIds,
       salesChannelIds,
     };
   }
@@ -96,6 +106,8 @@ export async function resolveStorefrontContext(
       regionId: null,
       currencyCode: await assertCurrencyExists(db, input.currencyCode),
       quantity,
+      customerId,
+      customerGroupIds,
       salesChannelIds,
     };
   }
@@ -104,6 +116,8 @@ export async function resolveStorefrontContext(
     regionId: null,
     currencyCode: await resolveDefaultStoreCurrency(db, storeId),
     quantity,
+    customerId,
+    customerGroupIds,
     salesChannelIds,
   };
 }
@@ -125,6 +139,8 @@ export async function listStorefrontProducts(
     currencyCode: context.currencyCode,
     quantity: context.quantity,
     regionId: context.regionId,
+    customerId: context.customerId,
+    customerGroupIds: context.customerGroupIds,
   };
 
   const result = await listProductsForStore(
@@ -161,6 +177,8 @@ export async function getStorefrontProduct(
     currencyCode: context.currencyCode,
     quantity: context.quantity,
     regionId: context.regionId,
+    customerId: context.customerId,
+    customerGroupIds: context.customerGroupIds,
   });
 
   if (

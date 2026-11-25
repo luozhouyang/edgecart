@@ -120,6 +120,13 @@
       "when": 1795611239865,
       "tag": "0016_wooden_franklin_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795613947873,
+      "tag": "0017_narrow_ikaris",
+      "breakpoints": true
     }
   ]
 }

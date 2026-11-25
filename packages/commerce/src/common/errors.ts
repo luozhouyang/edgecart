@@ -103,6 +103,11 @@ const CONSTRAINT_MESSAGES: {
     type: "conflict",
     message: "Return state transition is not allowed",
   },
+  {
+    pattern: /invalid_order_state/i,
+    type: "conflict",
+    message: "Order state transition is not allowed",
+  },
 ];
 
 /**

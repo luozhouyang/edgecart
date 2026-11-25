@@ -7,9 +7,11 @@ import {
   inArray,
   isNull,
   like,
+  or,
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { chunk, inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
@@ -57,7 +59,17 @@ import {
   storeSequence,
   type OrderPaymentStatus,
 } from "../schema/order";
-import { paymentCollection } from "../schema/payment";
+import {
+  fulfillment as fulfillmentTable,
+  fulfillmentItem,
+} from "../schema/fulfillment";
+import {
+  capture,
+  payment,
+  paymentCollection,
+  paymentSession,
+  refund,
+} from "../schema/payment";
 import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
@@ -345,6 +357,260 @@ export async function cancelOrderForStore(
     throw new CommerceError("conflict", "Order is archived");
   }
 
+  const now = new Date();
+  const statements: unknown[] = [];
+
+  // ------------------------------------------------------------------
+  // Payments: captured money must be refunded first; authorize-only money
+  // is canceled together with the order.
+  // ------------------------------------------------------------------
+  const [collection] = await db
+    .select()
+    .from(paymentCollection)
+    .where(
+      and(
+        eq(paymentCollection.storeId, storeId),
+        or(
+          eq(paymentCollection.orderId, orderId),
+          eq(paymentCollection.cartId, orderRow.cartId)
+        )
+      )
+    )
+    .limit(1);
+
+  let capturedTotal = 0;
+  let refundedTotal = 0;
+  let canceledPayments = 0;
+  let orderPaymentStatus: OrderPaymentStatus | null = null;
+
+  if (collection) {
+    const paymentRows = await db
+      .select()
+      .from(payment)
+      .where(
+        and(
+          eq(payment.storeId, storeId),
+          eq(payment.paymentCollectionId, collection.id)
+        )
+      );
+    const paymentIds = paymentRows.map((row) => row.id);
+
+    const [captures, refunds] = await Promise.all([
+      paymentIds.length > 0
+        ? inChunks(paymentIds, (part) =>
+            db
+              .select()
+              .from(capture)
+              .where(
+                and(
+                  eq(capture.storeId, storeId),
+                  inArray(capture.paymentId, part)
+                )
+              )
+          )
+        : Promise.resolve([]),
+      paymentIds.length > 0
+        ? inChunks(paymentIds, (part) =>
+            db
+              .select()
+              .from(refund)
+              .where(
+                and(
+                  eq(refund.storeId, storeId),
+                  inArray(refund.paymentId, part)
+                )
+              )
+          )
+        : Promise.resolve([]),
+    ]);
+
+    capturedTotal = captures.reduce((sum, row) => sum + row.amount, 0);
+    refundedTotal = refunds.reduce((sum, row) => sum + row.amount, 0);
+
+    if (capturedTotal > refundedTotal) {
+      throw new CommerceError(
+        "conflict",
+        "Refund captured payments before canceling the order"
+      );
+    }
+
+    const activePaymentIds = paymentRows
+      .filter((row) => !row.canceledAt)
+      .map((row) => row.id);
+
+    if (activePaymentIds.length > 0 && capturedTotal === 0) {
+      canceledPayments = activePaymentIds.length;
+      for (const part of chunk(activePaymentIds)) {
+        statements.push(
+          db
+            .update(payment)
+            .set({ canceledAt: now })
+            .where(
+              and(
+                eq(payment.storeId, storeId),
+                inArray(payment.id, part)
+              )
+            )
+        );
+      }
+      statements.push(
+        db
+          .update(paymentSession)
+          .set({ status: "canceled" })
+          .where(
+            and(
+              eq(paymentSession.storeId, storeId),
+              eq(paymentSession.paymentCollectionId, collection.id),
+              inArray(paymentSession.status, [
+                "pending",
+                "requires_more",
+                "pending_authorization",
+                "authorized",
+              ])
+            )
+          ),
+        db
+          .update(paymentCollection)
+          .set({ authorizedAmount: 0 })
+          .where(
+            and(
+              eq(paymentCollection.id, collection.id),
+              eq(paymentCollection.storeId, storeId)
+            )
+          )
+      );
+    }
+
+    statements.push(
+      db
+        .update(paymentCollection)
+        .set({ status: "canceled" })
+        .where(
+          and(
+            eq(paymentCollection.id, collection.id),
+            eq(paymentCollection.storeId, storeId)
+          )
+        )
+    );
+
+    orderPaymentStatus = capturedTotal > 0 ? "refunded" : "canceled";
+  }
+
+  // ------------------------------------------------------------------
+  // Fulfillments: unshipped fulfillments are canceled and their inventory
+  // allocations are returned to stock and reserved again.
+  // ------------------------------------------------------------------
+  const fulfillmentRows = await db
+    .select()
+    .from(fulfillmentTable)
+    .where(
+      and(
+        eq(fulfillmentTable.storeId, storeId),
+        eq(fulfillmentTable.orderId, orderId),
+        isNull(fulfillmentTable.deletedAt),
+        isNull(fulfillmentTable.canceledAt)
+      )
+    );
+
+  if (
+    fulfillmentRows.some(
+      (row) => row.shippedAt !== null || row.deliveredAt !== null
+    )
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Cancel or return shipped fulfillments before canceling the order"
+    );
+  }
+
+  let restoredAllocations = 0;
+  if (fulfillmentRows.length > 0) {
+    const fulfillmentIds = fulfillmentRows.map((row) => row.id);
+    const [fulfillmentItems, orderItemRows] = await Promise.all([
+      inChunks(fulfillmentIds, (part) =>
+        db
+          .select()
+          .from(fulfillmentItem)
+          .where(
+            and(
+              eq(fulfillmentItem.storeId, storeId),
+              inArray(fulfillmentItem.fulfillmentId, part)
+            )
+          )
+      ),
+      db
+        .select()
+        .from(orderItem)
+        .where(
+          and(eq(orderItem.storeId, storeId), eq(orderItem.orderId, orderId))
+        ),
+    ]);
+
+    const latestByLine = new Map<string, (typeof orderItemRows)[number]>();
+    for (const row of orderItemRows) {
+      const current = latestByLine.get(row.itemId);
+      if (!current || row.version > current.version) {
+        latestByLine.set(row.itemId, row);
+      }
+    }
+
+    for (const fulfillmentRow of fulfillmentRows) {
+      const allocations = readOrderAllocations(fulfillmentRow.data);
+      for (const allocation of allocations) {
+        statements.push(
+          db
+            .update(inventoryLevel)
+            .set({
+              stockedQuantity: sql`${inventoryLevel.stockedQuantity} + ${allocation.quantity}`,
+            })
+            .where(
+              and(
+                eq(inventoryLevel.storeId, storeId),
+                eq(
+                  inventoryLevel.inventoryItemId,
+                  allocation.inventory_item_id
+                ),
+                eq(inventoryLevel.locationId, allocation.location_id),
+                isNull(inventoryLevel.deletedAt)
+              )
+            )
+        );
+        restoredAllocations += 1;
+      }
+
+      for (const item of fulfillmentItems.filter(
+        (entry) => entry.fulfillmentId === fulfillmentRow.id
+      )) {
+        const current = latestByLine.get(item.itemId);
+        if (!current) {
+          continue;
+        }
+        statements.push(
+          db
+            .update(orderItem)
+            .set({
+              fulfilledQuantity: sql`CASE
+                WHEN ${orderItem.fulfilledQuantity} > ${item.quantity}
+                THEN ${orderItem.fulfilledQuantity} - ${item.quantity}
+                ELSE 0
+              END`,
+            })
+            .where(eq(orderItem.id, current.id))
+        );
+      }
+
+      statements.push(
+        db
+          .update(fulfillmentTable)
+          .set({ canceledAt: now })
+          .where(eq(fulfillmentTable.id, fulfillmentRow.id))
+      );
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Remaining reservations from checkout are released.
+  // ------------------------------------------------------------------
   const reservations = await db
     .select({ id: reservationItem.id })
     .from(reservationItem)
@@ -360,17 +626,138 @@ export async function cancelOrderForStore(
       )
     );
 
-  const now = new Date();
-  const statements: unknown[] = reservations.map((reservation) =>
+  for (const reservation of reservations) {
+    statements.push(
+      db
+        .update(reservationItem)
+        .set({ deletedAt: now })
+        .where(eq(reservationItem.id, reservation.id))
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Promotion usage and campaign budget consumed by this order are returned.
+  // ------------------------------------------------------------------
+  const [lineAdjustments, methodAdjustments] = await Promise.all([
     db
-      .update(reservationItem)
-      .set({ deletedAt: now })
-      .where(eq(reservationItem.id, reservation.id))
-  );
+      .select({
+        promotionId: orderLineItemAdjustment.promotionId,
+        amount: orderLineItemAdjustment.amount,
+      })
+      .from(orderLineItemAdjustment)
+      .where(
+        and(
+          eq(orderLineItemAdjustment.storeId, storeId),
+          eq(orderLineItemAdjustment.orderId, orderId)
+        )
+      ),
+    db
+      .select({
+        promotionId: orderShippingMethodAdjustment.promotionId,
+        amount: orderShippingMethodAdjustment.amount,
+      })
+      .from(orderShippingMethodAdjustment)
+      .where(
+        and(
+          eq(orderShippingMethodAdjustment.storeId, storeId),
+          eq(orderShippingMethodAdjustment.orderId, orderId)
+        )
+      ),
+  ]);
+
+  const promotionUsage = new Map<string, number>();
+  for (const adjustment of [...lineAdjustments, ...methodAdjustments]) {
+    if (!adjustment.promotionId) {
+      continue;
+    }
+    promotionUsage.set(
+      adjustment.promotionId,
+      (promotionUsage.get(adjustment.promotionId) ?? 0) + adjustment.amount
+    );
+  }
+
+  if (promotionUsage.size > 0) {
+    const promotionIds = Array.from(promotionUsage.keys());
+    const promotionRows = await inChunks(promotionIds, (part) =>
+      db
+        .select()
+        .from(promotion)
+        .where(
+          and(
+            eq(promotion.storeId, storeId),
+            inArray(promotion.id, part)
+          )
+        )
+    );
+    const campaignIds = promotionRows
+      .map((row) => row.campaignId)
+      .filter((id): id is string => Boolean(id));
+    const campaignRows =
+      campaignIds.length > 0
+        ? await inChunks(campaignIds, (part) =>
+            db
+              .select()
+              .from(campaign)
+              .where(
+                and(
+                  eq(campaign.storeId, storeId),
+                  inArray(campaign.id, part)
+                )
+              )
+          )
+        : [];
+    const campaignById = new Map(campaignRows.map((row) => [row.id, row]));
+
+    for (const promotionRow of promotionRows) {
+      statements.push(
+        db
+          .update(promotion)
+          .set({
+            used: sql`MAX(0, ${promotion.used} - 1)`,
+          })
+          .where(
+            and(
+              eq(promotion.id, promotionRow.id),
+              eq(promotion.storeId, storeId)
+            )
+          )
+      );
+
+      const campaignRow = promotionRow.campaignId
+        ? campaignById.get(promotionRow.campaignId)
+        : null;
+      if (!campaignRow?.budgetType) {
+        continue;
+      }
+      const decrement =
+        campaignRow.budgetType === "spend"
+          ? (promotionUsage.get(promotionRow.id) ?? 0)
+          : 1;
+      statements.push(
+        db
+          .update(campaign)
+          .set({
+            budgetUsed: sql`MAX(0, ${campaign.budgetUsed} - ${decrement})`,
+          })
+          .where(
+            and(
+              eq(campaign.id, campaignRow.id),
+              eq(campaign.storeId, storeId)
+            )
+          )
+      );
+    }
+  }
+
   statements.push(
     db
       .update(order)
-      .set({ status: "canceled", canceledAt: now })
+      .set({
+        status: "canceled",
+        canceledAt: now,
+        fulfillmentStatus: "canceled",
+        ...(orderPaymentStatus ? { paymentStatus: orderPaymentStatus } : {}),
+      })
       .where(and(eq(order.id, orderId), eq(order.storeId, storeId))),
     buildOutboxEventStatement(db, {
       storeId,
@@ -379,6 +766,9 @@ export async function cancelOrderForStore(
       aggregateId: orderId,
       payload: {
         order_id: orderId,
+        canceled_payments: canceledPayments,
+        canceled_fulfillments: fulfillmentRows.length,
+        restored_allocations: restoredAllocations,
         released_reservations: reservations.length,
       },
     })
@@ -705,18 +1095,19 @@ async function performCheckout(
   );
 
   if (cart.promotions.length > 0) {
-    const promotionRows = await db
-      .select()
-      .from(promotion)
-      .where(
-        and(
-          eq(promotion.storeId, storeId),
-          inArray(
-            promotion.id,
-            cart.promotions.map((entry) => entry.id)
+    const promotionRows = await inChunks(
+      cart.promotions.map((entry) => entry.id),
+      (part) =>
+        db
+          .select()
+          .from(promotion)
+          .where(
+            and(
+              eq(promotion.storeId, storeId),
+              inArray(promotion.id, part)
+            )
           )
-        )
-      );
+    );
     const promotionById = new Map(
       promotionRows.map((row) => [row.id, row])
     );
@@ -726,15 +1117,17 @@ async function performCheckout(
       .filter((id): id is string => Boolean(id));
     const campaignRows =
       campaignIds.length > 0
-        ? await db
-            .select()
-            .from(campaign)
-            .where(
-              and(
-                eq(campaign.storeId, storeId),
-                inArray(campaign.id, campaignIds)
+        ? await inChunks(campaignIds, (part) =>
+            db
+              .select()
+              .from(campaign)
+              .where(
+                and(
+                  eq(campaign.storeId, storeId),
+                  inArray(campaign.id, part)
+                )
               )
-            )
+          )
         : [];
     const campaignById = new Map(campaignRows.map((row) => [row.id, row]));
 
@@ -1004,6 +1397,32 @@ function resolveInitialPaymentStatus(
   return "not_paid";
 }
 
+interface OrderInventoryAllocation {
+  item_id: string;
+  inventory_item_id: string;
+  location_id: string;
+  quantity: number;
+  allow_backorder?: boolean;
+}
+
+function readOrderAllocations(
+  data: Record<string, unknown> | null
+): OrderInventoryAllocation[] {
+  if (!data || !Array.isArray(data.inventory_allocations)) {
+    return [];
+  }
+  return (data.inventory_allocations as unknown[]).filter(
+    (entry): entry is OrderInventoryAllocation =>
+      typeof entry === "object" &&
+      entry !== null &&
+      typeof (entry as OrderInventoryAllocation).item_id === "string" &&
+      typeof (entry as OrderInventoryAllocation).inventory_item_id ===
+        "string" &&
+      typeof (entry as OrderInventoryAllocation).location_id === "string" &&
+      typeof (entry as OrderInventoryAllocation).quantity === "number"
+  );
+}
+
 interface ReservationPlan {
   id: string;
   inventoryItemId: string;
@@ -1033,37 +1452,54 @@ async function planReservations(
   }
 
   const [variants, links] = await Promise.all([
-    db
-      .select({ id: productVariant.id, allowBackorder: productVariant.allowBackorder })
-      .from(productVariant)
-      .where(inArray(productVariant.id, variantIds)),
-    db
-      .select({
-        variantId: productVariantInventoryItem.variantId,
-        inventoryItemId: productVariantInventoryItem.inventoryItemId,
-        requiredQuantity: productVariantInventoryItem.requiredQuantity,
-      })
-      .from(productVariantInventoryItem)
-      .innerJoin(
-        inventoryItem,
-        eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
-      )
-      .where(
-        and(
-          inArray(productVariantInventoryItem.variantId, variantIds),
-          isNull(inventoryItem.deletedAt)
+    inChunks(variantIds, (part) =>
+      db
+        .select({
+          id: productVariant.id,
+          allowBackorder: productVariant.allowBackorder,
+          manageInventory: productVariant.manageInventory,
+        })
+        .from(productVariant)
+        .where(
+          and(
+            eq(productVariant.storeId, storeId),
+            inArray(productVariant.id, part)
+          )
         )
-      ),
+    ),
+    inChunks(variantIds, (part) =>
+      db
+        .select({
+          variantId: productVariantInventoryItem.variantId,
+          inventoryItemId: productVariantInventoryItem.inventoryItemId,
+          requiredQuantity: productVariantInventoryItem.requiredQuantity,
+        })
+        .from(productVariantInventoryItem)
+        .innerJoin(
+          inventoryItem,
+          eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
+        )
+        .where(
+          and(
+            inArray(productVariantInventoryItem.variantId, part),
+            isNull(inventoryItem.deletedAt)
+          )
+        )
+    ),
   ]);
 
   const allowBackorderByVariant = new Map(
     variants.map((variant) => [variant.id, variant.allowBackorder])
+  );
+  const managesInventoryByVariant = new Map(
+    variants.map((variant) => [variant.id, variant.manageInventory])
   );
 
   const plans: ReservationPlan[] = [];
 
   for (const item of items) {
     if (!item.variant_id) continue;
+    if (managesInventoryByVariant.get(item.variant_id) === false) continue;
     const itemLinks = links.filter(
       (link) => link.variantId === item.variant_id
     );
@@ -1191,23 +1627,28 @@ async function loadOrderDTOs(
 
   const [lineRows, methodRows, summaryRows, orderItemRows] =
     await Promise.all([
-      db
-        .select()
-        .from(orderLineItem)
-        .where(inArray(orderLineItem.orderId, orderIds))
-        .orderBy(asc(orderLineItem.createdAt)),
-      db
-        .select()
-        .from(orderShippingMethod)
-        .where(inArray(orderShippingMethod.orderId, orderIds)),
-      db
-        .select()
-        .from(orderSummary)
-        .where(inArray(orderSummary.orderId, orderIds)),
-      db
-        .select()
-        .from(orderItem)
-        .where(inArray(orderItem.orderId, orderIds)),
+      inChunks(orderIds, (part) =>
+        db
+          .select()
+          .from(orderLineItem)
+          .where(inArray(orderLineItem.orderId, part))
+          .orderBy(asc(orderLineItem.createdAt))
+      ),
+      inChunks(orderIds, (part) =>
+        db
+          .select()
+          .from(orderShippingMethod)
+          .where(inArray(orderShippingMethod.orderId, part))
+      ),
+      inChunks(orderIds, (part) =>
+        db
+          .select()
+          .from(orderSummary)
+          .where(inArray(orderSummary.orderId, part))
+      ),
+      inChunks(orderIds, (part) =>
+        db.select().from(orderItem).where(inArray(orderItem.orderId, part))
+      ),
     ]);
 
   const lineIds = lineRows.map((line) => line.id);
@@ -1228,41 +1669,54 @@ async function loadOrderDTOs(
     addressRows,
   ] = await Promise.all([
     lineIds.length > 0
-      ? db
-          .select()
-          .from(orderLineItemAdjustment)
-          .where(inArray(orderLineItemAdjustment.itemId, lineIds))
+      ? inChunks(lineIds, (part) =>
+          db
+            .select()
+            .from(orderLineItemAdjustment)
+            .where(inArray(orderLineItemAdjustment.itemId, part))
+        )
       : Promise.resolve([]),
     lineIds.length > 0
-      ? db
-          .select()
-          .from(orderLineItemTaxLine)
-          .where(inArray(orderLineItemTaxLine.itemId, lineIds))
+      ? inChunks(lineIds, (part) =>
+          db
+            .select()
+            .from(orderLineItemTaxLine)
+            .where(inArray(orderLineItemTaxLine.itemId, part))
+        )
       : Promise.resolve([]),
     methodIds.length > 0
-      ? db
-          .select()
-          .from(orderShippingMethodAdjustment)
-          .where(
-            inArray(
-              orderShippingMethodAdjustment.shippingMethodId,
-              methodIds
+      ? inChunks(methodIds, (part) =>
+          db
+            .select()
+            .from(orderShippingMethodAdjustment)
+            .where(
+              inArray(
+                orderShippingMethodAdjustment.shippingMethodId,
+                part
+              )
             )
-          )
+        )
       : Promise.resolve([]),
     methodIds.length > 0
-      ? db
-          .select()
-          .from(orderShippingMethodTaxLine)
-          .where(
-            inArray(orderShippingMethodTaxLine.shippingMethodId, methodIds)
-          )
+      ? inChunks(methodIds, (part) =>
+          db
+            .select()
+            .from(orderShippingMethodTaxLine)
+            .where(
+              inArray(
+                orderShippingMethodTaxLine.shippingMethodId,
+                part
+              )
+            )
+        )
       : Promise.resolve([]),
     addressIds.length > 0
-      ? db
-          .select()
-          .from(orderAddress)
-          .where(inArray(orderAddress.id, addressIds))
+      ? inChunks(addressIds, (part) =>
+          db
+            .select()
+            .from(orderAddress)
+            .where(inArray(orderAddress.id, part))
+        )
       : Promise.resolve([]),
   ]);
 

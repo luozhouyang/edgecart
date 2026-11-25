@@ -9,6 +9,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
@@ -50,7 +51,14 @@ import {
   shippingOptionType,
   shippingProfile,
 } from "../schema/fulfillment";
-import { inventoryLevel, reservationItem } from "../schema/inventory";
+import { productVariant } from "../schema/catalog";
+import {
+  inventoryItem,
+  inventoryLevel,
+  productVariantInventoryItem,
+  reservationItem,
+  stockLocation,
+} from "../schema/inventory";
 import {
   order,
   orderAddress,
@@ -85,7 +93,16 @@ interface InventoryAllocation {
   item_id: string;
   inventory_item_id: string;
   location_id: string;
+  /** Inventory-component units, not ordered units. */
   quantity: number;
+  allow_backorder?: boolean;
+  /** Component units required per ordered unit at fulfillment time. */
+  required_quantity?: number;
+}
+
+interface VariantInventoryInfo {
+  managesInventory: boolean;
+  links: { inventoryItemId: string; requiredQuantity: number }[];
 }
 
 interface ReservationRow {
@@ -558,15 +575,17 @@ export async function listStoreShippingOptionsForStore(
   );
   const zones =
     zoneIds.length > 0
-      ? await db
-          .select()
-          .from(serviceZone)
-          .where(
-            and(
-              eq(serviceZone.storeId, storeId),
-              inArray(serviceZone.id, zoneIds)
+      ? await inChunks(zoneIds, (part) =>
+          db
+            .select()
+            .from(serviceZone)
+            .where(
+              and(
+                eq(serviceZone.storeId, storeId),
+                inArray(serviceZone.id, part)
+              )
             )
-          )
+        )
       : [];
   const zoneById = new Map(zones.map((zone) => [zone.id, zone]));
 
@@ -609,20 +628,58 @@ export async function createFulfillmentForStore(
   if (orderRow.status === "canceled") {
     throw new CommerceError("conflict", "Order is canceled");
   }
+  if (orderRow.status === "archived") {
+    throw new CommerceError("conflict", "Order is archived");
+  }
 
-  const lineRows = await db
-    .select()
-    .from(orderLineItem)
-    .where(
-      and(
-        eq(orderLineItem.storeId, storeId),
-        eq(orderLineItem.orderId, orderId),
-        inArray(
-          orderLineItem.id,
-          input.items.map((item) => item.id)
+  if (input.shippingOptionId) {
+    const [option] = await db
+      .select({ id: shippingOption.id })
+      .from(shippingOption)
+      .where(
+        and(
+          eq(shippingOption.id, input.shippingOptionId),
+          eq(shippingOption.storeId, storeId),
+          isNull(shippingOption.deletedAt)
         )
       )
-    );
+      .limit(1);
+    if (!option) {
+      throw new CommerceError("not_found", "Shipping option not found");
+    }
+  }
+
+  if (input.locationId) {
+    const [location] = await db
+      .select({ id: stockLocation.id })
+      .from(stockLocation)
+      .where(
+        and(
+          eq(stockLocation.id, input.locationId),
+          eq(stockLocation.storeId, storeId),
+          isNull(stockLocation.deletedAt)
+        )
+      )
+      .limit(1);
+    if (!location) {
+      throw new CommerceError("not_found", "Stock location not found");
+    }
+  }
+
+  const lineRows = await inChunks(
+    input.items.map((item) => item.id),
+    (part) =>
+      db
+        .select()
+        .from(orderLineItem)
+        .where(
+          and(
+            eq(orderLineItem.storeId, storeId),
+            eq(orderLineItem.orderId, orderId),
+            inArray(orderLineItem.id, part)
+          )
+        )
+  );
   const lineById = new Map(lineRows.map((line) => [line.id, line]));
 
   for (const item of input.items) {
@@ -714,17 +771,19 @@ export async function createFulfillmentForStore(
   }
 
   const lineIds = input.items.map((item) => item.id);
-  const reservations = (await db
-    .select()
-    .from(reservationItem)
-    .where(
-      and(
-        eq(reservationItem.storeId, storeId),
-        inArray(reservationItem.lineItemId, lineIds),
-        isNull(reservationItem.deletedAt)
+  const reservations = (await inChunks(lineIds, (part) =>
+    db
+      .select()
+      .from(reservationItem)
+      .where(
+        and(
+          eq(reservationItem.storeId, storeId),
+          inArray(reservationItem.lineItemId, part),
+          isNull(reservationItem.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(reservationItem.createdAt))) as unknown as ReservationRow[];
+      .orderBy(asc(reservationItem.createdAt))
+  )) as unknown as ReservationRow[];
 
   const reservationsByLine = new Map<string, ReservationRow[]>();
   for (const reservation of reservations) {
@@ -736,26 +795,69 @@ export async function createFulfillmentForStore(
     reservationsByLine.set(reservation.lineItemId, list);
   }
 
+  // Reservation quantities are inventory-component units, while fulfillment
+  // items are ordered units. Resolve the per-unit component requirement from
+  // the variant links before consuming reservations.
+  const variantLinks = await loadVariantInventoryLinks(
+    db,
+    storeId,
+    lineRows.map((line) => line.variantId)
+  );
+
   const consumption = new Map<
     string,
-    { reservation: ReservationRow; quantity: number }
+    { reservation: ReservationRow; quantity: number; requiredQuantity: number }
   >();
 
   for (const requested of input.items) {
-    let remaining = requested.quantity;
-    for (const reservation of reservationsByLine.get(requested.id) ?? []) {
-      if (remaining <= 0) {
-        break;
+    const line = lineById.get(requested.id)!;
+    const variant = line.variantId ? variantLinks.get(line.variantId) : null;
+    if (variant && !variant.managesInventory) {
+      continue;
+    }
+
+    for (const link of variant?.links ?? []) {
+      let needed = requested.quantity * link.requiredQuantity;
+      const componentReservations = (
+        reservationsByLine.get(requested.id) ?? []
+      ).filter(
+        (reservation) =>
+          reservation.inventoryItemId === link.inventoryItemId
+      );
+
+      for (const reservation of componentReservations) {
+        if (needed <= 0) {
+          break;
+        }
+        const take = Math.min(needed, reservation.quantity);
+        if (take <= 0) {
+          continue;
+        }
+        const existing = consumption.get(reservation.id);
+        if (existing) {
+          existing.quantity += take;
+        } else {
+          consumption.set(reservation.id, {
+            reservation,
+            quantity: take,
+            requiredQuantity: link.requiredQuantity,
+          });
+        }
+        needed -= take;
       }
-      const take = Math.min(remaining, reservation.quantity);
-      consumption.set(reservation.id, { reservation, quantity: take });
-      remaining -= take;
+
+      if (needed > 0) {
+        throw new CommerceError(
+          "conflict",
+          `Insufficient reserved inventory for item ${requested.id}`
+        );
+      }
     }
   }
 
   await assertStockForConsumption(db, storeId, consumption);
 
-  for (const { reservation, quantity } of consumption.values()) {
+  for (const { reservation, quantity, requiredQuantity } of consumption.values()) {
     statements.push(
       db
         .update(reservationItem)
@@ -806,6 +908,8 @@ export async function createFulfillmentForStore(
       inventory_item_id: reservation.inventoryItemId,
       location_id: reservation.locationId,
       quantity,
+      allow_backorder: reservation.allowBackorder,
+      required_quantity: requiredQuantity,
     });
   }
 
@@ -878,37 +982,25 @@ export async function createFulfillmentForStore(
     if (!current) {
       continue;
     }
+    // Relative increments are safe under concurrent fulfillments; the order
+    // item quantity trigger rejects any increment beyond the ordered quantity.
     statements.push(
       db
         .update(orderItem)
-        .set({ fulfilledQuantity: current.fulfilledQuantity + requested.quantity })
+        .set({
+          fulfilledQuantity: sql`${orderItem.fulfilledQuantity} + ${requested.quantity}`,
+        })
         .where(eq(orderItem.id, current.id))
     );
   }
-
-  const allLines = await db
-    .select()
-    .from(orderLineItem)
-    .where(
-      and(eq(orderLineItem.storeId, storeId), eq(orderLineItem.orderId, orderId))
-    );
-  const fulfillmentStatus = computeOrderFulfillmentStatus(
-    allLines,
-    itemRows,
-    input.items.map((item) => ({ id: item.id, quantity: item.quantity }))
-  );
-  statements.push(
-    db
-      .update(order)
-      .set({ fulfillmentStatus })
-      .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
-  );
 
   await db.batch([
     ...headerStatements,
     ...fulfillmentStatements,
     ...statements,
   ] as never);
+
+  await refreshOrderFulfillmentStatus(db, storeId, orderId);
 
   return await getFulfillmentForStore(db, storeId, fulfillmentId);
 }
@@ -976,10 +1068,7 @@ export async function shipFulfillmentForStore(
       db
         .update(orderItem)
         .set({
-          shippedQuantity: Math.min(
-            current.quantity,
-            current.shippedQuantity + item.quantity
-          ),
+          shippedQuantity: sql`${orderItem.shippedQuantity} + ${item.quantity}`,
         })
         .where(eq(orderItem.id, current.id))
     );
@@ -1008,31 +1097,6 @@ export async function shipFulfillmentForStore(
       .where(and(eq(fulfillment.id, id), eq(fulfillment.storeId, storeId)))
   );
 
-  const allLines = await db
-    .select()
-    .from(orderLineItem)
-    .where(
-      and(
-        eq(orderLineItem.storeId, storeId),
-        eq(orderLineItem.orderId, row.orderId)
-      )
-    );
-  statements.push(
-    db
-      .update(order)
-      .set({
-        fulfillmentStatus: computeOrderFulfillmentStatus(
-          allLines,
-          orderItemRows,
-          itemRows.map((item) => ({
-            id: item.itemId,
-            quantity: item.quantity,
-            shipped: true,
-          }))
-        ),
-      })
-      .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
-  );
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,
@@ -1048,6 +1112,8 @@ export async function shipFulfillmentForStore(
   );
 
   await db.batch(statements as never);
+
+  await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
   return await getFulfillmentForStore(db, storeId, id);
 }
@@ -1085,10 +1151,7 @@ export async function deliverFulfillmentForStore(
       db
         .update(orderItem)
         .set({
-          deliveredQuantity: Math.min(
-            current.quantity,
-            current.deliveredQuantity + item.quantity
-          ),
+          deliveredQuantity: sql`${orderItem.deliveredQuantity} + ${item.quantity}`,
         })
         .where(eq(orderItem.id, current.id))
     );
@@ -1101,31 +1164,6 @@ export async function deliverFulfillmentForStore(
       .where(and(eq(fulfillment.id, id), eq(fulfillment.storeId, storeId)))
   );
 
-  const allLines = await db
-    .select()
-    .from(orderLineItem)
-    .where(
-      and(
-        eq(orderLineItem.storeId, storeId),
-        eq(orderLineItem.orderId, row.orderId)
-      )
-    );
-  statements.push(
-    db
-      .update(order)
-      .set({
-        fulfillmentStatus: computeOrderFulfillmentStatus(
-          allLines,
-          orderItemRows,
-          itemRows.map((item) => ({
-            id: item.itemId,
-            quantity: item.quantity,
-            delivered: true,
-          }))
-        ),
-      })
-      .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
-  );
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,
@@ -1137,6 +1175,8 @@ export async function deliverFulfillmentForStore(
   );
 
   await db.batch(statements as never);
+
+  await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
   return await getFulfillmentForStore(db, storeId, id);
 }
@@ -1190,7 +1230,13 @@ export async function cancelFulfillmentForStore(
         lineItemId: allocation.item_id,
         locationId: allocation.location_id,
         quantity: allocation.quantity,
-        metadata: { restored_from_fulfillment: id },
+        allowBackorder: allocation.allow_backorder ?? false,
+        metadata: {
+          restored_from_fulfillment: id,
+          ...(allocation.required_quantity !== undefined
+            ? { required_quantity: allocation.required_quantity }
+            : {}),
+        },
       })
     );
   }
@@ -1204,10 +1250,11 @@ export async function cancelFulfillmentForStore(
       db
         .update(orderItem)
         .set({
-          fulfilledQuantity: Math.max(
-            0,
-            current.fulfilledQuantity - item.quantity
-          ),
+          fulfilledQuantity: sql`CASE
+            WHEN ${orderItem.fulfilledQuantity} > ${item.quantity}
+            THEN ${orderItem.fulfilledQuantity} - ${item.quantity}
+            ELSE 0
+          END`,
         })
         .where(eq(orderItem.id, current.id))
     );
@@ -1220,30 +1267,6 @@ export async function cancelFulfillmentForStore(
       .where(and(eq(fulfillment.id, id), eq(fulfillment.storeId, storeId)))
   );
 
-  const allLines = await db
-    .select()
-    .from(orderLineItem)
-    .where(
-      and(
-        eq(orderLineItem.storeId, storeId),
-        eq(orderLineItem.orderId, row.orderId)
-      )
-    );
-  statements.push(
-    db
-      .update(order)
-      .set({
-        fulfillmentStatus: computeOrderFulfillmentStatus(
-          allLines,
-          orderItemRows,
-          itemRows.map((item) => ({
-            id: item.itemId,
-            quantity: -item.quantity,
-          }))
-        ),
-      })
-      .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
-  );
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,
@@ -1255,6 +1278,8 @@ export async function cancelFulfillmentForStore(
   );
 
   await db.batch(statements as never);
+
+  await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
   return await getFulfillmentForStore(db, storeId, id);
 }
@@ -1282,34 +1307,40 @@ async function loadFulfillmentDTOs(
   );
 
   const [items, labels, addresses] = await Promise.all([
-    db
-      .select()
-      .from(fulfillmentItem)
-      .where(
-        and(
-          eq(fulfillmentItem.storeId, storeId),
-          inArray(fulfillmentItem.fulfillmentId, ids)
-        )
-      ),
-    db
-      .select()
-      .from(fulfillmentLabel)
-      .where(
-        and(
-          eq(fulfillmentLabel.storeId, storeId),
-          inArray(fulfillmentLabel.fulfillmentId, ids)
-        )
-      ),
-    addressIds.length > 0
-      ? db
-          .select()
-          .from(fulfillmentAddress)
-          .where(
-            and(
-              eq(fulfillmentAddress.storeId, storeId),
-              inArray(fulfillmentAddress.id, addressIds)
-            )
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(fulfillmentItem)
+        .where(
+          and(
+            eq(fulfillmentItem.storeId, storeId),
+            inArray(fulfillmentItem.fulfillmentId, part)
           )
+        )
+    ),
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(fulfillmentLabel)
+        .where(
+          and(
+            eq(fulfillmentLabel.storeId, storeId),
+            inArray(fulfillmentLabel.fulfillmentId, part)
+          )
+        )
+    ),
+    addressIds.length > 0
+      ? inChunks(addressIds, (part) =>
+          db
+            .select()
+            .from(fulfillmentAddress)
+            .where(
+              and(
+                eq(fulfillmentAddress.storeId, storeId),
+                inArray(fulfillmentAddress.id, part)
+              )
+            )
+        )
       : Promise.resolve([]),
   ]);
 
@@ -1339,15 +1370,17 @@ async function loadShippingOptionDTOs(
   }
 
   const ids = rows.map((row) => row.id);
-  const prices = await db
-    .select()
-    .from(shippingOptionPrice)
-    .where(
-      and(
-        eq(shippingOptionPrice.storeId, storeId),
-        inArray(shippingOptionPrice.shippingOptionId, ids)
+  const prices = await inChunks(ids, (part) =>
+    db
+      .select()
+      .from(shippingOptionPrice)
+      .where(
+        and(
+          eq(shippingOptionPrice.storeId, storeId),
+          inArray(shippingOptionPrice.shippingOptionId, part)
+        )
       )
-    );
+  );
 
   const pricesByOption = new Map<string, ShippingOptionPriceRow[]>();
   for (const price of prices) {
@@ -1422,6 +1455,84 @@ function zoneMatchesCountry(
   });
 }
 
+async function loadVariantInventoryLinks(
+  db: CommerceDatabase,
+  storeId: string,
+  variantIds: (string | null)[]
+): Promise<Map<string, VariantInventoryInfo>> {
+  const ids = Array.from(
+    new Set(
+      variantIds.filter((id): id is string => typeof id === "string")
+    )
+  );
+  if (ids.length === 0) {
+    return new Map();
+  }
+
+  const [variants, links] = await Promise.all([
+    inChunks(ids, (part) =>
+      db
+        .select({
+          id: productVariant.id,
+          manageInventory: productVariant.manageInventory,
+        })
+        .from(productVariant)
+        .where(
+          and(
+            eq(productVariant.storeId, storeId),
+            inArray(productVariant.id, part)
+          )
+        )
+    ),
+    inChunks(ids, (part) =>
+      db
+        .select({
+          variantId: productVariantInventoryItem.variantId,
+          inventoryItemId: productVariantInventoryItem.inventoryItemId,
+          requiredQuantity: productVariantInventoryItem.requiredQuantity,
+        })
+        .from(productVariantInventoryItem)
+        .innerJoin(
+          inventoryItem,
+          eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
+        )
+        .innerJoin(
+          productVariant,
+          eq(productVariant.id, productVariantInventoryItem.variantId)
+        )
+        .where(
+          and(
+            eq(productVariant.storeId, storeId),
+            inArray(productVariantInventoryItem.variantId, part),
+            isNull(inventoryItem.deletedAt)
+          )
+        )
+    ),
+  ]);
+
+  const result = new Map<string, VariantInventoryInfo>();
+  for (const id of ids) {
+    result.set(id, { managesInventory: true, links: [] });
+  }
+  for (const variant of variants) {
+    result.set(variant.id, {
+      managesInventory: variant.manageInventory,
+      links: [],
+    });
+  }
+  for (const link of links) {
+    const entry = result.get(link.variantId);
+    if (entry) {
+      entry.links.push({
+        inventoryItemId: link.inventoryItemId,
+        requiredQuantity: link.requiredQuantity,
+      });
+    }
+  }
+
+  return result;
+}
+
 function latestItemsByLine(
   rows: (typeof orderItem.$inferSelect)[]
 ): Map<string, typeof orderItem.$inferSelect> {
@@ -1433,6 +1544,42 @@ function latestItemsByLine(
     }
   }
   return latest;
+}
+
+/**
+ * Recomputes the order status from committed rows after a fulfillment change.
+ * Doing this after the batch avoids regressions caused by stale pre-batch
+ * counters when two fulfillments for the same order interleave.
+ */
+async function refreshOrderFulfillmentStatus(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<void> {
+  const [lines, itemRows] = await Promise.all([
+    db
+      .select()
+      .from(orderLineItem)
+      .where(
+        and(
+          eq(orderLineItem.storeId, storeId),
+          eq(orderLineItem.orderId, orderId)
+        )
+      ),
+    db
+      .select()
+      .from(orderItem)
+      .where(
+        and(eq(orderItem.storeId, storeId), eq(orderItem.orderId, orderId))
+      ),
+  ]);
+
+  await db
+    .update(order)
+    .set({
+      fulfillmentStatus: computeOrderFulfillmentStatus(lines, itemRows, []),
+    })
+    .where(and(eq(order.id, orderId), eq(order.storeId, storeId)));
 }
 
 function computeOrderFulfillmentStatus(
@@ -1512,6 +1659,9 @@ async function assertStockForConsumption(
   >();
 
   for (const { reservation, quantity } of consumption.values()) {
+    if (reservation.allowBackorder) {
+      continue;
+    }
     const key = `${reservation.inventoryItemId}:${reservation.locationId}`;
     const current = required.get(key);
     if (current) {

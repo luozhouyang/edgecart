@@ -493,6 +493,7 @@ export async function refundReturnForStore(
     .update(orderReturn)
     .set({
       refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
+      manualRefundAmount: sql`${orderReturn.manualRefundAmount} + ${amount}`,
       refundedAt: new Date(),
     })
     .where(
@@ -962,6 +963,7 @@ export async function refundClaimForStore(
     .update(orderClaim)
     .set({
       refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
+      manualRefundAmount: sql`${orderClaim.manualRefundAmount} + ${amount}`,
       refundedAt: new Date(),
     })
     .where(
@@ -1391,6 +1393,7 @@ export async function refundExchangeForStore(
     .update(orderExchange)
     .set({
       refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
+      manualRefundAmount: sql`${orderExchange.manualRefundAmount} + ${amount}`,
       refundedAt: new Date(),
     })
     .where(

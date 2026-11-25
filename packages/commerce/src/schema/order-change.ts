@@ -140,6 +140,12 @@ export const orderReturn = sqliteTable(
       .notNull(),
     /** Integer minor units. */
     refundAmount: integer("refund_amount").default(0).notNull(),
+    /**
+     * Refunded outside the payment table (no `payment_id`). Kept separately
+     * so payment-webhook recomputes do not overwrite it: the final total is
+     * `manual_refund_amount + sum(succeeded payment refunds)`.
+     */
+    manualRefundAmount: integer("manual_refund_amount").default(0).notNull(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }),
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
@@ -214,6 +220,8 @@ export const orderClaim = sqliteTable(
       .default("requested")
       .notNull(),
     refundAmount: integer("refund_amount").default(0).notNull(),
+    /** See `orderReturn.manualRefundAmount`. */
+    manualRefundAmount: integer("manual_refund_amount").default(0).notNull(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }),
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
@@ -283,6 +291,8 @@ export const orderExchange = sqliteTable(
       .default("requested")
       .notNull(),
     refundAmount: integer("refund_amount").default(0).notNull(),
+    /** See `orderReturn.manualRefundAmount`. */
+    manualRefundAmount: integer("manual_refund_amount").default(0).notNull(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }),
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),

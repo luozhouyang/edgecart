@@ -22,6 +22,7 @@ const MIGRATIONS = [
   "apps/edgecart/drizzle/migrations/0016_wooden_franklin_storm.sql",
   "apps/edgecart/drizzle/migrations/0018_breezy_ender_wiggin.sql",
   "apps/edgecart/drizzle/migrations/0019_refund_status.sql",
+  "apps/edgecart/drizzle/migrations/0021_graceful_proemial_gods.sql",
 ];
 
 const BASE_SCHEMA = `
@@ -227,6 +228,49 @@ test("payment amount guards reject over-authorization, capture, and refund", () 
         .run(),
     /payment_amount_exceeded/
   );
+});
+
+test("refund status flips respect the captured amount", () => {
+  const db = createDatabase();
+  db.prepare(
+    "insert into payment_collection (id, amount) values ('pc', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment (id, payment_collection_id, amount) values ('p1', 'pc', 60)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount) values ('c1', 'p1', 60)"
+  ).run();
+
+  // Two succeeded refunds consume the full captured amount.
+  db.prepare(
+    "insert into refund (id, payment_id, amount) values ('r1', 'p1', 40)"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount) values ('r2', 'p1', 20)"
+  ).run();
+
+  // Reversing one frees headroom; a new refund can take its place.
+  db.prepare(
+    "update refund set status = 'failed' where id = 'r1'"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount) values ('r3', 'p1', 40)"
+  ).run();
+
+  // A late success for the reversed refund would exceed the captured amount.
+  assert.throws(
+    () =>
+      db
+        .prepare("update refund set status = 'succeeded' where id = 'r1'")
+        .run(),
+    /payment_amount_exceeded/
+  );
+
+  // Updating a succeeded refund without changing its contribution is fine.
+  db.prepare(
+    "update refund set status = 'succeeded', error = 'note' where id = 'r3'"
+  ).run();
 });
 
 test("refund idempotency keys are unique per payment", () => {

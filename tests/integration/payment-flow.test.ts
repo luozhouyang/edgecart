@@ -361,6 +361,93 @@ describe("payment terminal states", () => {
     expect(fake.calls.refunded).toBe(1);
   });
 
+  test("does not replay a webhook-recorded failed refund as success", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider({ refundStatus: "pending" });
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+
+    await expect(
+      refundPaymentForStore(
+        db,
+        storeId,
+        paymentId,
+        { amount: 2_500, idempotency_key: "retry-failed-refund" },
+        options
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    // The provider later reports the attempt as failed. The audit row keeps
+    // the caller's idempotency key.
+    const failedObject = {
+      id: "re_failed_attempt",
+      object: "refund",
+      status: "failed",
+      failure_reason: "expired_or_canceled_card",
+      amount: 2_500,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_failed_attempt",
+        idempotency_key: "retry-failed-refund",
+      },
+    };
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_failed_attempt",
+      type: "refund.failed",
+      data: { object: failedObject },
+      raw: {
+        id: "evt_failed_attempt",
+        type: "refund.failed",
+        data: { object: failedObject },
+      },
+    });
+
+    // Retrying the same key must not look like a completed refund.
+    await expect(
+      refundPaymentForStore(
+        db,
+        storeId,
+        paymentId,
+        { amount: 2_500, idempotency_key: "retry-failed-refund" },
+        options
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+    expect(fake.calls.refunded).toBe(1);
+
+    const collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(0);
+  });
+
   test("rejects capture after the collection is canceled", async () => {
     const { db, storeId, collectionId } = await seedPaymentCollection();
     const fake = createFakeExternalProvider();
@@ -862,6 +949,106 @@ describe("stripe webhook reconciliation", () => {
     expect(afterFailure.payments[0].refunds).toHaveLength(2);
   });
 
+  test("keeps manual refunds when a payment refund is reversed", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+
+    // A 5,000 refund outside the payment table: only the counters record it.
+    await db.batch([
+      db.insert(order).values({
+        id: "order_manual_refund",
+        storeId,
+        cartId: "cart_manual_refund",
+        displayId: 1,
+        currencyCode: "usd",
+      }),
+      db.insert(orderReturn).values({
+        id: "ret_manual_refund",
+        storeId,
+        orderId: "order_manual_refund",
+        status: "received",
+        refundAmount: 5_000,
+        manualRefundAmount: 5_000,
+        refundedAt: new Date(),
+      }),
+    ] as never);
+
+    const object = {
+      id: "re_manual_refund",
+      object: "refund",
+      status: "succeeded",
+      amount: 2_500,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_manual_refund",
+        return_id: "ret_manual_refund",
+      },
+    };
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_manual_refund_succeeded",
+      type: "refund.created",
+      data: { object },
+      raw: {
+        id: "evt_manual_refund_succeeded",
+        type: "refund.created",
+        data: { object },
+      },
+    });
+
+    let [returnRow] = await db
+      .select()
+      .from(orderReturn)
+      .where(eq(orderReturn.id, "ret_manual_refund"));
+    expect(returnRow.refundAmount).toBe(7_500);
+
+    const failedObject = { ...object, status: "failed" };
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_manual_refund_failed",
+      type: "refund.updated",
+      data: { object: failedObject },
+      raw: {
+        id: "evt_manual_refund_failed",
+        type: "refund.updated",
+        data: { object: failedObject },
+      },
+    });
+
+    [returnRow] = await db
+      .select()
+      .from(orderReturn)
+      .where(eq(orderReturn.id, "ret_manual_refund"));
+    expect(returnRow.refundAmount).toBe(5_000);
+    expect(returnRow.refundedAt).not.toBeNull();
+  });
+
   test("restores counters when a failed refund later succeeds", async () => {
     const { db, storeId, collectionId } = await seedPaymentCollection();
     const fake = createFakeExternalProvider();
@@ -1002,6 +1189,16 @@ describe("stripe webhook reconciliation", () => {
     expect(collection.refunded_amount).toBe(1_000);
     expect(collection.payments[0].refunds).toHaveLength(1);
     expect(collection.payments[0].refunds[0].reference).toBe("re_dashboard");
+
+    // The dashboard refund has no metadata refund id; the emitted event must
+    // still reference the local row that was just created.
+    const refundEvents = await db
+      .select()
+      .from(outboxEvent)
+      .where(eq(outboxEvent.eventType, "payment.refunded"));
+    expect(refundEvents).toHaveLength(1);
+    const payload = refundEvents[0].payload as { refund_id?: string | null };
+    expect(payload.refund_id).toBe(collection.payments[0].refunds[0].id);
   });
 
   test("repairs return bookkeeping and replays the API retry", async () => {

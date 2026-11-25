@@ -7,7 +7,10 @@ import {
   OUTBOX_PURGE_MAX_ROWS,
   OUTBOX_RETENTION_DAYS,
   purgeOutboxEvents,
+  purgeWebhookDeliveries,
   WEBHOOK_DELIVERY_BATCH,
+  WEBHOOK_DELIVERY_PURGE_MAX_ROWS,
+  WEBHOOK_DELIVERY_RETENTION_DAYS,
   type CommerceDatabase,
   type OutboxEventDTO,
 } from "@edgecart/commerce";
@@ -181,6 +184,29 @@ export default {
       console.error(
         JSON.stringify({
           event: "outbox.purge.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
+
+    try {
+      const purge = await purgeWebhookDeliveries(db, {
+        olderThanDays: WEBHOOK_DELIVERY_RETENTION_DAYS,
+        limit: WEBHOOK_DELIVERY_PURGE_MAX_ROWS,
+      });
+
+      console.log(
+        JSON.stringify({
+          event: "webhook.purge",
+          deleted: purge.deleted,
+          batches: purge.batches,
+          older_than_days: WEBHOOK_DELIVERY_RETENTION_DAYS,
+        })
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "webhook.purge.error",
           error: error instanceof Error ? error.message : String(error),
         })
       );

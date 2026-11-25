@@ -12,6 +12,7 @@ import {
   getWebhookEndpointForStore,
   parseWebhookEvents,
   parseWebhookUrl,
+  purgeWebhookDeliveries,
   redactWebhookSecret,
   rotateWebhookEndpointSecretForStore,
 } from "../packages/commerce/src/index.ts";
@@ -94,7 +95,9 @@ test("webhook URLs reject local and private targets", () => {
     "https://example.com/hooks/orders"
   );
   assert.throws(() => parseWebhookUrl("http://localhost:3000/hook"));
+  assert.throws(() => parseWebhookUrl("http://localhost./hook"));
   assert.throws(() => parseWebhookUrl("http://127.0.0.1/hook"));
+  assert.throws(() => parseWebhookUrl("http://127.0.0.1./hook"));
   assert.throws(() => parseWebhookUrl("http://10.1.2.3/hook"));
   assert.throws(() => parseWebhookUrl("http://192.168.1.5/hook"));
   assert.throws(() => parseWebhookUrl("http://169.254.169.254/latest"));
@@ -115,6 +118,10 @@ test("webhook events require a bounded, valid list", () => {
   assert.throws(() => parseWebhookEvents(["bad event"]));
   assert.throws(() => parseWebhookEvents("order.created"));
   assert.throws(() => parseWebhookEvents(["ok", "x".repeat(101)]));
+  // Fan-out matches exact names; a pattern would silently subscribe to
+  // nothing, so it is rejected instead.
+  assert.throws(() => parseWebhookEvents(["order.*"]));
+  assert.throws(() => parseWebhookEvents(["order.created*"]));
 });
 
 test("endpoint secrets are returned once, rotated, and redacted on reads", async () => {
@@ -215,6 +222,37 @@ test("fan-out is idempotent and delivery signs the exact body", async () => {
       outbox.id
     );
   }
+});
+
+test("purge removes old terminal deliveries but keeps pending rows", async () => {
+  const { db, sqlite } = createDatabase();
+  await createWebhookEndpointForStore(db, "store_1", {
+    url: "https://example.com/hooks",
+    events: ["order.created"],
+  });
+  await fanOutWebhookDeliveriesForEvent(
+    db,
+    event({ id: "obx_old_delivered" })
+  );
+  await fanOutWebhookDeliveriesForEvent(db, event({ id: "obx_old_failed" }));
+  await fanOutWebhookDeliveriesForEvent(db, event({ id: "obx_old_pending" }));
+
+  const old = Date.now() - 40 * 24 * 60 * 60 * 1000;
+  const update = sqlite.prepare(
+    "update webhook_delivery set created_at = ?, status = ? where event_id = ?"
+  );
+  update.run(old, "delivered", "obx_old_delivered");
+  update.run(old, "failed", "obx_old_failed");
+  update.run(old, "pending", "obx_old_pending");
+
+  const result = await purgeWebhookDeliveries(db, { olderThanDays: 30 });
+  assert.equal(result.deleted, 2);
+  assert.equal(result.batches, 1);
+
+  const rows = sqlite
+    .prepare("select event_id, status from webhook_delivery")
+    .all() as { event_id: string; status: string }[];
+  assert.deepEqual(rows, [{ event_id: "obx_old_pending", status: "pending" }]);
 });
 
 test("failed delivery backs off, respects the attempt cap, and 410 disables", async () => {

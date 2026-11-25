@@ -1,5 +1,4 @@
 import { and, eq, inArray, ne } from "drizzle-orm";
-import { chunk } from "../common/chunks";
 import { CommerceError } from "../common/errors";
 import type { CommerceDatabase } from "../db";
 import type { PaymentCollectionRow } from "../dto/payment";
@@ -18,11 +17,17 @@ const ACTIVE_SESSION_STATUSES: PaymentSessionStatus[] = [
 /**
  * Cancels provider sessions that no longer match the collection amount.
  *
- * Payment sessions are created for the amount outstanding at that moment. If
- * the cart total changes afterwards, an old intent would either overcharge
- * (cart shrank) or leave a gap (cart grew); both must be recreated by the
- * storefront. Provider cancellation happens before the local rows are marked
- * canceled so a failed provider call never hides a live authorization.
+ * Payment sessions are created for the amount outstanding at that moment
+ * (`collection.amount - authorized_amount`), so a stale intent must be
+ * compared against the *new* outstanding amount, not the new collection
+ * total. If the cart total changes afterwards, an old intent would either
+ * overcharge (cart shrank) or leave a gap (cart grew); both must be recreated
+ * by the storefront.
+ *
+ * Each session is marked canceled immediately after its provider
+ * authorization is gone, so a later provider failure cannot leave an
+ * already-dead intent in an active local state (which would block a
+ * replacement through the active-session unique index).
  */
 export async function cancelActivePaymentSessionsForAmountChange(
   db: CommerceDatabase,
@@ -31,7 +36,15 @@ export async function cancelActivePaymentSessionsForAmountChange(
   nextAmount: number,
   options: PaymentProviderOptions = {}
 ): Promise<number> {
-  if (nextAmount === collection.amount) {
+  const currentRemaining = Math.max(
+    collection.amount - collection.authorizedAmount,
+    0
+  );
+  const nextRemaining = Math.max(
+    nextAmount - collection.authorizedAmount,
+    0
+  );
+  if (nextRemaining === currentRemaining) {
     return 0;
   }
 
@@ -43,7 +56,7 @@ export async function cancelActivePaymentSessionsForAmountChange(
         eq(paymentSession.storeId, storeId),
         eq(paymentSession.paymentCollectionId, collection.id),
         inArray(paymentSession.status, ACTIVE_SESSION_STATUSES),
-        ne(paymentSession.amount, nextAmount)
+        ne(paymentSession.amount, nextRemaining)
       )
     );
 
@@ -51,45 +64,43 @@ export async function cancelActivePaymentSessionsForAmountChange(
     return 0;
   }
 
+  let canceled = 0;
   for (const session of sessions) {
-    if (session.providerId === "manual") {
-      continue;
+    if (session.providerId !== "manual") {
+      const provider = options.resolveProvider?.(session.providerId);
+      if (!provider) {
+        throw new CommerceError(
+          "invalid_data",
+          `Payment provider is not configured: ${session.providerId}`
+        );
+      }
+      if (!provider.cancelAuthorization) {
+        throw new CommerceError(
+          "invalid_data",
+          `Payment provider cannot cancel authorizations: ${provider.id}`
+        );
+      }
+      await provider.cancelAuthorization({
+        storeId,
+        collectionId: collection.id,
+        paymentId: null,
+        sessionId: session.id,
+        data: session.data,
+      });
     }
-    const provider = options.resolveProvider?.(session.providerId);
-    if (!provider) {
-      throw new CommerceError(
-        "invalid_data",
-        `Payment provider is not configured: ${session.providerId}`
-      );
-    }
-    if (!provider.cancelAuthorization) {
-      throw new CommerceError(
-        "invalid_data",
-        `Payment provider cannot cancel authorizations: ${provider.id}`
-      );
-    }
-    await provider.cancelAuthorization({
-      storeId,
-      collectionId: collection.id,
-      paymentId: null,
-      sessionId: session.id,
-      data: session.data,
-    });
-  }
 
-  const ids = sessions.map((session) => session.id);
-  for (const part of chunk(ids)) {
     await db
       .update(paymentSession)
       .set({ status: "canceled" })
       .where(
         and(
           eq(paymentSession.storeId, storeId),
-          inArray(paymentSession.id, part),
+          eq(paymentSession.id, session.id),
           inArray(paymentSession.status, ACTIVE_SESSION_STATUSES)
         )
       );
+    canceled += 1;
   }
 
-  return sessions.length;
+  return canceled;
 }

@@ -7,6 +7,7 @@ import {
     CommerceError,
     auditLog,
     drainOutboxEventsForStore,
+    fanOutWebhookDeliveriesForEvent,
     listAuditLogsForStore,
     listOutboxEventsForStore,
     listResponse,
@@ -108,9 +109,10 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        // When a Cloudflare Queue producer binding is configured, drain
-        // publishes each event to it. Without a binding the durable outbox
-        // still records events and the drain reports them (no-op delivery).
+        // Draining always fans out to webhook subscribers (the cron delivers
+        // the rows). When a Cloudflare Queue producer binding is configured,
+        // drain also publishes each event to it; without one, event delivery
+        // beyond webhooks is a no-op.
         const queue = (
             env as unknown as {
                 OUTBOX_QUEUE?: {
@@ -123,7 +125,16 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             readLimit(c.req.query("limit")),
-            queue ? { deliver: (event) => queue.send(event) } : {}
+            {
+                deliver: async (event) => {
+                    // Fan out webhook rows before the outbox row is marked
+                    // processed: a failure here keeps the event pending for
+                    // the next drain. The unique (endpoint, event) index
+                    // makes a repeated drain idempotent.
+                    await fanOutWebhookDeliveriesForEvent(c.get("db"), event);
+                    await queue?.send(event);
+                },
+            }
         );
         return c.json(result);
     }

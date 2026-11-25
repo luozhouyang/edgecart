@@ -984,7 +984,16 @@ export async function refundPaymentForStore(
       .limit(1);
 
     if (existingRefund) {
-      // Replay: the original request already moved the funds.
+      // Replay only succeeds when the recorded attempt actually moved the
+      // funds. A failed/canceled row (for example one recorded by a webhook
+      // after the provider returned a non-success status) must not be
+      // reported as a completed refund.
+      if (existingRefund.status !== "succeeded") {
+        throw new CommerceError(
+          "conflict",
+          `Refund did not succeed at the provider (status: ${existingRefund.status})`
+        );
+      }
       return await getPaymentCollectionForStore(
         db,
         storeId,
@@ -1170,6 +1179,12 @@ export async function refundPaymentForStore(
         )
         .limit(1);
       if (replayed) {
+        if (replayed.status !== "succeeded") {
+          throw new CommerceError(
+            "conflict",
+            `Refund did not succeed at the provider (status: ${replayed.status})`
+          );
+        }
         return await getPaymentCollectionForStore(
           db,
           storeId,
@@ -1536,12 +1551,15 @@ function buildRefundBookkeepingStatements(
 
   const returnLink = link("return_id");
   if (returnLink) {
+    // Manual refunds (no `payment_id`) have no refund row, so the stored
+    // manual amount is the base; the payment contribution is recomputed.
+    const total = sql`${orderReturn.manualRefundAmount} + ${returnLink.total}`;
     statements.push(
       db
         .update(orderReturn)
         .set({
-          refundAmount: returnLink.total,
-          refundedAt: sql`CASE WHEN ${returnLink.total} > 0 THEN COALESCE(${orderReturn.refundedAt}, ${timestamp}) ELSE NULL END`,
+          refundAmount: total,
+          refundedAt: sql`CASE WHEN ${total} > 0 THEN COALESCE(${orderReturn.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
           and(
@@ -1554,12 +1572,13 @@ function buildRefundBookkeepingStatements(
 
   const claimLink = link("claim_id");
   if (claimLink) {
+    const total = sql`${orderClaim.manualRefundAmount} + ${claimLink.total}`;
     statements.push(
       db
         .update(orderClaim)
         .set({
-          refundAmount: claimLink.total,
-          refundedAt: sql`CASE WHEN ${claimLink.total} > 0 THEN COALESCE(${orderClaim.refundedAt}, ${timestamp}) ELSE NULL END`,
+          refundAmount: total,
+          refundedAt: sql`CASE WHEN ${total} > 0 THEN COALESCE(${orderClaim.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
           and(
@@ -1572,12 +1591,13 @@ function buildRefundBookkeepingStatements(
 
   const exchangeLink = link("exchange_id");
   if (exchangeLink) {
+    const total = sql`${orderExchange.manualRefundAmount} + ${exchangeLink.total}`;
     statements.push(
       db
         .update(orderExchange)
         .set({
-          refundAmount: exchangeLink.total,
-          refundedAt: sql`CASE WHEN ${exchangeLink.total} > 0 THEN COALESCE(${orderExchange.refundedAt}, ${timestamp}) ELSE NULL END`,
+          refundAmount: total,
+          refundedAt: sql`CASE WHEN ${total} > 0 THEN COALESCE(${orderExchange.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
           and(
@@ -1722,6 +1742,7 @@ async function processStripeRefundEvent(
   // and the return/claim/exchange bookkeeping. A late success after a failure
   // restores them. Both paths recompute from the succeeded refund set, so a
   // duplicate delivery cannot decrement or increment twice.
+  const localRefundId = existing?.id ?? refundId ?? newId(ID_PREFIX.refund);
   const statements: unknown[] = [];
   if (existing) {
     statements.push(
@@ -1738,7 +1759,7 @@ async function processStripeRefundEvent(
   } else {
     statements.push(
       db.insert(refund).values({
-        id: refundId ?? newId(ID_PREFIX.refund),
+        id: localRefundId,
         storeId,
         paymentId,
         amount,
@@ -1791,7 +1812,7 @@ async function processStripeRefundEvent(
       aggregateType: "payment",
       aggregateId: paymentId,
       payload: {
-        refund_id: existing?.id ?? refundId ?? null,
+        refund_id: localRefundId,
         payment_id: paymentId,
         payment_collection_id: collection.id,
         order_id: orderId,
@@ -1807,9 +1828,37 @@ async function processStripeRefundEvent(
     await db.batch(statements as never);
   } catch (error) {
     if (!isUniqueViolation(error)) {
+      // A late success that would push succeeded refunds past the captured
+      // amount is rejected by the database guard. The other refund already
+      // consumed the balance, so recording this one would corrupt the
+      // invariant; ack the event and leave an audit line instead. Throwing
+      // would make the provider retry an event that can never succeed.
+      if (isCaptureAmountExceeded(error)) {
+        console.error(
+          `Ignoring refund ${providerRefundId} status update: it exceeds the captured amount`
+        );
+        return;
+      }
       throw error;
     }
   }
+}
+
+function isCaptureAmountExceeded(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== "object" || current === null) {
+      return false;
+    }
+    const message = String(
+      (current as { message?: unknown }).message ?? ""
+    );
+    if (message.includes("payment_amount_exceeded")) {
+      return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 /**

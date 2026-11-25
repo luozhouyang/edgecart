@@ -1,9 +1,11 @@
 import {
   and,
+  asc,
   count,
   desc,
   eq,
   inArray,
+  lt,
   lte,
   sql,
 } from "drizzle-orm";
@@ -36,9 +38,13 @@ export const WEBHOOK_MAX_ATTEMPTS = 5;
 export const WEBHOOK_DELIVERY_BATCH = 20;
 export const WEBHOOK_DELIVERY_TIMEOUT_MS = 10_000;
 export const WEBHOOK_BACKOFF_MS = 30_000;
+export const WEBHOOK_DELIVERY_RETENTION_DAYS = 30;
+export const WEBHOOK_DELIVERY_PURGE_MAX_ROWS = 500;
+const WEBHOOK_DELIVERY_PURGE_BATCH_SIZE = 100;
 const WEBHOOK_MAX_BACKOFF_MS = 60 * 60_000;
 const WEBHOOK_MAX_EVENTS = 50;
-const WEBHOOK_EVENT_PATTERN = /^[a-zA-Z0-9_.*-]{1,100}$/;
+/** Exact event names; the literal `*` is handled separately as "all". */
+const WEBHOOK_EVENT_PATTERN = /^[a-zA-Z0-9_.-]{1,100}$/;
 
 export interface WebhookEndpointListResult {
   webhookEndpoints: WebhookEndpointDTO[];
@@ -255,6 +261,85 @@ export async function listWebhookDeliveriesForStore(
   };
 }
 
+export interface PurgeWebhookDeliveriesOptions {
+  olderThanDays?: number;
+  limit?: number;
+  nowMs?: number;
+}
+
+export interface PurgeWebhookDeliveriesResult {
+  deleted: number;
+  batches: number;
+  older_than_days: number;
+}
+
+/**
+ * Deletes terminal (`delivered`/`failed`) delivery rows in bounded batches so
+ * the table does not grow without limit. Pending rows are never purged: they
+ * are still retryable and are the worker's work queue.
+ */
+export async function purgeWebhookDeliveries(
+  db: CommerceDatabase,
+  options: PurgeWebhookDeliveriesOptions = {}
+): Promise<PurgeWebhookDeliveriesResult> {
+  const olderThanDays = Math.max(
+    options.olderThanDays ?? WEBHOOK_DELIVERY_RETENTION_DAYS,
+    1
+  );
+  const maxRows = Math.min(
+    Math.max(options.limit ?? WEBHOOK_DELIVERY_PURGE_MAX_ROWS, 1),
+    WEBHOOK_DELIVERY_PURGE_MAX_ROWS
+  );
+  const nowMs = options.nowMs ?? Date.now();
+  const cutoff = new Date(
+    nowMs - olderThanDays * 24 * 60 * 60 * 1000
+  );
+
+  let deleted = 0;
+  let batches = 0;
+
+  while (deleted < maxRows) {
+    const batchLimit = Math.min(
+      WEBHOOK_DELIVERY_PURGE_BATCH_SIZE,
+      maxRows - deleted
+    );
+    const rows = await db
+      .select({ id: webhookDelivery.id })
+      .from(webhookDelivery)
+      .where(
+        and(
+          inArray(webhookDelivery.status, ["delivered", "failed"]),
+          lt(webhookDelivery.createdAt, cutoff)
+        )
+      )
+      .orderBy(asc(webhookDelivery.createdAt))
+      .limit(batchLimit);
+
+    if (rows.length === 0) {
+      break;
+    }
+
+    const result = await db
+      .delete(webhookDelivery)
+      .where(
+        inArray(
+          webhookDelivery.id,
+          rows.map((row) => row.id)
+        )
+      )
+      .run();
+    const changes = appliedRowCount(result);
+    batches += 1;
+    deleted += changes;
+
+    if (rows.length < batchLimit || changes === 0) {
+      break;
+    }
+  }
+
+  return { deleted, batches, older_than_days: olderThanDays };
+}
+
 /**
  * Turns one delivered outbox event into per-endpoint delivery rows. The
  * unique `(endpoint_id, event_id)` index makes queue redeliveries idempotent:
@@ -299,7 +384,7 @@ export async function fanOutWebhookDeliveriesForEvent(
           WHERE value = '*' OR value = ${event.event_type}
         )
       )
-    ON CONFLICT (endpoint_id, event_id) DO NOTHING
+    ON CONFLICT DO NOTHING
   `);
 
   return appliedRowCount(result);
@@ -527,10 +612,12 @@ export function parseWebhookEvents(
       );
     }
     const eventType = entry.trim();
-    if (!WEBHOOK_EVENT_PATTERN.test(eventType)) {
+    // Fan-out matches exact names (or every event via `*`); accepting a
+    // pattern such as `order.*` would silently subscribe to nothing.
+    if (eventType !== "*" && !WEBHOOK_EVENT_PATTERN.test(eventType)) {
       throw new CommerceError(
         "invalid_data",
-        `Invalid event type: ${eventType}`
+        `Invalid event type: ${eventType} (use an exact name or "*")`
       );
     }
     events.add(eventType);
@@ -559,7 +646,12 @@ function parseActive(value: unknown, fallback?: boolean): boolean {
 }
 
 function isPrivateHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // WHATWG URLs keep a trailing dot ("localhost."), which is the same DNS
+  // name as "localhost"; strip it before the lexical checks.
+  const host = hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "")
+    .toLowerCase();
   if (
     host === "localhost" ||
     host.endsWith(".localhost") ||

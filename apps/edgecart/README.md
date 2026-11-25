@@ -428,18 +428,25 @@ publishes each event to an `OUTBOX_QUEUE` producer binding when one is
 configured; otherwise it only marks events processed.
 
 Stores can subscribe external webhooks with `POST /api/webhook-endpoints`
-(`url`, `events`, optional `description`/`active`; `["*"]` means all events).
+(`url`, `events`, optional `description`/`active`). `events` accepts exact
+event names or `["*"]` for all events; wildcard patterns such as `order.*`
+are rejected because fan-out matches exact names.
 The full signing secret is returned only by create and
 `POST /api/webhook-endpoints/:id/rotate-secret`; reads expose a redacted
 form, and `GET /api/webhook-deliveries` lists delivery attempts. URLs must be
-absolute `http(s)` and cannot target localhost or private addresses.
-Delivery is driven by the outbox worker: when an event is drained, one
-`webhook_delivery` row is inserted per matching endpoint in the same tick
-(unique per endpoint and event), then the cron posts the event with an
+absolute `http(s)`; localhost, local/internal suffixes, trailing-dot forms of
+those names, and private IP literals are rejected (a public hostname that
+resolves to a private address cannot be detected lexically).
+Delivery is driven by the outbox worker: when an event is drained (by the
+cron or the admin drain endpoint), one `webhook_delivery` row is inserted per
+matching endpoint in the same tick (unique per endpoint and event), then the
+cron posts the event with an
 `x-edgecart-signature: t=<unix>,v1=<hmac-sha256(t + "." + body)>` header.
 Non-2xx responses and network errors retry with exponential backoff up to
 five attempts; `410 Gone` deactivates the endpoint. Delivery is
-at-least-once, so receivers must dedupe by the event `id`.
+at-least-once, so receivers must dedupe by the event `id`. Delivered and
+failed delivery rows older than 30 days are purged in bounded batches; pending
+rows are never purged.
 
 The `apps/edgecart/workers/outbox` Worker runs a one-minute cron that drains
 stores with pending events and publishes them to `edgecart-outbox`; its queue
@@ -466,7 +473,15 @@ the main app. `GET /api/health` checks the database.
 - Only `pending` and `requires_action` provider refunds wait for a later
   webhook; `failed`/`canceled` attempts are stored as audit rows and do not
   consume the refundable balance. Reversal bookkeeping is recomputed from
-  succeeded refunds, so duplicate webhook deliveries cannot double-count.
+  succeeded payment refunds, so duplicate webhook deliveries cannot
+  double-count. Manual return/claim/exchange refunds (no `payment_id`) are
+  kept in `manual_refund_amount`, so a payment-refund reversal preserves
+  them. A late success that would exceed the captured amount is rejected by a
+  database trigger; the webhook handler logs it and acknowledges the event
+  instead of retrying forever.
+- Webhook URL validation is lexical. A hostname that resolves to a private
+  or loopback address (including DNS rebinding) cannot be detected inside the
+  Workers runtime, so only subscribe endpoints you control.
 - Cart line prices are snapshotted when the line is added or updated, and when
   the cart customer or region changes. Other catalog or price-list changes do
   not retroactively reprice existing lines.

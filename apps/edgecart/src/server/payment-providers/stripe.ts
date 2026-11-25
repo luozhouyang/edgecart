@@ -78,8 +78,12 @@ export function createStripePaymentProvider(
 ): PaymentProvider {
     const stripe = new Stripe(secretKey, {
         httpClient: Stripe.createFetchHttpClient(),
-        maxNetworkRetries: 1,
+        maxNetworkRetries: 2,
+        // A Worker request should not wait on a hung provider connection.
+        timeout: 20_000,
+        appInfo: { name: "edgecart", version: "1.0.0" },
     });
+    const cryptoProvider = Stripe.createSubtleCryptoProvider();
 
     const provider: PaymentProvider = {
         id: "stripe",
@@ -231,7 +235,9 @@ export function createStripePaymentProvider(
                 event = await stripe.webhooks.constructEventAsync(
                     input.rawBody,
                     signature,
-                    webhookSecret
+                    webhookSecret,
+                    undefined,
+                    cryptoProvider
                 );
             } catch (error) {
                 console.error("Stripe webhook signature verification failed", error);

@@ -316,6 +316,13 @@ retries.
 Admin payment-collection reads redact `client_secret`; the storefront session
 response keeps it for Stripe.js.
 
+For local Stripe testing, put test-mode `STRIPE_SECRET_KEY`,
+`STRIPE_PUBLISHABLE_KEY`, and the `stripe listen` signing secret in
+`apps/edgecart/.dev.vars`, run `pnpm dev`, then run `pnpm stripe:listen` in a
+second terminal. The script forwards payment-intent and refund events to
+`/api/payments/webhooks/stripe`. Integration notes and the Connect/Invoicing/
+Tax plan are in `docs/plans/stripe-integration-plan.md`.
+
 Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
 `shipping_option` plus `shipping_option_price`. Prices are unique per
 `(shipping_option_id, currency_code)` when `region_id` is null, or per

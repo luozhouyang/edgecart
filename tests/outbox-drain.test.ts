@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 
 import type { CommerceDatabase } from "../packages/commerce/src/db.ts";
 import {
+  drainAllPendingOutbox,
   drainOutboxEventsForStore,
+  listStoresWithPendingOutbox,
   OUTBOX_MAX_ATTEMPTS,
 } from "../packages/commerce/src/services/observability.ts";
 
@@ -50,24 +52,35 @@ function createDatabase(): {
 function insertEvent(
   sqlite: InstanceType<typeof Database>,
   id: string,
-  options: { attempts?: number; availableAt?: number } = {}
+  options: {
+    storeId?: string;
+    eventType?: string;
+    status?: string;
+    attempts?: number;
+    availableAt?: number;
+    createdAt?: number;
+  } = {}
 ): void {
+  const createdAt = options.createdAt ?? Date.now() - 1000;
   sqlite
     .prepare(
       `insert into outbox_event
          (id, store_id, event_type, aggregate_type, aggregate_id, payload,
-          attempts, available_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?)`
+          status, attempts, available_at, created_at, updated_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
-      "store_1",
-      "order.placed",
+      options.storeId ?? "store_1",
+      options.eventType ?? "order.placed",
       "order",
       `order_${id}`,
       "{}",
+      options.status ?? "pending",
       options.attempts ?? 0,
-      options.availableAt ?? Date.now() - 1000
+      options.availableAt ?? Date.now() - 1000,
+      createdAt,
+      createdAt
     );
 }
 
@@ -163,4 +176,172 @@ test("processed outbox rows are not selected again", async () => {
   assert.equal(first.drained, 1);
   assert.equal(second.drained, 0);
   assert.equal(deliveries, 1);
+});
+
+test("listStoresWithPendingOutbox returns distinct available stores oldest first", async () => {
+  const { db, sqlite } = createDatabase();
+  // Two events for store_1, inserted out of chronological order.
+  insertEvent(sqlite, "obx_s1_new", {
+    storeId: "store_1",
+    createdAt: 1_500,
+  });
+  insertEvent(sqlite, "obx_s1_old", {
+    storeId: "store_1",
+    createdAt: 1_000,
+  });
+  insertEvent(sqlite, "obx_s2", {
+    storeId: "store_2",
+    createdAt: 2_000,
+  });
+  // Future events are not deliverable yet.
+  insertEvent(sqlite, "obx_s3_future", {
+    storeId: "store_3",
+    createdAt: 500,
+    availableAt: Date.now() + 60_000,
+  });
+  // Processed and failed rows are ignored.
+  insertEvent(sqlite, "obx_s4_done", {
+    storeId: "store_4",
+    createdAt: 100,
+    status: "processed",
+  });
+  insertEvent(sqlite, "obx_s5_failed", {
+    storeId: "store_5",
+    createdAt: 100,
+    status: "failed",
+  });
+
+  assert.deepEqual(await listStoresWithPendingOutbox(db), [
+    "store_1",
+    "store_2",
+  ]);
+  assert.deepEqual(await listStoresWithPendingOutbox(db, 1), ["store_1"]);
+});
+
+test("drainAllPendingOutbox drains multiple stores within per-store limits", async () => {
+  const { db, sqlite } = createDatabase();
+  for (let index = 0; index < 3; index += 1) {
+    insertEvent(sqlite, `obx_s1_${index}`, {
+      storeId: "store_1",
+      createdAt: 1_000 + index,
+    });
+  }
+  for (let index = 0; index < 2; index += 1) {
+    insertEvent(sqlite, `obx_s2_${index}`, {
+      storeId: "store_2",
+      createdAt: 1_000 + index,
+    });
+  }
+
+  const delivered: string[] = [];
+  const result = await drainAllPendingOutbox(db, {
+    perStoreLimit: 2,
+    deliver: async (event): Promise<void> => {
+      delivered.push(event.id);
+    },
+  });
+
+  assert.equal(result.stores, 2);
+  assert.equal(result.drained, 4);
+  assert.equal(result.events.length, 4);
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.errorCount, 0);
+  assert.equal(delivered.length, 4);
+
+  const processed = sqlite
+    .prepare(
+      `select store_id, count(*) as count from outbox_event
+       where status = 'processed' group by store_id order by store_id`
+    )
+    .all();
+  assert.deepEqual(processed, [
+    { store_id: "store_1", count: 2 },
+    { store_id: "store_2", count: 2 },
+  ]);
+
+  // One store_1 event remains pending for the next sweep.
+  const pending = sqlite
+    .prepare(
+      `select store_id, count(*) as count from outbox_event
+       where status = 'pending' group by store_id`
+    )
+    .all();
+  assert.deepEqual(pending, [{ store_id: "store_1", count: 1 }]);
+});
+
+test("drainAllPendingOutbox isolates one store's delivery failure", async () => {
+  const { db, sqlite } = createDatabase();
+  insertEvent(sqlite, "obx_ok", { storeId: "store_1", createdAt: 1_000 });
+  insertEvent(sqlite, "obx_bad", { storeId: "store_2", createdAt: 2_000 });
+
+  const result = await drainAllPendingOutbox(db, {
+    deliver: async (event): Promise<void> => {
+      if (event.store_id === "store_2") {
+        throw new Error("downstream unavailable");
+      }
+    },
+  });
+
+  assert.equal(result.drained, 1);
+  assert.equal(result.events[0].id, "obx_ok");
+  assert.equal(result.errorCount, 1);
+  assert.equal(result.failures.length, 1);
+  assert.equal(result.failures[0].store_id, "store_2");
+  assert.equal(result.failures[0].event_id, "obx_bad");
+  assert.match(result.failures[0].error, /downstream unavailable/);
+
+  const ok = readEvent(sqlite, "obx_ok");
+  assert.equal(ok.status, "processed");
+  assert.equal(ok.attempts, 1);
+
+  // The failing store keeps its event with a backoff instead of aborting.
+  const bad = readEvent(sqlite, "obx_bad");
+  assert.equal(bad.status, "pending");
+  assert.equal(bad.attempts, 1);
+  assert.ok(bad.available_at > Date.now());
+  assert.match(bad.error ?? "", /downstream unavailable/);
+});
+
+test("concurrent drainAllPendingOutbox sweeps never double-deliver", async () => {
+  const { db, sqlite } = createDatabase();
+  for (let index = 0; index < 4; index += 1) {
+    insertEvent(sqlite, `obx_c1_${index}`, {
+      storeId: "store_1",
+      createdAt: 1_000 + index,
+    });
+  }
+  for (let index = 0; index < 3; index += 1) {
+    insertEvent(sqlite, `obx_c2_${index}`, {
+      storeId: "store_2",
+      createdAt: 1_000 + index,
+    });
+  }
+
+  const delivered: string[] = [];
+  const deliver = async (event: { id: string }): Promise<void> => {
+    delivered.push(event.id);
+    // Yield so the sweeps overlap between selection and claim.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  const [first, second] = await Promise.all([
+    drainAllPendingOutbox(db, { deliver }),
+    drainAllPendingOutbox(db, { deliver }),
+  ]);
+
+  assert.equal(delivered.length, 7);
+  assert.equal(new Set(delivered).size, 7);
+  assert.equal(first.drained + second.drained, 7);
+  assert.equal(first.errorCount + second.errorCount, 0);
+
+  const rows = sqlite
+    .prepare(
+      `select status, attempts from outbox_event order by id`
+    )
+    .all() as Array<{ status: string; attempts: number }>;
+  assert.equal(rows.length, 7);
+  for (const row of rows) {
+    assert.equal(row.status, "processed");
+    assert.equal(row.attempts, 1);
+  }
 });

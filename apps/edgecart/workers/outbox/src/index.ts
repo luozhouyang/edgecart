@@ -1,0 +1,170 @@
+/// <reference types="@cloudflare/workers-types" />
+
+import {
+  drainAllPendingOutbox,
+  type CommerceDatabase,
+  type OutboxEventDTO,
+} from "@edgecart/commerce";
+import { drizzle } from "drizzle-orm/d1";
+
+/**
+ * Transactional-outbox delivery worker.
+ *
+ * The cron trigger drains pending `outbox_event` rows and publishes each one
+ * to the `edgecart-outbox` queue. The row is marked `processed` as soon as
+ * the queue accepts the message, not when a downstream consumer handles it.
+ *
+ * Queues are at-least-once: a consumer can see the same event again after a
+ * retry, a lease expiry, or a worker crash between publish and the
+ * `processed` update. Every downstream handler must therefore be idempotent
+ * by the event `id` (for example with a processed-event table or an
+ * idempotency key on the external API call). This worker only logs; it uses
+ * the event id as the stable identifier, so replayed deliveries produce
+ * duplicate log lines but no duplicate side effects.
+ */
+
+interface OutboxProducer {
+  send(body: unknown, options?: { contentType?: "json" }): Promise<unknown>;
+}
+
+export interface OutboxWorkerEnv {
+  DB: D1Database;
+  OUTBOX_QUEUE: OutboxProducer;
+}
+
+interface ValidatedOutboxMessage {
+  id: string;
+  event_type: string;
+  store_id: string;
+  aggregate_type: string | null;
+  aggregate_id: string | null;
+  attempts: number | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Validates the minimum routing fields of a queue message. Everything else in
+ * the payload is deliberately optional so older consumers tolerate new
+ * fields, and unknown event types are accepted (and acked) for forward
+ * compatibility: a producer rolling out a new event type must not poison the
+ * queue for existing consumers.
+ */
+function validateOutboxMessage(body: unknown): ValidatedOutboxMessage | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+
+  const id = nonEmptyString(body.id);
+  const eventType = nonEmptyString(body.event_type);
+  const storeId = nonEmptyString(body.store_id);
+  if (!id || !eventType || !storeId) {
+    return null;
+  }
+
+  return {
+    id,
+    event_type: eventType,
+    store_id: storeId,
+    aggregate_type: nonEmptyString(body.aggregate_type),
+    aggregate_id: nonEmptyString(body.aggregate_id),
+    attempts: typeof body.attempts === "number" ? body.attempts : null,
+  };
+}
+
+export default {
+  /**
+   * Runs every minute. Batches are intentionally small: at most 20 stores and
+   * 10 events per store, so one tick stays well inside D1 and subrequest
+   * limits. Any remaining events are picked up by the next tick.
+   */
+  async scheduled(
+    _controller: ScheduledController,
+    env: OutboxWorkerEnv,
+    _ctx: ExecutionContext
+  ): Promise<void> {
+    const db = drizzle(env.DB) as unknown as CommerceDatabase;
+
+    const result = await drainAllPendingOutbox(db, {
+      storeLimit: 20,
+      perStoreLimit: 10,
+      deliver: async (event: OutboxEventDTO): Promise<void> => {
+        // A successful send marks the row processed; a failed send is retried
+        // by the outbox with exponential backoff.
+        await env.OUTBOX_QUEUE.send(event);
+      },
+    });
+
+    const failedStoreIds = [
+      ...new Set(result.failures.map((failure) => failure.store_id)),
+    ];
+
+    console.log(
+      JSON.stringify({
+        event: "outbox.drain",
+        stores: result.stores,
+        drained: result.drained,
+        error_count: result.errorCount,
+        failed_store_ids: failedStoreIds,
+      })
+    );
+  },
+
+  /**
+   * Fan-out point for downstream integrations. The handler acks valid
+   * messages (including unknown event types) by not throwing.
+   *
+   * Malformed messages are never acked; the handler throws after processing
+   * the rest of the batch so Cloudflare retries them (max_retries: 5) and
+   * eventually routes them to `edgecart-outbox-dlq`. Valid messages in the
+   * same batch are acked explicitly before the throw.
+   */
+  async queue(
+    batch: MessageBatch<unknown>,
+    _env: OutboxWorkerEnv,
+    _ctx: ExecutionContext
+  ): Promise<void> {
+    let malformedMessageId: string | null = null;
+
+    for (const message of batch.messages) {
+      const event = validateOutboxMessage(message.body);
+
+      if (!event) {
+        console.error(
+          JSON.stringify({
+            event: "outbox.queue.invalid",
+            message_id: message.id,
+          })
+        );
+        malformedMessageId ??= message.id;
+        continue;
+      }
+
+      console.log(
+        JSON.stringify({
+          event: "outbox.queue.delivered",
+          event_id: event.id,
+          event_type: event.event_type,
+          store_id: event.store_id,
+          aggregate_type: event.aggregate_type,
+          aggregate_id: event.aggregate_id,
+          attempts: event.attempts,
+        })
+      );
+
+      message.ack();
+    }
+
+    if (malformedMessageId !== null) {
+      throw new Error(
+        `Malformed outbox queue message ${malformedMessageId}`
+      );
+    }
+  },
+};

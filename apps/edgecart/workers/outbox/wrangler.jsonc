@@ -1,0 +1,40 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "edgecart-outbox",
+  // Keep this in sync with apps/edgecart/wrangler.jsonc so the producer and
+  // consumer share the same runtime semantics.
+  "compatibility_date": "2026-11-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "src/index.ts",
+  "observability": {
+    "enabled": true
+  },
+  // Same D1 database as the main app. `migrations_dir` is resolved relative to
+  // this config file, so it points back at the app's migrations.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "edgecart",
+      "database_id": "ae91017b-8b0f-4ae5-a20e-d09a5be4438f",
+      "migrations_dir": "../../drizzle/migrations"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "OUTBOX_QUEUE",
+        "queue": "edgecart-outbox"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "edgecart-outbox",
+        "max_retries": 5,
+        "dead_letter_queue": "edgecart-outbox-dlq"
+      }
+    ]
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  }
+}

@@ -16,7 +16,10 @@
     "db:generate": "drizzle-kit generate --config ./drizzle.config.ts",
     "db:migrate": "pnpm db:migrate:local",
     "db:migrate:local": "wrangler d1 migrations apply edgecart --local",
-    "db:migrate:remote": "wrangler d1 migrations apply edgecart --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply edgecart --remote",
+    "outbox:dev": "wrangler dev --config workers/outbox/wrangler.jsonc",
+    "outbox:dev:scheduled": "wrangler dev --config workers/outbox/wrangler.jsonc --test-scheduled",
+    "outbox:deploy": "wrangler deploy --config workers/outbox/wrangler.jsonc"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

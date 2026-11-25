@@ -1,5 +1,6 @@
-import { and, asc, count, desc, eq, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, lte, min } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { chunk } from "../common/chunks";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
 import type { CommerceDatabase } from "../db";
@@ -139,6 +140,11 @@ export interface DrainOutboxOptions {
    * When it throws, the row is retried with exponential backoff.
    */
   deliver?: (event: OutboxEventDTO) => Promise<void>;
+  /**
+   * Observes a failed delivery without changing retry behavior. The callback
+   * is best-effort: if it throws, the error is logged and the drain continues.
+   */
+  onDeliveryError?: (event: OutboxEventDTO, error: unknown) => void;
 }
 
 /**
@@ -280,6 +286,14 @@ export async function drainOutboxEventsForStore(
       }
     } catch (error) {
       console.error(`Outbox delivery failed for ${row.id}`, error);
+      try {
+        options.onDeliveryError?.(event, error);
+      } catch (observerError) {
+        console.error(
+          `Outbox delivery error observer failed for ${row.id}`,
+          observerError
+        );
+      }
       await recordOutboxFailure(db, storeId, row, error);
       continue;
     }
@@ -332,5 +346,143 @@ export async function drainOutboxEventsForStore(
   }
 
   return { drained: drained.length, events: drained };
+}
+
+/**
+ * Lists distinct stores that have at least one deliverable pending event,
+ * oldest pending event first. Cron workers use this to find work without
+ * scanning every store; it is bounded by `limit` so one sweep stays small.
+ */
+export async function listStoresWithPendingOutbox(
+  db: CommerceDatabase,
+  limit = 50
+): Promise<string[]> {
+  const now = new Date();
+  const oldestEventAt = min(outboxEvent.createdAt);
+
+  const rows = await db
+    .select({
+      storeId: outboxEvent.storeId,
+      oldestEventAt,
+    })
+    .from(outboxEvent)
+    .where(
+      and(
+        eq(outboxEvent.status, "pending"),
+        lte(outboxEvent.availableAt, now)
+      )
+    )
+    .groupBy(outboxEvent.storeId)
+    .orderBy(asc(oldestEventAt))
+    .limit(Math.min(Math.max(limit, 1), 200));
+
+  return rows.map((row) => row.storeId);
+}
+
+/**
+ * How many stores one aggregate sweep drains concurrently. Each store drain
+ * runs a small number of D1 statements, so a modest fan-out stays well below
+ * per-invocation limits while still letting a cron tick cover several stores.
+ */
+const OUTBOX_STORE_CONCURRENCY = 10;
+
+export interface DrainAllOutboxOptions extends DrainOutboxOptions {
+  /** Maximum stores selected for one sweep. Defaults to 50. */
+  storeLimit?: number;
+  /** Maximum events drained per store. Defaults to 20. */
+  perStoreLimit?: number;
+}
+
+export interface OutboxDrainFailure {
+  store_id: string;
+  /** Set for a single failed delivery; omitted when the whole store failed. */
+  event_id?: string;
+  error: string;
+}
+
+export interface DrainAllOutboxResult {
+  /** Stores selected for this sweep (not necessarily with events). */
+  stores: number;
+  drained: number;
+  events: OutboxEventDTO[];
+  /** Delivery failures plus store-level errors, in processing order. */
+  failures: OutboxDrainFailure[];
+  /** Aggregate error count; equal to `failures.length`. */
+  errorCount: number;
+}
+
+/**
+ * Drains every store that currently has deliverable pending events.
+ *
+ * Stores are selected oldest-event-first and drained in small concurrent
+ * chunks. A failure to drain one store (for example a database error) is
+ * captured in `failures` and does not stop the remaining stores. Delivery
+ * failures are captured through `onDeliveryError`; the affected event still
+ * follows the normal pending/backoff/failed lifecycle.
+ *
+ * Rows are claimed with a CAS inside `drainOutboxEventsForStore`, so calling
+ * this function concurrently (multiple cron invocations, a manual drain, ...)
+ * never delivers the same row twice. Delivery remains at-least-once: a
+ * crash between publishing and marking the row processed republishes it
+ * after the lease expires.
+ */
+export async function drainAllPendingOutbox(
+  db: CommerceDatabase,
+  options: DrainAllOutboxOptions = {}
+): Promise<DrainAllOutboxResult> {
+  const stores = await listStoresWithPendingOutbox(
+    db,
+    Math.min(Math.max(options.storeLimit ?? 50, 1), 200)
+  );
+  const perStoreLimit = Math.min(
+    Math.max(options.perStoreLimit ?? 20, 1),
+    100
+  );
+
+  const events: OutboxEventDTO[] = [];
+  const failures: OutboxDrainFailure[] = [];
+
+  for (const storeChunk of chunk(stores, OUTBOX_STORE_CONCURRENCY)) {
+    const results = await Promise.all(
+      storeChunk.map(async (storeId) => {
+        try {
+          return await drainOutboxEventsForStore(
+            db,
+            storeId,
+            perStoreLimit,
+            {
+              deliver: options.deliver,
+              onDeliveryError: (event, error) => {
+                failures.push({
+                  store_id: storeId,
+                  event_id: event.id,
+                  error: errorMessage(error),
+                });
+                options.onDeliveryError?.(event, error);
+              },
+            }
+          );
+        } catch (error) {
+          // Isolate a broken store: keep draining the rest and surface the
+          // error in the aggregate result.
+          console.error(`Outbox drain failed for store ${storeId}`, error);
+          failures.push({ store_id: storeId, error: errorMessage(error) });
+          return { drained: 0, events: [] as OutboxEventDTO[] };
+        }
+      })
+    );
+
+    for (const result of results) {
+      events.push(...result.events);
+    }
+  }
+
+  return {
+    stores: stores.length,
+    drained: events.length,
+    events,
+    failures,
+    errorCount: failures.length,
+  };
 }
 

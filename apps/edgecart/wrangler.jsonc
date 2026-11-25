@@ -17,6 +17,17 @@
       "migrations_dir": "drizzle/migrations"
     }
   ],
+  // Producer only: the cron/consumer lives in workers/outbox so queue
+  // processing does not compete with request traffic. The queue and DLQ must
+  // exist before a remote deploy; local dev emulates them.
+  "queues": {
+    "producers": [
+      {
+        "binding": "OUTBOX_QUEUE",
+        "queue": "edgecart-outbox"
+      }
+    ]
+  },
   "ratelimits": [
     {
       "name": "EDGECART_ADMIN_BASIC_RATELIMITER",

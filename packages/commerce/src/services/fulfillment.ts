@@ -59,6 +59,7 @@ import {
   type OrderFulfillmentStatus,
 } from "../schema/order";
 import { getCartForStore } from "./cart";
+import { buildOutboxEventStatement } from "./observability";
 
 export interface FulfillmentListResult {
   fulfillments: FulfillmentDTO[];
@@ -857,6 +858,21 @@ export async function createFulfillmentForStore(
     );
   }
 
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "fulfillment.created",
+      aggregateType: "fulfillment",
+      aggregateId: fulfillmentId,
+      payload: {
+        fulfillment_id: fulfillmentId,
+        order_id: orderId,
+        location_id: locationId,
+        items: input.items,
+      },
+    })
+  );
+
   for (const requested of input.items) {
     const current = latestItemByLine.get(requested.id);
     if (!current) {
@@ -1017,6 +1033,19 @@ export async function shipFulfillmentForStore(
       })
       .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
   );
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "fulfillment.shipped",
+      aggregateType: "fulfillment",
+      aggregateId: id,
+      payload: {
+        fulfillment_id: id,
+        order_id: row.orderId,
+        tracking_numbers: input.labels.map((label) => label.trackingNumber),
+      },
+    })
+  );
 
   await db.batch(statements as never);
 
@@ -1096,6 +1125,15 @@ export async function deliverFulfillmentForStore(
         ),
       })
       .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
+  );
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "fulfillment.delivered",
+      aggregateType: "fulfillment",
+      aggregateId: id,
+      payload: { fulfillment_id: id, order_id: row.orderId },
+    })
   );
 
   await db.batch(statements as never);
@@ -1205,6 +1243,15 @@ export async function cancelFulfillmentForStore(
         ),
       })
       .where(and(eq(order.id, row.orderId), eq(order.storeId, storeId)))
+  );
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "fulfillment.canceled",
+      aggregateType: "fulfillment",
+      aggregateId: id,
+      payload: { fulfillment_id: id, order_id: row.orderId },
+    })
   );
 
   await db.batch(statements as never);

@@ -32,6 +32,7 @@ import {
 import { capture, payment, paymentCollection, paymentSession, paymentWebhookEvent, refund } from "../schema/payment";
 import { order, type OrderPaymentStatus } from "../schema/order";
 import { getCartForStore } from "./cart";
+import { buildOutboxEventStatement } from "./observability";
 import { getOrderById } from "./order";
 
 export const SUPPORTED_PAYMENT_PROVIDERS = ["manual"] as const;
@@ -294,6 +295,21 @@ export async function authorizePaymentSessionForStore(
       ),
   ];
 
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "payment.authorized",
+      aggregateType: "payment",
+      aggregateId: paymentId,
+      payload: {
+        payment_id: paymentId,
+        payment_collection_id: collection.id,
+        order_id: orderId,
+        amount: session.amount,
+      },
+    })
+  );
+
   if (orderId) {
     statements.push(
       db
@@ -383,6 +399,21 @@ export async function capturePaymentForStore(
   }
 
   const orderId = await resolveOrderId(db, storeId, collection);
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "payment.captured",
+      aggregateType: "payment",
+      aggregateId: paymentId,
+      payload: {
+        payment_id: paymentId,
+        payment_collection_id: collection.id,
+        order_id: orderId,
+        amount: captureAmount,
+        fully_captured: completed,
+      },
+    })
+  );
   if (orderId) {
     statements.push(
       db
@@ -468,6 +499,22 @@ export async function refundPaymentForStore(
         )
       ),
   ];
+
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "payment.refunded",
+      aggregateType: "payment",
+      aggregateId: paymentId,
+      payload: {
+        payment_id: paymentId,
+        payment_collection_id: collection.id,
+        order_id: orderId,
+        amount: refundAmount,
+        total_refunded: nextRefunded,
+      },
+    })
+  );
 
   if (orderId) {
     statements.push(

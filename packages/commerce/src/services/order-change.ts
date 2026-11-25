@@ -62,6 +62,7 @@ import {
   productVariantInventoryItem,
   reservationItem,
 } from "../schema/inventory";
+import { buildOutboxEventStatement } from "./observability";
 import { resolvePriceForVariant } from "./pricing";
 
 interface ChangeItemInput {
@@ -361,6 +362,20 @@ export async function receiveReturnForStore(
       })
       .where(eq(orderReturn.id, returnId))
   );
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "return.received",
+      aggregateType: "return",
+      aggregateId: returnId,
+      payload: {
+        return_id: returnId,
+        order_id: returnRow.orderId,
+        status,
+        items: input,
+      },
+    })
+  );
 
   await db.batch(statements as never);
 
@@ -431,7 +446,14 @@ export async function cancelReturnForStore(
     db
       .update(orderReturn)
       .set({ status: "canceled", canceledAt: now })
-      .where(eq(orderReturn.id, returnId))
+      .where(eq(orderReturn.id, returnId)),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "return.canceled",
+      aggregateType: "return",
+      aggregateId: returnId,
+      payload: { return_id: returnId, order_id: returnRow.orderId },
+    })
   );
 
   await db.batch(statements as never);
@@ -930,6 +952,20 @@ export async function confirmOrderChangeForStore(
         confirmedAt: new Date(),
       })
       .where(eq(orderChange.id, changeId))
+  );
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order_change.confirmed",
+      aggregateType: "order_change",
+      aggregateId: changeId,
+      payload: {
+        order_change_id: changeId,
+        order_id: changeRow.orderId,
+        type: changeRow.type,
+        version: newVersion,
+      },
+    })
   );
 
   await db.batch(statements as never);

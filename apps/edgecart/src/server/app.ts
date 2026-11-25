@@ -1,6 +1,10 @@
 import { errorBody, isCommerceError } from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { fieldSelection } from "@/server/middlewares/fields";
+import {
+    auditMutations,
+    requestObservability,
+} from "@/server/middlewares/observability";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { router as apiKeyRouter } from "./api-keys";
@@ -12,6 +16,7 @@ import { router as currencyRouter } from "./currencies";
 import { router as customerRouter } from "./customers";
 import { router as fulfillmentRouter } from "./fulfillments";
 import { router as inventoryRouter } from "./inventory";
+import { router as observabilityRouter } from "./observability";
 import { router as orderChangeRouter } from "./order-changes";
 import { router as orderRouter } from "./orders";
 import { router as paymentRouter } from "./payments";
@@ -44,6 +49,8 @@ app.use(
     })
 );
 
+app.use("*", requestObservability);
+app.use("*", auditMutations);
 app.use("*", fieldSelection);
 
 app.route("/", authRouter);
@@ -65,6 +72,7 @@ app.route("/", apiKeyRouter);
 app.route("/", cartRouter);
 app.route("/", orderRouter);
 app.route("/", orderChangeRouter);
+app.route("/", observabilityRouter);
 app.route("/", paymentRouter);
 app.route("/", storeCatalogRouter);
 

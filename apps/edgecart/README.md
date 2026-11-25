@@ -141,6 +141,10 @@ POST                /api/order-changes/:id/decline
 POST                /api/order-changes/:id/cancel
 GET/POST            /api/translations
 DELETE              /api/translations/:id
+GET                 /api/health
+GET                 /api/audit-logs
+GET                 /api/outbox-events
+POST                /api/outbox-events/drain
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -265,6 +269,16 @@ current price, create new order line/version rows with inventory reservations,
 and extend the latest `order_summary` totals. Declining or canceling a change
 is limited to unconfirmed/unreceived states; canceling a confirmed return
 bumps the order again and reverts `return_requested_quantity`.
+
+Every request gets an `x-request-id` and emits one structured JSON log line
+(method, path, status, duration, store/user). Successful non-auth mutations are
+written to `audit_log` with the actor type (`user`, `api_key`, or `webhook`);
+domain events (`order.created`, `payment.captured`, `payment.refunded`,
+`fulfillment.*`, `order_change.confirmed`, `return.*`) are appended to
+`outbox_event` inside the same database batch as the state change. Use
+`GET /api/audit-logs`, `GET /api/outbox-events`, and
+`POST /api/outbox-events/drain` to inspect and mark events processed;
+`GET /api/health` checks the database.
 
 ## Development
 

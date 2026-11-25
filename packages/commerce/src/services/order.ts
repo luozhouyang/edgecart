@@ -58,6 +58,7 @@ import {
 } from "../schema/order";
 import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
+import { buildOutboxEventStatement } from "./observability";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
 const IDEMPOTENCY_LOCK_MS = 60_000;
@@ -386,6 +387,22 @@ async function performCheckout(
       metadata: cart.metadata,
       shippingAddressId,
       billingAddressId,
+    })
+  );
+
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order.created",
+      aggregateType: "order",
+      aggregateId: orderId,
+      payload: {
+        order_id: orderId,
+        cart_id: cartId,
+        display_id: displayId,
+        total: cart.total,
+        currency_code: cart.currency_code,
+      },
     })
   );
 

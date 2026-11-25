@@ -50,6 +50,20 @@
       "when": 1795529283103,
       "tag": "0006_daily_famine",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795530918346,
+      "tag": "0007_wild_fat_cobra",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795577813835,
+      "tag": "0008_boring_random",
+      "breakpoints": true
     }
   ]
 }

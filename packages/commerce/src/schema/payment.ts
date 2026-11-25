@@ -1,0 +1,237 @@
+import { sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import { cart } from "./cart";
+import { currency } from "./currency";
+import { order } from "./order";
+import { store } from "./store";
+
+export const PAYMENT_COLLECTION_STATUSES = [
+  "not_paid",
+  "awaiting",
+  "authorized",
+  "partially_authorized",
+  "canceled",
+  "failed",
+  "partially_captured",
+  "completed",
+] as const;
+export type PaymentCollectionStatus =
+  (typeof PAYMENT_COLLECTION_STATUSES)[number];
+
+export const PAYMENT_SESSION_STATUSES = [
+  "pending",
+  "requires_more",
+  "authorized",
+  "error",
+  "canceled",
+  "pending_authorization",
+] as const;
+export type PaymentSessionStatus =
+  (typeof PAYMENT_SESSION_STATUSES)[number];
+
+export const paymentCollection = sqliteTable(
+  "payment_collection",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    cartId: text("cart_id").references(() => cart.id, {
+      onDelete: "set null",
+    }),
+    orderId: text("order_id").references(() => order.id, {
+      onDelete: "set null",
+    }),
+    currencyCode: text("currency_code")
+      .notNull()
+      .references(() => currency.code),
+    /** Integer minor units. */
+    amount: integer("amount").notNull(),
+    authorizedAmount: integer("authorized_amount").default(0).notNull(),
+    capturedAmount: integer("captured_amount").default(0).notNull(),
+    refundedAmount: integer("refunded_amount").default(0).notNull(),
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+    status: text("status")
+      .$type<PaymentCollectionStatus>()
+      .default("not_paid")
+      .notNull(),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_payment_collection_store_cart")
+      .on(table.storeId, table.cartId)
+      .where(sql`cart_id is not null`),
+    uniqueIndex("uq_payment_collection_store_order")
+      .on(table.storeId, table.orderId)
+      .where(sql`order_id is not null`),
+    index("ix_payment_collection_store_id").on(table.storeId),
+    index("ix_payment_collection_status").on(table.status),
+  ]
+);
+
+export const paymentSession = sqliteTable(
+  "payment_session",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    paymentCollectionId: text("payment_collection_id")
+      .notNull()
+      .references(() => paymentCollection.id, { onDelete: "cascade" }),
+    currencyCode: text("currency_code")
+      .notNull()
+      .references(() => currency.code),
+    amount: integer("amount").notNull(),
+    providerId: text("provider_id").notNull(),
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    context: text("context", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    status: text("status")
+      .$type<PaymentSessionStatus>()
+      .default("pending")
+      .notNull(),
+    authorizedAt: integer("authorized_at", { mode: "timestamp_ms" }),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("ix_payment_session_collection_id").on(table.paymentCollectionId),
+    index("ix_payment_session_status").on(table.status),
+  ]
+);
+
+export const payment = sqliteTable(
+  "payment",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    paymentCollectionId: text("payment_collection_id")
+      .notNull()
+      .references(() => paymentCollection.id, { onDelete: "cascade" }),
+    paymentSessionId: text("payment_session_id").references(
+      () => paymentSession.id,
+      { onDelete: "set null" }
+    ),
+    amount: integer("amount").notNull(),
+    currencyCode: text("currency_code")
+      .notNull()
+      .references(() => currency.code),
+    providerId: text("provider_id").notNull(),
+    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    capturedAt: integer("captured_at", { mode: "timestamp_ms" }),
+    canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("ix_payment_collection_id").on(table.paymentCollectionId),
+  ]
+);
+
+export const capture = sqliteTable(
+  "capture",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    paymentId: text("payment_id")
+      .notNull()
+      .references(() => payment.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    reference: text("reference"),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("ix_capture_payment_id").on(table.paymentId)]
+);
+
+export const refund = sqliteTable(
+  "refund",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    paymentId: text("payment_id")
+      .notNull()
+      .references(() => payment.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    reference: text("reference"),
+    metadata: text("metadata", { mode: "json" }).$type<
+      Record<string, unknown>
+    >(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("ix_refund_payment_id").on(table.paymentId)]
+);
+
+export const paymentWebhookEvent = sqliteTable(
+  "payment_webhook_event",
+  {
+    id: text("id").primaryKey().notNull(),
+    providerId: text("provider_id").notNull(),
+    eventId: text("event_id").notNull(),
+    type: text("type"),
+    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>(),
+    processedAt: integer("processed_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_payment_webhook_event_provider_event").on(
+      table.providerId,
+      table.eventId
+    ),
+  ]
+);

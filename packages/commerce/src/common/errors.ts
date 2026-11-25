@@ -69,18 +69,29 @@ export function isCommerceError(error: unknown): error is CommerceError {
 }
 
 export function isUniqueViolation(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return false;
+  // D1 wraps driver failures in `D1_ERROR` and nests the SQLite error under
+  // `cause`, so walk the chain instead of only inspecting the top level.
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== "object" || current === null) {
+      return false;
+    }
+
+    const code = (current as { code?: unknown }).code;
+    const message = String(
+      (current as { message?: unknown }).message ?? ""
+    );
+
+    if (typeof code === "string" && /SQLITE_CONSTRAINT/.test(code)) {
+      return true;
+    }
+    if (/UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(message)) {
+      return true;
+    }
+
+    current = (current as { cause?: unknown }).cause;
   }
 
-  const code = (error as { code?: string }).code;
-  const message = String((error as { message?: string }).message ?? "");
-
-  // D1/SQLite: SQLITE_CONSTRAINT* / "UNIQUE constraint failed".
-  return (
-    code === "SQLITE_CONSTRAINT" ||
-    code === "SQLITE_CONSTRAINT_UNIQUE" ||
-    /UNIQUE constraint failed/i.test(message) ||
-    /SQLITE_CONSTRAINT/i.test(message)
-  );
+  return false;
 }

@@ -829,11 +829,12 @@ async function loadOrderDTOs(
   ]);
 
   const addressById = new Map(addressRows.map((row) => [row.id, row]));
-  const versionByItem = new Map<string, number>();
+  const latestOrderItem = new Map<string, (typeof orderItemRows)[number]>();
   for (const item of orderItemRows) {
     const key = `${item.orderId}:${item.itemId}`;
-    if ((versionByItem.get(key) ?? 0) < item.version) {
-      versionByItem.set(key, item.version);
+    const current = latestOrderItem.get(key);
+    if (!current || item.version > current.version) {
+      latestOrderItem.set(key, item);
     }
   }
 
@@ -858,9 +859,10 @@ async function loadOrderDTOs(
       const taxLines = lineTaxLines.filter(
         (taxLine) => taxLine.itemId === line.id
       );
+      const orderItemRow = latestOrderItem.get(`${row.id}:${line.id}`);
       return toOrderLineItemDTO(
         line,
-        versionByItem.get(`${row.id}:${line.id}`) ?? 1,
+        orderItemRow?.version ?? 1,
         computeAmountTotals({
           unitAmount: line.unitPrice,
           quantity: line.quantity,
@@ -869,7 +871,8 @@ async function loadOrderDTOs(
           taxLines,
         }),
         adjustments,
-        taxLines
+        taxLines,
+        orderItemRow ?? {}
       );
     });
 

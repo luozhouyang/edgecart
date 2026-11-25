@@ -87,6 +87,32 @@ POST/DELETE         /api/store/carts/:id/shipping-methods[/:methodId]
 POST                /api/store/carts/:id/customer
 POST                /api/store/carts/:id/complete
 GET                 /api/store/orders/:id
+GET/POST            /api/store/payment-collections
+GET                 /api/store/payment-collections/:id
+POST                /api/store/payment-collections/:id/sessions
+POST                /api/store/payment-sessions/:id/authorize
+GET                 /api/payment-collections
+GET                 /api/payment-collections/:id
+GET                 /api/payments
+GET                 /api/payments/:id
+POST                /api/payments/:id/capture
+POST                /api/payments/:id/refund
+POST                /api/payments/webhooks/:provider
+GET/POST            /api/fulfillment-sets
+GET                 /api/fulfillment-sets/:id
+GET/POST            /api/service-zones
+GET                 /api/service-zones/:id
+GET/POST            /api/shipping-profiles
+GET                 /api/shipping-profiles/:id
+GET/POST            /api/shipping-option-types
+GET/POST            /api/shipping-options
+GET/POST/DELETE     /api/shipping-options/:id
+GET                 /api/store/shipping-options
+GET/POST            /api/orders/:id/fulfillments
+GET                 /api/fulfillments/:id
+POST                /api/fulfillments/:id/ship
+POST                /api/fulfillments/:id/deliver
+POST                /api/fulfillments/:id/cancel
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -133,6 +159,36 @@ cart_id)` is unique, so concurrent/repeated completions return the same order.
 Pass `Idempotency-Key` to replay the exact stored response; the key row is
 removed if checkout fails so it can be retried. `display_id` is allocated per
 store from `store_sequence`, starting at 1.
+
+Payments use a manual provider for now (`SUPPORTED_PAYMENT_PROVIDERS` is the
+allow-list for future adapters). `POST /api/store/payment-collections` with
+`order_id` (or `cart_id`) creates a collection; add a session with
+`{"provider_id":"manual"}` and authorize it. Admin capture/refund accept an
+optional integer `amount` in minor units; capture is cumulative, refund cannot
+exceed captured minus refunded. The order's `payment_status` tracks
+`authorized/partially_captured/captured/partially_refunded/refunded`, and a
+fully captured collection marks the order `completed`. Webhooks require
+`x-webhook-secret: $PAYMENT_WEBHOOK_SECRET` and are idempotent on
+`(provider_id, event_id)`.
+
+Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
+`shipping_option` plus `shipping_option_price`. Prices are unique per
+`(shipping_option_id, currency_code)` when `region_id` is null, or per
+`(shipping_option_id, region_id)`. The storefront lists
+`GET /api/store/shipping-options?cart_id=...` with a `calculated_price`,
+filtering by the cart's currency and shipping country; options without a
+matching price are omitted. Cart shipping methods accept either a manual
+`name` + `amount` or `shipping_option_id`, which resolves name and price.
+
+Creating a fulfillment (`POST /api/orders/:id/fulfillments` with
+`items: [{id, quantity}]` where `id` is an order line-item id) atomically writes
+fulfillment items/labels/address, consumes the matching inventory reservations,
+decrements `stocked_quantity`, and increments `order_item.fulfilled_quantity`.
+`ship` records tracking labels and `shipped_quantity`; `deliver` records
+`delivered_quantity`; `cancel` is only allowed before shipping and restores
+stock plus reservations. The order's `fulfillment_status` is derived from the
+line quantities (`not_fulfilled`, `partially_*`, `fulfilled`, `shipped`,
+`delivered`).
 
 ## Development
 

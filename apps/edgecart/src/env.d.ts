@@ -14,6 +14,7 @@ declare namespace Cloudflare {
     SMTP_USER: string;
     SMTP_PASS: string;
     SMTP_SECURE: string;
+    PAYMENT_WEBHOOK_SECRET?: string;
     EDGECART_ADMIN_BASIC_RATELIMITER: RateLimit;
     EDGECART_ADMIN_STRICT_RATELIMITER: RateLimit;
   }

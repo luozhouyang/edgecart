@@ -2,6 +2,7 @@ import type { InferSelectModel } from "drizzle-orm";
 import type {
   order,
   orderAddress,
+  orderItem,
   orderLineItem,
   orderLineItemAdjustment,
   orderLineItemTaxLine,
@@ -16,6 +17,7 @@ import type { LineTotals } from "../common/totals";
 export type OrderRow = InferSelectModel<typeof order>;
 export type OrderAddressRow = InferSelectModel<typeof orderAddress>;
 export type OrderLineItemRow = InferSelectModel<typeof orderLineItem>;
+export type OrderItemRow = InferSelectModel<typeof orderItem>;
 export type OrderSummaryRow = InferSelectModel<typeof orderSummary>;
 export type OrderShippingMethodRow = InferSelectModel<
   typeof orderShippingMethod
@@ -98,6 +100,13 @@ export interface OrderLineItemDTO extends LineTotals {
   is_custom_price: boolean;
   compare_at_unit_price: number | null;
   unit_price: number;
+  fulfilled_quantity: number;
+  shipped_quantity: number;
+  delivered_quantity: number;
+  return_requested_quantity: number;
+  return_received_quantity: number;
+  return_dismissed_quantity: number;
+  written_off_quantity: number;
   adjustments: OrderAdjustmentDTO[];
   tax_lines: OrderTaxLineDTO[];
   metadata: Record<string, unknown>;
@@ -131,6 +140,8 @@ export interface OrderDTO extends OrderTotalsDTO {
   display_id: number;
   custom_display_id: string | null;
   status: string;
+  payment_status: string;
+  fulfillment_status: string;
   version: number;
   is_draft_order: boolean;
   region_id: string | null;
@@ -204,7 +215,19 @@ export function toOrderLineItemDTO(
   version: number,
   totals: LineTotals,
   adjustments: OrderLineItemAdjustmentRow[] = [],
-  taxLines: OrderLineItemTaxLineRow[] = []
+  taxLines: OrderLineItemTaxLineRow[] = [],
+  quantities: Partial<
+    Pick<
+      OrderItemRow,
+      | "fulfilledQuantity"
+      | "shippedQuantity"
+      | "deliveredQuantity"
+      | "returnRequestedQuantity"
+      | "returnReceivedQuantity"
+      | "returnDismissedQuantity"
+      | "writtenOffQuantity"
+    >
+  > = {}
 ): OrderLineItemDTO {
   return {
     id: row.id,
@@ -234,6 +257,13 @@ export function toOrderLineItemDTO(
     is_custom_price: row.isCustomPrice,
     compare_at_unit_price: row.compareAtUnitPrice ?? null,
     unit_price: row.unitPrice,
+    fulfilled_quantity: quantities.fulfilledQuantity ?? 0,
+    shipped_quantity: quantities.shippedQuantity ?? 0,
+    delivered_quantity: quantities.deliveredQuantity ?? 0,
+    return_requested_quantity: quantities.returnRequestedQuantity ?? 0,
+    return_received_quantity: quantities.returnReceivedQuantity ?? 0,
+    return_dismissed_quantity: quantities.returnDismissedQuantity ?? 0,
+    written_off_quantity: quantities.writtenOffQuantity ?? 0,
     ...totals,
     adjustments: adjustments.map(toOrderAdjustmentDTO),
     tax_lines: taxLines.map(toOrderTaxLineDTO),
@@ -291,6 +321,8 @@ export function toOrderDTO(
     display_id: row.displayId,
     custom_display_id: row.customDisplayId ?? null,
     status: row.status,
+    payment_status: row.paymentStatus,
+    fulfillment_status: row.fulfillmentStatus,
     version: row.version,
     is_draft_order: row.isDraftOrder,
     region_id: row.regionId ?? null,

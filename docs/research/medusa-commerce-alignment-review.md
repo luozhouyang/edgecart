@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1 全部完成：Catalog、Pricing、Inventory、Customer、Cart、Order/checkout、Storefront catalog（含 `calculated_price`）。Phase 2 的 Payment、Fulfillment、Tax、Promotion、售后仍待实施。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1 全部完成：Catalog、Pricing、Inventory、Customer、Cart、Order/checkout、Storefront catalog（含 `calculated_price`）。Phase 2 已完成 Payment（manual provider）与 Fulfillment/ShippingOption；Tax、Promotion、售后仍待实施。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -927,6 +927,8 @@ API：`/admin/orders`、`/admin/orders/:id`、`/admin/orders/:id/fulfillments`�
 
 API：`/store/payment-collections`、`/store/payment-collections/:id/sessions`、`/admin/payments`、`/admin/payment-collections`、webhook 路由。
 
+**edgecart 已实现（2.1）**：`payment_collection`/`payment_session`/`payment`/`capture`/`refund`/`payment_webhook_event` 已建表；provider 先实现 `manual`，`SUPPORTED_PAYMENT_PROVIDERS` 作为后续 Stripe 等适配器的白名单。Store 端路径为 `/api/store/payment-collections`、`/api/store/payment-sessions/:id/authorize`；管理端为 `/api/payment-collections`、`/api/payments`、`/api/payments/:id/capture|refund`。授权时写 `payment` 并累计 `authorized_amount`；capture/refund 用 `db.batch()` 同事务更新 `capture`/`refund` 与 collection 金额，并把订单的 `payment_status` 映射为 `authorized/partially_captured/captured/partially_refunded/refunded`，全额 capture 时订单 `status = completed`。Webhook 用 `(provider_id, event_id)` 唯一索引做幂等，返回 `duplicate: true`，`x-webhook-secret` 校验通过后才落库。金额均为整数 minor units；provider 网络调用仍未接入，Stripe 适配器留在后续迭代。
+
 ### 4.12 Fulfillment（P2）
 
 | 实体 | 核心字段 |
@@ -941,6 +943,8 @@ API：`/store/payment-collections`、`/store/payment-collections/:id/sessions`�
 | `shipping_option_type` | `id`, `store_id`, `label`, `description`, `code` |
 
 API：`/admin/fulfillments`、`/admin/shipping-options`、`/admin/stock-locations`、`/store/shipping-options`。
+
+**edgecart 已实现（2.2）**：新增 `fulfillment_set/service_zone/shipping_profile/shipping_option_type/shipping_option/shipping_option_price/fulfillment/fulfillment_item/fulfillment_label/fulfillment_address`，订单增加 `payment_status`/`fulfillment_status`，order line item DTO 暴露 `fulfilled/shipped/delivered/return_*` 数量。`shipping_option_price` 按 `(shipping_option_id, currency_code)`（region 为空）或 `(shipping_option_id, region_id)` 唯一，storefront 用 `/api/store/shipping-options?cart_id=` 按购物车币种/区域与 service zone 国家过滤并返回 `calculated_price`；购物车 `POST /shipping-methods` 可直接传 `shipping_option_id`，服务端解析价格与名称，订单快照保留 `shipping_option_id`。履约创建在一个 `db.batch()` 内写 fulfillment/items/labels/address，同时消费 reservation、把 `inventory_level.stocked_quantity` 扣减并写 `order_item.fulfilled_quantity`；ship/deliver 只推进 `shipped_quantity`/`delivered_quantity`，cancel 在未发货时恢复库存并重建 reservation。所有状态按订单行数量聚合为 `not_fulfilled/partially_* /fulfilled/shipped/delivered`。
 
 ### 4.13 Tax 与 Promotion（P2）
 
@@ -1459,8 +1463,8 @@ packages/commerce/
 
 | # | 任务 | 验收 |
 |---|---|---|
-| 2.1 | PaymentCollection/Session/Payment + Stripe（或首个 provider） | 支付、webhook、退款闭环 |
-| 2.2 | Fulfillment/ShippingOption/ServiceZone/ShippingProfile | 发货、物流单号、履约状态 |
+| 2.1 ✅ | PaymentCollection/Session/Payment + manual provider | 支付、webhook、退款闭环 |
+| 2.2 ✅ | Fulfillment/ShippingOption/ServiceZone/ShippingProfile | 发货、物流单号、履约状态 |
 | 2.3 | TaxRegion/TaxRate + 自动计税 | 区域税可算 |
 | 2.4 | Promotion/ApplicationMethod/Rule/Campaign | 折扣可叠加/上限 |
 | 2.5 | OrderChange/Return/Claim/Exchange + 版本 | 退货/换货不破坏历史 |

@@ -49,6 +49,10 @@ import {
 } from "../schema/cart";
 import { storeCurrency } from "../schema/store";
 import { region } from "../schema/region";
+import {
+  shippingOption,
+  shippingOptionPrice,
+} from "../schema/fulfillment";
 import { inventoryItem, productVariantInventoryItem } from "../schema/inventory";
 import { assertCurrencyExists } from "./currency";
 import { getCustomerById } from "./customer";
@@ -545,14 +549,77 @@ export async function addCartShippingMethod(
   assertCartOpen(cartRow);
   const input = parseShippingMethodInput(body);
 
+  let name = input.name;
+  let amount = input.amount;
+  let shippingOptionData: Record<string, unknown> | null = null;
+
+  if (input.shippingOptionId) {
+    const [option] = await db
+      .select()
+      .from(shippingOption)
+      .where(
+        and(
+          eq(shippingOption.id, input.shippingOptionId),
+          eq(shippingOption.storeId, storeId),
+          isNull(shippingOption.deletedAt)
+        )
+      )
+      .limit(1);
+
+    if (!option) {
+      throw new CommerceError("not_found", "Shipping option not found");
+    }
+
+    const prices = await db
+      .select()
+      .from(shippingOptionPrice)
+      .where(
+        and(
+          eq(shippingOptionPrice.storeId, storeId),
+          eq(shippingOptionPrice.shippingOptionId, option.id)
+        )
+      );
+    const price =
+      prices.find(
+        (row) =>
+          row.regionId === cartRow.regionId &&
+          row.currencyCode === cartRow.currencyCode
+      ) ??
+      prices.find(
+        (row) =>
+          row.regionId === null &&
+          row.currencyCode === cartRow.currencyCode
+      );
+
+    if (!price) {
+      throw new CommerceError(
+        "invalid_data",
+        "Shipping option has no price for the cart currency"
+      );
+    }
+
+    name = name ?? option.name;
+    amount = input.amount ?? price.amount;
+    shippingOptionData = option.data ?? null;
+  }
+
+  if (name === undefined) {
+    throw new CommerceError("invalid_data", "name is required");
+  }
+  if (amount === undefined) {
+    throw new CommerceError("invalid_data", "amount is required");
+  }
+
   await db.insert(cartShippingMethod).values({
     id: newId(ID_PREFIX.cartShippingMethod),
     storeId,
     cartId,
-    name: input.name,
+    name,
     description: input.description ?? null,
-    amount: input.amount,
+    amount,
     isTaxInclusive: input.isTaxInclusive,
+    shippingOptionId: input.shippingOptionId ?? null,
+    data: shippingOptionData,
     metadata: input.metadata ?? null,
   });
 
@@ -923,10 +990,11 @@ interface UpdateLineItemInput {
 }
 
 interface ShippingMethodInput {
-  name: string;
+  name?: string;
   description?: string;
-  amount: number;
+  amount?: number;
   isTaxInclusive: boolean;
+  shippingOptionId?: string;
   metadata?: Metadata;
 }
 
@@ -1026,16 +1094,33 @@ function parseUpdateLineItemInput(input: unknown): UpdateLineItemInput {
 function parseShippingMethodInput(input: unknown): ShippingMethodInput {
   const body = expectObject(input);
   const metadata = optionalMetadata(body);
+  const name = optionalString(body, "name", { maxLength: 200 });
+  const description = optionalString(body, "description", { maxLength: 500 });
+  const shippingOptionId = optionalString(body, "shipping_option_id", {
+    maxLength: 64,
+  });
+
+  let amount: number | undefined;
+  if (body.amount !== undefined) {
+    if (
+      typeof body.amount !== "number" ||
+      !Number.isInteger(body.amount) ||
+      body.amount < 0
+    ) {
+      throw new CommerceError(
+        "invalid_data",
+        "amount must be an integer >= 0"
+      );
+    }
+    amount = body.amount;
+  }
 
   return {
-    name: requiredString(body, "name", { maxLength: 200 }),
-    ...(optionalString(body, "description", { maxLength: 500 }) !== undefined
-      ? {
-          description: optionalString(body, "description", { maxLength: 500 }),
-        }
-      : {}),
-    amount: parseQuantity(body, "amount", 0) as number,
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(amount !== undefined ? { amount } : {}),
     isTaxInclusive: optionalBoolean(body, "is_tax_inclusive") ?? false,
+    ...(shippingOptionId !== undefined ? { shippingOptionId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }

@@ -16,3 +16,6 @@ SMTP_PORT=465
 SMTP_USER=
 SMTP_PASS=
 SMTP_SECURE=false
+
+# Required for POST /api/payments/webhooks/:provider
+PAYMENT_WEBHOOK_SECRET=

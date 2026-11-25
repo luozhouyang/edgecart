@@ -24,6 +24,33 @@ export const ORDER_STATUSES = [
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+export const ORDER_PAYMENT_STATUSES = [
+  "not_paid",
+  "awaiting",
+  "authorized",
+  "partially_authorized",
+  "captured",
+  "partially_captured",
+  "partially_refunded",
+  "refunded",
+  "canceled",
+  "requires_action",
+] as const;
+export type OrderPaymentStatus = (typeof ORDER_PAYMENT_STATUSES)[number];
+
+export const ORDER_FULFILLMENT_STATUSES = [
+  "not_fulfilled",
+  "partially_fulfilled",
+  "fulfilled",
+  "partially_shipped",
+  "shipped",
+  "partially_delivered",
+  "delivered",
+  "canceled",
+] as const;
+export type OrderFulfillmentStatus =
+  (typeof ORDER_FULFILLMENT_STATUSES)[number];
+
 export const storeSequence = sqliteTable(
   "store_sequence",
   {
@@ -62,6 +89,14 @@ export const order = sqliteTable(
     }),
     version: integer("version").default(1).notNull(),
     status: text("status").$type<OrderStatus>().default("pending").notNull(),
+    paymentStatus: text("payment_status")
+      .$type<OrderPaymentStatus>()
+      .default("not_paid")
+      .notNull(),
+    fulfillmentStatus: text("fulfillment_status")
+      .$type<OrderFulfillmentStatus>()
+      .default("not_fulfilled")
+      .notNull(),
     isDraftOrder: integer("is_draft_order", { mode: "boolean" })
       .default(false)
       .notNull(),

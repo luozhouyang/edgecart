@@ -18,6 +18,7 @@ import {
 const MIGRATIONS = [
   "apps/edgecart/drizzle/migrations/0014_pale_husk.sql",
   "apps/edgecart/drizzle/migrations/0015_review_invariants.sql",
+  "apps/edgecart/drizzle/migrations/0015_black_junta.sql",
 ];
 
 const BASE_SCHEMA = `
@@ -44,7 +45,8 @@ const BASE_SCHEMA = `
   create table refund (
     id text primary key,
     payment_id text not null,
-    amount integer not null
+    amount integer not null,
+    idempotency_key text
   );
   create table order_item (
     id text primary key,
@@ -113,7 +115,10 @@ function createDatabase(): DatabaseSync {
     const source = readFileSync(path, "utf8");
     for (const statement of source.split("--> statement-breakpoint")) {
       const sql = statement.trim();
-      if (/create\s+trigger/i.test(sql)) {
+      if (
+        /create\s+trigger/i.test(sql) ||
+        /^create unique index .*refund/i.test(sql)
+      ) {
         db.exec(sql);
       }
     }
@@ -196,6 +201,52 @@ test("payment amount guards reject over-authorization, capture, and refund", () 
         .run(),
     /payment_amount_exceeded/
   );
+});
+
+test("refund idempotency keys are unique per payment", () => {
+  const db = createDatabase();
+  // The refund amount trigger requires captured money to refund against.
+  db.prepare(
+    "insert into payment_collection (id, amount) values ('pc1', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment_collection (id, amount) values ('pc2', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment (id, payment_collection_id, amount) values ('p1', 'pc1', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment (id, payment_collection_id, amount) values ('p2', 'pc2', 100)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount) values ('c1', 'p1', 100)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount) values ('c2', 'p2', 100)"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount, idempotency_key) values ('r1', 'p1', 10, 'key-1')"
+  ).run();
+
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          "insert into refund (id, payment_id, amount, idempotency_key) values ('r2', 'p1', 10, 'key-1')"
+        )
+        .run(),
+    /UNIQUE constraint failed/
+  );
+
+  db.prepare(
+    "insert into refund (id, payment_id, amount, idempotency_key) values ('r3', 'p2', 10, 'key-1')"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount, idempotency_key) values ('r4', 'p1', 10, NULL)"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount, idempotency_key) values ('r5', 'p1', 10, NULL)"
+  ).run();
 });
 
 test("order item quantity caps reject overflowing counters", () => {

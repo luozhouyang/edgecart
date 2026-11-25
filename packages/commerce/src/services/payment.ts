@@ -492,6 +492,30 @@ export async function refundPaymentForStore(
     paymentRow.paymentCollectionId
   );
   const requested = parseAmountInput(body, "amount");
+  const idempotencyKey = parseRefundIdempotencyKey(body);
+
+  if (idempotencyKey) {
+    const [existingRefund] = await db
+      .select()
+      .from(refund)
+      .where(
+        and(
+          eq(refund.storeId, storeId),
+          eq(refund.paymentId, paymentId),
+          eq(refund.idempotencyKey, idempotencyKey)
+        )
+      )
+      .limit(1);
+
+    if (existingRefund) {
+      // Replay: the original request already moved the funds.
+      return await getPaymentCollectionForStore(
+        db,
+        storeId,
+        collection.id
+      );
+    }
+  }
 
   const captures = await db
     .select()
@@ -529,6 +553,7 @@ export async function refundPaymentForStore(
       paymentId,
       amount: refundAmount,
       reference: refundId,
+      idempotencyKey,
     }),
     db
       .update(paymentCollection)
@@ -580,7 +605,33 @@ export async function refundPaymentForStore(
     );
   }
 
-  await db.batch(statements as never);
+  try {
+    await db.batch(statements as never);
+  } catch (error) {
+    // A concurrent request with the same idempotency key won the unique
+    // index; its batch (including bookkeeping) is the committed one.
+    if (idempotencyKey && isUniqueViolation(error)) {
+      const [replayed] = await db
+        .select()
+        .from(refund)
+        .where(
+          and(
+            eq(refund.storeId, storeId),
+            eq(refund.paymentId, paymentId),
+            eq(refund.idempotencyKey, idempotencyKey)
+          )
+        )
+        .limit(1);
+      if (replayed) {
+        return await getPaymentCollectionForStore(
+          db,
+          storeId,
+          collection.id
+        );
+      }
+    }
+    throw error;
+  }
 
   return await getPaymentCollectionForStore(db, storeId, collection.id);
 }
@@ -1111,6 +1162,13 @@ function parseCreateSessionInput(input: unknown): {
       : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };
+}
+
+function parseRefundIdempotencyKey(input: unknown): string | null {
+  const body = expectObject(input);
+  return (
+    optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
+  );
 }
 
 function parseAmountInput(

@@ -202,6 +202,11 @@ export const refund = sqliteTable(
       .references(() => payment.id, { onDelete: "cascade" }),
     amount: integer("amount").notNull(),
     reference: text("reference"),
+    /**
+     * Caller-supplied key that makes the refund idempotent at the payment
+     * provider (Medusa v2.22 semantics). Replays never move funds twice.
+     */
+    idempotencyKey: text("idempotency_key"),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
@@ -213,7 +218,12 @@ export const refund = sqliteTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [index("ix_refund_payment_id").on(table.paymentId)]
+  (table) => [
+    index("ix_refund_payment_id").on(table.paymentId),
+    uniqueIndex("uq_refund_payment_idempotency")
+      .on(table.paymentId, table.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ]
 );
 
 export const paymentWebhookEvent = sqliteTable(

@@ -88,6 +88,7 @@ POST/DELETE         /api/store/carts/:id/promotions[/:promotionId]
 POST                /api/store/carts/:id/customer
 POST                /api/store/carts/:id/complete
 GET                 /api/store/orders/:id
+POST                /api/store/orders/:id/claim
 GET/POST            /api/store/payment-collections
 GET                 /api/store/payment-collections/:id
 POST                /api/store/payment-collections/:id/sessions
@@ -220,6 +221,10 @@ either an `x-guest-token` matching that value or a signed-in customer whose
 `auth_user_id` maps to the order's customer. The token is never exposed on
 admin reads. Checkout also links an existing cart payment collection to the
 order and aligns its amount without reducing below authorized/captured money.
+A signed-in customer with a matching verified email can claim a guest order
+with `POST /api/store/orders/:id/claim`; the order is linked to the customer
+and the guest token is revoked (the self-claim equivalent of Medusa's order
+transfer acceptance).
 
 Canceling an unpaid order with `POST /api/orders/:id/cancel` closes the payment
 collection, cancels unshipped fulfillments, restores their inventory, releases
@@ -307,6 +312,8 @@ allocations in component units, refusing over-receipt. `/returns/:id/refund`,
 against received items. Pass `payment_id` to also move money through the
 payment module: the refund row, collection counter, order payment status, and
 the return/claim/exchange `refund_amount` are written in one atomic batch.
+Pass `idempotency_key` with `payment_id` to make retries safe: a replay returns
+the existing refund without moving funds twice (the key is unique per payment).
 Without `payment_id` the endpoint only records bookkeeping, matching Medusa's
 separation between return logistics and payment refunds. Exchange
 `additional_items` resolve the

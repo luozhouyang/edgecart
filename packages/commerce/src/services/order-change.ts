@@ -439,6 +439,7 @@ export async function refundReturnForStore(
     returnRow.refundAmount
   );
   const paymentId = parseRefundPaymentId(body);
+  const idempotencyKey = parseRefundIdempotencyKey(body);
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -452,7 +453,10 @@ export async function refundReturnForStore(
       db,
       storeId,
       paymentId,
-      { amount },
+      {
+        amount,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      },
       {
         extraStatements: (context) => [
           db
@@ -896,6 +900,7 @@ export async function refundClaimForStore(
 
   const amount = parseRefundAmount(body, maxRefundable, claimRow.refundAmount);
   const paymentId = parseRefundPaymentId(body);
+  const idempotencyKey = parseRefundIdempotencyKey(body);
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -909,7 +914,10 @@ export async function refundClaimForStore(
       db,
       storeId,
       paymentId,
-      { amount },
+      {
+        amount,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      },
       {
         extraStatements: (context) => [
           db
@@ -1313,6 +1321,7 @@ export async function refundExchangeForStore(
     exchangeRow.refundAmount
   );
   const paymentId = parseRefundPaymentId(body);
+  const idempotencyKey = parseRefundIdempotencyKey(body);
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -1326,7 +1335,10 @@ export async function refundExchangeForStore(
       db,
       storeId,
       paymentId,
-      { amount },
+      {
+        amount,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      },
       {
         extraStatements: (context) => [
           db
@@ -3081,6 +3093,13 @@ async function assertPaymentBelongsToOrder(
 function parseRefundPaymentId(input: unknown): string | null {
   const body = expectObject(input);
   return optionalString(body, "payment_id", { maxLength: 64 }) ?? null;
+}
+
+function parseRefundIdempotencyKey(input: unknown): string | null {
+  const body = expectObject(input);
+  return (
+    optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
+  );
 }
 
 async function loadOrderLinesByIds(

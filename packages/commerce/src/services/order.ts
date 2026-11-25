@@ -36,6 +36,7 @@ import {
   type OrderTotalsDTO,
 } from "../dto/order";
 import { cart as cartTable } from "../schema/cart";
+import { customer } from "../schema/customer";
 import { idempotencyKey } from "../schema/idempotency";
 import {
   inventoryItem,
@@ -274,6 +275,109 @@ export async function getOrderForBuyer(
 
   const [dto] = await loadOrderDTOs(db, storeId, [row]);
   return dto;
+}
+
+/**
+ * Claims a guest order for the signed-in customer. Equivalent to Medusa's
+ * order-transfer acceptance for the common self-claim case: ownership is
+ * proven by the verified customer session plus a case-insensitive match on the
+ * order email. The guest token is revoked so it can no longer read the order.
+ */
+export async function claimGuestOrderForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  customerId: string
+): Promise<OrderDTO> {
+  const [orderRow] = await db
+    .select()
+    .from(order)
+    .where(
+      and(
+        eq(order.id, orderId),
+        eq(order.storeId, storeId),
+        isNull(order.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!orderRow) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
+  if (orderRow.customerId) {
+    if (orderRow.customerId === customerId) {
+      return await getOrderById(db, storeId, orderId);
+    }
+    throw new CommerceError(
+      "conflict",
+      "Order already belongs to another customer"
+    );
+  }
+
+  const [customerRow] = await db
+    .select({ email: customer.email })
+    .from(customer)
+    .where(
+      and(
+        eq(customer.id, customerId),
+        eq(customer.storeId, storeId),
+        isNull(customer.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!customerRow) {
+    throw new CommerceError("not_found", "Customer not found");
+  }
+
+  const orderEmail = orderRow.email?.trim().toLowerCase() ?? null;
+  const customerEmail = customerRow.email?.trim().toLowerCase() ?? null;
+
+  if (!orderEmail || !customerEmail || orderEmail !== customerEmail) {
+    throw new CommerceError(
+      "not_allowed",
+      "Order email does not match the signed-in customer"
+    );
+  }
+
+  await db.batch([
+    db
+      .update(order)
+      .set({ customerId, guestToken: null })
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          isNull(order.customerId)
+        )
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order.claimed",
+      aggregateType: "order",
+      aggregateId: orderId,
+      payload: {
+        order_id: orderId,
+        customer_id: customerId,
+      },
+    }),
+  ] as never);
+
+  const [claimed] = await db
+    .select({ customerId: order.customerId })
+    .from(order)
+    .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    .limit(1);
+
+  if (claimed?.customerId !== customerId) {
+    throw new CommerceError(
+      "conflict",
+      "Order was claimed by another customer"
+    );
+  }
+
+  return await getOrderById(db, storeId, orderId);
 }
 
 export async function listOrdersForStore(

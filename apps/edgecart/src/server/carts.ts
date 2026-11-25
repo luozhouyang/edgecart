@@ -7,6 +7,7 @@ import {
     addCartShippingMethod,
     addLineItemToCart,
     applyCartPromotion,
+    claimGuestOrderForStore,
     completeCartForStore,
     createCartForStore,
     deleteCartLineItem,
@@ -172,6 +173,24 @@ router.post("/store/carts/:id/complete", async (c) => {
             requestMethod: "POST",
             actorId: c.get("apiKeyId"),
         }
+    );
+    return c.json(entityResponse("order", order));
+});
+
+router.post("/store/orders/:id/claim", resolveCustomer, async (c) => {
+    const customerId = c.get("customerId");
+    if (!customerId) {
+        throw new CommerceError(
+            "unauthorized",
+            "Sign in to claim this order"
+        );
+    }
+
+    const order = await claimGuestOrderForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        customerId
     );
     return c.json(entityResponse("order", order));
 });

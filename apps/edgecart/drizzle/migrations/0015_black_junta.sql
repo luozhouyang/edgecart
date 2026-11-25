@@ -1,0 +1,2 @@
+ALTER TABLE `refund` ADD `idempotency_key` text;--> statement-breakpoint
+CREATE UNIQUE INDEX `uq_refund_payment_idempotency` ON `refund` (`payment_id`,`idempotency_key`) WHERE idempotency_key is not null;

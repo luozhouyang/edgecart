@@ -2,17 +2,26 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { inChunks } from "../packages/commerce/src/common/chunks.ts";
+import { CommerceError } from "../packages/commerce/src/common/errors.ts";
 import {
+  SUPPORTED_RULE_ATTRIBUTES,
   choosePrice,
   evaluatePriceListRule,
   evaluatePriceListRules,
   evaluatePriceRule,
   evaluatePriceRules,
+  isPriceListActiveAt,
   parsePriceListRuleValues,
+  parsePriceListRules,
+  parsePriceRules,
   type PriceCandidate,
   type PriceRuleEvaluationContext,
   type PriceRuleInput,
 } from "../packages/commerce/src/services/pricing.ts";
+
+function isInvalidData(error: unknown): boolean {
+  return error instanceof CommerceError && error.type === "invalid_data";
+}
 
 function candidate(overrides: Partial<PriceCandidate> = {}): PriceCandidate {
   return {
@@ -316,6 +325,127 @@ test("all rules on a price or price list are ANDed", () => {
   );
 });
 
+test("price rule attributes are validated when prices are written", () => {
+  assert.deepEqual([...SUPPORTED_RULE_ATTRIBUTES].sort(), [
+    "currency_code",
+    "customer.groups.id",
+    "customer.id",
+    "region.id",
+  ]);
+
+  for (const attribute of SUPPORTED_RULE_ATTRIBUTES) {
+    const parsed = parsePriceRules([{ attribute, value: "value" }]);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0]?.attribute, attribute);
+  }
+
+  assert.throws(
+    () => parsePriceRules([{ attribute: "customer.tier", value: "vip" }]),
+    isInvalidData
+  );
+  assert.throws(
+    () => parsePriceRules([{ attribute: "Region.id", value: "reg_1" }]),
+    isInvalidData
+  );
+  assert.deepEqual(parsePriceRules(undefined), []);
+});
+
+test("price list rule attributes are validated when lists are written", () => {
+  const accepted = parsePriceListRules(
+    [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => ({
+      attribute,
+      value: [`${attribute}-value`],
+    }))
+  );
+  assert.deepEqual(
+    accepted.map((rule) => rule.attribute),
+    [...SUPPORTED_RULE_ATTRIBUTES]
+  );
+
+  const acceptedObject = parsePriceListRules(
+    Object.fromEntries(
+      [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => [
+        attribute,
+        [`${attribute}-value`],
+      ])
+    )
+  );
+  assert.deepEqual(
+    acceptedObject.map((rule) => rule.attribute),
+    [...SUPPORTED_RULE_ATTRIBUTES]
+  );
+
+  assert.throws(
+    () =>
+      parsePriceListRules([
+        { attribute: "customer.tier", value: ["vip"] },
+      ]),
+    isInvalidData
+  );
+  assert.throws(
+    () => parsePriceListRules({ "customer.tier": ["vip"] }),
+    isInvalidData
+  );
+  assert.throws(
+    () => parsePriceListRules({ "Region.id": ["reg_1"] }),
+    isInvalidData
+  );
+});
+
+test("price lists are active at the start boundary and not at the end", () => {
+  const at = new Date("2025-01-15T12:00:00.000Z");
+
+  assert.equal(
+    isPriceListActiveAt(
+      { startsAt: new Date("2025-01-15T12:00:00.000Z"), endsAt: null },
+      at
+    ),
+    true
+  );
+  assert.equal(
+    isPriceListActiveAt(
+      { startsAt: new Date("2025-01-15T12:00:00.001Z"), endsAt: null },
+      at
+    ),
+    false
+  );
+  assert.equal(
+    isPriceListActiveAt(
+      { startsAt: null, endsAt: new Date("2025-01-15T12:00:00.000Z") },
+      at
+    ),
+    false
+  );
+  assert.equal(
+    isPriceListActiveAt(
+      { startsAt: null, endsAt: new Date("2025-01-15T12:00:00.001Z") },
+      at
+    ),
+    true
+  );
+  assert.equal(
+    isPriceListActiveAt(
+      {
+        startsAt: new Date("2025-01-14T12:00:00.000Z"),
+        endsAt: new Date("2025-01-16T12:00:00.000Z"),
+      },
+      at
+    ),
+    true
+  );
+  assert.equal(
+    isPriceListActiveAt(
+      {
+        startsAt: new Date("2025-01-15T12:00:00.000Z"),
+        endsAt: new Date("2025-01-15T12:00:00.000Z"),
+      },
+      at
+    ),
+    false
+  );
+  assert.equal(isPriceListActiveAt({ startsAt: null, endsAt: null }, at), true);
+});
+
 test("choosePrice prefers an active override even when it is not cheapest", () => {
   const candidates = [
     candidate({ id: "base", amount: 500 }),
@@ -332,7 +462,24 @@ test("choosePrice prefers an active override even when it is not cheapest", () =
   assert.equal(chosen?.amount, 700);
   assert.equal(chosen?.priceListId, "pl_override");
   assert.equal(chosen?.priceListType, "override");
-  assert.equal(chosen?.originalAmount, 500);
+  // Medusa treats an override as the original amount too; the base price is
+  // not a crossed-out reference.
+  assert.equal(chosen?.originalAmount, 700);
+});
+
+test("an override above the base price does not fake a discount", () => {
+  const candidates = [
+    candidate({ id: "base", amount: 2000 }),
+    candidate({ id: "override", amount: 2500, priceListId: "pl_override" }),
+  ];
+  const activeLists = new Map([["pl_override", "override"]]);
+
+  const chosen = choosePrice(candidates, activeLists, 1);
+
+  assert.equal(chosen?.amount, 2500);
+  assert.equal(chosen?.originalAmount, 2500);
+  assert.equal(chosen?.priceListId, "pl_override");
+  assert.equal(chosen?.priceListType, "override");
 });
 
 test("rule-based sale prices participate only when their rules match", () => {

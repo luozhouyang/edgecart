@@ -466,13 +466,27 @@ export interface ResolvePriceOptions {
 /**
  * Attributes supported by Medusa-compatible price rules. Unknown attributes
  * fail closed so a stored rule can never widen eligibility by accident.
+ *
+ * Exported so write-time validation and the evaluator share one source of
+ * truth.
  */
-const SUPPORTED_RULE_ATTRIBUTES: ReadonlySet<string> = new Set([
+export const SUPPORTED_RULE_ATTRIBUTES: ReadonlySet<string> = new Set([
   "region.id",
   "currency_code",
   "customer.groups.id",
   "customer.id",
 ]);
+
+function assertSupportedRuleAttribute(attribute: string): void {
+  if (!SUPPORTED_RULE_ATTRIBUTES.has(attribute)) {
+    throw new CommerceError(
+      "invalid_data",
+      `Unsupported rule attribute "${attribute}". Supported attributes: ${[
+        ...SUPPORTED_RULE_ATTRIBUTES,
+      ].join(", ")}`
+    );
+  }
+}
 
 export interface PriceRuleInput {
   attribute: string;
@@ -928,22 +942,43 @@ export function choosePrice(
     row.amount < lowest.amount ? row : lowest
   );
 
+  const priceListType = chosen.priceListId
+    ? activeLists.get(chosen.priceListId) ?? null
+    : null;
+
   const basePool = applicable.filter((row) => !row.priceListId);
-  const originalAmount = basePool.length
-    ? basePool.reduce((lowest, row) =>
-        row.amount < lowest.amount ? row : lowest
-      ).amount
-    : chosen.amount;
+  // An override replaces the price outright, so the original amount is the
+  // override itself. Only sale/base prices show a crossed-out list price.
+  const originalAmount =
+    priceListType === "override"
+      ? chosen.amount
+      : basePool.length
+        ? basePool.reduce((lowest, row) =>
+            row.amount < lowest.amount ? row : lowest
+          ).amount
+        : chosen.amount;
 
   return {
     amount: chosen.amount,
     originalAmount,
     currencyCode: chosen.currencyCode,
     priceListId: chosen.priceListId ?? null,
-    priceListType: chosen.priceListId
-      ? activeLists.get(chosen.priceListId) ?? null
-      : null,
+    priceListType,
   };
+}
+
+/**
+ * Date-window check for a price list. The window is inclusive at the start
+ * and exclusive at the end, matching promotion campaigns: a list is active at
+ * `startsAt` and no longer active at `endsAt`.
+ */
+export function isPriceListActiveAt(
+  list: { startsAt: Date | null; endsAt: Date | null },
+  at: Date
+): boolean {
+  if (list.startsAt && list.startsAt > at) return false;
+  if (list.endsAt && list.endsAt <= at) return false;
+  return true;
 }
 
 /**
@@ -987,8 +1022,7 @@ async function loadActivePriceListTypes(
   );
 
   for (const list of lists) {
-    if (list.startsAt && list.startsAt > at) continue;
-    if (list.endsAt && list.endsAt < at) continue;
+    if (!isPriceListActiveAt(list, at)) continue;
 
     const rules = rulesByList.get(list.id) ?? [];
     // rules_count promises rules: if none loaded, fail closed.
@@ -1532,7 +1566,11 @@ function parseUpdatePriceListInput(input: unknown): UpdatePriceListInput {
   return result;
 }
 
-function parsePriceRules(value: unknown): ParsedRule[] {
+/**
+ * Validates a price create/update `rules` payload. Exported so the
+ * write-time attribute rejection can be exercised without D1.
+ */
+export function parsePriceRules(value: unknown): ParsedRule[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -1542,12 +1580,14 @@ function parsePriceRules(value: unknown): ParsedRule[] {
 
   return value.map((item, index) => {
     const rule = expectObject(item, `rules[${index}]`);
+    const attribute = requiredString(rule, "attribute", { maxLength: 100 });
+    assertSupportedRuleAttribute(attribute);
     const operator =
       optionalEnum(rule, "operator", PRICE_RULE_OPERATORS) ?? "eq";
     const priority = parseOptionalInteger(rule, "priority") ?? 0;
 
     return {
-      attribute: requiredString(rule, "attribute", { maxLength: 100 }),
+      attribute,
       value: requiredString(rule, "value", { maxLength: 200 }),
       operator,
       priority,
@@ -1555,7 +1595,11 @@ function parsePriceRules(value: unknown): ParsedRule[] {
   });
 }
 
-function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
+/**
+ * Validates a price-list create/update `rules` payload. Exported so the
+ * write-time attribute rejection can be exercised without D1.
+ */
+export function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -1563,6 +1607,8 @@ function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
   if (Array.isArray(value)) {
     return value.map((item, index) => {
       const rule = expectObject(item, `rules[${index}]`);
+      const attribute = requiredString(rule, "attribute", { maxLength: 100 });
+      assertSupportedRuleAttribute(attribute);
       const raw = rule.value;
       const values = Array.isArray(raw)
         ? raw.map((entry, entryIndex) => {
@@ -1576,15 +1622,13 @@ function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
           })
         : [requiredString(rule, "value", { maxLength: 200 })];
 
-      return {
-        attribute: requiredString(rule, "attribute", { maxLength: 100 }),
-        value: values,
-      };
+      return { attribute, value: values };
     });
   }
 
   const object = expectObject(value, "rules");
   return Object.entries(object).map(([attribute, raw]) => {
+    assertSupportedRuleAttribute(attribute);
     if (typeof raw === "string") {
       return { attribute, value: [raw] };
     }

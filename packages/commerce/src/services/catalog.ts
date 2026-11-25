@@ -91,6 +91,15 @@ export interface ProductListFilters {
 export interface ProductPricingContext {
   currencyCode: string;
   quantity: number;
+  /** Region used to evaluate `region.id` price rules. */
+  regionId?: string | null;
+  /** Buyer used to evaluate `customer.id` price rules. */
+  customerId?: string | null;
+  /**
+   * Customer groups used to evaluate `customer.groups.id` price rules.
+   * No customer-group table exists yet, so current callers leave this empty.
+   */
+  customerGroupIds?: string[];
 }
 
 interface ParsedOption {
@@ -1262,8 +1271,7 @@ async function loadProductRelations(
           db,
           storeId,
           variantIds,
-          pricingContext.currencyCode,
-          pricingContext.quantity
+          pricingContext
         )
       : Promise.resolve(new Map<string, CalculatedPriceDTO>()),
   ]);
@@ -1366,8 +1374,7 @@ async function resolveCalculatedPricesInChunks(
   db: CommerceDatabase,
   storeId: string,
   variantIds: string[],
-  currencyCode: string,
-  quantity: number
+  pricingContext: ProductPricingContext
 ): Promise<Map<string, CalculatedPriceDTO>> {
   const result = new Map<string, CalculatedPriceDTO>();
 
@@ -1376,8 +1383,16 @@ async function resolveCalculatedPricesInChunks(
       db,
       storeId,
       part,
-      currencyCode,
-      quantity
+      pricingContext.currencyCode,
+      pricingContext.quantity,
+      {
+        context: {
+          regionId: pricingContext.regionId,
+          customerId: pricingContext.customerId,
+          customerGroupIds: pricingContext.customerGroupIds,
+          quantity: pricingContext.quantity,
+        },
+      }
     );
     for (const [variantId, price] of prices) {
       result.set(variantId, toCalculatedPriceDTO(price));

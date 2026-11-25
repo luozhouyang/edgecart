@@ -396,12 +396,23 @@ export async function addLineItemToCart(
 
   // Quantity tiers live on the price list, so the unit price must be
   // re-resolved for the resulting line quantity, not just the new quantity.
+  // Rule context comes from the cart: region and buyer identity, plus the
+  // resulting line quantity. Customer groups are not modelled yet, so
+  // group-scoped rules fail closed. The resolved amount is snapshotted onto
+  // the line; cart reads do not reprice existing lines.
   const price = await resolvePriceForVariant(
     db,
     storeId,
     variant.id,
     cartRow.currencyCode,
-    quantity
+    quantity,
+    {
+      context: {
+        regionId: cartRow.regionId,
+        customerId: cartRow.customerId,
+        quantity,
+      },
+    }
   );
 
   if (!price) {
@@ -523,14 +534,22 @@ export async function updateCartLineItem(
   let unitPrice = lineItem.unitPrice;
 
   // Custom prices are merchant-provided and must survive quantity changes;
-  // regular lines follow price-list quantity tiers.
+  // regular lines follow price-list quantity tiers and the cart's pricing
+  // context (region and buyer, with the new line quantity).
   if (!lineItem.isCustomPrice && lineItem.variantId) {
     const price = await resolvePriceForVariant(
       db,
       storeId,
       lineItem.variantId,
       cartRow.currencyCode,
-      input.quantity
+      input.quantity,
+      {
+        context: {
+          regionId: cartRow.regionId,
+          customerId: cartRow.customerId,
+          quantity: input.quantity,
+        },
+      }
     );
 
     if (!price) {

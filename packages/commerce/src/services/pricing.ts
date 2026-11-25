@@ -29,7 +29,6 @@ import {
   type PriceDTO,
   type PriceListDTO,
   type PriceListRuleRow,
-  type PriceRow,
   type PriceRuleRow,
 } from "../dto/pricing";
 import { productVariant } from "../schema/catalog";
@@ -442,11 +441,264 @@ export interface ResolvedVariantPrice {
 }
 
 /**
+ * Context used to evaluate `price_rule` and `price_list_rule` rows.
+ *
+ * `quantity` overrides the positional quantity argument when present, so
+ * callers that already track a line quantity (cart lines, storefront context)
+ * only need to pass it once.
+ *
+ * Customer groups are not modelled by this store yet: callers may pass
+ * `customerGroupIds` when they have them, but cart and storefront flows leave
+ * it undefined, which makes `customer.groups.id` rules fail closed.
+ */
+export interface PriceContext {
+  regionId?: string | null;
+  customerId?: string | null;
+  customerGroupIds?: string[];
+  quantity?: number;
+}
+
+export interface ResolvePriceOptions {
+  at?: Date;
+  context?: PriceContext;
+}
+
+/**
+ * Attributes supported by Medusa-compatible price rules. Unknown attributes
+ * fail closed so a stored rule can never widen eligibility by accident.
+ */
+const SUPPORTED_RULE_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "region.id",
+  "currency_code",
+  "customer.groups.id",
+  "customer.id",
+]);
+
+export interface PriceRuleInput {
+  attribute: string;
+  value: string;
+  operator: PriceRuleOperator;
+}
+
+export interface PriceListRuleInput {
+  attribute: string;
+  value: string;
+}
+
+/**
+ * Values a rule is compared against. `currencyCode` is supplied by the
+ * resolver rather than by callers because it always arrives as an argument.
+ */
+export interface PriceRuleEvaluationContext {
+  regionId?: string | null;
+  customerId?: string | null;
+  customerGroupIds?: readonly string[];
+  currencyCode?: string | null;
+}
+
+const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+function isNumericString(value: string): boolean {
+  return NUMERIC_PATTERN.test(value.trim());
+}
+
+/**
+ * Numeric comparison when both operands are numeric, string comparison
+ * otherwise. Values are trimmed before comparing.
+ */
+export function compareRuleValues(left: string, right: string): number {
+  if (isNumericString(left) && isNumericString(right)) {
+    return Number(left) - Number(right);
+  }
+
+  const a = left.trim();
+  const b = right.trim();
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function normalizeRuleOperand(value: string, attribute: string): string {
+  return attribute === "currency_code"
+    ? value.trim().toLowerCase()
+    : value.trim();
+}
+
+/**
+ * Context values for one rule attribute. `null` means the context needed to
+ * evaluate the rule is missing, which fails closed.
+ */
+function ruleCandidates(
+  attribute: string,
+  context: PriceRuleEvaluationContext
+): string[] | null {
+  switch (attribute) {
+    case "region.id":
+      return context.regionId ? [context.regionId] : null;
+    case "currency_code":
+      return context.currencyCode ? [context.currencyCode] : null;
+    case "customer.id":
+      return context.customerId ? [context.customerId] : null;
+    case "customer.groups.id": {
+      const groups = (context.customerGroupIds ?? []).filter(
+        (groupId) => groupId.length > 0
+      );
+      return groups.length > 0 ? groups : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function satisfiesOperator(
+  candidate: string,
+  operator: PriceRuleOperator,
+  expected: string,
+  attribute: string
+): boolean {
+  const left = normalizeRuleOperand(candidate, attribute);
+  const right = normalizeRuleOperand(expected, attribute);
+
+  switch (operator) {
+    case "eq":
+      return compareRuleValues(left, right) === 0;
+    case "gte":
+      return compareRuleValues(left, right) >= 0;
+    case "lte":
+      return compareRuleValues(left, right) <= 0;
+    case "gt":
+      return compareRuleValues(left, right) > 0;
+    case "lt":
+      return compareRuleValues(left, right) < 0;
+    default:
+      // Runtime values outside PRICE_RULE_OPERATORS fail closed.
+      return false;
+  }
+}
+
+/**
+ * Evaluates a single `price_rule` as `context value <operator> rule value`.
+ *
+ * Every rule on a price is ANDed (see {@link evaluatePriceRules}); `priority`
+ * only orders rules and never turns the conjunction into an alternative.
+ * `customer.groups.id` matches when any of the buyer's groups satisfies the
+ * operator. Unknown attributes and missing context fail closed.
+ */
+export function evaluatePriceRule(
+  rule: PriceRuleInput,
+  context: PriceRuleEvaluationContext
+): boolean {
+  if (!SUPPORTED_RULE_ATTRIBUTES.has(rule.attribute)) {
+    return false;
+  }
+
+  const candidates = ruleCandidates(rule.attribute, context);
+  if (!candidates) {
+    return false;
+  }
+
+  return candidates.some((candidate) =>
+    satisfiesOperator(candidate, rule.operator, rule.value, rule.attribute)
+  );
+}
+
+/** All price rules must match; an empty list matches. */
+export function evaluatePriceRules(
+  rules: readonly PriceRuleInput[],
+  context: PriceRuleEvaluationContext
+): boolean {
+  return rules.every((rule) => evaluatePriceRule(rule, context));
+}
+
+/**
+ * `price_list_rule.value` is stored as JSON. Accept a JSON string array (the
+ * current format) with a plain-string fallback for rows written earlier.
+ */
+export function parsePriceListRuleValues(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is string => typeof item === "string"
+      );
+    }
+    if (typeof parsed === "string") {
+      return [parsed];
+    }
+    if (typeof parsed === "number" || typeof parsed === "boolean") {
+      return [String(parsed)];
+    }
+    return [];
+  } catch {
+    return [value];
+  }
+}
+
+/**
+ * A price list rule matches when any of its values equals the context value
+ * (Medusa's list-rule membership semantics). All rules on a list are ANDed by
+ * {@link evaluatePriceListRules}; unknown attributes and missing context fail
+ * closed.
+ */
+export function evaluatePriceListRule(
+  rule: PriceListRuleInput,
+  context: PriceRuleEvaluationContext
+): boolean {
+  if (!SUPPORTED_RULE_ATTRIBUTES.has(rule.attribute)) {
+    return false;
+  }
+
+  const candidates = ruleCandidates(rule.attribute, context);
+  if (!candidates) {
+    return false;
+  }
+
+  const values = parsePriceListRuleValues(rule.value);
+  if (values.length === 0) {
+    return false;
+  }
+
+  return candidates.some((candidate) =>
+    values.some(
+      (value) =>
+        compareRuleValues(
+          normalizeRuleOperand(candidate, rule.attribute),
+          normalizeRuleOperand(value, rule.attribute)
+        ) === 0
+    )
+  );
+}
+
+/** All price list rules must match; an empty list matches. */
+export function evaluatePriceListRules(
+  rules: readonly PriceListRuleInput[],
+  context: PriceRuleEvaluationContext
+): boolean {
+  return rules.every((rule) => evaluatePriceListRule(rule, context));
+}
+
+function buildRuleEvaluationContext(
+  currencyCode: string,
+  context?: PriceContext
+): PriceRuleEvaluationContext {
+  return {
+    regionId: context?.regionId ?? null,
+    customerId: context?.customerId ?? null,
+    customerGroupIds: context?.customerGroupIds ?? [],
+    currencyCode: currencyCode.toLowerCase(),
+  };
+}
+
+/**
  * Resolve the price a cart should snapshot for a variant.
  *
- * Phase 1 intentionally does not evaluate price rules / price-list rules:
- * prices with `rules_count > 0` are skipped until a customer/region context
- * exists. Active overrides win over sale/base prices.
+ * Prices with `rules_count > 0` participate when every stored `price_rule`
+ * matches the supplied context; they are ineligible when any rule fails, when
+ * the context a rule needs is missing, or when the rules cannot be loaded.
+ * Price lists activate on status/date and on all `price_list_rule` rows.
+ * Active overrides win over sale/base prices; otherwise the cheapest
+ * applicable price wins.
+ *
+ * Callers that pass no context (for example order edits) only see prices
+ * without region/customer-scoped rules.
  */
 export async function resolvePriceForVariant(
   db: CommerceDatabase,
@@ -454,8 +706,15 @@ export async function resolvePriceForVariant(
   variantId: string,
   currencyCode: string,
   quantity: number,
-  at: Date = new Date()
+  options: ResolvePriceOptions = {}
 ): Promise<ResolvedVariantPrice | null> {
+  const at = options.at ?? new Date();
+  const effectiveQuantity = options.context?.quantity ?? quantity;
+  const evaluationContext = buildRuleEvaluationContext(
+    currencyCode,
+    options.context
+  );
+
   const [link] = await db
     .select({ priceSetId: productVariantPriceSet.priceSetId })
     .from(productVariantPriceSet)
@@ -491,35 +750,32 @@ export async function resolvePriceForVariant(
     )
   );
 
-  const activeLists = new Map<string, string>();
-  if (listIds.length > 0) {
-    const lists = await inChunks(listIds, (part) =>
-      db
-        .select()
-        .from(priceList)
-        .where(
-          and(
-            eq(priceList.storeId, storeId),
-            inArray(priceList.id, part),
-            eq(priceList.status, "active"),
-            isNull(priceList.deletedAt)
-          )
-        )
-    );
+  const activeLists = await loadActivePriceListTypes(
+    db,
+    storeId,
+    listIds,
+    at,
+    evaluationContext
+  );
 
-    for (const list of lists) {
-      if (list.startsAt && list.startsAt > at) continue;
-      if (list.endsAt && list.endsAt < at) continue;
-      activeLists.set(list.id, list.type);
-    }
-  }
+  const rulesByPrice = await loadPriceRules(
+    db,
+    storeId,
+    rows.filter((row) => row.rulesCount > 0).map((row) => row.id)
+  );
 
-  return choosePrice(rows, activeLists, quantity);
+  return choosePrice(
+    rows,
+    activeLists,
+    effectiveQuantity,
+    rulesByPrice,
+    evaluationContext
+  );
 }
 
 /**
  * Batch variant used by the storefront product list; one query per relation
- * table instead of one per variant.
+ * table (chunked at D1's parameter limit) instead of one per variant.
  */
 export async function resolvePricesForVariantIds(
   db: CommerceDatabase,
@@ -527,12 +783,19 @@ export async function resolvePricesForVariantIds(
   variantIds: string[],
   currencyCode: string,
   quantity: number,
-  at: Date = new Date()
+  options: ResolvePriceOptions = {}
 ): Promise<Map<string, ResolvedVariantPrice>> {
   const result = new Map<string, ResolvedVariantPrice>();
   if (variantIds.length === 0) {
     return result;
   }
+
+  const at = options.at ?? new Date();
+  const effectiveQuantity = options.context?.quantity ?? quantity;
+  const evaluationContext = buildRuleEvaluationContext(
+    currencyCode,
+    options.context
+  );
 
   const links = await inChunks(variantIds, (part) =>
     db
@@ -573,35 +836,28 @@ export async function resolvePricesForVariantIds(
     )
   );
 
-  const activeLists = new Map<string, string>();
-  if (listIds.length > 0) {
-    const lists = await inChunks(listIds, (part) =>
-      db
-        .select()
-        .from(priceList)
-        .where(
-          and(
-            eq(priceList.storeId, storeId),
-            inArray(priceList.id, part),
-            eq(priceList.status, "active"),
-            isNull(priceList.deletedAt)
-          )
-        )
-    );
+  const activeLists = await loadActivePriceListTypes(
+    db,
+    storeId,
+    listIds,
+    at,
+    evaluationContext
+  );
 
-    for (const list of lists) {
-      if (list.startsAt && list.startsAt > at) continue;
-      if (list.endsAt && list.endsAt < at) continue;
-      activeLists.set(list.id, list.type);
-    }
-  }
+  const rulesByPrice = await loadPriceRules(
+    db,
+    storeId,
+    rows.filter((row) => row.rulesCount > 0).map((row) => row.id)
+  );
 
   const chosenBySet = new Map<string, ResolvedVariantPrice>();
   for (const setId of setIds) {
     const chosen = choosePrice(
       rows.filter((row) => row.priceSetId === setId),
       activeLists,
-      quantity
+      effectiveQuantity,
+      rulesByPrice,
+      evaluationContext
     );
     if (chosen) {
       chosenBySet.set(setId, chosen);
@@ -618,14 +874,34 @@ export async function resolvePricesForVariantIds(
   return result;
 }
 
-function choosePrice(
-  rows: PriceRow[],
-  activeLists: Map<string, string>,
-  quantity: number
+/**
+ * Structural subset of a price row needed to pick a price. Exported so the
+ * selection logic can be exercised without D1.
+ */
+export interface PriceCandidate {
+  id: string;
+  amount: number;
+  currencyCode: string;
+  priceListId: string | null;
+  minQuantity: number | null;
+  maxQuantity: number | null;
+  rulesCount: number;
+}
+
+export function choosePrice(
+  rows: readonly PriceCandidate[],
+  activeLists: ReadonlyMap<string, string>,
+  quantity: number,
+  rulesByPrice: ReadonlyMap<string, readonly PriceRuleInput[]> = new Map(),
+  context: PriceRuleEvaluationContext = {}
 ): ResolvedVariantPrice | null {
   const applicable = rows.filter((row) => {
     if (row.rulesCount > 0) {
-      return false;
+      const rules = rulesByPrice.get(row.id) ?? [];
+      // rules_count promises rules: if none loaded, fail closed.
+      if (rules.length === 0 || !evaluatePriceRules(rules, context)) {
+        return false;
+      }
     }
     if (row.priceListId && !activeLists.has(row.priceListId)) {
       return false;
@@ -668,6 +944,61 @@ function choosePrice(
       ? activeLists.get(chosen.priceListId) ?? null
       : null,
   };
+}
+
+/**
+ * Loads active price lists in chunked queries and applies rule matching.
+ * Lists with `rules_count > 0` whose rules could not be loaded fail closed.
+ */
+async function loadActivePriceListTypes(
+  db: CommerceDatabase,
+  storeId: string,
+  priceListIds: string[],
+  at: Date,
+  context: PriceRuleEvaluationContext
+): Promise<Map<string, string>> {
+  const active = new Map<string, string>();
+  if (priceListIds.length === 0) {
+    return active;
+  }
+
+  const lists = await inChunks(priceListIds, (part) =>
+    db
+      .select()
+      .from(priceList)
+      .where(
+        and(
+          eq(priceList.storeId, storeId),
+          inArray(priceList.id, part),
+          eq(priceList.status, "active"),
+          isNull(priceList.deletedAt)
+        )
+      )
+  );
+
+  if (lists.length === 0) {
+    return active;
+  }
+
+  const rulesByList = await loadPriceListRules(
+    db,
+    storeId,
+    lists.map((list) => list.id)
+  );
+
+  for (const list of lists) {
+    if (list.startsAt && list.startsAt > at) continue;
+    if (list.endsAt && list.endsAt < at) continue;
+
+    const rules = rulesByList.get(list.id) ?? [];
+    // rules_count promises rules: if none loaded, fail closed.
+    if (list.rulesCount > 0 && rules.length === 0) continue;
+    if (!evaluatePriceListRules(rules, context)) continue;
+
+    active.set(list.id, list.type);
+  }
+
+  return active;
 }
 
 

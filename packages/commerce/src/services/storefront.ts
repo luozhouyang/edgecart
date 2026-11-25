@@ -45,6 +45,12 @@ import {
   applyProductTranslationsForStore,
 } from "./translation";
 
+/**
+ * Storefront reads run on publishable keys only; no buyer identity is
+ * available without auth middleware. `customer.id` and `customer.groups.id`
+ * price rules and customer-scoped price lists therefore fail closed here.
+ * Cart pricing supplies the customer from the cart row instead.
+ */
 export interface StorefrontContext {
   regionId: string | null;
   currencyCode: string;
@@ -118,6 +124,7 @@ export async function listStorefrontProducts(
   const pricingContext: ProductPricingContext = {
     currencyCode: context.currencyCode,
     quantity: context.quantity,
+    regionId: context.regionId,
   };
 
   const result = await listProductsForStore(
@@ -153,6 +160,7 @@ export async function getStorefrontProduct(
   const product = await getProductById(db, storeId, productId, {
     currencyCode: context.currencyCode,
     quantity: context.quantity,
+    regionId: context.regionId,
   });
 
   if (

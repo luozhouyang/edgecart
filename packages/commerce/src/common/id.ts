@@ -81,6 +81,11 @@ export const ID_PREFIX = {
   taxRegion: "txreg",
   taxRate: "txrate",
   taxRateRule: "txrule",
+  campaign: "camp",
+  promotion: "promo",
+  applicationMethod: "appmeth",
+  promotionRule: "promrule",
+  cartPromotion: "cartpromo",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

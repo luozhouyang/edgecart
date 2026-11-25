@@ -4,6 +4,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     addCartShippingMethod,
     addLineItemToCart,
+    applyCartPromotion,
     completeCartForStore,
     createCartForStore,
     deleteCartLineItem,
@@ -12,6 +13,7 @@ import {
     entityResponse,
     getCartForStore,
     getOrderById,
+    removeCartPromotion,
     setCartCustomer,
     updateCartForStore,
     updateCartLineItem,
@@ -111,6 +113,27 @@ router.delete(
         return c.json(deletedResponse(id, "shipping_method"));
     }
 );
+
+router.post("/store/carts/:id/promotions", async (c) => {
+    const body = await readJson(c);
+    const cart = await applyCartPromotion(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        body
+    );
+    return c.json(entityResponse("cart", cart), 201);
+});
+
+router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
+    const cart = await removeCartPromotion(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        c.req.param("promotionId")
+    );
+    return c.json(entityResponse("cart", cart));
+});
 
 router.post("/store/carts/:id/customer", async (c) => {
     const body = await readJson(c);

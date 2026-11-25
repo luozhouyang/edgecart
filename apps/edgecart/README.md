@@ -84,6 +84,7 @@ GET/POST            /api/store/carts/:id
 POST                /api/store/carts/:id/line-items
 POST/DELETE         /api/store/carts/:id/line-items/:lineId
 POST/DELETE         /api/store/carts/:id/shipping-methods[/:methodId]
+POST/DELETE         /api/store/carts/:id/promotions[/:promotionId]
 POST                /api/store/carts/:id/customer
 POST                /api/store/carts/:id/complete
 GET                 /api/store/orders/:id
@@ -119,6 +120,12 @@ GET/POST            /api/tax-rates
 GET/DELETE          /api/tax-rates/:id
 GET/POST            /api/tax-rate-rules
 DELETE              /api/tax-rate-rules/:id
+GET/POST            /api/campaigns
+GET/DELETE          /api/campaigns/:id
+GET/POST            /api/promotions
+GET/POST/DELETE     /api/promotions/:id
+POST                /api/promotions/:id/rules
+DELETE              /api/promotion-rules/:id
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -205,6 +212,21 @@ with `is_default: false` only apply when a `tax_rate_rule` matches
 stack; only the highest non-combinable rate applies. Tax lines are returned on
 cart items/shipping methods with `tax_total`, and checkout snapshots them into
 `order_line_item_tax_line` / `order_shipping_method_tax_line`.
+
+Promotions are either code-based or automatic. `application_method` supports
+`percentage`/`fixed`, targets `order`/`items`/`shipping_methods`, and
+allocations `each`/`across`/`once`; fixed amounts need a `currency_code`.
+Rules match `cart.subtotal`, `cart.total`, `cart.item_count`, `customer.id`,
+`currency_code`, `item.product_id`, `item.product_type_id`,
+`item.variant_id`, or `shipping_option.id` with
+`eq/ne/in/nin/gt/gte/lt/lte`. Apply a code with
+`POST /api/store/carts/:id/promotions {"code":"..."}`; automatic active
+promotions apply without one. Discounts are computed on cart reads as line and
+shipping adjustments (code promotions first, then automatic by creation order),
+the taxable base is reduced before tax, and `cart.promotions` lists each
+promotion's amount. Checkout increments `promotion.used` and campaign budget
+atomically; limits, campaign windows, and exhausted budgets stop further use.
+`buyget` promotion type is reserved but not computed yet.
 
 ## Development
 

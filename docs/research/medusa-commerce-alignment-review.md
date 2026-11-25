@@ -13,7 +13,7 @@
 
 ### 0.1 三句话结论
 
-1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1 全部完成：Catalog、Pricing、Inventory、Customer、Cart、Order/checkout、Storefront catalog（含 `calculated_price`）。Phase 2 已完成 Payment（manual provider）、Fulfillment/ShippingOption 与 Tax；Promotion、售后仍待实施。
+1. 审查起点：`Store` 只是前端 DTO，`/api/stores` 是空桩，数据库只有 Better Auth 的 5 张表。Phase 0 已补齐 Store/StoreCurrency/StoreLocale/StoreMember/Currency/Region/RegionCountry/SalesChannel/ApiKey；Phase 1 全部完成：Catalog、Pricing、Inventory、Customer、Cart、Order/checkout、Storefront catalog（含 `calculated_price`）。Phase 2 已完成 Payment（manual provider）、Fulfillment/ShippingOption、Tax 与 Promotion；售后（OrderChange/Return/Claim/Exchange）仍待实施。
 2. 可以直接复用 Medusa 的三层契约：**命名编码**（`{prefix}_{ULID}`、snake_case、`created_at/updated_at/deleted_at`、`metadata`）、**实体核心字段**、**低成本 API 契约**（`limit/offset`、`{resource, count, offset, limit}`、`{id, object, deleted}`、`{type, message, code}`）；路径/鉴权/`fields` 不做 SDK 兼容。
 3. 有四个地方**不能照抄**，必须为 edgecart 改造：多租户 `store_id`、Better Auth 用户与 Customer 分离、金额的 minor-unit 整数语义、订单从第一天保留 `version/display_id/order_summary`。
 
@@ -967,6 +967,8 @@ Promotion：
 
 Phase 1 可以不做计算，但 **cart/order 的 `adjustments`/`tax_lines` 表要先建**，否则后续接入促销/税要重构合计链路。
 
+**edgecart 已实现（2.4）**：新增 `campaign`/`promotion`/`application_method`/`promotion_rule`/`cart_promotion`。支持 code 与 automatic promotion、`percentage`/`fixed`、target `order`/`items`/`shipping_methods`、allocation `each`/`across`/`once`；rule 支持 `cart.subtotal`/`cart.total`/`cart.item_count`/`customer.id`/`currency_code` 及 `item.product_id`/`item.product_type_id`/`item.variant_id`/`shipping_option.id`，operator 为 `eq/ne/in/nin/gt/gte/lt/lte`。购物车读取时按手动 code 顺序、再按 automatic promotion 创建顺序叠加，折扣写入 line/shipping `adjustments`，税基先扣折扣再计税；`cart.promotions` 返回每个 promotion 的折扣金额。checkout 在同一 batch 内递增 `promotion.used` 与 campaign `budget_used`（`spend` 按金额、`usage` 按次数）。`buyget` 字段已保留但暂未实现购买条件计算。
+
 **edgecart 已实现（2.3）**：新增 `tax_region`/`tax_rate`/`tax_rate_rule`。税率按百分比存储（`8.25` = 8.25%）；tax region 用 `country_code + province_code` 解析，精确 province 优先于国家级 region。`tax_rate` 的 `is_default` 税率适用于全部 line item/运费；非默认税率只有在 `tax_rate_rule` 命中 `product/product_type/variant/shipping_option` 时才适用。可叠加（`is_combinable`）税率全部计入，不可叠加税率取最高一条。购物车读取时按 shipping address 实时计算税并返回 `tax_lines` 与 `tax_total`，checkout 把同一批 tax line 快照进订单表，金额仍为整数 minor units（按行四舍五入后求和）。API 为 `/api/tax-regions`、`/api/tax-rates`、`/api/tax-rate-rules`。
 
 ### 4.14 支撑表：Idempotency 与 Outbox（P1）
@@ -1468,7 +1470,7 @@ packages/commerce/
 | 2.1 ✅ | PaymentCollection/Session/Payment + manual provider | 支付、webhook、退款闭环 |
 | 2.2 ✅ | Fulfillment/ShippingOption/ServiceZone/ShippingProfile | 发货、物流单号、履约状态 |
 | 2.3 ✅ | TaxRegion/TaxRate + 自动计税 | 区域税可算 |
-| 2.4 | Promotion/ApplicationMethod/Rule/Campaign | 折扣可叠加/上限 |
+| 2.4 ✅ | Promotion/ApplicationMethod/Rule/Campaign | 折扣可叠加/上限 |
 | 2.5 | OrderChange/Return/Claim/Exchange + 版本 | 退货/换货不破坏历史 |
 | 2.6 | `fields` 嵌套、过滤操作符、本地化 | SDK/客户端可用 |
 | 2.7 | 审计、outbox、监控 | 可观测 |

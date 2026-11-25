@@ -58,6 +58,11 @@ import { inventoryItem, productVariantInventoryItem } from "../schema/inventory"
 import { assertCurrencyExists } from "./currency";
 import { getCustomerById } from "./customer";
 import { resolvePriceForVariant } from "./pricing";
+import {
+  addPromotionToCartForStore,
+  calculateCartPromotionsForStore,
+  removePromotionFromCartForStore,
+} from "./promotion";
 import { calculateCartTaxLinesForStore } from "./tax";
 import { assertSalesChannelsForStore } from "./sales-channels";
 
@@ -204,25 +209,36 @@ export async function getCartForStore(
     }))
   );
 
+  const computedPromotions = await calculateCartPromotionsForStore(
+    db,
+    storeId,
+    row,
+    itemRows,
+    methodRows
+  );
+
   const items = itemRows.map((item) => {
     const adjustments = itemAdjustments.filter(
       (adjustment) => adjustment.itemId === item.id
     );
     const taxLines = itemTaxLines.filter((line) => line.itemId === item.id);
-    const computed = (computedTaxLines.items.get(item.id) ??
+    const computedTax = (computedTaxLines.items.get(item.id) ??
       []) as CartTaxLineDTO[];
+    const computedAdjustments =
+      computedPromotions.itemAdjustments.get(item.id) ?? [];
     return toCartLineItemDTO(
       item,
       computeAmountTotals({
         unitAmount: item.unitPrice,
         quantity: item.quantity,
         isTaxInclusive: item.isTaxInclusive,
-        adjustments,
-        taxLines: [...taxLines, ...computed],
+        adjustments: [...adjustments, ...computedAdjustments],
+        taxLines: [...taxLines, ...computedTax],
       }),
       adjustments,
       taxLines,
-      computed
+      computedTax,
+      computedAdjustments
     );
   });
 
@@ -233,20 +249,23 @@ export async function getCartForStore(
     const taxLines = methodTaxLines.filter(
       (line) => line.shippingMethodId === method.id
     );
-    const computed = (computedTaxLines.shippingMethods.get(method.id) ??
+    const computedTax = (computedTaxLines.shippingMethods.get(method.id) ??
       []) as CartTaxLineDTO[];
+    const computedAdjustments =
+      computedPromotions.shippingAdjustments.get(method.id) ?? [];
     return toCartShippingMethodDTO(
       method,
       computeAmountTotals({
         unitAmount: method.amount,
         quantity: 1,
         isTaxInclusive: method.isTaxInclusive,
-        adjustments,
-        taxLines: [...taxLines, ...computed],
+        adjustments: [...adjustments, ...computedAdjustments],
+        taxLines: [...taxLines, ...computedTax],
       }),
       adjustments,
       taxLines,
-      computed
+      computedTax,
+      computedAdjustments
     );
   });
 
@@ -258,7 +277,8 @@ export async function getCartForStore(
     shippingMethods,
     totals,
     shippingAddress,
-    billingAddress
+    billingAddress,
+    computedPromotions.promotions
   );
 }
 
@@ -685,6 +705,31 @@ export async function deleteCartShippingMethod(
     .where(eq(cartShippingMethod.id, methodId));
 
   return methodId;
+}
+
+export async function applyCartPromotion(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  body: unknown
+): Promise<CartDTO> {
+  await addPromotionToCartForStore(db, storeId, cartId, body);
+  return await getCartForStore(db, storeId, cartId);
+}
+
+export async function removeCartPromotion(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  promotionId: string
+): Promise<CartDTO> {
+  await removePromotionFromCartForStore(
+    db,
+    storeId,
+    cartId,
+    promotionId
+  );
+  return await getCartForStore(db, storeId, cartId);
 }
 
 export async function setCartCustomer(

@@ -56,6 +56,7 @@ import {
   orderSummary,
   storeSequence,
 } from "../schema/order";
+import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
@@ -383,6 +384,81 @@ async function performCheckout(
       billingAddressId,
     })
   );
+
+  if (cart.promotions.length > 0) {
+    const promotionRows = await db
+      .select()
+      .from(promotion)
+      .where(
+        and(
+          eq(promotion.storeId, storeId),
+          inArray(
+            promotion.id,
+            cart.promotions.map((entry) => entry.id)
+          )
+        )
+      );
+    const promotionById = new Map(
+      promotionRows.map((row) => [row.id, row])
+    );
+
+    const campaignIds = promotionRows
+      .map((row) => row.campaignId)
+      .filter((id): id is string => Boolean(id));
+    const campaignRows =
+      campaignIds.length > 0
+        ? await db
+            .select()
+            .from(campaign)
+            .where(
+              and(
+                eq(campaign.storeId, storeId),
+                inArray(campaign.id, campaignIds)
+              )
+            )
+        : [];
+    const campaignById = new Map(campaignRows.map((row) => [row.id, row]));
+
+    for (const applied of cart.promotions) {
+      const promotionRow = promotionById.get(applied.id);
+      if (!promotionRow) {
+        continue;
+      }
+
+      statements.push(
+        db
+          .update(promotion)
+          .set({ used: sql`${promotion.used} + 1` })
+          .where(
+            and(
+              eq(promotion.id, promotionRow.id),
+              eq(promotion.storeId, storeId)
+            )
+          )
+      );
+
+      const campaignRow = promotionRow.campaignId
+        ? campaignById.get(promotionRow.campaignId)
+        : null;
+      if (campaignRow?.budgetType) {
+        const increment =
+          campaignRow.budgetType === "spend" ? applied.amount : 1;
+        statements.push(
+          db
+            .update(campaign)
+            .set({
+              budgetUsed: sql`${campaign.budgetUsed} + ${increment}`,
+            })
+            .where(
+              and(
+                eq(campaign.id, campaignRow.id),
+                eq(campaign.storeId, storeId)
+              )
+            )
+        );
+      }
+    }
+  }
 
   for (const item of cart.items) {
     const lineId = lineIdByItem.get(item.id)!;

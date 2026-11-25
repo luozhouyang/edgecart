@@ -9,6 +9,7 @@ export * from "./inventory";
 export * from "./order";
 export * from "./payment";
 export * from "./pricing";
+export * from "./promotion";
 export * from "./region";
 export * from "./sales-channel";
 export * from "./store";

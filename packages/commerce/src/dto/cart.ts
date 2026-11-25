@@ -154,6 +154,12 @@ export interface CartAddressDTO {
   metadata: Record<string, unknown>;
 }
 
+export interface CartPromotionDTO {
+  id: string;
+  code: string | null;
+  amount: number;
+}
+
 export interface CartDTO extends CartTotalsDTO {
   id: string;
   region_id: string | null;
@@ -169,6 +175,7 @@ export interface CartDTO extends CartTotalsDTO {
   billing_address: CartAddressDTO | null;
   items: CartLineItemDTO[];
   shipping_methods: CartShippingMethodDTO[];
+  promotions: CartPromotionDTO[];
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -224,7 +231,8 @@ export function toCartLineItemDTO(
   totals: CartLineItemTotals,
   adjustments: CartLineItemAdjustmentRow[] = [],
   taxLines: CartLineItemTaxLineRow[] = [],
-  computedTaxLines: CartTaxLineDTO[] = []
+  computedTaxLines: CartTaxLineDTO[] = [],
+  computedAdjustments: CartAdjustmentDTO[] = []
 ): CartLineItemDTO {
   return {
     id: row.id,
@@ -254,7 +262,10 @@ export function toCartLineItemDTO(
     compare_at_unit_price: row.compareAtUnitPrice ?? null,
     unit_price: row.unitPrice,
     ...totals,
-    adjustments: adjustments.map(toCartAdjustmentDTO),
+    adjustments: [
+      ...adjustments.map(toCartAdjustmentDTO),
+      ...computedAdjustments,
+    ],
     tax_lines: [...taxLines.map(toCartTaxLineDTO), ...computedTaxLines],
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
@@ -267,7 +278,8 @@ export function toCartShippingMethodDTO(
   totals: CartShippingMethodTotals,
   adjustments: CartShippingMethodAdjustmentRow[] = [],
   taxLines: CartShippingMethodTaxLineRow[] = [],
-  computedTaxLines: CartTaxLineDTO[] = []
+  computedTaxLines: CartTaxLineDTO[] = [],
+  computedAdjustments: CartAdjustmentDTO[] = []
 ): CartShippingMethodDTO {
   return {
     id: row.id,
@@ -279,7 +291,10 @@ export function toCartShippingMethodDTO(
     shipping_option_id: row.shippingOptionId ?? null,
     data: row.data ?? {},
     ...totals,
-    adjustments: adjustments.map(toCartAdjustmentDTO),
+    adjustments: [
+      ...adjustments.map(toCartAdjustmentDTO),
+      ...computedAdjustments,
+    ],
     tax_lines: [...taxLines.map(toCartTaxLineDTO), ...computedTaxLines],
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
@@ -293,7 +308,8 @@ export function toCartDTO(
   shippingMethods: CartShippingMethodDTO[],
   totals: CartTotalsDTO,
   shippingAddress: CartAddressRow | null,
-  billingAddress: CartAddressRow | null
+  billingAddress: CartAddressRow | null,
+  promotions: CartPromotionDTO[] = []
 ): CartDTO {
   return {
     id: row.id,
@@ -312,6 +328,7 @@ export function toCartDTO(
     billing_address: billingAddress ? toCartAddressDTO(billingAddress) : null,
     items,
     shipping_methods: shippingMethods,
+    promotions,
     ...totals,
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),

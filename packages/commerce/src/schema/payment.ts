@@ -159,6 +159,7 @@ export const payment = sqliteTable(
       .notNull(),
   },
   (table) => [
+    uniqueIndex("uq_payment_session_id").on(table.paymentSessionId),
     index("ix_payment_collection_id").on(table.paymentCollectionId),
   ]
 );

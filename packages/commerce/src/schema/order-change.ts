@@ -141,6 +141,7 @@ export const orderReturn = sqliteTable(
     /** Integer minor units. */
     refundAmount: integer("refund_amount").default(0).notNull(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }),
+    refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
@@ -213,6 +214,8 @@ export const orderClaim = sqliteTable(
       .default("requested")
       .notNull(),
     refundAmount: integer("refund_amount").default(0).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }),
+    refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
@@ -242,6 +245,8 @@ export const orderClaimItem = sqliteTable(
       .notNull()
       .references(() => orderLineItem.id, { onDelete: "cascade" }),
     quantity: integer("quantity").notNull(),
+    receivedQuantity: integer("received_quantity").default(0).notNull(),
+    damagedQuantity: integer("damaged_quantity").default(0).notNull(),
     reason: text("reason"),
     note: text("note"),
     metadata: text("metadata", { mode: "json" }).$type<
@@ -277,6 +282,9 @@ export const orderExchange = sqliteTable(
       .$type<ReturnStatus>()
       .default("requested")
       .notNull(),
+    refundAmount: integer("refund_amount").default(0).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }),
+    refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
@@ -310,6 +318,8 @@ export const orderExchangeItem = sqliteTable(
     /** Set for `add` items before confirmation. */
     variantId: text("variant_id"),
     quantity: integer("quantity").notNull(),
+    receivedQuantity: integer("received_quantity").default(0).notNull(),
+    damagedQuantity: integer("damaged_quantity").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),

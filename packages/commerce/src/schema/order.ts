@@ -109,6 +109,11 @@ export const order = sqliteTable(
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
+    /**
+     * Bearer token for guest order reads. Checkout returns it once; storefront
+     * order retrieval requires either this token or a matching customer login.
+     */
+    guestToken: text("guest_token"),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     shippingAddressId: text("shipping_address_id"),
     billingAddressId: text("billing_address_id"),
@@ -131,10 +136,28 @@ export const order = sqliteTable(
     uniqueIndex("uq_order_store_custom_display_id")
       .on(table.storeId, table.customDisplayId)
       .where(sql`deleted_at is null and custom_display_id is not null`),
+    uniqueIndex("uq_order_store_guest_token")
+      .on(table.storeId, table.guestToken)
+      .where(sql`guest_token is not null`),
     index("ix_order_store_id").on(table.storeId),
     index("ix_order_customer_id").on(table.customerId),
     index("ix_order_status").on(table.status),
     index("ix_order_deleted_at").on(table.deletedAt),
+    index("ix_order_store_created").on(
+      table.storeId,
+      table.deletedAt,
+      table.createdAt
+    ),
+    index("ix_order_store_status_created").on(
+      table.storeId,
+      table.status,
+      table.createdAt
+    ),
+    index("ix_order_store_customer_created").on(
+      table.storeId,
+      table.customerId,
+      table.createdAt
+    ),
   ]
 );
 

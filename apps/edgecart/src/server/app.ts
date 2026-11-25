@@ -1,4 +1,8 @@
-import { errorBody, isCommerceError } from "@edgecart/commerce";
+import {
+    constraintError,
+    errorBody,
+    isCommerceError,
+} from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { fieldSelection } from "@/server/middlewares/fields";
 import {
@@ -83,6 +87,14 @@ app.onError((error, c) => {
         return c.json(
             errorBody(error.type, error.message, error.code),
             error.status as 400
+        );
+    }
+
+    const mapped = constraintError(error);
+    if (mapped) {
+        return c.json(
+            errorBody(mapped.type, mapped.message, mapped.code),
+            mapped.status as 400
         );
     }
 

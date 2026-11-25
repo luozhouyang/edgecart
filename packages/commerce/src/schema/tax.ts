@@ -76,7 +76,7 @@ export const taxRate = sqliteTable(
     code: text("code"),
     name: text("name").notNull(),
     isDefault: integer("is_default", { mode: "boolean" })
-      .default(true)
+      .default(false)
       .notNull(),
     isCombinable: integer("is_combinable", { mode: "boolean" })
       .default(false)

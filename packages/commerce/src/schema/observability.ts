@@ -38,6 +38,10 @@ export const auditLog = sqliteTable(
     index("ix_audit_log_store_id").on(table.storeId),
     index("ix_audit_log_created_at").on(table.createdAt),
     index("ix_audit_log_resource").on(table.resource, table.resourceId),
+    index("ix_audit_log_store_created").on(
+      table.storeId,
+      table.createdAt
+    ),
   ]
 );
 
@@ -81,5 +85,10 @@ export const outboxEvent = sqliteTable(
   (table) => [
     index("ix_outbox_event_store_status").on(table.storeId, table.status),
     index("ix_outbox_event_available_at").on(table.availableAt),
+    index("ix_outbox_event_store_status_available").on(
+      table.storeId,
+      table.status,
+      table.availableAt
+    ),
   ]
 );

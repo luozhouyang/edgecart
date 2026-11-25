@@ -304,7 +304,11 @@ items requires a confirmed change: `POST /api/returns/:id/receive` (also
 damaged quantities and restocks inventory from the order's fulfillment
 allocations in component units, refusing over-receipt. `/returns/:id/refund`,
 `/claims/:id/refund`, and `/exchanges/:id/refund` record refunded amounts
-against received items (payment refunds remain separate). Exchange
+against received items. Pass `payment_id` to also move money through the
+payment module: the refund row, collection counter, order payment status, and
+the return/claim/exchange `refund_amount` are written in one atomic batch.
+Without `payment_id` the endpoint only records bookkeeping, matching Medusa's
+separation between return logistics and payment refunds. Exchange
 `additional_items` resolve the
 current price, create new order line/version rows with inventory reservations,
 and extend the latest `order_summary` totals. Declining or canceling a change
@@ -319,7 +323,11 @@ domain events (`order.created`, `order.canceled`, `order.archived`,
 `order_change.confirmed`, `return.*`) are appended to
 `outbox_event` inside the same database batch as the state change. Use
 `GET /api/audit-logs`, `GET /api/outbox-events`, and
-`POST /api/outbox-events/drain` to inspect and mark events processed;
+`POST /api/outbox-events/drain` to inspect and mark events processed. Drain
+publishes each event to an `OUTBOX_QUEUE` producer binding when one is
+configured (create the queue and add the binding to deploy it); otherwise it
+only marks events processed. Unlike Medusa's post-workflow event bus, the
+outbox survives a crash between commit and publish; delivery is at-least-once.
 `GET /api/health` checks the database.
 
 ## Development

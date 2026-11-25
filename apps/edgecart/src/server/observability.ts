@@ -2,6 +2,7 @@ import { getDb } from "@/server/db";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import { env } from "cloudflare:workers";
 import {
     CommerceError,
     auditLog,
@@ -107,10 +108,22 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
+        // When a Cloudflare Queue producer binding is configured, drain
+        // publishes each event to it. Without a binding the durable outbox
+        // still records events and the drain reports them (no-op delivery).
+        const queue = (
+            env as unknown as {
+                OUTBOX_QUEUE?: {
+                    send: (body: unknown) => Promise<void>;
+                };
+            }
+        ).OUTBOX_QUEUE;
+
         const result = await drainOutboxEventsForStore(
             c.get("db"),
             c.get("storeId")!,
-            readLimit(c.req.query("limit"))
+            readLimit(c.req.query("limit")),
+            queue ? { deliver: (event) => queue.send(event) } : {}
         );
         return c.json(result);
     }

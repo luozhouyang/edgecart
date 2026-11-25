@@ -5,6 +5,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   sql,
 } from "drizzle-orm";
 import { inChunks } from "../common/chunks";
@@ -61,6 +62,7 @@ import {
   type ReturnStatus,
 } from "../schema/order-change";
 import { fulfillment } from "../schema/fulfillment";
+import { payment, paymentCollection } from "../schema/payment";
 import {
   inventoryItem,
   inventoryLevel,
@@ -68,6 +70,7 @@ import {
   reservationItem,
 } from "../schema/inventory";
 import { buildOutboxEventStatement } from "./observability";
+import { refundPaymentForStore } from "./payment";
 import { resolvePriceForVariant } from "./pricing";
 import { calculateCartTaxLinesForStore } from "./tax";
 
@@ -435,6 +438,40 @@ export async function refundReturnForStore(
     maxRefundable,
     returnRow.refundAmount
   );
+  const paymentId = parseRefundPaymentId(body);
+
+  if (paymentId) {
+    await assertPaymentBelongsToOrder(
+      db,
+      storeId,
+      paymentId,
+      returnRow.orderId
+    );
+    const refundedAt = new Date();
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount },
+      {
+        extraStatements: (context) => [
+          db
+            .update(orderReturn)
+            .set({
+              refundAmount: sql`${orderReturn.refundAmount} + ${context.amount}`,
+              refundedAt,
+            })
+            .where(
+              and(
+                eq(orderReturn.id, returnId),
+                eq(orderReturn.storeId, storeId)
+              )
+            ),
+        ],
+      }
+    );
+    return await getReturnForStore(db, storeId, returnId);
+  }
 
   await db
     .update(orderReturn)
@@ -858,6 +895,40 @@ export async function refundClaimForStore(
   }, 0);
 
   const amount = parseRefundAmount(body, maxRefundable, claimRow.refundAmount);
+  const paymentId = parseRefundPaymentId(body);
+
+  if (paymentId) {
+    await assertPaymentBelongsToOrder(
+      db,
+      storeId,
+      paymentId,
+      claimRow.orderId
+    );
+    const refundedAt = new Date();
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount },
+      {
+        extraStatements: (context) => [
+          db
+            .update(orderClaim)
+            .set({
+              refundAmount: sql`${orderClaim.refundAmount} + ${context.amount}`,
+              refundedAt,
+            })
+            .where(
+              and(
+                eq(orderClaim.id, claimId),
+                eq(orderClaim.storeId, storeId)
+              )
+            ),
+        ],
+      }
+    );
+    return await getClaimForStore(db, storeId, claimId);
+  }
 
   await db
     .update(orderClaim)
@@ -1241,6 +1312,40 @@ export async function refundExchangeForStore(
     maxRefundable,
     exchangeRow.refundAmount
   );
+  const paymentId = parseRefundPaymentId(body);
+
+  if (paymentId) {
+    await assertPaymentBelongsToOrder(
+      db,
+      storeId,
+      paymentId,
+      exchangeRow.orderId
+    );
+    const refundedAt = new Date();
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount },
+      {
+        extraStatements: (context) => [
+          db
+            .update(orderExchange)
+            .set({
+              refundAmount: sql`${orderExchange.refundAmount} + ${context.amount}`,
+              refundedAt,
+            })
+            .where(
+              and(
+                eq(orderExchange.id, exchangeId),
+                eq(orderExchange.storeId, storeId)
+              )
+            ),
+        ],
+      }
+    );
+    return await getExchangeForStore(db, storeId, exchangeId);
+  }
 
   await db
     .update(orderExchange)
@@ -2926,6 +3031,56 @@ function parseReceiveInput(
       damagedQuantity: damaged ?? 0,
     };
   });
+}
+
+async function assertPaymentBelongsToOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  paymentId: string,
+  orderId: string
+): Promise<void> {
+  const [orderRow] = await db
+    .select({ cartId: order.cartId })
+    .from(order)
+    .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    .limit(1);
+
+  if (!orderRow) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
+  const [row] = await db
+    .select({ id: payment.id })
+    .from(payment)
+    .innerJoin(
+      paymentCollection,
+      eq(paymentCollection.id, payment.paymentCollectionId)
+    )
+    .where(
+      and(
+        eq(payment.id, paymentId),
+        eq(payment.storeId, storeId),
+        or(
+          eq(paymentCollection.orderId, orderId),
+          orderRow.cartId
+            ? eq(paymentCollection.cartId, orderRow.cartId)
+            : sql`0 = 1`
+        )
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError(
+      "invalid_data",
+      "Payment does not belong to this order"
+    );
+  }
+}
+
+function parseRefundPaymentId(input: unknown): string | null {
+  const body = expectObject(input);
+  return optionalString(body, "payment_id", { maxLength: 64 }) ?? null;
 }
 
 async function loadOrderLinesByIds(

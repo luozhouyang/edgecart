@@ -463,11 +463,27 @@ export async function capturePaymentForStore(
   return await getPaymentCollectionForStore(db, storeId, collection.id);
 }
 
+export interface RefundPaymentOptions {
+  /**
+   * Extra statements appended to the same atomic D1 batch after the refund row
+   * and collection counter. Used by return/claim/exchange refunds to update
+   * their bookkeeping in the same transaction as the money movement.
+   */
+  extraStatements?: (context: {
+    refundId: string;
+    amount: number;
+    nextRefunded: number;
+    orderId: string | null;
+    collection: PaymentCollectionRow;
+  }) => unknown[];
+}
+
 export async function refundPaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   paymentId: string,
-  body: unknown
+  body: unknown,
+  options: RefundPaymentOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const paymentRow = await getPaymentRow(db, storeId, paymentId);
   const collection = await getCollectionRow(
@@ -549,6 +565,18 @@ export async function refundPaymentForStore(
         .update(order)
         .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    );
+  }
+
+  if (options.extraStatements) {
+    statements.push(
+      ...options.extraStatements({
+        refundId,
+        amount: refundAmount,
+        nextRefunded,
+        orderId,
+        collection,
+      })
     );
   }
 

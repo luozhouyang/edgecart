@@ -169,6 +169,9 @@ export async function createPromotionForStore(
   body: unknown
 ): Promise<PromotionDTO> {
   const input = parsePromotionInput(body);
+  if (input.type === "buyget") {
+    validateBuyGetApplicationMethod(input.applicationMethod);
+  }
 
   if (!input.isAutomatic && !input.code) {
     throw new CommerceError(
@@ -347,6 +350,35 @@ export async function updatePromotionForStore(
 ): Promise<PromotionDTO> {
   const existing = await getPromotionForStore(db, storeId, id);
   const input = parsePromotionUpdateInput(body);
+
+  // The update may switch the promotion type without resending the method (or
+  // resend the method for an existing buyget promotion), so validate the
+  // effective type/method pair rather than only the provided fields.
+  const effectiveType = input.type ?? existing.type;
+  if (effectiveType === "buyget") {
+    const effectiveMethod =
+      input.applicationMethod ??
+      (existing.application_method
+        ? {
+            type: existing.application_method.type,
+            targetType: existing.application_method.target_type,
+            value: existing.application_method.value,
+            buyRulesMinQuantity:
+              existing.application_method.buy_rules_min_quantity,
+            applyToQuantity: existing.application_method.apply_to_quantity,
+            maxQuantity: existing.application_method.max_quantity,
+            targetSelectionStrategy:
+              existing.application_method.target_selection_strategy,
+          }
+        : null);
+    if (!effectiveMethod) {
+      throw new CommerceError(
+        "invalid_data",
+        "buyget promotions require an application method"
+      );
+    }
+    validateBuyGetApplicationMethod(effectiveMethod);
+  }
 
   if (input.campaignId) {
     await getCampaignForStore(db, storeId, input.campaignId);
@@ -746,7 +778,61 @@ export async function calculateCartPromotionsForStore(
 
     let promotionAmount = 0;
 
-    if (method.targetType === "shipping_methods") {
+    const applyItemDiscounts = (
+      discounts: { id: string; amount: number }[]
+    ): number => {
+      let amount = 0;
+      for (const discount of discounts) {
+        if (discount.amount <= 0) {
+          continue;
+        }
+        const next = Math.max(
+          0,
+          (remainingItems.get(discount.id) ?? 0) - discount.amount
+        );
+        remainingItems.set(discount.id, next);
+        const list = result.itemAdjustments.get(discount.id) ?? [];
+        list.push(
+          promotionAdjustment(
+            promotionRow,
+            discount.amount,
+            discount.id,
+            "item"
+          )
+        );
+        result.itemAdjustments.set(discount.id, list);
+        amount += discount.amount;
+      }
+      return amount;
+    };
+
+    if (promotionRow.type === "buyget") {
+      // Buyget promotions only discount items. Rows created before buyget
+      // validation existed may still be missing the required configuration;
+      // skip them instead of failing the whole cart read.
+      if (method.targetType !== "items") {
+        continue;
+      }
+      const targetItems = qualifyingItems.filter(
+        (item) => (remainingItems.get(item.id) ?? 0) > 0
+      );
+      if (targetItems.length === 0) {
+        continue;
+      }
+
+      promotionAmount += applyItemDiscounts(
+        computeBuyGetDiscounts(
+          method,
+          targetItems.map((item) => ({
+            id: item.id,
+            unitPrice: item.unitPrice,
+            quantity: item.quantity,
+            isDiscountable: item.isDiscountable,
+            remaining: remainingItems.get(item.id) ?? 0,
+          }))
+        )
+      );
+    } else if (method.targetType === "shipping_methods") {
       if (qualifyingMethods.length === 0) {
         continue;
       }
@@ -800,27 +886,7 @@ export async function calculateCartPromotionsForStore(
         }))
       );
 
-      for (const discount of discounts) {
-        if (discount.amount <= 0) {
-          continue;
-        }
-        const next = Math.max(
-          0,
-          (remainingItems.get(discount.id) ?? 0) - discount.amount
-        );
-        remainingItems.set(discount.id, next);
-        const list = result.itemAdjustments.get(discount.id) ?? [];
-        list.push(
-          promotionAdjustment(
-            promotionRow,
-            discount.amount,
-            discount.id,
-            "item"
-          )
-        );
-        result.itemAdjustments.set(discount.id, list);
-        promotionAmount += discount.amount;
-      }
+      promotionAmount += applyItemDiscounts(discounts);
     }
 
     if (promotionAmount > 0) {
@@ -839,13 +905,273 @@ export async function calculateCartPromotionsForStore(
 // calculation helpers
 // ---------------------------------------------------------------------------
 
-interface DiscountInput {
+/**
+ * Medusa v2 `target_selection_strategy` values for buyget promotions. The
+ * Medusa default is `most_expensive_first`; `cheapest_first` opts into
+ * discounting the cheapest eligible units instead.
+ */
+export const TARGET_SELECTION_STRATEGIES = [
+  "most_expensive_first",
+  "cheapest_first",
+] as const;
+export type TargetSelectionStrategy =
+  (typeof TARGET_SELECTION_STRATEGIES)[number];
+
+export interface BuyGetApplicationMethodInput {
+  type: string;
+  targetType: string;
+  value: number;
+  buyRulesMinQuantity?: number | null;
+  applyToQuantity?: number | null;
+  maxQuantity?: number | null;
+  targetSelectionStrategy?: string | null;
+}
+
+/**
+ * Validates the Medusa buyget contract at promotion creation/update time.
+ *
+ * A buyget promotion discounts `apply_to_quantity` units for every complete
+ * group of `buy_rules_min_quantity` qualifying units. It can only target
+ * items, and `max_quantity` (when present) caps the total discounted units,
+ * so it must fit at least one full group.
+ */
+export function validateBuyGetApplicationMethod(
+  method: BuyGetApplicationMethodInput
+): void {
+  if (method.targetType !== "items") {
+    throw new CommerceError(
+      "invalid_data",
+      "buyget promotions must have target_type items"
+    );
+  }
+  if (
+    method.buyRulesMinQuantity === undefined ||
+    method.buyRulesMinQuantity === null ||
+    !Number.isInteger(method.buyRulesMinQuantity) ||
+    method.buyRulesMinQuantity <= 0
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "buyget promotions require a positive integer buy_rules_min_quantity"
+    );
+  }
+  if (
+    method.applyToQuantity === undefined ||
+    method.applyToQuantity === null ||
+    !Number.isInteger(method.applyToQuantity) ||
+    method.applyToQuantity <= 0
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "buyget promotions require a positive integer apply_to_quantity"
+    );
+  }
+  if (method.type !== "percentage" && method.type !== "fixed") {
+    throw new CommerceError(
+      "invalid_data",
+      "application_method type must be percentage or fixed"
+    );
+  }
+  if (
+    method.type === "percentage" &&
+    (!Number.isFinite(method.value) ||
+      method.value < 0 ||
+      method.value > 100)
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "percentage value must be between 0 and 100"
+    );
+  }
+  if (
+    method.type === "fixed" &&
+    (!Number.isInteger(method.value) || method.value <= 0)
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "fixed value must be a positive integer in minor units"
+    );
+  }
+  if (
+    method.targetSelectionStrategy !== undefined &&
+    method.targetSelectionStrategy !== null &&
+    !TARGET_SELECTION_STRATEGIES.includes(
+      method.targetSelectionStrategy as TargetSelectionStrategy
+    )
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      `target_selection_strategy must be one of: ${TARGET_SELECTION_STRATEGIES.join(", ")}`
+    );
+  }
+  if (method.maxQuantity !== undefined && method.maxQuantity !== null) {
+    if (!Number.isInteger(method.maxQuantity) || method.maxQuantity <= 0) {
+      throw new CommerceError(
+        "invalid_data",
+        "max_quantity must be a positive integer"
+      );
+    }
+    if (method.maxQuantity < method.applyToQuantity) {
+      throw new CommerceError(
+        "invalid_data",
+        "max_quantity must be greater than or equal to apply_to_quantity"
+      );
+    }
+  }
+}
+
+export interface BuyGetLineInput {
+  id: string;
+  unitPrice: number;
+  quantity: number;
+  /** Discountable amount left on the line after previous promotions. */
+  remaining: number;
+  /** Defaults to true; non-discountable lines never receive a discount. */
+  isDiscountable?: boolean;
+}
+
+export interface BuyGetDiscountMethod {
+  type: string;
+  value: number;
+  buyRulesMinQuantity?: number | null;
+  applyToQuantity?: number | null;
+  maxQuantity?: number | null;
+  targetSelectionStrategy?: string | null;
+}
+
+export interface BuyGetLineDiscount {
+  id: string;
+  amount: number;
+}
+
+/**
+ * Computes Medusa-aligned buyget discounts without touching the database.
+ *
+ * - One complete group of `buy_rules_min_quantity` qualifying units grants
+ *   `apply_to_quantity` discounted units:
+ *   `groups = floor(totalQuantity / buy_rules_min_quantity)`.
+ * - `max_quantity`, when set, caps the total discounted units.
+ * - `target_selection_strategy` orders the unit pool by unit price
+ *   (`most_expensive_first` by default, `cheapest_first` when requested);
+ *   line id and unit index break ties so the result is deterministic.
+ * - Each discounted unit receives `round(unitPrice * value / 100)` for
+ *   percentage promotions or `min(unitPrice, value)` for fixed ones, capped
+ *   by the line's remaining discountable amount.
+ *
+ * Simplification versus Medusa: Medusa reserves the "buy X" units from the
+ * highest-priced units first and discounts the leftover target units. This
+ * implementation selects `groups * apply_to_quantity` discounted units
+ * directly from the full qualifying pool, which matches the group model
+ * documented for edgecart.
+ */
+export function computeBuyGetDiscounts(
+  method: BuyGetDiscountMethod,
+  lines: BuyGetLineInput[]
+): BuyGetLineDiscount[] {
+  if (method.type !== "percentage" && method.type !== "fixed") {
+    return [];
+  }
+
+  const buyMin = method.buyRulesMinQuantity;
+  const applyTo = method.applyToQuantity;
+  if (
+    buyMin === undefined ||
+    buyMin === null ||
+    !Number.isInteger(buyMin) ||
+    buyMin <= 0 ||
+    applyTo === undefined ||
+    applyTo === null ||
+    !Number.isInteger(applyTo) ||
+    applyTo <= 0
+  ) {
+    return [];
+  }
+
+  const eligible = lines.filter(
+    (line) =>
+      line.isDiscountable !== false &&
+      line.unitPrice > 0 &&
+      line.quantity > 0 &&
+      line.remaining > 0
+  );
+  if (eligible.length === 0) {
+    return [];
+  }
+
+  const totalQuantity = eligible.reduce(
+    (sum, line) => sum + line.quantity,
+    0
+  );
+  const groups = Math.floor(totalQuantity / buyMin);
+  if (groups === 0) {
+    return [];
+  }
+
+  let discountedUnits = groups * applyTo;
+  if (method.maxQuantity !== undefined && method.maxQuantity !== null) {
+    discountedUnits = Math.min(discountedUnits, method.maxQuantity);
+  }
+  discountedUnits = Math.min(discountedUnits, totalQuantity);
+  if (discountedUnits <= 0) {
+    return [];
+  }
+
+  const units: { lineId: string; unitPrice: number; index: number }[] = [];
+  for (const line of eligible) {
+    for (let index = 0; index < line.quantity; index += 1) {
+      units.push({ lineId: line.id, unitPrice: line.unitPrice, index });
+    }
+  }
+
+  const direction =
+    method.targetSelectionStrategy === "cheapest_first" ? 1 : -1;
+  units.sort(
+    (a, b) =>
+      direction * (a.unitPrice - b.unitPrice) ||
+      a.lineId.localeCompare(b.lineId) ||
+      a.index - b.index
+  );
+
+  const remainingByLine = new Map(
+    eligible.map((line) => [line.id, line.remaining])
+  );
+  const totals = new Map<string, number>();
+
+  for (const unit of units.slice(0, discountedUnits)) {
+    const available = remainingByLine.get(unit.lineId) ?? 0;
+    if (available <= 0) {
+      continue;
+    }
+
+    const unitDiscount =
+      method.type === "percentage"
+        ? Math.round((unit.unitPrice * method.value) / 100)
+        : Math.min(unit.unitPrice, method.value);
+    if (unitDiscount <= 0) {
+      continue;
+    }
+
+    const amount = Math.min(unitDiscount, available);
+    remainingByLine.set(unit.lineId, available - amount);
+    totals.set(unit.lineId, (totals.get(unit.lineId) ?? 0) + amount);
+  }
+
+  return Array.from(totals, ([id, amount]) => ({ id, amount }));
+}
+
+export interface DiscountInput {
   id: string;
   base: number;
 }
 
-function computeDiscounts(
-  method: ApplicationMethodRow,
+export interface StandardDiscountMethod {
+  type: ApplicationMethodType;
+  value: number;
+  allocation: ApplicationAllocation;
+}
+
+export function computeDiscounts(
+  method: StandardDiscountMethod,
   inputs: DiscountInput[]
 ): { id: string; amount: number }[] {
   const eligible = inputs.filter((input) => input.base > 0);

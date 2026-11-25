@@ -1,5 +1,6 @@
 import { errorBody, isCommerceError } from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import { fieldSelection } from "@/server/middlewares/fields";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { router as apiKeyRouter } from "./api-keys";
@@ -22,6 +23,7 @@ import { router as salesChannelRouter } from "./sales-channels";
 import { router as storeCatalogRouter } from "./store-catalog";
 import { router as storeRouter } from "./stores";
 import { router as taxRouter } from "./tax";
+import { router as translationRouter } from "./translations";
 
 const app = new Hono<HonoRuntimeContext>().basePath("/api");
 
@@ -42,6 +44,8 @@ app.use(
     })
 );
 
+app.use("*", fieldSelection);
+
 app.route("/", authRouter);
 app.route("/", storeRouter);
 app.route("/", regionRouter);
@@ -54,6 +58,7 @@ app.route("/", inventoryRouter);
 app.route("/", fulfillmentRouter);
 app.route("/", taxRouter);
 app.route("/", promotionRouter);
+app.route("/", translationRouter);
 app.route("/", customerRouter);
 app.route("/", salesChannelRouter);
 app.route("/", apiKeyRouter);

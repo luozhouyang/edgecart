@@ -56,7 +56,8 @@ router.get("/store/products", requirePublishableKey, async (c) => {
             collectionId: c.req.query("collection_id") || undefined,
             categoryId: c.req.query("category_id") || undefined,
         },
-        context
+        context,
+        c.req.header("x-medusa-locale") || c.req.query("locale") || undefined
     );
 
     return c.json(
@@ -79,7 +80,8 @@ router.get("/store/products/:id", requirePublishableKey, async (c) => {
         c.get("db"),
         c.get("storeId")!,
         c.req.param("id"),
-        context
+        context,
+        c.req.header("x-medusa-locale") || c.req.query("locale") || undefined
     );
 
     return c.json(entityResponse("product", product));

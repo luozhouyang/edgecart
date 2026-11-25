@@ -5,6 +5,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     PRODUCT_STATUSES,
+    buildFilterConditions,
     createProductForStore,
     createVariantForStore,
     deletedResponse,
@@ -15,6 +16,7 @@ import {
     listProductsForStore,
     listResponse,
     parseListParams,
+    product as productTable,
     updateProductForStore,
     updateVariantForStore,
     type ProductStatus,
@@ -63,6 +65,30 @@ router.get(
                 typeId: c.req.query("type_id") || undefined,
                 collectionId: c.req.query("collection_id") || undefined,
                 externalId: c.req.query("external_id") || undefined,
+                extra: buildFilterConditions(
+                    new URL(c.req.url).searchParams,
+                    {
+                        status: { column: productTable.status },
+                        handle: { column: productTable.handle },
+                        title: { column: productTable.title },
+                        external_id: { column: productTable.externalId },
+                        created_at: {
+                            column: productTable.createdAt,
+                            type: "date",
+                        },
+                        updated_at: {
+                            column: productTable.updatedAt,
+                            type: "date",
+                        },
+                    },
+                    new Set([
+                        "limit",
+                        "offset",
+                        "order",
+                        "q",
+                        "fields",
+                    ])
+                ),
             }
         );
 

@@ -94,6 +94,7 @@ export const ID_PREFIX = {
   orderClaimItem: "ordclmi",
   orderExchange: "ordexc",
   orderExchangeItem: "ordexci",
+  translation: "trans",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

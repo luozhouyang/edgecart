@@ -19,6 +19,7 @@ import { listCategoriesForStore } from "./categories";
 import { listCollectionsForStore } from "./collections";
 import { assertCurrencyExists } from "./currency";
 import { getRegionById, listRegionsForStore } from "./region";
+import { applyProductTranslationsForStore } from "./translation";
 
 export interface StorefrontContext {
   regionId: string | null;
@@ -76,27 +77,39 @@ export async function listStorefrontProducts(
   storeId: string,
   params: ListParams,
   filters: Omit<ProductListFilters, "status">,
-  context: StorefrontContext
+  context: StorefrontContext,
+  locale?: string
 ): Promise<StorefrontProductListResult> {
   const pricingContext: ProductPricingContext = {
     currencyCode: context.currencyCode,
     quantity: context.quantity,
   };
 
-  return await listProductsForStore(
+  const result = await listProductsForStore(
     db,
     storeId,
     params,
     { ...filters, status: "published" },
     pricingContext
   );
+
+  return {
+    products: await applyProductTranslationsForStore(
+      db,
+      storeId,
+      locale,
+      result.products
+    ),
+    count: result.count,
+  };
 }
 
 export async function getStorefrontProduct(
   db: CommerceDatabase,
   storeId: string,
   productId: string,
-  context: StorefrontContext
+  context: StorefrontContext,
+  locale?: string
 ): Promise<ProductDTO> {
   const product = await getProductById(db, storeId, productId, {
     currencyCode: context.currencyCode,
@@ -107,7 +120,13 @@ export async function getStorefrontProduct(
     throw new CommerceError("not_found", "Product not found");
   }
 
-  return product;
+  const [translated] = await applyProductTranslationsForStore(
+    db,
+    storeId,
+    locale,
+    [product]
+  );
+  return translated;
 }
 
 export async function listStorefrontCategories(

@@ -71,6 +71,7 @@ export interface OrderListFilters {
   status?: string;
   customerId?: string;
   email?: string;
+  extra?: SQL[];
 }
 
 export interface CompleteCartOptions {
@@ -229,6 +230,9 @@ export async function listOrdersForStore(
   }
   if (filters.email) {
     conditions.push(eq(order.email, filters.email.toLowerCase()));
+  }
+  if (filters.extra?.length) {
+    conditions.push(...filters.extra);
   }
 
   const where = and(...conditions);

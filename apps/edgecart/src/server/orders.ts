@@ -4,10 +4,12 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     ORDER_STATUSES,
+    buildFilterConditions,
     entityResponse,
     getOrderById,
     listOrdersForStore,
     listResponse,
+    order as orderTable,
     parseListParams,
     type OrderStatus,
 } from "@edgecart/commerce";
@@ -47,6 +49,33 @@ router.get(
                 status: readStatus(c.req.query("status")),
                 customerId: c.req.query("customer_id") || undefined,
                 email: c.req.query("email") || undefined,
+                extra: buildFilterConditions(
+                    new URL(c.req.url).searchParams,
+                    {
+                        status: { column: orderTable.status },
+                        email: { column: orderTable.email },
+                        customer_id: { column: orderTable.customerId },
+                        display_id: {
+                            column: orderTable.displayId,
+                            type: "number",
+                        },
+                        created_at: {
+                            column: orderTable.createdAt,
+                            type: "date",
+                        },
+                        updated_at: {
+                            column: orderTable.updatedAt,
+                            type: "date",
+                        },
+                    },
+                    new Set([
+                        "limit",
+                        "offset",
+                        "order",
+                        "q",
+                        "fields",
+                    ])
+                ),
             }
         );
 

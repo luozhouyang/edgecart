@@ -139,6 +139,8 @@ GET                 /api/order-changes/:id
 POST                /api/order-changes/:id/confirm
 POST                /api/order-changes/:id/decline
 POST                /api/order-changes/:id/cancel
+GET/POST            /api/translations
+DELETE              /api/translations/:id
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
@@ -164,6 +166,17 @@ Product responses include `options`, `images`, `tags`, `categories`,
 `variants[].prices` and `variants[].inventory_items`. Soft-deleted rows are
 filtered out; every unique index is partial on `deleted_at is null`, so
 handles/SKUs can be reused.
+
+GET responses support a Medusa-style `fields` selector:
+`fields=id,title`, `fields=id,variants.prices`, `fields=*variants`, or
+`fields=-metadata`. Unknown fields are dropped, and `count/offset/limit` are
+always kept. Product and order lists accept filter operators such as
+`status[$in]=published,draft`, `title[$like]=tee`, and
+`created_at[$gte]=2026-01-01T00:00:00Z` (also `$eq/$ne/$nin/$gt/$gte/$lt/$lte/$ilike`
+and repeated `field[]` values). Storefront product reads apply translations
+when `x-medusa-locale` or `locale` is present; create them with
+`POST /api/translations` (`product` title/subtitle/description/handle or
+`product_variant` title).
 
 Inventory reservations are guarded in SQLite: `reservation_item` triggers
 reject inserts when `stocked_quantity - reserved_quantity` is insufficient

@@ -74,6 +74,7 @@ export interface ProductListFilters {
   collectionId?: string;
   categoryId?: string;
   externalId?: string;
+  extra?: SQL[];
 }
 
 export interface ProductPricingContext {
@@ -243,6 +244,9 @@ export async function listProductsForStore(
   }
   if (filters.externalId) {
     conditions.push(eq(product.externalId, filters.externalId));
+  }
+  if (filters.extra?.length) {
+    conditions.push(...filters.extra);
   }
 
   const where = and(...conditions);

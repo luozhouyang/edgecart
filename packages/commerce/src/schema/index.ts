@@ -16,3 +16,4 @@ export * from "./sales-channel";
 export * from "./store";
 export * from "./store-member";
 export * from "./tax";
+export * from "./translation";

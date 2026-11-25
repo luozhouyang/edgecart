@@ -1,6 +1,15 @@
-import { and, asc, count, desc, eq, lte, min } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  lt,
+  lte,
+} from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { chunk } from "../common/chunks";
+import { chunk, MAX_IN_ARRAY_SIZE } from "../common/chunks";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
 import type { CommerceDatabase } from "../db";
@@ -11,7 +20,11 @@ import {
   type OutboxEventDTO,
   type OutboxEventRow,
 } from "../dto/observability";
-import { auditLog, outboxEvent } from "../schema/observability";
+import {
+  auditLog,
+  outboxEvent,
+  type OutboxStatus,
+} from "../schema/observability";
 
 export interface AuditLogListResult {
   auditLogs: AuditLogDTO[];
@@ -127,8 +140,13 @@ export async function listOutboxEventsForStore(
   return rows.map(toOutboxEventDTO);
 }
 
-/** How long a claimed event stays invisible to other drainers. */
-export const OUTBOX_LEASE_MS = 60_000;
+/**
+ * How long a claimed event stays invisible to other drainers. This must stay
+ * comfortably above the one-minute cron interval: with a shorter lease the
+ * next tick could reclaim (and republish) an event whose delivery is still in
+ * flight.
+ */
+export const OUTBOX_LEASE_MS = 5 * 60_000;
 /** Failed deliveries are retried until this many attempts, then marked failed. */
 export const OUTBOX_MAX_ATTEMPTS = 5;
 /** First retry delay; doubles on every failed attempt. */
@@ -349,22 +367,42 @@ export async function drainOutboxEventsForStore(
 }
 
 /**
+ * Upper bound on distinct stores inspected by one sweep. Callers rotate a
+ * time-based window through this list, so the boundary is stable across
+ * invocations instead of favoring the stores with the oldest events.
+ */
+export const OUTBOX_SWEEP_SCAN_LIMIT = 1000;
+
+/** One rotation step. Matches the worker's one-minute cron interval. */
+export const OUTBOX_SWEEP_ROTATION_MS = 60_000;
+
+export interface ListStoresWithPendingOutboxOptions {
+  /** Maximum distinct stores returned (1-1000). Defaults to 1000. */
+  limit?: number;
+  /** Clock override for deterministic tests. Defaults to `Date.now()`. */
+  nowMs?: number;
+}
+
+/**
  * Lists distinct stores that have at least one deliverable pending event,
- * oldest pending event first. Cron workers use this to find work without
- * scanning every store; it is bounded by `limit` so one sweep stays small.
+ * ordered deterministically by store id (bounded by `limit`). Sweep callers
+ * rotate this list by time so every store in the window is eventually
+ * selected even when traffic keeps the store count above the per-sweep limit.
  */
 export async function listStoresWithPendingOutbox(
   db: CommerceDatabase,
-  limit = 50
+  options: ListStoresWithPendingOutboxOptions | number = {}
 ): Promise<string[]> {
-  const now = new Date();
-  const oldestEventAt = min(outboxEvent.createdAt);
+  const normalized =
+    typeof options === "number" ? { limit: options } : options;
+  const limit = Math.min(
+    Math.max(normalized.limit ?? OUTBOX_SWEEP_SCAN_LIMIT, 1),
+    OUTBOX_SWEEP_SCAN_LIMIT
+  );
+  const now = new Date(normalized.nowMs ?? Date.now());
 
   const rows = await db
-    .select({
-      storeId: outboxEvent.storeId,
-      oldestEventAt,
-    })
+    .select({ storeId: outboxEvent.storeId })
     .from(outboxEvent)
     .where(
       and(
@@ -373,10 +411,20 @@ export async function listStoresWithPendingOutbox(
       )
     )
     .groupBy(outboxEvent.storeId)
-    .orderBy(asc(oldestEventAt))
-    .limit(Math.min(Math.max(limit, 1), 200));
+    .orderBy(asc(outboxEvent.storeId))
+    .limit(limit);
 
   return rows.map((row) => row.storeId);
+}
+
+/** Rotates a store list so `offset` becomes the first element. */
+function rotateStores(stores: readonly string[], offset: number): string[] {
+  if (stores.length === 0) {
+    return [];
+  }
+
+  const start = ((offset % stores.length) + stores.length) % stores.length;
+  return [...stores.slice(start), ...stores.slice(0, start)];
 }
 
 /**
@@ -391,6 +439,11 @@ export interface DrainAllOutboxOptions extends DrainOutboxOptions {
   storeLimit?: number;
   /** Maximum events drained per store. Defaults to 20. */
   perStoreLimit?: number;
+  /**
+   * Clock used to choose the fair-rotation offset. Defaults to `Date.now()`;
+   * tests pass a fixed value for deterministic store selection.
+   */
+  nowMs?: number;
 }
 
 export interface OutboxDrainFailure {
@@ -412,13 +465,19 @@ export interface DrainAllOutboxResult {
 }
 
 /**
- * Drains every store that currently has deliverable pending events.
+ * Drains stores that currently have deliverable pending events.
  *
- * Stores are selected oldest-event-first and drained in small concurrent
- * chunks. A failure to drain one store (for example a database error) is
- * captured in `failures` and does not stop the remaining stores. Delivery
- * failures are captured through `onDeliveryError`; the affected event still
- * follows the normal pending/backoff/failed lifecycle.
+ * A bounded window of up to `OUTBOX_SWEEP_SCAN_LIMIT` stores is listed in
+ * deterministic store-id order, rotated by a time-based offset
+ * (`floor(nowMs / 60s) % window.length`) and then cut to `storeLimit`. With
+ * sustained traffic this rotates the selected slice every minute, so stores
+ * beyond the per-sweep limit are not starved by stores with older events.
+ *
+ * The selected stores are drained in small concurrent chunks. A failure to
+ * drain one store (for example a database error) is captured in `failures`
+ * and does not stop the remaining stores. Delivery failures are captured
+ * through `onDeliveryError`; the affected event still follows the normal
+ * pending/backoff/failed lifecycle.
  *
  * Rows are claimed with a CAS inside `drainOutboxEventsForStore`, so calling
  * this function concurrently (multiple cron invocations, a manual drain, ...)
@@ -430,13 +489,20 @@ export async function drainAllPendingOutbox(
   db: CommerceDatabase,
   options: DrainAllOutboxOptions = {}
 ): Promise<DrainAllOutboxResult> {
-  const stores = await listStoresWithPendingOutbox(
-    db,
-    Math.min(Math.max(options.storeLimit ?? 50, 1), 200)
-  );
+  const storeLimit = Math.min(Math.max(options.storeLimit ?? 50, 1), 200);
   const perStoreLimit = Math.min(
     Math.max(options.perStoreLimit ?? 20, 1),
     100
+  );
+  const nowMs = options.nowMs ?? Date.now();
+  const candidates = await listStoresWithPendingOutbox(db, {
+    limit: OUTBOX_SWEEP_SCAN_LIMIT,
+    nowMs,
+  });
+  const rotationOffset = Math.floor(nowMs / OUTBOX_SWEEP_ROTATION_MS);
+  const stores = rotateStores(candidates, rotationOffset).slice(
+    0,
+    storeLimit
   );
 
   const events: OutboxEventDTO[] = [];
@@ -484,5 +550,104 @@ export async function drainAllPendingOutbox(
     failures,
     errorCount: failures.length,
   };
+}
+
+/** Processed/failed events older than this are eligible for retention purge. */
+export const OUTBOX_RETENTION_DAYS = 30;
+
+/** Upper bound on rows removed by one purge call. */
+export const OUTBOX_PURGE_MAX_ROWS = 500;
+
+/**
+ * Rows per DELETE statement. Every id is bound as a parameter, so stay under
+ * D1's 100-parameter limit (`MAX_IN_ARRAY_SIZE`).
+ */
+const OUTBOX_PURGE_BATCH_SIZE = MAX_IN_ARRAY_SIZE;
+
+export interface PurgeOutboxEventsOptions {
+  /** Delete rows created more than this many days ago. Defaults to 30. */
+  olderThanDays?: number;
+  /** Maximum rows deleted per call (1-500). Defaults to 500. */
+  limit?: number;
+  /** Clock override for deterministic tests. Defaults to `Date.now()`. */
+  nowMs?: number;
+}
+
+export interface PurgeOutboxEventsResult {
+  deleted: number;
+  batches: number;
+}
+
+/**
+ * Retention sweep for the transactional outbox. Deletes old `processed` and
+ * `failed` rows in bounded, D1-safe batches; `pending` rows are never
+ * eligible, regardless of age, because they still have to be delivered.
+ *
+ * Work is capped by `limit`, so callers can run this on every cron tick and
+ * catch up over several invocations without one unbounded DELETE.
+ */
+export async function purgeOutboxEvents(
+  db: CommerceDatabase,
+  options: PurgeOutboxEventsOptions = {}
+): Promise<PurgeOutboxEventsResult> {
+  const olderThanDays = Math.max(
+    options.olderThanDays ?? OUTBOX_RETENTION_DAYS,
+    1
+  );
+  const maxRows = Math.min(
+    Math.max(options.limit ?? OUTBOX_PURGE_MAX_ROWS, 1),
+    OUTBOX_PURGE_MAX_ROWS
+  );
+  const nowMs = options.nowMs ?? Date.now();
+  const cutoff = new Date(
+    nowMs - olderThanDays * 24 * 60 * 60 * 1000
+  );
+  const purgeableStatuses: OutboxStatus[] = ["processed", "failed"];
+
+  let deleted = 0;
+  let batches = 0;
+
+  while (deleted < maxRows) {
+    const batchLimit = Math.min(
+      OUTBOX_PURGE_BATCH_SIZE,
+      maxRows - deleted
+    );
+    const rows = await db
+      .select({ id: outboxEvent.id })
+      .from(outboxEvent)
+      .where(
+        and(
+          inArray(outboxEvent.status, purgeableStatuses),
+          lt(outboxEvent.createdAt, cutoff)
+        )
+      )
+      .orderBy(asc(outboxEvent.createdAt))
+      .limit(batchLimit);
+
+    if (rows.length === 0) {
+      break;
+    }
+
+    const result = await db
+      .delete(outboxEvent)
+      .where(
+        inArray(
+          outboxEvent.id,
+          rows.map((row) => row.id)
+        )
+      )
+      .run();
+    const changes = appliedRowCount(result);
+    batches += 1;
+    deleted += changes;
+
+    // Fewer candidates than requested means the backlog is exhausted; a
+    // batch that changed nothing (concurrent purge) must not spin.
+    if (rows.length < batchLimit || changes === 0) {
+      break;
+    }
+  }
+
+  return { deleted, batches };
 }
 

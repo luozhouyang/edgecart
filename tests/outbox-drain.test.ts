@@ -7,7 +7,9 @@ import {
   drainAllPendingOutbox,
   drainOutboxEventsForStore,
   listStoresWithPendingOutbox,
+  OUTBOX_LEASE_MS,
   OUTBOX_MAX_ATTEMPTS,
+  purgeOutboxEvents,
 } from "../packages/commerce/src/services/observability.ts";
 
 // `apps/edgecart` owns the SQLite dev dependencies; resolving them from there
@@ -178,7 +180,7 @@ test("processed outbox rows are not selected again", async () => {
   assert.equal(deliveries, 1);
 });
 
-test("listStoresWithPendingOutbox returns distinct available stores oldest first", async () => {
+test("listStoresWithPendingOutbox returns distinct available stores by store id", async () => {
   const { db, sqlite } = createDatabase();
   // Two events for store_1, inserted out of chronological order.
   insertEvent(sqlite, "obx_s1_new", {
@@ -344,4 +346,127 @@ test("concurrent drainAllPendingOutbox sweeps never double-deliver", async () =>
     assert.equal(row.status, "processed");
     assert.equal(row.attempts, 1);
   }
+});
+
+test("drainAllPendingOutbox rotates the store slice every minute", async () => {
+  const storeIds = [
+    "store_1",
+    "store_2",
+    "store_3",
+    "store_4",
+    "store_5",
+  ];
+
+  const selectedAt = async (nowMs: number): Promise<string[]> => {
+    const { db, sqlite } = createDatabase();
+    for (const [index, storeId] of storeIds.entries()) {
+      insertEvent(sqlite, `obx_${storeId}`, {
+        storeId,
+        createdAt: index + 1,
+        availableAt: 0,
+      });
+    }
+
+    const drainedStoreIds: string[] = [];
+    const result = await drainAllPendingOutbox(db, {
+      storeLimit: 2,
+      perStoreLimit: 1,
+      nowMs,
+      deliver: async (event): Promise<void> => {
+        drainedStoreIds.push(event.store_id);
+      },
+    });
+
+    assert.equal(result.stores, 2);
+    assert.deepEqual(result.failures, []);
+    return drainedStoreIds;
+  };
+
+  // offset = floor(nowMs / 60_000) % 5
+  assert.deepEqual(await selectedAt(0), ["store_1", "store_2"]);
+  assert.deepEqual(await selectedAt(60_000), ["store_2", "store_3"]);
+  assert.deepEqual(await selectedAt(240_000), ["store_5", "store_1"]);
+});
+
+test("outbox lease is safely longer than the one-minute cron interval", () => {
+  assert.ok(OUTBOX_LEASE_MS > 60_000);
+  assert.equal(OUTBOX_LEASE_MS, 5 * 60_000);
+});
+
+test("purgeOutboxEvents deletes only old processed/failed rows", async () => {
+  const { db, sqlite } = createDatabase();
+  const nowMs = Date.UTC(2026, 0, 1);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const old = nowMs - 45 * dayMs;
+  const recent = nowMs - 5 * dayMs;
+
+  insertEvent(sqlite, "obx_old_processed", {
+    status: "processed",
+    createdAt: old,
+  });
+  insertEvent(sqlite, "obx_old_failed", {
+    status: "failed",
+    createdAt: old,
+  });
+  // Pending rows are never purged, no matter how old.
+  insertEvent(sqlite, "obx_old_pending", { createdAt: old });
+  insertEvent(sqlite, "obx_recent_processed", {
+    status: "processed",
+    createdAt: recent,
+  });
+  insertEvent(sqlite, "obx_new_processed", {
+    status: "processed",
+    createdAt: nowMs,
+  });
+
+  const result = await purgeOutboxEvents(db, {
+    olderThanDays: 30,
+    limit: 100,
+    nowMs,
+  });
+
+  assert.deepEqual(result, { deleted: 2, batches: 1 });
+
+  const remaining = sqlite
+    .prepare(`select id from outbox_event order by id`)
+    .all() as Array<{ id: string }>;
+  assert.deepEqual(remaining, [
+    { id: "obx_new_processed" },
+    { id: "obx_old_pending" },
+    { id: "obx_recent_processed" },
+  ]);
+});
+
+test("purgeOutboxEvents deletes in bounded batches per call", async () => {
+  const { db, sqlite } = createDatabase();
+  const nowMs = Date.UTC(2026, 0, 1);
+  const old = nowMs - 60 * 24 * 60 * 60 * 1000;
+
+  for (let index = 0; index < 5; index += 1) {
+    insertEvent(sqlite, `obx_old_${index}`, {
+      status: index % 2 === 0 ? "processed" : "failed",
+      createdAt: old + index,
+    });
+  }
+
+  const first = await purgeOutboxEvents(db, {
+    olderThanDays: 30,
+    limit: 2,
+    nowMs,
+  });
+  assert.deepEqual(first, { deleted: 2, batches: 1 });
+
+  const second = await purgeOutboxEvents(db, {
+    olderThanDays: 30,
+    limit: 10,
+    nowMs,
+  });
+  assert.deepEqual(second, { deleted: 3, batches: 1 });
+
+  const third = await purgeOutboxEvents(db, {
+    olderThanDays: 30,
+    limit: 10,
+    nowMs,
+  });
+  assert.deepEqual(third, { deleted: 0, batches: 0 });
 });

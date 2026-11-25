@@ -90,5 +90,17 @@ export const outboxEvent = sqliteTable(
       table.status,
       table.availableAt
     ),
+    // Distinct-store sweep: `status = 'pending' AND available_at <= now`.
+    index("ix_outbox_event_status_available_at").on(
+      table.status,
+      table.availableAt
+    ),
+    // Per-store drain: `store_id = ? AND status = 'pending'`
+    // ordered by `created_at`.
+    index("ix_outbox_event_store_status_created_at").on(
+      table.storeId,
+      table.status,
+      table.createdAt
+    ),
   ]
 );

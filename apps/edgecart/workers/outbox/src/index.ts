@@ -2,6 +2,9 @@
 
 import {
   drainAllPendingOutbox,
+  OUTBOX_PURGE_MAX_ROWS,
+  OUTBOX_RETENTION_DAYS,
+  purgeOutboxEvents,
   type CommerceDatabase,
   type OutboxEventDTO,
 } from "@edgecart/commerce";
@@ -82,7 +85,11 @@ export default {
   /**
    * Runs every minute. Batches are intentionally small: at most 20 stores and
    * 10 events per store, so one tick stays well inside D1 and subrequest
-   * limits. Any remaining events are picked up by the next tick.
+   * limits. The store slice rotates every minute so busy stores cannot starve
+   * the rest, and any remaining events are picked up by the next tick.
+   *
+   * After draining, old processed/failed rows are purged best-effort. A purge
+   * failure is logged and never fails the tick, so delivery is unaffected.
    */
   async scheduled(
     _controller: ScheduledController,
@@ -114,6 +121,30 @@ export default {
         failed_store_ids: failedStoreIds,
       })
     );
+
+    try {
+      const purge = await purgeOutboxEvents(db, {
+        olderThanDays: OUTBOX_RETENTION_DAYS,
+        limit: OUTBOX_PURGE_MAX_ROWS,
+      });
+
+      console.log(
+        JSON.stringify({
+          event: "outbox.purge",
+          deleted: purge.deleted,
+          batches: purge.batches,
+          older_than_days: OUTBOX_RETENTION_DAYS,
+        })
+      );
+    } catch (error) {
+      // Retention is bookkeeping: a failed purge must not fail delivery.
+      console.error(
+        JSON.stringify({
+          event: "outbox.purge.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
   },
 
   /**

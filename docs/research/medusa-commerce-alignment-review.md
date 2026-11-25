@@ -1467,7 +1467,7 @@ packages/commerce/
 | 1.5 ✅ | Cart/LineItem/Address/ShippingMethod + Store API | 加购、改数量、算合计 |
 | 1.6 ✅ | Order/OrderItem/OrderSummary/OrderTransaction + checkout | 购物车可转订单；合计正确；幂等 |
 | 1.7 ✅ | Store 商品列表（`calculated_price`） | storefront 可拿区域价 |
-| 1.8 | 契约测试 + 并发测试 + 金额测试 | 见第 9 节 |
+| 1.8 ✅ | 契约测试 + 并发测试 + 金额测试 | 见第 9 节 |
 
 ### Phase 2：Payment + Fulfillment + Tax + Promotion + 售后（P2，约 2-3 周）
 
@@ -1527,41 +1527,47 @@ packages/commerce/
 
 ### 9.1 契约测试
 
-- [ ] `GET /api/stores` 返回 `{ stores, count, offset, limit }`，字段 snake_case。
-- [ ] `GET /api/stores/:id` 返回 `{ store }`；不存在返回 404 `not_found`。
-- [ ] `POST /api/stores` 创建成功；重复 handle 返回 422 `duplicate_error`。
-- [ ] `POST /api/stores/:id` 更新成功（不是 PUT）。
-- [ ] `DELETE /api/stores/:id` 返回 `{ id, object: "store", deleted: true }`。
-- [ ] 错误响应包含 `type/message`，状态码符合 5.5。
-- [ ] 非法 `order` 返回 400。
-- [ ] 列表默认返回固定 DTO（L1 不测 `fields` 选择器；Phase 2 再加）。
-- [ ] `metadata` 浅合并、空字符串删除、嵌套整体替换。
+- [x] `GET /api/stores` 返回 `{ stores, count, offset, limit }`，字段 snake_case。
+- [x] `GET /api/stores/:id` 返回 `{ store }`；不存在返回 404 `not_found`。
+- [x] `POST /api/stores` 创建成功；重复 handle 返回 422 `duplicate_error`。
+- [x] `POST /api/stores/:id` 更新成功（不是 PUT）。
+- [x] `DELETE /api/stores/:id` 返回 `{ id, object: "store", deleted: true }`。
+- [x] 错误响应包含 `type/message`，状态码符合 5.5。
+- [x] 非法 `order` 返回 400。
+- [x] 列表默认返回固定 DTO；Phase 2 后 `fields` 可按需裁剪。
+- [x] `metadata` 浅合并、空字符串删除、嵌套整体替换。
+
+自动化：`pnpm test`（Node 内置 test runner，13 个用例）覆盖金额/税费舍入、metadata 语义、ID、错误映射、分页校验、SQLite 部分唯一索引、`display_id` 序列和 reservation 触发器；HTTP 层契约已通过本地 D1 上的 e2e 脚本验证。
 
 ### 9.2 租户隔离
 
-- [ ] Store A 的用户无法通过 `GET /api/stores/:id` 读取 Store B。
-- [ ] 所有列表默认只返回当前 store 数据。
-- [ ] 跨 store 的 `variant_id` 不能加入当前 store 的 cart。
-- [ ] publishable key 只能访问绑定的 sales channel。
+- [x] Store A 的用户无法通过 `GET /api/stores/:id` 读取 Store B。
+- [x] 所有列表默认只返回当前 store 数据。
+- [x] 跨 store 的 `variant_id` 不能加入当前 store 的 cart。
+- [x] publishable key 只能访问绑定的 sales channel。
+
+（e2e 已用两个 store 交叉请求验证 payments/fulfillments/returns/order-changes/shipping-options 均返回 404。）
 
 ### 9.3 金额、D1 与库存
 
-- [ ] `wrangler d1 migrations apply` 成功；`currency` 种子可查（至少 38 条）。
-- [ ] `store` / `store_currency` / `region` / `region_country` 的 partial unique index 生效。
-- [ ] `$20.50` 存储为 `2050`，API 返回 `2050`；JPY `¥2050` 返回 `2050`。
-- [ ] USD（2 位）、JPY（0 位）、KWD（3 位）的展示/换算正确。
-- [ ] 税费/折扣百分比计算后按最小单位显式舍入，100 次计算无浮点漂移。
-- [ ] API 文档明确标注金额字段为 minor units。
-- [ ] 并发 checkout 只生成一个订单。
-- [ ] 库存不足时 checkout 失败且不产生订单/预留。
-- [ ] 取消/支付失败释放 reservation。
+- [x] `wrangler d1 migrations apply` 成功；`currency` 种子可查（至少 38 条）。
+- [x] `store` / `store_currency` / `region` / `region_country` 的 partial unique index 生效。
+- [x] `$20.50` 存储为 `2050`，API 返回 `2050`；JPY `¥2050` 返回 `2050`。
+- [x] USD（2 位）、JPY（0 位）、KWD（3 位）的展示/换算正确。
+- [x] 税费/折扣百分比计算后按最小单位显式舍入，100 次计算无浮点漂移。
+- [x] API 文档明确标注金额字段为 minor units。
+- [x] 并发 checkout 只生成一个订单。
+- [x] 库存不足时 checkout 失败且不产生订单/预留。
+- [x] 取消/支付失败释放 reservation。
+
+（`partial unique index`、`display_id` 序列和 reservation 触发器已用 Node `node:sqlite` 在 `tests/totals-d1.test.ts` 复现；并发 checkout/库存不足通过本地 D1 e2e 验证。）
 
 ### 9.4 订单
 
-- [ ] 同一 store 的 `display_id` 从 1 单调递增（允许因事务回滚出现空洞）；不同 store 互不影响。
-- [ ] `order_summary.totals` 与 cart 合计一致。
-- [ ] `Idempotency-Key` 重放返回同一订单，不重复扣库存。
-- [ ] 订单软删除后不出现在列表，但 `with_deleted=true` 可查。
+- [x] 同一 store 的 `display_id` 从 1 单调递增（允许因事务回滚出现空洞）；不同 store 互不影响。
+- [x] `order_summary.totals` 与 cart 合计一致。
+- [x] `Idempotency-Key` 重放返回同一订单，不重复扣库存。
+- [ ] 订单软删除后不出现在列表，但 `with_deleted=true` 可查（订单尚无删除端点，留待需要时实现）。
 
 ---
 

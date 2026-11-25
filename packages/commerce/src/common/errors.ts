@@ -32,15 +32,15 @@ const DEFAULT_CODE: Partial<Record<CommerceErrorType, string>> = {
 };
 
 export class CommerceError extends Error {
+  readonly type: CommerceErrorType;
+  readonly code?: string;
   readonly status: number;
 
-  constructor(
-    public readonly type: CommerceErrorType,
-    message: string,
-    public readonly code?: string
-  ) {
+  constructor(type: CommerceErrorType, message: string, code?: string) {
     super(message);
     this.name = "CommerceError";
+    this.type = type;
+    this.code = code;
     this.status = ERROR_STATUS[type];
   }
 }

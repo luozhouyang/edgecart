@@ -11,6 +11,7 @@
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
     "typecheck": "pnpm --filter @edgecart/commerce exec tsc --noEmit && pnpm --filter edgecart typecheck",
+    "test": "node --import ./tests/register-hooks.mjs --test \"tests/**/*.test.ts\"",
     "ba:generate": "pnpm --filter edgecart ba:generate",
     "db:generate": "pnpm --filter edgecart db:generate",
     "db:migrate:local": "pnpm --filter edgecart db:migrate:local",

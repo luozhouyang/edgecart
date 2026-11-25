@@ -287,7 +287,14 @@ pnpm dev      # vite dev on http://localhost:3000
 pnpm build    # production build
 pnpm preview  # preview the Worker build
 pnpm deploy   # build + wrangler deploy
+pnpm test     # node --test over tests/**/*.test.ts
 ```
+
+Tests use Node's built-in runner with type stripping, so they run without a
+build step (`tests/register-hooks.mjs` resolves extensionless imports). They
+cover money/tax rounding, metadata, IDs, error mapping, pagination, partial
+unique indexes, display-id sequencing, and inventory triggers via
+`node:sqlite`.
 
 Requires Node 22+. `pnpm-workspace.yaml` pins `better-sqlite3` to 13.x because
 Better Auth 1.3's default peer (`^12.4.1`) does not build on Node 26; it is only

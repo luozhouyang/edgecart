@@ -11,6 +11,7 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import type { ListParams } from "../common/pagination";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
@@ -461,14 +462,18 @@ async function loadStoreRelations(
   }
 
   const [currencyRows, localeRows] = await Promise.all([
-    db
-      .select()
-      .from(storeCurrency)
-      .where(inArray(storeCurrency.storeId, storeIds)),
-    db
-      .select()
-      .from(storeLocale)
-      .where(inArray(storeLocale.storeId, storeIds)),
+    inChunks(storeIds, (part) =>
+      db
+        .select()
+        .from(storeCurrency)
+        .where(inArray(storeCurrency.storeId, part))
+    ),
+    inChunks(storeIds, (part) =>
+      db
+        .select()
+        .from(storeLocale)
+        .where(inArray(storeLocale.storeId, part))
+    ),
   ]);
 
   for (const row of currencyRows) {

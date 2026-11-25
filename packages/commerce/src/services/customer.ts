@@ -11,6 +11,7 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
@@ -509,17 +510,19 @@ async function loadAddresses(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(customerAddress)
-    .where(
-      and(
-        eq(customerAddress.storeId, storeId),
-        inArray(customerAddress.customerId, customerIds),
-        isNull(customerAddress.deletedAt)
+  const rows = await inChunks(customerIds, (part) =>
+    db
+      .select()
+      .from(customerAddress)
+      .where(
+        and(
+          eq(customerAddress.storeId, storeId),
+          inArray(customerAddress.customerId, part),
+          isNull(customerAddress.deletedAt)
+        )
       )
-    )
-    .orderBy(asc(customerAddress.createdAt));
+      .orderBy(asc(customerAddress.createdAt))
+  );
 
   for (const row of rows) {
     const list = result.get(row.customerId) ?? [];

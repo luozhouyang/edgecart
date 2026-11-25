@@ -65,7 +65,8 @@ router.post("/store/carts/:id/line-items", async (c) => {
         c.get("db"),
         c.get("storeId")!,
         c.req.param("id"),
-        body
+        body,
+        { salesChannelIds: c.get("salesChannelIds") ?? [] }
     );
     return c.json(entityResponse("cart", cart), 201);
 });

@@ -9,6 +9,7 @@ import {
   isNull,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import type { ListParams } from "../common/pagination";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
@@ -376,15 +377,17 @@ async function loadCountries(
     return countries;
   }
 
-  const rows = await db
-    .select()
-    .from(regionCountry)
-    .where(
-      and(
-        inArray(regionCountry.regionId, regionIds),
-        isNull(regionCountry.deletedAt)
+  const rows = await inChunks(regionIds, (part) =>
+    db
+      .select()
+      .from(regionCountry)
+      .where(
+        and(
+          inArray(regionCountry.regionId, part),
+          isNull(regionCountry.deletedAt)
+        )
       )
-    );
+  );
 
   for (const row of rows) {
     const list = countries.get(row.regionId) ?? [];

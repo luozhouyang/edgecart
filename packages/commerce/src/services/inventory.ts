@@ -10,6 +10,7 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { chunk, inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
@@ -366,12 +367,13 @@ export async function listInventoryItemsForStore(
     if (atLocation.length === 0) {
       return { inventoryItems: [], count: 0 };
     }
-    conditions.push(
-      inArray(
-        inventoryItem.id,
-        atLocation.map((row) => row.id)
-      )
+    const groups = chunk(atLocation.map((row) => row.id)).map((part) =>
+      inArray(inventoryItem.id, part)
     );
+    const locationFilter = or(...groups);
+    if (locationFilter) {
+      conditions.push(locationFilter);
+    }
   }
 
   const where = and(...conditions);
@@ -1035,10 +1037,12 @@ export async function loadVariantInventoryItems(
     return result;
   }
 
-  const links = await db
-    .select()
-    .from(productVariantInventoryItem)
-    .where(inArray(productVariantInventoryItem.variantId, variantIds));
+  const links = await inChunks(variantIds, (part) =>
+    db
+      .select()
+      .from(productVariantInventoryItem)
+      .where(inArray(productVariantInventoryItem.variantId, part))
+  );
 
   if (links.length === 0) {
     return result;
@@ -1074,16 +1078,18 @@ async function loadInventoryItemsByIds(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(inventoryItem)
-    .where(
-      and(
-        eq(inventoryItem.storeId, storeId),
-        inArray(inventoryItem.id, itemIds),
-        isNull(inventoryItem.deletedAt)
+  const rows = await inChunks(itemIds, (part) =>
+    db
+      .select()
+      .from(inventoryItem)
+      .where(
+        and(
+          eq(inventoryItem.storeId, storeId),
+          inArray(inventoryItem.id, part),
+          isNull(inventoryItem.deletedAt)
+        )
       )
-    );
+  );
 
   const levels = await loadLevelsByItemIds(
     db,
@@ -1111,16 +1117,18 @@ async function loadLevelsByItemIds(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(inventoryLevel)
-    .where(
-      and(
-        eq(inventoryLevel.storeId, storeId),
-        inArray(inventoryLevel.inventoryItemId, itemIds),
-        isNull(inventoryLevel.deletedAt)
+  const rows = await inChunks(itemIds, (part) =>
+    db
+      .select()
+      .from(inventoryLevel)
+      .where(
+        and(
+          eq(inventoryLevel.storeId, storeId),
+          inArray(inventoryLevel.inventoryItemId, part),
+          isNull(inventoryLevel.deletedAt)
+        )
       )
-    );
+  );
 
   for (const row of rows) {
     const list = result.get(row.inventoryItemId) ?? [];
@@ -1141,15 +1149,17 @@ async function loadAddresses(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(stockLocationAddress)
-    .where(
-      and(
-        eq(stockLocationAddress.storeId, storeId),
-        inArray(stockLocationAddress.id, addressIds)
+  const rows = await inChunks(addressIds, (part) =>
+    db
+      .select()
+      .from(stockLocationAddress)
+      .where(
+        and(
+          eq(stockLocationAddress.storeId, storeId),
+          inArray(stockLocationAddress.id, part)
+        )
       )
-    );
+  );
 
   for (const row of rows) {
     result.set(row.id, row);
@@ -1166,16 +1176,18 @@ async function assertLocations(
   const ids = Array.from(new Set(locationIds));
   if (ids.length === 0) return;
 
-  const rows = await db
-    .select({ id: stockLocation.id })
-    .from(stockLocation)
-    .where(
-      and(
-        eq(stockLocation.storeId, storeId),
-        inArray(stockLocation.id, ids),
-        isNull(stockLocation.deletedAt)
+  const rows = await inChunks(ids, (part) =>
+    db
+      .select({ id: stockLocation.id })
+      .from(stockLocation)
+      .where(
+        and(
+          eq(stockLocation.storeId, storeId),
+          inArray(stockLocation.id, part),
+          isNull(stockLocation.deletedAt)
+        )
       )
-    );
+  );
 
   if (rows.length !== ids.length) {
     throw new CommerceError("invalid_data", "Unknown stock location");

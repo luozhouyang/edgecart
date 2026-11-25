@@ -47,6 +47,7 @@ import {
 import { inventoryItem, productVariantInventoryItem } from "../schema/inventory";
 import { assertCurrencyExists } from "./currency";
 import { getCustomerById } from "./customer";
+import { isProductVisibleInSalesChannels } from "./catalog";
 import { resolvePriceForVariant } from "./pricing";
 import {
   addPromotionToCartForStore,
@@ -330,7 +331,8 @@ export async function addLineItemToCart(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: unknown,
+  options: { salesChannelIds?: readonly string[] } = {}
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
   assertCartOpen(cartRow);
@@ -359,6 +361,18 @@ export async function addLineItemToCart(
 
   if (productRow.status !== "published") {
     throw new CommerceError("invalid_data", "Product is not published");
+  }
+
+  if (
+    options.salesChannelIds !== undefined &&
+    !(await isProductVisibleInSalesChannels(
+      db,
+      productRow.id,
+      options.salesChannelIds
+    ))
+  ) {
+    // Hide out-of-channel variants instead of revealing that they exist.
+    throw new CommerceError("not_found", "Variant not found");
   }
 
   const [existing] = await db

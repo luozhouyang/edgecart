@@ -129,11 +129,16 @@ DELETE              /api/promotion-rules/:id
 GET/POST            /api/orders/:id/returns
 GET                 /api/returns/:id
 POST                /api/returns/:id/receive
+POST                /api/returns/:id/refund
 POST                /api/returns/:id/cancel
 GET/POST            /api/orders/:id/claims
 GET                 /api/claims/:id
+POST                /api/claims/:id/receive
+POST                /api/claims/:id/refund
 GET/POST            /api/orders/:id/exchanges
 GET                 /api/exchanges/:id
+POST                /api/exchanges/:id/receive
+POST                /api/exchanges/:id/refund
 GET                 /api/orders/:id/order-changes
 GET                 /api/order-changes/:id
 POST                /api/order-changes/:id/confirm
@@ -162,6 +167,12 @@ GET                 /api/currencies
 Storefront routes (`/api/store/*`) use `x-publishable-api-key`, never the
 admin session. Create a key with `POST /api/api-keys`; the raw token is only
 returned once. A missing sales channel is created lazily as "Default".
+
+Storefront reads are scoped to the publishable key's sales channels: only
+products linked to at least one of those channels are listed or readable, and
+categories/collections only include channel-visible products. Empty channel
+scope returns nothing (fail closed). Adding a line item re-checks the variant's
+channel visibility.
 
 Storefront product responses expose only published products and include
 `variants[].calculated_price` (region/currency + quantity aware) and
@@ -203,9 +214,18 @@ order rows and inventory reservations in one atomic D1 batch. `(store_id,
 cart_id)` is unique, so concurrent/repeated completions return the same order.
 Pass `Idempotency-Key` to replay the exact stored response; the key row is
 removed if checkout fails so it can be retried. `display_id` is allocated per
-store from `store_sequence`, starting at 1. Unpaid orders can be canceled with
-`POST /api/orders/:id/cancel` (releases inventory reservations); completed or
-canceled orders can be archived with `POST /api/orders/:id/archive`. Admins can
+store from `store_sequence`, starting at 1. Guest checkouts return a
+`guest_token` in the completion response; `GET /api/store/orders/:id` requires
+either an `x-guest-token` matching that value or a signed-in customer whose
+`auth_user_id` maps to the order's customer. The token is never exposed on
+admin reads. Checkout also links an existing cart payment collection to the
+order and aligns its amount without reducing below authorized/captured money.
+
+Canceling an unpaid order with `POST /api/orders/:id/cancel` closes the payment
+collection, cancels unshipped fulfillments, restores their inventory, releases
+reservations, and returns promotion usage/campaign budget; captured payments
+must be refunded first. Completed or canceled orders can be archived with
+`POST /api/orders/:id/archive`. Admins can
 soft-delete terminal orders with `DELETE /api/orders/:id` (only
 `canceled`/`archived`, and only when no inventory reservations remain); deleted
 orders disappear from lists and reads unless an admin passes
@@ -235,6 +255,11 @@ Creating a fulfillment (`POST /api/orders/:id/fulfillments` with
 `items: [{id, quantity}]` where `id` is an order line-item id) atomically writes
 fulfillment items/labels/address, consumes the matching inventory reservations,
 decrements `stocked_quantity`, and increments `order_item.fulfilled_quantity`.
+Reservations are tracked in inventory-component units (`required_quantity` per
+ordered unit), and fulfillments require enough reserved components unless the
+variant does not manage inventory or allows backorders. Counters use relative
+increments plus SQLite triggers, so concurrent requests cannot exceed ordered,
+shipped, delivered, or returned quantities.
 `ship` records tracking labels and `shipped_quantity`; `deliver` records
 `delivered_quantity`; `cancel` is only allowed before shipping and restores
 stock plus reservations. The order's `fulfillment_status` is derived from the
@@ -244,9 +269,11 @@ line quantities (`not_fulfilled`, `partially_*`, `fulfilled`, `shipped`,
 Tax is computed on cart reads from the shipping address. Create a
 `tax_region` per country (optionally per `province_code`; the exact province
 wins over the country region) and `tax_rate` rows with a percentage `rate`
-(`8.25` = 8.25%). Default rates apply to all line items and shipping; rates
-with `is_default: false` only apply when a `tax_rate_rule` matches
-`product`, `product_type`, `variant`, or `shipping_option`. Combinable rates
+(`8.25` = 8.25%). Set `is_default: true` for a rate that should apply to every
+line item and shipping method; rates with `is_default: false` only apply when a
+`tax_rate_rule` matches `product`, `product_type`, `variant`, or
+`shipping_option`. Regions with `automatic_taxes: false` skip automatic rate
+selection. Combinable rates
 stack; only the highest non-combinable rate applies. Tax lines are returned on
 cart items/shipping methods with `tax_total`, and checkout snapshots them into
 `order_line_item_tax_line` / `order_shipping_method_tax_line`.
@@ -270,9 +297,15 @@ Returns, claims, and exchanges are staged as `order_change` records. Creating
 one stores the requested items and leaves the order untouched; confirming via
 `POST /api/order-changes/:id/confirm` bumps `order.version` and writes new
 `order_item` version rows (`return_requested_quantity`) inside one batch, so
-older versions remain intact. `POST /api/returns/:id/receive` records received
-and damaged quantities and restocks inventory from the order's fulfillment
-allocations, refusing over-receipt. Exchange `additional_items` resolve the
+older versions remain intact. Requested quantities include other pending
+changes, and confirm revalidates them against the ordered quantity. Receiving
+items requires a confirmed change: `POST /api/returns/:id/receive` (also
+`/claims/:id/receive` and `/exchanges/:id/receive`) records received and
+damaged quantities and restocks inventory from the order's fulfillment
+allocations in component units, refusing over-receipt. `/returns/:id/refund`,
+`/claims/:id/refund`, and `/exchanges/:id/refund` record refunded amounts
+against received items (payment refunds remain separate). Exchange
+`additional_items` resolve the
 current price, create new order line/version rows with inventory reservations,
 and extend the latest `order_summary` totals. Declining or canceling a change
 is limited to unconfirmed/unreceived states; canceling a confirmed return

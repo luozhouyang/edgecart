@@ -8,6 +8,7 @@ import {
   isNull,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
@@ -310,10 +311,12 @@ async function loadKeyChannels(
     return result;
   }
 
-  const rows = await db
-    .select()
-    .from(publishableApiKeySalesChannel)
-    .where(inArray(publishableApiKeySalesChannel.apiKeyId, keyIds));
+  const rows = await inChunks(keyIds, (part) =>
+    db
+      .select()
+      .from(publishableApiKeySalesChannel)
+      .where(inArray(publishableApiKeySalesChannel.apiKeyId, part))
+  );
 
   for (const row of rows) {
     const list = result.get(row.apiKeyId) ?? [];

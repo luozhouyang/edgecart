@@ -11,7 +11,9 @@
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
     "typecheck": "pnpm --filter @edgecart/commerce exec tsc --noEmit && pnpm --filter edgecart typecheck",
-    "test": "node --import ./tests/register-hooks.mjs --test \"tests/**/*.test.ts\"",
+    "test": "node --import ./tests/register-hooks.mjs --test \"tests/*.test.ts\"",
+    "test:integration": "vitest run --config vitest.workers.config.mts",
+    "test:all": "pnpm test && pnpm test:integration",
     "ba:generate": "pnpm --filter edgecart ba:generate",
     "db:generate": "pnpm --filter edgecart db:generate",
     "db:migrate:local": "pnpm --filter edgecart db:migrate:local",
@@ -19,5 +21,10 @@
   },
   "keywords": [],
   "author": "",
-  "license": ""
+  "license": "",
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.9.2",
+    "drizzle-orm": "^0.44.6",
+    "vitest": "^4.1.12"
+  }
 }

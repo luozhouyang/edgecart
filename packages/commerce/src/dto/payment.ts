@@ -28,6 +28,7 @@ export interface CaptureDTO {
   payment_id: string;
   amount: number;
   reference: string | null;
+  idempotency_key: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
 }
@@ -107,6 +108,7 @@ export function toCaptureDTO(row: CaptureRow): CaptureDTO {
     payment_id: row.paymentId,
     amount: row.amount,
     reference: row.reference ?? null,
+    idempotency_key: row.idempotencyKey ?? null,
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
   };

@@ -2031,20 +2031,22 @@ function resolvePaymentProvider(
   providerId: string,
   options: PaymentProviderOptions
 ): PaymentProvider {
-  assertProvider(providerId);
-
   if (providerId === "manual") {
     return manualPaymentProvider;
   }
 
   const provider = options.resolveProvider?.(providerId);
-  if (!provider || provider.id !== providerId) {
-    throw new CommerceError(
-      "invalid_data",
-      `Payment provider is not configured: ${providerId}`
-    );
+  if (provider && provider.id === providerId) {
+    return provider;
   }
-  return provider;
+
+  // Unknown ids are rejected; supported ids without an adapter (for example
+  // stripe without STRIPE_SECRET_KEY) report a configuration error instead.
+  assertProvider(providerId);
+  throw new CommerceError(
+    "invalid_data",
+    `Payment provider is not configured: ${providerId}`
+  );
 }
 
 function parseCreateCollectionInput(input: unknown): {

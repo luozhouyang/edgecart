@@ -289,11 +289,24 @@ provider when cumulative partial captures are required. Stripe refunds and
 captures use provider idempotency keys, and webhook handlers repair a capture
 or refund whose provider call succeeded but whose D1 write did not; repaired
 refunds also apply any linked return/claim/exchange bookkeeping from the
-refund metadata. Only `succeeded` provider refunds are recorded locally:
-`pending` refunds wait for a later webhook, and failed/canceled refunds leave
-the counters untouched. Canceling an order voids uncaptured Stripe
+refund metadata. Refund rows carry a provider `status`: only `succeeded` rows
+move the collection and order-change counters. `pending` refunds wait for a
+later webhook, and a succeeded refund that later reports `failed`/`canceled`
+is reversed — the collection amount, order `payment_status`, and linked
+return/claim/exchange `refund_amount` are recomputed from the remaining
+succeeded refunds, and a `payment.refund_reversed` (or `payment.refund_failed`
+for an attempt that never succeeded) event is written to the outbox. Replays
+of the same failure are no-ops. Canceling an order voids uncaptured Stripe
 authorizations before the local cancellation batch, and late authorization
 webhooks cannot resurrect a canceled/completed collection.
+
+A payment collection is resized to the cart total at checkout, never below
+the authorized/captured floor. When the amount actually changes, active
+provider sessions for the old amount are canceled at the provider and marked
+`canceled` locally before the collection is updated, so a stale intent cannot
+charge the old total; the storefront creates a new session for the new amount.
+`POST /api/store/payment-collections` applies the same rule when it refreshes
+an existing cart collection.
 `POST /api/payments/webhooks/stripe` verifies `Stripe-Signature` with
 `STRIPE_WEBHOOK_SECRET` over the raw body; the manual webhook route keeps
 `x-webhook-secret: $PAYMENT_WEBHOOK_SECRET`. Both are idempotent on
@@ -326,6 +339,11 @@ shipped, delivered, or returned quantities.
 stock plus reservations. The order's `fulfillment_status` is derived from the
 line quantities (`not_fulfilled`, `partially_*`, `fulfilled`, `shipped`,
 `delivered`).
+
+Region create/update validates every requested country against the bundled
+ISO 3166-1 dictionary, rejects unknown codes before writing, and fills
+`iso_3`, `num_code`, `name`, and `display_name` from it. Country codes are
+stored lowercase, matching Medusa.
 
 Tax is computed on cart reads from the shipping address. Create a
 `tax_region` per country (optionally per `province_code`; the exact province
@@ -421,27 +439,30 @@ local Wrangler emulates them. `GET /api/health` checks the database.
 
 - Stripe supports one capture per PaymentIntent; partial capture releases the
   remainder. The manual provider supports cumulative captures.
-- Only `succeeded` provider refunds are recorded. `pending` refunds wait for a
-  later webhook; a refund that succeeds and later transitions to `failed` is
-  not yet reversed from the local counters.
+- Only `pending` and `requires_action` provider refunds wait for a later
+  webhook; `failed`/`canceled` attempts are stored as audit rows and do not
+  consume the refundable balance. Reversal bookkeeping is recomputed from
+  succeeded refunds, so duplicate webhook deliveries cannot double-count.
 - Cart line prices are snapshotted when the line is added or updated, and when
   the cart customer or region changes. Other catalog or price-list changes do
   not retroactively reprice existing lines.
 - Storefront product pricing only resolves customer/group rules when the
   request carries a signed-in customer session; guest reads fail those rules
   closed.
-- If a payment collection amount changes after a provider session/intent was
-  created, the intent is not automatically resized or canceled. Webhook
-  finalization surfaces the amount trigger and stays retryable instead of
-  silently dropping the event.
+- Resizing a collection cancels active provider sessions; if the provider
+  adapter is missing or cannot cancel an authorization, the resize fails
+  instead of leaving a stale intent live.
+- Region country rows created before the ISO 3166 dictionary was added keep
+  their original blank `iso3`/`num_code` and display names; new or updated
+  regions store the full dictionary data (codes remain lowercase, matching
+  Medusa).
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
   `workers/outbox`. Its consumer currently logs events; downstream handlers
   should be added when integrations need them.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
-- The admin store selector does not create stores yet, and there is no
-  storefront checkout/payment UI; Stripe returns `client_secret` for a future
-  client.
+- The admin store selector creates stores, but there is no storefront
+  checkout/payment UI; Stripe returns `client_secret` for a future client.
 
 ## Development
 

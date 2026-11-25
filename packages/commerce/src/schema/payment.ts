@@ -35,6 +35,14 @@ export const PAYMENT_SESSION_STATUSES = [
 export type PaymentSessionStatus =
   (typeof PAYMENT_SESSION_STATUSES)[number];
 
+export const REFUND_STATUSES = [
+  "pending",
+  "succeeded",
+  "failed",
+  "canceled",
+] as const;
+export type RefundStatus = (typeof REFUND_STATUSES)[number];
+
 export const paymentCollection = sqliteTable(
   "payment_collection",
   {
@@ -228,6 +236,16 @@ export const refund = sqliteTable(
      * provider (Medusa v2.22 semantics). Replays never move funds twice.
      */
     idempotencyKey: text("idempotency_key"),
+    /**
+     * Provider refund state. Only `succeeded` rows move the collection
+     * counters and order-change bookkeeping; a later failed/canceled event
+     * reverses them without deleting the audit row.
+     */
+    status: text("status")
+      .$type<RefundStatus>()
+      .default("succeeded")
+      .notNull(),
+    error: text("error"),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
@@ -241,6 +259,7 @@ export const refund = sqliteTable(
   },
   (table) => [
     index("ix_refund_payment_id").on(table.paymentId),
+    index("ix_refund_status").on(table.status),
     uniqueIndex("uq_refund_payment_idempotency")
       .on(table.paymentId, table.idempotencyKey)
       .where(sql`idempotency_key is not null`),

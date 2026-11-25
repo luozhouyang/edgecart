@@ -74,6 +74,7 @@ import {
 import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
+import { cancelActivePaymentSessionsForAmountChange } from "./payment-reconcile";
 import type { PaymentProviderOptions } from "./payment-provider";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
@@ -92,7 +93,7 @@ export interface OrderListFilters {
   extra?: SQL[];
 }
 
-export interface CompleteCartOptions {
+export interface CompleteCartOptions extends PaymentProviderOptions {
   idempotencyKey?: string;
   requestPath: string;
   requestMethod: string;
@@ -172,7 +173,7 @@ export async function completeCartForStore(
       db,
       storeId,
       cartId,
-      options.actorId
+      options
     );
 
     if (idemId) {
@@ -531,7 +532,9 @@ export async function cancelOrderForStore(
     ]);
 
     capturedTotal = captures.reduce((sum, row) => sum + row.amount, 0);
-    refundedTotal = refunds.reduce((sum, row) => sum + row.amount, 0);
+    refundedTotal = refunds
+      .filter((row) => row.status === "succeeded")
+      .reduce((sum, row) => sum + row.amount, 0);
 
     if (capturedTotal > refundedTotal) {
       throw new CommerceError(
@@ -1093,7 +1096,7 @@ async function performCheckout(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  actorId?: string
+  options: CompleteCartOptions
 ): Promise<OrderDTO> {
   const cart = await getCartForStore(db, storeId, cartId);
 
@@ -1134,7 +1137,7 @@ async function performCheckout(
     storeId,
     cart.items,
     lineIdByItem,
-    actorId
+    options.actorId
   );
 
   const displayId = await nextDisplayId(db, storeId);
@@ -1158,6 +1161,29 @@ async function performCheckout(
     existingCollection,
     cart.total
   );
+
+  // Align the collection with the amount actually charged. The amount is
+  // never reduced below what has already been authorized or captured, and an
+  // active provider session for the old amount is voided before the order
+  // links the collection.
+  let nextCollectionAmount: number | null = null;
+  if (existingCollection) {
+    const floor = Math.max(
+      existingCollection.authorizedAmount,
+      existingCollection.capturedAmount
+    );
+    nextCollectionAmount = Math.max(cart.total, floor);
+    if (nextCollectionAmount !== existingCollection.amount) {
+      await cancelActivePaymentSessionsForAmountChange(
+        db,
+        storeId,
+        existingCollection,
+        nextCollectionAmount,
+        options
+      );
+    }
+  }
+
   const shippingAddressId = cart.shipping_address
     ? newId(ID_PREFIX.orderAddress)
     : null;
@@ -1230,20 +1256,15 @@ async function performCheckout(
 
   if (existingCollection) {
     // Link the collection created for the cart to the new order and align its
-    // amount with the amount actually charged. The amount is never reduced
-    // below what has already been authorized or captured.
-    const floor = Math.max(
-      existingCollection.authorizedAmount,
-      existingCollection.capturedAmount
-    );
-    const nextAmount = Math.max(cart.total, floor);
+    // amount with the amount actually charged.
     statements.push(
       db
         .update(paymentCollection)
         .set({
           orderId,
-          ...(nextAmount !== existingCollection.amount
-            ? { amount: nextAmount }
+          ...(nextCollectionAmount !== null &&
+          nextCollectionAmount !== existingCollection.amount
+            ? { amount: nextCollectionAmount }
             : {}),
         })
         .where(
@@ -1503,7 +1524,7 @@ async function performCheckout(
         quantity: plan.quantity,
         allowBackorder: plan.allowBackorder,
         description: `Reservation for order ${orderId}`,
-        createdBy: actorId ?? null,
+        createdBy: options.actorId ?? null,
       })
     );
   }

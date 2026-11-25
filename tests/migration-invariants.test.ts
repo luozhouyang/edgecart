@@ -21,6 +21,7 @@ const MIGRATIONS = [
   "apps/edgecart/drizzle/migrations/0015_black_junta.sql",
   "apps/edgecart/drizzle/migrations/0016_wooden_franklin_storm.sql",
   "apps/edgecart/drizzle/migrations/0018_breezy_ender_wiggin.sql",
+  "apps/edgecart/drizzle/migrations/0019_refund_status.sql",
 ];
 
 const BASE_SCHEMA = `
@@ -51,7 +52,9 @@ const BASE_SCHEMA = `
     payment_id text not null,
     amount integer not null,
     reference text,
-    idempotency_key text
+    idempotency_key text,
+    status text not null default 'succeeded',
+    error text
   );
   create table order_item (
     id text primary key,
@@ -122,6 +125,7 @@ function createDatabase(): DatabaseSync {
       const sql = statement.trim();
       if (
         /create\s+trigger/i.test(sql) ||
+        /^drop\s+trigger/i.test(sql) ||
         /^create unique index .*(refund|capture)/i.test(sql)
       ) {
         db.exec(sql);
@@ -192,6 +196,23 @@ test("payment amount guards reject over-authorization, capture, and refund", () 
       db
         .prepare(
           "insert into refund (id, payment_id, amount) values ('r2', 'p1', 30)"
+        )
+        .run(),
+    /payment_amount_exceeded/
+  );
+
+  // Failed refunds are audit rows and do not consume the captured amount.
+  db.prepare(
+    "insert into refund (id, payment_id, amount, status) values ('r3', 'p1', 60, 'failed')"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount) values ('r4', 'p1', 20)"
+  ).run();
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          "insert into refund (id, payment_id, amount) values ('r5', 'p1', 1)"
         )
         .run(),
     /payment_amount_exceeded/
@@ -477,5 +498,37 @@ test("order status guards reject double cancel and captured-money cancel", () =>
   ).run();
   db.prepare(
     "update \"order\" set status = 'canceled' where id = 'o2'"
+  ).run();
+
+  // A failed refund does not cover captured money for cancellation.
+  db.prepare(
+    "insert into \"order\" (id, cart_id, status, version) values ('o3', 'cart3', 'pending', 1)"
+  ).run();
+  db.prepare(
+    "insert into payment_collection (id, order_id, cart_id, amount) values ('pc3', 'o3', 'cart3', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment (id, payment_collection_id, amount) values ('p3', 'pc3', 100)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount) values ('c3', 'p3', 100)"
+  ).run();
+  db.prepare(
+    "insert into refund (id, payment_id, amount, status) values ('r3', 'p3', 100, 'failed')"
+  ).run();
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          "update \"order\" set status = 'canceled' where id = 'o3'"
+        )
+        .run(),
+    /invalid_order_state/
+  );
+  db.prepare(
+    "insert into refund (id, payment_id, amount) values ('r4', 'p3', 100)"
+  ).run();
+  db.prepare(
+    "update \"order\" set status = 'canceled' where id = 'o3'"
   ).run();
 });

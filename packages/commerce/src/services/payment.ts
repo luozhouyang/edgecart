@@ -40,6 +40,7 @@ import {
   paymentSession,
   paymentWebhookEvent,
   refund,
+  type RefundStatus,
 } from "../schema/payment";
 import { order, type OrderPaymentStatus } from "../schema/order";
 import {
@@ -56,13 +57,15 @@ import {
   type PaymentProviderOptions,
   type PaymentWebhookEvent,
 } from "./payment-provider";
+import { cancelActivePaymentSessionsForAmountChange } from "./payment-reconcile";
 
 export const SUPPORTED_PAYMENT_PROVIDERS = ["manual", "stripe"] as const;
 
 export async function createPaymentCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: unknown,
+  options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const input = parseCreateCollectionInput(body);
 
@@ -116,11 +119,17 @@ export async function createPaymentCollectionForStore(
     .limit(1);
 
   if (existing) {
-    return await refreshCollection(db, storeId, existing, {
-      amount,
-      cartId,
-      orderId,
-    });
+    return await refreshCollection(
+      db,
+      storeId,
+      existing,
+      {
+        amount,
+        cartId,
+        orderId,
+      },
+      options
+    );
   }
 
   if (amount <= 0) {
@@ -1007,7 +1016,11 @@ export async function refundPaymentForStore(
     .where(eq(refund.paymentId, paymentId));
 
   const captured = captures.reduce((sum, row) => sum + row.amount, 0);
-  const refunded = refunds.reduce((sum, row) => sum + row.amount, 0);
+  // Failed and canceled refunds are audit rows: they no longer consume the
+  // refundable balance.
+  const refunded = refunds
+    .filter((row) => row.status === "succeeded")
+    .reduce((sum, row) => sum + row.amount, 0);
   const refundable = captured - refunded;
 
   if (refundable <= 0) {
@@ -1080,6 +1093,7 @@ export async function refundPaymentForStore(
       amount: refundAmount,
       reference,
       idempotencyKey,
+      status: "succeeded",
       metadata: providerMetadata,
     }),
     db
@@ -1484,65 +1498,90 @@ async function processStripeAuthorizationEvent(
 }
 
 /**
- * Mirrors the order-change refund bookkeeping when a webhook finishes a
- * refund the API process did not record (crash between Stripe and D1, or the
- * webhook winning the race). Metadata is set by the API before the provider
- * call, so each refund updates exactly one linked row.
+ * Recomputes order-change refund totals from the succeeded refund list. A
+ * recompute (rather than an increment/decrement) keeps the bookkeeping
+ * correct when the same refund is seen twice, by the API and a webhook, or
+ * when a refund later fails and is reversed. Metadata is set by the API
+ * before the provider call, so each refund links to exactly one row.
  */
+function refundedForEntitySql(
+  storeId: string,
+  metadataKey: string,
+  entityId: string
+): SQL {
+  return sql`COALESCE((
+    SELECT SUM(r.amount) FROM refund r
+    WHERE r.store_id = ${storeId}
+      AND r.status = 'succeeded'
+      AND json_extract(r.metadata, ${"$." + metadataKey}) = ${entityId}
+  ), 0)`;
+}
+
 function buildRefundBookkeepingStatements(
   db: CommerceDatabase,
   storeId: string,
   metadata: Record<string, unknown>,
-  amount: number,
   refundedAt: Date
 ): unknown[] {
   const statements: unknown[] = [];
+  const timestamp = refundedAt.getTime();
 
-  const returnId = stringValue(metadata.return_id);
-  if (returnId) {
+  const link = (metadataKey: string) => {
+    const entityId = stringValue(metadata[metadataKey]);
+    if (!entityId) {
+      return null;
+    }
+    return { entityId, total: refundedForEntitySql(storeId, metadataKey, entityId) };
+  };
+
+  const returnLink = link("return_id");
+  if (returnLink) {
     statements.push(
       db
         .update(orderReturn)
         .set({
-          refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
-          refundedAt,
+          refundAmount: returnLink.total,
+          refundedAt: sql`CASE WHEN ${returnLink.total} > 0 THEN COALESCE(${orderReturn.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
           and(
-            eq(orderReturn.id, returnId),
+            eq(orderReturn.id, returnLink.entityId),
             eq(orderReturn.storeId, storeId)
           )
         )
     );
   }
 
-  const claimId = stringValue(metadata.claim_id);
-  if (claimId) {
+  const claimLink = link("claim_id");
+  if (claimLink) {
     statements.push(
       db
         .update(orderClaim)
         .set({
-          refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
-          refundedAt,
+          refundAmount: claimLink.total,
+          refundedAt: sql`CASE WHEN ${claimLink.total} > 0 THEN COALESCE(${orderClaim.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
-          and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+          and(
+            eq(orderClaim.id, claimLink.entityId),
+            eq(orderClaim.storeId, storeId)
+          )
         )
     );
   }
 
-  const exchangeId = stringValue(metadata.exchange_id);
-  if (exchangeId) {
+  const exchangeLink = link("exchange_id");
+  if (exchangeLink) {
     statements.push(
       db
         .update(orderExchange)
         .set({
-          refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
-          refundedAt,
+          refundAmount: exchangeLink.total,
+          refundedAt: sql`CASE WHEN ${exchangeLink.total} > 0 THEN COALESCE(${orderExchange.refundedAt}, ${timestamp}) ELSE NULL END`,
         })
         .where(
           and(
-            eq(orderExchange.id, exchangeId),
+            eq(orderExchange.id, exchangeLink.entityId),
             eq(orderExchange.storeId, storeId)
           )
         )
@@ -1550,6 +1589,46 @@ function buildRefundBookkeepingStatements(
   }
 
   return statements;
+}
+
+/**
+ * Provider refund states that change local money movement. Pending and
+ * requires_action refunds are left for a later event.
+ */
+function refundStatusFromProvider(
+  providerStatus: string | null
+): RefundStatus | null {
+  if (!providerStatus || providerStatus === "succeeded") {
+    return "succeeded";
+  }
+  if (providerStatus === "failed" || providerStatus === "canceled") {
+    return providerStatus;
+  }
+  return null;
+}
+
+/** Recomputes the collection counter from succeeded refunds only. */
+function refreshRefundedAmountStatement(
+  db: CommerceDatabase,
+  storeId: string,
+  collectionId: string
+) {
+  return db
+    .update(paymentCollection)
+    .set({
+      refundedAmount: sql`COALESCE((
+        SELECT SUM(r.amount) FROM refund r
+        JOIN payment p ON p.id = r.payment_id
+        WHERE p.payment_collection_id = ${collectionId}
+          AND r.status = 'succeeded'
+      ), 0)`,
+    })
+    .where(
+      and(
+        eq(paymentCollection.id, collectionId),
+        eq(paymentCollection.storeId, storeId)
+      )
+    );
 }
 
 async function processStripeRefundEvent(
@@ -1565,14 +1644,9 @@ async function processStripeRefundEvent(
   const refundId = stringValue(metadata.refund_id);
   const idempotencyKey = stringValue(metadata.idempotency_key);
   const amount = numberValue(object.amount);
+  const status = refundStatusFromProvider(providerStatus);
 
-  if (!providerRefundId || !amount) {
-    return;
-  }
-
-  // Only a succeeded refund moves the local counters. Pending and failed
-  // refunds are left for a later event or for the API retry.
-  if (providerStatus && providerStatus !== "succeeded") {
+  if (!providerRefundId || !amount || amount <= 0 || !status) {
     return;
   }
 
@@ -1599,6 +1673,17 @@ async function processStripeRefundEvent(
     storeId = paymentByIntent.storeId;
   }
 
+  const [paymentRow] = await db
+    .select()
+    .from(payment)
+    .where(
+      and(eq(payment.id, paymentId), eq(payment.storeId, storeId))
+    )
+    .limit(1);
+  if (!paymentRow) {
+    return;
+  }
+
   const [existing] = await db
     .select()
     .from(refund)
@@ -1613,18 +1698,7 @@ async function processStripeRefundEvent(
     )
     .limit(1);
 
-  if (existing) {
-    return;
-  }
-
-  const [paymentRow] = await db
-    .select()
-    .from(payment)
-    .where(
-      and(eq(payment.id, paymentId), eq(payment.storeId, storeId))
-    )
-    .limit(1);
-  if (!paymentRow) {
+  if (existing?.status === status) {
     return;
   }
 
@@ -1635,46 +1709,51 @@ async function processStripeRefundEvent(
   );
   const orderId = await resolveOrderId(db, storeId, collection);
   const now = new Date();
+  const errorText =
+    status === "failed"
+      ? stringValue(object.failure_reason) ??
+        stringValue(object.failure_message) ??
+        event.type
+      : status === "canceled"
+        ? stringValue(object.failure_reason) ?? event.type
+        : null;
 
-  const statements: unknown[] = [
-    db.insert(refund).values({
-      id: refundId ?? newId(ID_PREFIX.refund),
-      storeId,
-      paymentId,
-      amount,
-      reference: providerRefundId,
-      idempotencyKey: idempotencyKey ?? null,
-      metadata: { ...metadata, provider: "stripe", source: "webhook" },
-    }),
-    db
-      .update(paymentCollection)
-      .set({
-        refundedAmount: sql`COALESCE((
-          SELECT SUM(r.amount) FROM refund r
-          JOIN payment p ON p.id = r.payment_id
-          WHERE p.payment_collection_id = ${collection.id}
-        ), 0)`,
-      })
-      .where(
-        and(
-          eq(paymentCollection.id, collection.id),
-          eq(paymentCollection.storeId, storeId)
+  // A late failure of an already-recorded refund must reverse the counters
+  // and the return/claim/exchange bookkeeping. A late success after a failure
+  // restores them. Both paths recompute from the succeeded refund set, so a
+  // duplicate delivery cannot decrement or increment twice.
+  const statements: unknown[] = [];
+  if (existing) {
+    statements.push(
+      db
+        .update(refund)
+        .set({ status, error: errorText })
+        .where(
+          and(
+            eq(refund.id, existing.id),
+            eq(refund.storeId, storeId)
+          )
         )
-      ),
-    buildOutboxEventStatement(db, {
-      storeId,
-      eventType: "payment.refunded",
-      aggregateType: "payment",
-      aggregateId: paymentId,
-      payload: {
-        payment_id: paymentId,
-        payment_collection_id: collection.id,
-        order_id: orderId,
+    );
+  } else {
+    statements.push(
+      db.insert(refund).values({
+        id: refundId ?? newId(ID_PREFIX.refund),
+        storeId,
+        paymentId,
         amount,
-        source: "webhook",
-      },
-    }),
-  ];
+        reference: providerRefundId,
+        idempotencyKey: idempotencyKey ?? null,
+        status,
+        error: errorText,
+        metadata: { ...metadata, provider: "stripe", source: "webhook" },
+      })
+    );
+  }
+
+  statements.push(
+    refreshRefundedAmountStatement(db, storeId, collection.id)
+  );
 
   if (orderId) {
     statements.push(
@@ -1685,14 +1764,43 @@ async function processStripeRefundEvent(
     );
   }
 
+  const bookkeepingMetadata = {
+    ...(existing?.metadata ?? {}),
+    ...metadata,
+  };
   statements.push(
     ...buildRefundBookkeepingStatements(
       db,
       storeId,
-      metadata,
-      amount,
+      bookkeepingMetadata,
       now
     )
+  );
+
+  const previousStatus = existing?.status ?? null;
+  const outboxEventType =
+    status === "succeeded"
+      ? "payment.refunded"
+      : previousStatus === "succeeded"
+        ? "payment.refund_reversed"
+        : "payment.refund_failed";
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: outboxEventType,
+      aggregateType: "payment",
+      aggregateId: paymentId,
+      payload: {
+        refund_id: existing?.id ?? refundId ?? null,
+        payment_id: paymentId,
+        payment_collection_id: collection.id,
+        order_id: orderId,
+        amount,
+        status,
+        previous_status: previousStatus,
+        source: "webhook",
+      },
+    })
   );
 
   try {
@@ -1942,7 +2050,8 @@ async function refreshCollection(
     amount: number;
     cartId: string | null;
     orderId: string | null;
-  }
+  },
+  options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
   if (row.status === "completed" || row.status === "canceled") {
     return await loadCollectionDTO(db, storeId, row);
@@ -1970,6 +2079,16 @@ async function refreshCollection(
 
   if (Object.keys(patch).length === 0) {
     return await loadCollectionDTO(db, storeId, row);
+  }
+
+  if (patch.amount !== undefined) {
+    await cancelActivePaymentSessionsForAmountChange(
+      db,
+      storeId,
+      row,
+      patch.amount,
+      options
+    );
   }
 
   try {

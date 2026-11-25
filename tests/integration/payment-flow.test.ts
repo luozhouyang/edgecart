@@ -3,23 +3,32 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 
 import {
+  addLineItemToCart,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   capturePaymentForStore,
+  completeCartForStore,
+  createCartForStore,
+  createPaymentCollectionForStore,
   createPaymentSessionForStore,
   getPaymentCollectionForStore,
   handlePaymentWebhookEvent,
   order,
   orderReturn,
+  outboxEvent,
   paymentCollection,
+  paymentSession,
   paymentWebhookEvent,
   refundPaymentForStore,
+  updateCartForStore,
+  updateCartLineItem,
   type PaymentWebhookEvent,
 } from "../../packages/commerce/src/index.ts";
 import {
   createFakeExternalProvider,
   resetDatabase,
   seedPaymentCollection,
+  seedPricedVariant,
 } from "./helpers";
 
 beforeEach(async () => {
@@ -699,6 +708,244 @@ describe("stripe webhook reconciliation", () => {
     expect(stillRefunded.payments[0].refunds).toHaveLength(1);
   });
 
+  test("reverses a succeeded refund when the provider later fails it", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+
+    await db.batch([
+      db.insert(order).values({
+        id: "order_refund_fail",
+        storeId,
+        cartId: "cart_refund_fail",
+        displayId: 1,
+        currencyCode: "usd",
+      }),
+      db.insert(orderReturn).values({
+        id: "ret_refund_fail",
+        storeId,
+        orderId: "order_refund_fail",
+        status: "received",
+      }),
+    ] as never);
+
+    const object = {
+      id: "re_refund_fail",
+      object: "refund",
+      status: "succeeded",
+      amount: 2_500,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_refund_fail",
+        idempotency_key: "return:ret_refund_fail",
+        return_id: "ret_refund_fail",
+      },
+    };
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_refund_fail_succeeded",
+      type: "refund.created",
+      data: { object },
+      raw: {
+        id: "evt_refund_fail_succeeded",
+        type: "refund.created",
+        data: { object },
+      },
+    });
+
+    let collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(2_500);
+    let [returnRow] = await db
+      .select()
+      .from(orderReturn)
+      .where(eq(orderReturn.id, "ret_refund_fail"));
+    expect(returnRow.refundAmount).toBe(2_500);
+    expect(returnRow.refundedAt).not.toBeNull();
+
+    const failedObject = {
+      ...object,
+      status: "failed",
+      failure_reason: "expired_or_canceled_card",
+    };
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_refund_fail_failed",
+      type: "refund.updated",
+      data: { object: failedObject },
+      raw: {
+        id: "evt_refund_fail_failed",
+        type: "refund.updated",
+        data: { object: failedObject },
+      },
+    });
+
+    collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(0);
+    expect(collection.payments[0].refunds[0].status).toBe("failed");
+    expect(collection.payments[0].refunds[0].error).toBe(
+      "expired_or_canceled_card"
+    );
+    [returnRow] = await db
+      .select()
+      .from(orderReturn)
+      .where(eq(orderReturn.id, "ret_refund_fail"));
+    expect(returnRow.refundAmount).toBe(0);
+    expect(returnRow.refundedAt).toBeNull();
+
+    const reversalEvents = await db
+      .select()
+      .from(outboxEvent)
+      .where(eq(outboxEvent.eventType, "payment.refund_reversed"));
+    expect(reversalEvents).toHaveLength(1);
+
+    // A duplicate failure event with another delivery id is a no-op.
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_refund_fail_failed_retry",
+      type: "refund.failed",
+      data: { object: failedObject },
+      raw: {
+        id: "evt_refund_fail_failed_retry",
+        type: "refund.failed",
+        data: { object: failedObject },
+      },
+    });
+    collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(0);
+    expect(collection.payments[0].refunds).toHaveLength(1);
+
+    // The failed audit row no longer consumes the refundable balance.
+    const afterFailure = await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000, idempotency_key: "refund-after-failure" },
+      options
+    );
+    expect(afterFailure.refunded_amount).toBe(10_000);
+    expect(afterFailure.payments[0].refunds).toHaveLength(2);
+  });
+
+  test("restores counters when a failed refund later succeeds", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+
+    const failedObject = {
+      id: "re_retry",
+      object: "refund",
+      status: "failed",
+      amount: 1_500,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_retry",
+      },
+    };
+    const succeededObject = { ...failedObject, status: "succeeded" };
+
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_refund_retry_failed",
+      type: "refund.failed",
+      data: { object: failedObject },
+      raw: {
+        id: "evt_refund_retry_failed",
+        type: "refund.failed",
+        data: { object: failedObject },
+      },
+    });
+
+    let collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(0);
+    expect(collection.payments[0].refunds[0].status).toBe("failed");
+
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_refund_retry_succeeded",
+      type: "refund.updated",
+      data: { object: succeededObject },
+      raw: {
+        id: "evt_refund_retry_succeeded",
+        type: "refund.updated",
+        data: { object: succeededObject },
+      },
+    });
+
+    collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(1_500);
+    expect(collection.payments[0].refunds[0].status).toBe("succeeded");
+    expect(collection.payments[0].refunds[0].error).toBeNull();
+  });
+
   test("resolves a dashboard refund from the provider intent id", async () => {
     const { db, storeId, collectionId } = await seedPaymentCollection();
     const fake = createFakeExternalProvider();
@@ -847,5 +1094,146 @@ describe("stripe webhook reconciliation", () => {
       .from(orderReturn)
       .where(eq(orderReturn.id, "ret_test"));
     expect(stillReturn.refundAmount).toBe(2_500);
+  });
+});
+
+describe("payment collection amount changes", () => {
+  test("cancels an active session when a refreshed cart total changes", async () => {
+    const { db, storeId, regionId, variantId } = await seedPricedVariant();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const cart = await createCartForStore(db, storeId, [], {
+      region_id: regionId,
+      currency_code: "usd",
+      email: "buyer@example.com",
+    });
+    const added = await addLineItemToCart(db, storeId, cart.id, {
+      variant_id: variantId,
+      quantity: 1,
+    });
+
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    expect(collection.amount).toBe(4_000);
+
+    const withSession = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    expect(withSession.sessions[0].status).toBe("pending_authorization");
+
+    await updateCartLineItem(db, storeId, cart.id, added.items[0].id, {
+      quantity: 2,
+    });
+
+    const refreshed = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    expect(refreshed.amount).toBe(8_000);
+    expect(fake.calls.canceled).toBe(1);
+
+    const sessionRows = await db
+      .select()
+      .from(paymentSession)
+      .where(eq(paymentSession.paymentCollectionId, collection.id));
+    expect(sessionRows).toHaveLength(1);
+    expect(sessionRows[0].status).toBe("canceled");
+
+    // The old active-session unique index no longer blocks a fresh intent for
+    // the new amount.
+    const recreated = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    expect(recreated.sessions).toHaveLength(2);
+    expect(recreated.sessions[1].amount).toBe(8_000);
+  });
+
+  test("voids the old session when checkout aligns the collection amount", async () => {
+    const { db, storeId, regionId, variantId } = await seedPricedVariant();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const cart = await createCartForStore(db, storeId, [], {
+      region_id: regionId,
+      currency_code: "usd",
+      email: "buyer@example.com",
+    });
+    await updateCartForStore(db, storeId, cart.id, {
+      shipping_address: {
+        address_1: "1 Test Street",
+        city: "Testville",
+        country_code: "US",
+      },
+    });
+    const added = await addLineItemToCart(db, storeId, cart.id, {
+      variant_id: variantId,
+      quantity: 1,
+    });
+
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    expect(fake.calls.created).toBe(1);
+
+    await updateCartLineItem(db, storeId, cart.id, added.items[0].id, {
+      quantity: 2,
+    });
+
+    const completed = await completeCartForStore(
+      db,
+      storeId,
+      cart.id,
+      {
+        requestPath: `/store/carts/${cart.id}/complete`,
+        requestMethod: "POST",
+        ...options,
+      }
+    );
+    expect(completed.total).toBe(8_000);
+    expect(fake.calls.canceled).toBe(1);
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.id, collection.id));
+    expect(collectionRow.amount).toBe(8_000);
+    expect(collectionRow.orderId).toBe(completed.id);
+
+    const sessionRows = await db
+      .select()
+      .from(paymentSession)
+      .where(eq(paymentSession.paymentCollectionId, collection.id));
+    expect(sessionRows[0].status).toBe("canceled");
   });
 });

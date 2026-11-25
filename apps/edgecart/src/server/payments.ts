@@ -60,7 +60,8 @@ router.post(
         const collection = await createPaymentCollectionForStore(
             c.get("db"),
             c.get("storeId")!,
-            body
+            body,
+            providerOptions(c)
         );
         return c.json(
             entityResponse("payment_collection", collection),

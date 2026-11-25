@@ -13,6 +13,7 @@ import { inChunks } from "../common/chunks";
 import type { ListParams } from "../common/pagination";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
+import { getIso3166Country, type Iso3166Country } from "../common/iso-3166";
 import { mergeMetadata, type Metadata } from "../common/metadata";
 import {
   expectObject,
@@ -131,7 +132,7 @@ export async function createRegionForStore(
 ): Promise<RegionDTO> {
   const input = parseCreateRegionInput(body);
   const currencyCode = await assertCurrencyExists(db, input.currency_code);
-  const countries = normalizeCountries(input.countries);
+  const countries = resolveCountries(normalizeCountries(input.countries));
 
   const regionId = newId(ID_PREFIX.region);
 
@@ -146,17 +147,16 @@ export async function createRegionForStore(
         automaticTaxes: input.automatic_taxes,
         metadata: input.metadata ?? null,
       }),
-      ...countries.map((iso2) =>
+      ...countries.map((country) =>
         db.insert(regionCountry).values({
           id: newId(ID_PREFIX.regionCountry),
           storeId,
           regionId,
-          iso2,
-          // TODO: use a real ISO 3166 dictionary for iso_3/num_code/name.
-          iso3: "",
-          numCode: "",
-          name: iso2.toUpperCase(),
-          displayName: iso2.toUpperCase(),
+          iso2: country.iso2,
+          iso3: country.iso3,
+          numCode: country.numCode,
+          name: country.name,
+          displayName: country.name,
           metadata: null,
         })
       ),
@@ -203,7 +203,7 @@ export async function updateRegionForStore(
 
   const countries =
     input.countries !== undefined
-      ? normalizeCountries(input.countries)
+      ? resolveCountries(normalizeCountries(input.countries))
       : undefined;
 
   const statements: any[] = [];
@@ -237,18 +237,17 @@ export async function updateRegionForStore(
         )
     );
 
-    for (const iso2 of countries) {
+    for (const country of countries) {
       statements.push(
         db.insert(regionCountry).values({
           id: newId(ID_PREFIX.regionCountry),
           storeId,
           regionId,
-          iso2,
-          // TODO: use a real ISO 3166 dictionary for iso_3/num_code/name.
-          iso3: "",
-          numCode: "",
-          name: iso2.toUpperCase(),
-          displayName: iso2.toUpperCase(),
+          iso2: country.iso2,
+          iso3: country.iso3,
+          numCode: country.numCode,
+          name: country.name,
+          displayName: country.name,
           metadata: null,
         })
       );
@@ -356,6 +355,8 @@ export function parseUpdateRegionInput(input: unknown): UpdateRegionInput {
 function normalizeCountries(countries: string[]): string[] {
   const normalized = new Set<string>();
   for (const country of countries) {
+    // Medusa stores region country codes lowercase; the dictionary lookup
+    // normalizes back to uppercase.
     const iso2 = country.trim().toLowerCase();
     if (!/^[a-z]{2}$/.test(iso2)) {
       throw new CommerceError(
@@ -366,6 +367,19 @@ function normalizeCountries(countries: string[]): string[] {
     normalized.add(iso2);
   }
   return [...normalized];
+}
+
+function resolveCountries(countries: string[]): Iso3166Country[] {
+  return countries.map((iso2) => {
+    const country = getIso3166Country(iso2);
+    if (!country) {
+      throw new CommerceError(
+        "invalid_data",
+        `Unknown country code: ${iso2.toUpperCase()}`
+      );
+    }
+    return { ...country, iso2 };
+  });
 }
 
 async function loadCountries(

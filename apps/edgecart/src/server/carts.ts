@@ -1,6 +1,7 @@
 import { readJson } from "@/server/http";
 import { resolveCustomer } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
+import { resolvePaymentProvider } from "@/server/payment-providers";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
@@ -172,6 +173,8 @@ router.post("/store/carts/:id/complete", async (c) => {
             requestPath: c.req.path,
             requestMethod: "POST",
             actorId: c.get("apiKeyId"),
+            resolveProvider: (providerId: string) =>
+                resolvePaymentProvider(providerId, c.env),
         }
     );
     return c.json(entityResponse("order", order));

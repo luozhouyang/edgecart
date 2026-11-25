@@ -10,6 +10,7 @@ import type {
 import type {
   PaymentCollectionStatus,
   PaymentSessionStatus,
+  RefundStatus,
 } from "../schema/payment";
 
 export type PaymentCollectionRow = InferSelectModel<
@@ -39,6 +40,8 @@ export interface RefundDTO {
   amount: number;
   reference: string | null;
   idempotency_key: string | null;
+  status: RefundStatus;
+  error: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
 }
@@ -121,6 +124,8 @@ export function toRefundDTO(row: RefundRow): RefundDTO {
     amount: row.amount,
     reference: row.reference ?? null,
     idempotency_key: row.idempotencyKey ?? null,
+    status: row.status,
+    error: row.error ?? null,
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
   };

@@ -221,8 +221,10 @@ snapshot changes when the line is updated.
 Price rules support `region.id`, `currency_code`, `customer.id`, and
 `customer.groups.id` attributes with `eq/gte/lte/gt/lt` (ANDed, with
 `priority` ordering). Unknown attributes, missing context, and unloadable rules
-fail closed. `price_list_rule` rows use the same context with membership
-semantics; a list only activates when all its rules match.
+fail closed, and price/price-list writes reject unsupported attributes so a
+typo cannot silently make a price ineligible. `price_list_rule` rows use the
+same context with membership semantics; a list only activates when all its
+rules match.
 
 Customer groups are managed with `/api/customer-groups` and
 `POST /api/customer-groups/:id/customers` (`add`/`remove` arrays). Cart pricing
@@ -261,12 +263,19 @@ Payments support `manual` and `stripe` providers. `POST
 /api/store/payment-collections` with `order_id` (or `cart_id`) creates a
 collection; add a session with `{"provider_id":"manual"}` or
 `{"provider_id":"stripe"}` and authorize it. `GET
-/api/store/payment-providers` lists configured providers. Admin capture/refund
-accept an optional integer `amount` in minor units; capture is cumulative for
-manual payments, refund cannot exceed captured minus refunded. Capture and
-refund endpoints accept `idempotency_key` (or `Idempotency-Key`); the key is
-unique per payment and replays never move money twice. The order's
-`payment_status` tracks
+/api/store/payment-providers` lists configured providers. Only one active
+session is allowed per collection and it is sized to the remaining
+unauthorized amount. Admin capture/refund accept an optional integer `amount`
+in minor units; capture is cumulative for manual payments, refund cannot
+exceed captured minus refunded. Capture and refund endpoints accept
+`idempotency_key` (or `Idempotency-Key`); the key is unique per payment and
+replays never move money twice. A key is required for refunds through an
+external provider: amount-derived keys would collapse two legitimate
+same-amount refunds into one. Return/claim/exchange refunds default to a
+business key (`return:<id>`, `claim:<id>`, `exchange:<id>`), so retries replay
+and different business objects remain independent; pass an explicit key for
+additional partial refunds on the same object. The order's `payment_status`
+tracks
 `authorized/partially_captured/captured/partially_refunded/refunded`, and a
 fully captured collection marks the order `completed`.
 
@@ -278,11 +287,21 @@ amount_capturable_updated`) or can be synced with `POST
 exactly once, so the Stripe path rejects a second capture; use the manual
 provider when cumulative partial captures are required. Stripe refunds and
 captures use provider idempotency keys, and webhook handlers repair a capture
-or refund whose provider call succeeded but whose D1 write did not.
+or refund whose provider call succeeded but whose D1 write did not; repaired
+refunds also apply any linked return/claim/exchange bookkeeping from the
+refund metadata. Only `succeeded` provider refunds are recorded locally:
+`pending` refunds wait for a later webhook, and failed/canceled refunds leave
+the counters untouched. Canceling an order voids uncaptured Stripe
+authorizations before the local cancellation batch, and late authorization
+webhooks cannot resurrect a canceled/completed collection.
 `POST /api/payments/webhooks/stripe` verifies `Stripe-Signature` with
 `STRIPE_WEBHOOK_SECRET` over the raw body; the manual webhook route keeps
 `x-webhook-secret: $PAYMENT_WEBHOOK_SECRET`. Both are idempotent on
-`(provider_id, event_id)`.
+`(provider_id, event_id)`. Constraint aborts from triggers are not mistaken for
+duplicate events: they return a non-2xx error and stay unprocessed so Stripe
+retries.
+Admin payment-collection reads redact `client_secret`; the storefront session
+response keeps it for Stripe.js.
 
 Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
 `shipping_option` plus `shipping_option_price`. Prices are unique per
@@ -329,15 +348,23 @@ Rules match `cart.subtotal`, `cart.total`, `cart.item_count`, `customer.id`,
 `eq/ne/in/nin/gt/gte/lt/lte`. Apply a code with
 `POST /api/store/carts/:id/promotions {"code":"..."}`; automatic active
 promotions apply without one. Discounts are computed on cart reads as line and
-shipping adjustments (code promotions first, then automatic by creation order),
-the taxable base is reduced before tax, and `cart.promotions` lists each
-promotion's amount. Checkout increments `promotion.used` and campaign budget
-atomically; limits, campaign windows, and exhausted budgets stop further use.
-`buyget` promotions discount `apply_to_quantity` units for every complete
-group of `buy_rules_min_quantity` qualifying units, capped by `max_quantity`.
-`target_selection_strategy` accepts Medusa's `most_expensive_first` (default)
-or `cheapest_first`; discounts never exceed a line's remaining discountable
-amount.
+shipping adjustments (buyget promotions first, then code before automatic
+within each type), the taxable base is reduced before tax, and
+`cart.promotions` lists each promotion's amount. Checkout increments
+`promotion.used` and campaign budget atomically; limits, campaign windows, and
+exhausted budgets stop further use.
+
+`buyget` follows Medusa's application model: each application reserves
+`buy_rules_min_quantity` buy units (most expensive first) and then discounts
+`apply_to_quantity` target units from the remaining quantities, so one
+application consumes `buy_rules_min_quantity + apply_to_quantity` units.
+Applications repeat until the pool is exhausted, and `max_quantity` caps the
+total discounted units across complete applications. `target_selection_
+strategy` accepts Medusa's `most_expensive_first` (default) or
+`cheapest_first`; a line's remaining discountable amount caps its award, and
+unfilled slots move to other eligible lines. The calculation is line-level, so
+large quantities do not allocate per-unit objects; cart lines are capped at
+10,000 units.
 
 Returns, claims, and exchanges are staged as `order_change` records. Creating
 one stores the requested items and leaves the order untouched; confirming via
@@ -376,12 +403,16 @@ publishes each event to an `OUTBOX_QUEUE` producer binding when one is
 configured; otherwise it only marks events processed.
 
 The `apps/edgecart/workers/outbox` Worker runs a one-minute cron that drains
-every store with pending events and publishes them to `edgecart-outbox`; its
-queue consumer validates and acks messages, retrying malformed ones into
-`edgecart-outbox-dlq`. A row is marked `processed` when the queue accepts the
-message, so queue delivery is at-least-once and consumers must dedupe by the
-event `id`. Unlike Medusa's post-workflow event bus, the outbox survives a
-crash between commit and publish. Run it locally with `pnpm --filter edgecart
+stores with pending events and publishes them to `edgecart-outbox`; its queue
+consumer validates and acks messages, retrying malformed ones into
+`edgecart-outbox-dlq`. Store selection rotates by minute over a bounded
+store-id window, so stores beyond one sweep's limit are not starved. A row is
+marked `processed` when the queue accepts the message, so queue delivery is
+at-least-once and consumers must dedupe by the event `id`; the claim lease is
+five minutes so a slow delivery is not republished by the next tick. The cron
+also purges `processed`/`failed` rows older than 30 days in bounded batches.
+Unlike Medusa's post-workflow event bus, the outbox survives a crash between
+commit and publish. Run it locally with `pnpm --filter edgecart
 outbox:dev` (add `outbox:dev:scheduled` to trigger the cron via
 `/__scheduled`). The queue and DLQ must be created before deploying the worker;
 local Wrangler emulates them. `GET /api/health` checks the database.
@@ -390,13 +421,19 @@ local Wrangler emulates them. `GET /api/health` checks the database.
 
 - Stripe supports one capture per PaymentIntent; partial capture releases the
   remainder. The manual provider supports cumulative captures.
-- Provider refunds are recorded after Stripe accepts them. A refund that later
-  transitions to `failed` (for example a pending bank refund) is not yet
-  reversed from the local counters.
+- Only `succeeded` provider refunds are recorded. `pending` refunds wait for a
+  later webhook; a refund that succeeds and later transitions to `failed` is
+  not yet reversed from the local counters.
 - Cart line prices are snapshotted when the line is added or updated, and when
   the cart customer or region changes. Other catalog or price-list changes do
   not retroactively reprice existing lines.
-- Order-change additional items resolve prices without region/customer context.
+- Storefront product pricing only resolves customer/group rules when the
+  request carries a signed-in customer session; guest reads fail those rules
+  closed.
+- If a payment collection amount changes after a provider session/intent was
+  created, the intent is not automatically resized or canceled. Webhook
+  finalization surfaces the amount trigger and stays retryable instead of
+  silently dropping the event.
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
   `workers/outbox`. Its consumer currently logs events; downstream handlers

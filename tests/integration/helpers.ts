@@ -281,14 +281,18 @@ export interface FakeProviderCalls {
   authorized: number;
   captured: number;
   refunded: number;
+  canceled: number;
 }
 
-export function createFakeExternalProvider() {
+export function createFakeExternalProvider(
+  options: { refundStatus?: string } = {}
+) {
   const calls: FakeProviderCalls = {
     created: 0,
     authorized: 0,
     captured: 0,
     refunded: 0,
+    canceled: 0,
   };
   let sequence = 0;
 
@@ -334,8 +338,17 @@ export function createFakeExternalProvider() {
         sequence += 1;
         return {
           reference: `re_${sequence}`,
-          data: { provider: "fake", refund_id: `re_${sequence}` },
+          data: {
+            provider: "fake",
+            refund_id: `re_${sequence}`,
+            ...(options.refundStatus
+              ? { provider_status: options.refundStatus }
+              : {}),
+          },
         };
+      },
+      async cancelAuthorization() {
+        calls.canceled += 1;
       },
     },
   };

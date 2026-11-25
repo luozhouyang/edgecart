@@ -20,6 +20,7 @@ const MIGRATIONS = [
   "apps/edgecart/drizzle/migrations/0015_review_invariants.sql",
   "apps/edgecart/drizzle/migrations/0015_black_junta.sql",
   "apps/edgecart/drizzle/migrations/0016_wooden_franklin_storm.sql",
+  "apps/edgecart/drizzle/migrations/0018_breezy_ender_wiggin.sql",
 ];
 
 const BASE_SCHEMA = `
@@ -42,12 +43,14 @@ const BASE_SCHEMA = `
     id text primary key,
     payment_id text not null,
     amount integer not null,
+    reference text,
     idempotency_key text
   );
   create table refund (
     id text primary key,
     payment_id text not null,
     amount integer not null,
+    reference text,
     idempotency_key text
   );
   create table order_item (

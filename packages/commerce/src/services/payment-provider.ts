@@ -58,6 +58,15 @@ export interface PaymentRefundProviderContext {
   currencyCode: string;
   paymentData: Record<string, unknown> | null;
   idempotencyKey: string;
+  metadata: Record<string, unknown> | null;
+}
+
+export interface PaymentCancelProviderContext {
+  storeId: string;
+  collectionId: string;
+  paymentId: string | null;
+  sessionId: string | null;
+  data: Record<string, unknown> | null;
 }
 
 export interface PaymentProviderOperationResult {
@@ -105,6 +114,14 @@ export interface PaymentProvider {
   refund(
     context: PaymentRefundProviderContext
   ): Promise<PaymentProviderOperationResult>;
+  /**
+   * Voids an uncaptured authorization, for example when an order is canceled.
+   * Called before the local cancellation batch; implementations must be
+   * idempotent for an already-canceled intent.
+   */
+  cancelAuthorization?(
+    context: PaymentCancelProviderContext
+  ): Promise<void>;
   verifyWebhook?(
     input: PaymentWebhookVerificationInput
   ): Promise<PaymentWebhookEvent>;
@@ -129,6 +146,9 @@ export const manualPaymentProvider: PaymentProvider = {
   },
   async refund(context) {
     return { reference: context.refundId };
+  },
+  async cancelAuthorization() {
+    return;
   },
 };
 

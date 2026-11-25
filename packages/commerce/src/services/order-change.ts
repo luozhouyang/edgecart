@@ -69,6 +69,7 @@ import {
   productVariantInventoryItem,
   reservationItem,
 } from "../schema/inventory";
+import { getCustomerGroupIdsForCustomer } from "./customer-group";
 import { buildOutboxEventStatement } from "./observability";
 import { refundPaymentForStore } from "./payment";
 import type { PaymentProviderOptions } from "./payment-provider";
@@ -441,7 +442,14 @@ export async function refundReturnForStore(
     returnRow.refundAmount
   );
   const paymentId = parseRefundPaymentId(body);
-  const idempotencyKey = parseRefundIdempotencyKey(body);
+  // A return refund is idempotent by return id; additional partial refunds
+  // on the same return must pass an explicit key.
+  const idempotencyKey =
+    parseRefundIdempotencyKey(body) ?? `return:${returnId}`;
+  const metadata = {
+    ...(optionalMetadata(expectObject(body)) ?? {}),
+    return_id: returnId,
+  };
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -457,7 +465,8 @@ export async function refundReturnForStore(
       paymentId,
       {
         amount,
-        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        idempotency_key: idempotencyKey,
+        metadata,
       },
       {
         ...options,
@@ -904,7 +913,12 @@ export async function refundClaimForStore(
 
   const amount = parseRefundAmount(body, maxRefundable, claimRow.refundAmount);
   const paymentId = parseRefundPaymentId(body);
-  const idempotencyKey = parseRefundIdempotencyKey(body);
+  const idempotencyKey =
+    parseRefundIdempotencyKey(body) ?? `claim:${claimId}`;
+  const metadata = {
+    ...(optionalMetadata(expectObject(body)) ?? {}),
+    claim_id: claimId,
+  };
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -920,7 +934,8 @@ export async function refundClaimForStore(
       paymentId,
       {
         amount,
-        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        idempotency_key: idempotencyKey,
+        metadata,
       },
       {
         ...options,
@@ -1327,7 +1342,12 @@ export async function refundExchangeForStore(
     exchangeRow.refundAmount
   );
   const paymentId = parseRefundPaymentId(body);
-  const idempotencyKey = parseRefundIdempotencyKey(body);
+  const idempotencyKey =
+    parseRefundIdempotencyKey(body) ?? `exchange:${exchangeId}`;
+  const metadata = {
+    ...(optionalMetadata(expectObject(body)) ?? {}),
+    exchange_id: exchangeId,
+  };
 
   if (paymentId) {
     await assertPaymentBelongsToOrder(
@@ -1343,7 +1363,8 @@ export async function refundExchangeForStore(
       paymentId,
       {
         amount,
-        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        idempotency_key: idempotencyKey,
+        metadata,
       },
       {
         ...options,
@@ -1824,12 +1845,36 @@ async function buildAddedLineStatements(
     );
   }
 
+  const [orderPricingContext] = await db
+    .select({
+      regionId: order.regionId,
+      customerId: order.customerId,
+    })
+    .from(order)
+    .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    .limit(1);
+  const customerGroupIds = orderPricingContext?.customerId
+    ? await getCustomerGroupIdsForCustomer(
+        db,
+        storeId,
+        orderPricingContext.customerId
+      )
+    : [];
+
   const price = await resolvePriceForVariant(
     db,
     storeId,
     variantId,
     currencyCode,
-    quantity
+    quantity,
+    {
+      context: {
+        regionId: orderPricingContext?.regionId ?? null,
+        customerId: orderPricingContext?.customerId ?? null,
+        customerGroupIds,
+        quantity,
+      },
+    }
   );
   if (!price) {
     throw new CommerceError(

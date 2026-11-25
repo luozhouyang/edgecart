@@ -26,6 +26,22 @@ import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
 
+/**
+ * Admins can see session state but must not receive provider client secrets,
+ * which are bearer tokens for confirming a payment.
+ */
+function redactCollectionSecrets<T extends { sessions: { data: Record<string, unknown> }[] }>(
+    collection: T
+): T {
+    return {
+        ...collection,
+        sessions: collection.sessions.map((session) => {
+            const { client_secret: _clientSecret, ...data } = session.data;
+            return { ...session, data };
+        }),
+    };
+}
+
 function providerOptions(c: {
     env: CloudflareEnv;
 }) {
@@ -129,7 +145,7 @@ router.get(
         return c.json(
             listResponse(
                 "payment_collections",
-                result.paymentCollections,
+                result.paymentCollections.map(redactCollectionSecrets),
                 result.count,
                 params
             )
@@ -147,7 +163,12 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("payment_collection", collection));
+        return c.json(
+            entityResponse(
+                "payment_collection",
+                redactCollectionSecrets(collection)
+            )
+        );
     }
 );
 

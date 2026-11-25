@@ -74,6 +74,7 @@ import {
 import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
+import type { PaymentProviderOptions } from "./payment-provider";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
 const IDEMPOTENCY_LOCK_MS = 60_000;
@@ -444,7 +445,8 @@ export async function listOrdersForStore(
 export async function cancelOrderForStore(
   db: CommerceDatabase,
   storeId: string,
-  orderId: string
+  orderId: string,
+  options: PaymentProviderOptions = {}
 ): Promise<OrderDTO> {
   const orderRow = await getOrderRowForMutation(db, storeId, orderId);
 
@@ -536,6 +538,78 @@ export async function cancelOrderForStore(
         "conflict",
         "Refund captured payments before canceling the order"
       );
+    }
+
+    // Void uncaptured authorizations at the provider before the local rows
+    // are canceled. Otherwise funds stay on hold after the order is canceled.
+    if (capturedTotal === 0) {
+      const sessionRows = await db
+        .select()
+        .from(paymentSession)
+        .where(
+          and(
+            eq(paymentSession.storeId, storeId),
+            eq(paymentSession.paymentCollectionId, collection.id)
+          )
+        );
+      const sessionsWithPayments = new Set(
+        paymentRows
+          .map((row) => row.paymentSessionId)
+          .filter((id): id is string => Boolean(id))
+      );
+
+      const authorizations = [
+        ...paymentRows
+          .filter((row) => !row.canceledAt)
+          .map((row) => ({
+            providerId: row.providerId,
+            paymentId: row.id,
+            sessionId: null,
+            data: row.data,
+          })),
+        ...sessionRows
+          .filter(
+            (row) =>
+              !sessionsWithPayments.has(row.id) &&
+              ["pending", "requires_more", "pending_authorization"].includes(
+                row.status
+              )
+          )
+          .map((row) => ({
+            providerId: row.providerId,
+            paymentId: null,
+            sessionId: row.id,
+            data: row.data,
+          })),
+      ];
+
+      for (const authorization of authorizations) {
+        if (authorization.providerId === "manual") {
+          continue;
+        }
+        const provider = options.resolveProvider?.(
+          authorization.providerId
+        );
+        if (!provider) {
+          throw new CommerceError(
+            "invalid_data",
+            `Payment provider is not configured: ${authorization.providerId}`
+          );
+        }
+        if (!provider.cancelAuthorization) {
+          throw new CommerceError(
+            "invalid_data",
+            `Payment provider cannot cancel authorizations: ${provider.id}`
+          );
+        }
+        await provider.cancelAuthorization({
+          storeId,
+          collectionId: collection.id,
+          paymentId: authorization.paymentId,
+          sessionId: authorization.sessionId,
+          data: authorization.data,
+        });
+      }
     }
 
     const activePaymentIds = paymentRows

@@ -63,6 +63,29 @@ test("line totals apply discounts before tax and round once", () => {
   assert.equal(inclusive.total, 1000);
 });
 
+test("unique violation detection ignores trigger aborts", () => {
+  assert.equal(
+    isUniqueViolation({
+      code: "SQLITE_CONSTRAINT_TRIGGER",
+      message: "D1_ERROR: payment_amount_exceeded: SQLITE_CONSTRAINT",
+    }),
+    false
+  );
+  assert.equal(
+    isUniqueViolation({
+      code: "SQLITE_CONSTRAINT_UNIQUE",
+      message: "UNIQUE constraint failed: refund.payment_id",
+    }),
+    true
+  );
+  assert.equal(
+    isUniqueViolation({
+      message: "D1_ERROR: UNIQUE constraint failed: capture.id",
+    }),
+    true
+  );
+});
+
 test("aggregate totals sum lines without drift", () => {
   const items: LineTotals[] = Array.from({ length: 100 }, () => ({
     subtotal: 333,

@@ -158,10 +158,15 @@ export function isUniqueViolation(error: unknown): boolean {
       (current as { message?: unknown }).message ?? ""
     );
 
-    if (typeof code === "string" && /SQLITE_CONSTRAINT/.test(code)) {
+    // Trigger aborts also report SQLITE_CONSTRAINT; only unique/primary-key
+    // constraint failures are safe to treat as a concurrent duplicate.
+    if (
+      typeof code === "string" &&
+      /SQLITE_CONSTRAINT_(UNIQUE|PRIMARYKEY)/.test(code)
+    ) {
       return true;
     }
-    if (/UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(message)) {
+    if (/UNIQUE constraint failed/i.test(message)) {
       return true;
     }
 

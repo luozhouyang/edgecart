@@ -6,6 +6,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -41,6 +42,11 @@ import {
   refund,
 } from "../schema/payment";
 import { order, type OrderPaymentStatus } from "../schema/order";
+import {
+  orderClaim,
+  orderExchange,
+  orderReturn,
+} from "../schema/order-change";
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
 import { getOrderById } from "./order";
@@ -185,7 +191,11 @@ export async function createPaymentSessionForStore(
   const input = parseCreateSessionInput(body);
   const collection = await getCollectionRow(db, storeId, collectionId);
 
-  if (collection.status === "completed" || collection.status === "canceled") {
+  if (
+    collection.status === "completed" ||
+    collection.status === "canceled" ||
+    collection.status === "failed"
+  ) {
     throw new CommerceError(
       "conflict",
       `Payment collection is ${collection.status}`
@@ -198,32 +208,73 @@ export async function createPaymentSessionForStore(
     );
   }
 
+  const activeSession = await db
+    .select({ id: paymentSession.id })
+    .from(paymentSession)
+    .where(
+      and(
+        eq(paymentSession.storeId, storeId),
+        eq(paymentSession.paymentCollectionId, collectionId),
+        inArray(paymentSession.status, [
+          "pending",
+          "requires_more",
+          "pending_authorization",
+        ])
+      )
+    )
+    .limit(1);
+
+  if (activeSession.length > 0) {
+    throw new CommerceError(
+      "conflict",
+      "A payment session is already active for this collection"
+    );
+  }
+
+  const remainingAmount = collection.amount - collection.authorizedAmount;
+  if (remainingAmount <= 0) {
+    throw new CommerceError(
+      "conflict",
+      "Payment collection has no remaining authorized amount"
+    );
+  }
+
   const provider = resolvePaymentProvider(input.providerId, options);
   const sessionId = newId(ID_PREFIX.paymentSession);
 
   if (!provider.external) {
-    await db.batch([
-      db.insert(paymentSession).values({
-        id: sessionId,
-        storeId,
-        paymentCollectionId: collectionId,
-        currencyCode: collection.currencyCode,
-        amount: collection.amount,
-        providerId: input.providerId,
-        data: input.data ?? null,
-        context: input.context ?? null,
-        metadata: input.metadata ?? null,
-      }),
-      db
-        .update(paymentCollection)
-        .set({ status: "awaiting" })
-        .where(
-          and(
-            eq(paymentCollection.id, collectionId),
-            eq(paymentCollection.storeId, storeId)
-          )
-        ),
-    ] as never);
+    try {
+      await db.batch([
+        db.insert(paymentSession).values({
+          id: sessionId,
+          storeId,
+          paymentCollectionId: collectionId,
+          currencyCode: collection.currencyCode,
+          amount: remainingAmount,
+          providerId: input.providerId,
+          data: input.data ?? null,
+          context: input.context ?? null,
+          metadata: input.metadata ?? null,
+        }),
+        db
+          .update(paymentCollection)
+          .set({ status: "awaiting" })
+          .where(
+            and(
+              eq(paymentCollection.id, collectionId),
+              eq(paymentCollection.storeId, storeId)
+            )
+          ),
+      ] as never);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new CommerceError(
+          "conflict",
+          "A payment session is already active for this collection"
+        );
+      }
+      throw error;
+    }
 
     return await getPaymentCollectionForStore(db, storeId, collectionId);
   }
@@ -238,25 +289,35 @@ export async function createPaymentSessionForStore(
   // External providers need a local session id before the provider call so
   // the provider idempotency key and metadata can refer to it. The row is
   // marked failed if the provider rejects the session.
-  await db.insert(paymentSession).values({
-    id: sessionId,
-    storeId,
-    paymentCollectionId: collectionId,
-    currencyCode: collection.currencyCode,
-    amount: collection.amount,
-    providerId: input.providerId,
-    data: input.data ?? null,
-    context: input.context ?? null,
-    metadata: input.metadata ?? null,
-    status: "pending",
-  });
+  try {
+    await db.insert(paymentSession).values({
+      id: sessionId,
+      storeId,
+      paymentCollectionId: collectionId,
+      currencyCode: collection.currencyCode,
+      amount: remainingAmount,
+      providerId: input.providerId,
+      data: input.data ?? null,
+      context: input.context ?? null,
+      metadata: input.metadata ?? null,
+      status: "pending",
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new CommerceError(
+        "conflict",
+        "A payment session is already active for this collection"
+      );
+    }
+    throw error;
+  }
 
   try {
     const result = await provider.createSession({
       storeId,
       collectionId,
       sessionId,
-      amount: collection.amount,
+      amount: remainingAmount,
       currencyCode: collection.currencyCode,
       metadata: input.metadata ?? null,
     });
@@ -265,7 +326,7 @@ export async function createPaymentSessionForStore(
       db
         .update(paymentSession)
         .set({
-          data: result.data,
+          data: { ...(input.data ?? {}), ...result.data },
           status: result.status ?? "pending_authorization",
         })
         .where(
@@ -508,7 +569,7 @@ export async function authorizePaymentSessionForStore(
     .limit(1);
 
   if (session.status === "authorized" && existingPayment) {
-    return await loadCollectionDTO(db, storeId, collection);
+    return await getPaymentCollectionForStore(db, storeId, collection.id);
   }
 
   if (!["pending", "requires_more", "pending_authorization"].includes(session.status)) {
@@ -525,6 +586,13 @@ export async function authorizePaymentSessionForStore(
     );
   }
 
+  if (await paymentTargetIsTerminal(db, storeId, collection)) {
+    throw new CommerceError(
+      "conflict",
+      `Payment collection is ${collection.status}`
+    );
+  }
+
   const provider = resolvePaymentProvider(session.providerId, options);
 
   if (!provider.external) {
@@ -538,7 +606,7 @@ export async function authorizePaymentSessionForStore(
           .where(eq(payment.paymentSessionId, session.id))
           .limit(1);
         if (raced) {
-          return await loadCollectionDTO(db, storeId, collection);
+          return await getPaymentCollectionForStore(db, storeId, collection.id);
         }
       }
       throw error;
@@ -605,7 +673,7 @@ export async function authorizePaymentSessionForStore(
         .where(eq(payment.paymentSessionId, session.id))
         .limit(1);
       if (raced) {
-        return await loadCollectionDTO(db, storeId, collection);
+        return await getPaymentCollectionForStore(db, storeId, collection.id);
       }
     }
     throw error;
@@ -680,6 +748,13 @@ export async function capturePaymentForStore(
         collection.id
       );
     }
+  }
+
+  if (await paymentTargetIsTerminal(db, storeId, collection)) {
+    throw new CommerceError(
+      "conflict",
+      `Payment collection is ${collection.status}`
+    );
   }
 
   const captures = await db
@@ -823,7 +898,7 @@ export async function capturePaymentForStore(
   try {
     await db.batch(statements as never);
   } catch (error) {
-    if (idempotencyKey && isUniqueViolation(error)) {
+    if (isUniqueViolation(error)) {
       const [replayed] = await db
         .select()
         .from(capture)
@@ -831,7 +906,12 @@ export async function capturePaymentForStore(
           and(
             eq(capture.storeId, storeId),
             eq(capture.paymentId, paymentId),
-            eq(capture.idempotencyKey, idempotencyKey)
+            idempotencyKey
+              ? or(
+                  eq(capture.idempotencyKey, idempotencyKey),
+                  eq(capture.reference, reference)
+                )
+              : eq(capture.reference, reference)
           )
         )
         .limit(1);
@@ -879,6 +959,7 @@ export async function refundPaymentForStore(
   );
   const requested = parseAmountInput(body, "amount");
   const requestedKey = parseRefundIdempotencyKey(body);
+  const requestedMetadata = parseRefundMetadata(body);
 
   if (requestedKey) {
     const [existingRefund] = await db
@@ -905,34 +986,16 @@ export async function refundPaymentForStore(
 
   const provider = resolvePaymentProvider(paymentRow.providerId, options);
 
-  // External providers need a stable key so a crash between the provider call
-  // and the D1 write can be retried without refunding twice. Body-derived
-  // fallbacks are stable across retries; a genuinely new refund should pass
-  // its own key when the amount repeats.
-  const idempotencyKey =
-    requestedKey ??
-    (provider.external ? `refund:${paymentId}:${requested ?? "full"}` : null);
-
-  if (idempotencyKey && idempotencyKey !== requestedKey) {
-    const [existingRefund] = await db
-      .select()
-      .from(refund)
-      .where(
-        and(
-          eq(refund.storeId, storeId),
-          eq(refund.paymentId, paymentId),
-          eq(refund.idempotencyKey, idempotencyKey)
-        )
-      )
-      .limit(1);
-    if (existingRefund) {
-      return await getPaymentCollectionForStore(
-        db,
-        storeId,
-        collection.id
-      );
-    }
+  // External money movement must be keyed by business intent, never by the
+  // amount: two separate same-amount refunds are legitimate and must not be
+  // collapsed into one.
+  if (provider.external && !requestedKey) {
+    throw new CommerceError(
+      "invalid_data",
+      "idempotency_key is required for external payment providers"
+    );
   }
+  const idempotencyKey = requestedKey;
 
   const captures = await db
     .select()
@@ -962,7 +1025,9 @@ export async function refundPaymentForStore(
   const refundId = newId(ID_PREFIX.refund);
 
   let reference = refundId;
-  let providerMetadata: Record<string, unknown> | null = null;
+  let providerMetadata: Record<string, unknown> | null = requestedMetadata
+    ? { ...requestedMetadata, provider: provider.id }
+    : null;
 
   if (provider.external) {
     if (!provider.refund) {
@@ -980,9 +1045,25 @@ export async function refundPaymentForStore(
       currencyCode: paymentRow.currencyCode,
       paymentData: paymentRow.data,
       idempotencyKey: idempotencyKey!,
+      metadata: requestedMetadata,
     });
+
+    const providerStatus =
+      typeof result.data?.provider_status === "string"
+        ? result.data.provider_status
+        : null;
+    if (providerStatus && providerStatus !== "succeeded") {
+      // Pending/failed provider refunds are not recorded locally; a later
+      // succeeded webhook finishes the bookkeeping.
+      throw new CommerceError(
+        "conflict",
+        `Refund is not complete at the provider (status: ${providerStatus})`
+      );
+    }
+
     reference = result.reference;
     providerMetadata = {
+      ...(requestedMetadata ?? {}),
       provider: provider.id,
       ...(result.data ?? {}),
     };
@@ -1054,9 +1135,10 @@ export async function refundPaymentForStore(
   try {
     await db.batch(statements as never);
   } catch (error) {
-    // A concurrent request with the same idempotency key won the unique
-    // index; its batch (including bookkeeping) is the committed one.
-    if (idempotencyKey && isUniqueViolation(error)) {
+    // A concurrent request with the same idempotency key (or a webhook that
+    // recorded the same provider reference first) won the unique index; its
+    // batch, including bookkeeping, is the committed one.
+    if (isUniqueViolation(error)) {
       const [replayed] = await db
         .select()
         .from(refund)
@@ -1064,7 +1146,12 @@ export async function refundPaymentForStore(
           and(
             eq(refund.storeId, storeId),
             eq(refund.paymentId, paymentId),
-            eq(refund.idempotencyKey, idempotencyKey)
+            idempotencyKey
+              ? or(
+                  eq(refund.idempotencyKey, idempotencyKey),
+                  eq(refund.reference, reference)
+                )
+              : eq(refund.reference, reference)
           )
         )
         .limit(1);
@@ -1236,6 +1323,15 @@ async function processStripeAuthorizationEvent(
     session.paymentCollectionId
   );
 
+  if (
+    session.status === "canceled" ||
+    session.status === "error" ||
+    (await paymentTargetIsTerminal(db, session.storeId, collection))
+  ) {
+    // A late webhook for a canceled checkout must not recreate a payment.
+    return;
+  }
+
   const [existingPayment] = await db
     .select()
     .from(payment)
@@ -1387,6 +1483,75 @@ async function processStripeAuthorizationEvent(
   }
 }
 
+/**
+ * Mirrors the order-change refund bookkeeping when a webhook finishes a
+ * refund the API process did not record (crash between Stripe and D1, or the
+ * webhook winning the race). Metadata is set by the API before the provider
+ * call, so each refund updates exactly one linked row.
+ */
+function buildRefundBookkeepingStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  metadata: Record<string, unknown>,
+  amount: number,
+  refundedAt: Date
+): unknown[] {
+  const statements: unknown[] = [];
+
+  const returnId = stringValue(metadata.return_id);
+  if (returnId) {
+    statements.push(
+      db
+        .update(orderReturn)
+        .set({
+          refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
+          refundedAt,
+        })
+        .where(
+          and(
+            eq(orderReturn.id, returnId),
+            eq(orderReturn.storeId, storeId)
+          )
+        )
+    );
+  }
+
+  const claimId = stringValue(metadata.claim_id);
+  if (claimId) {
+    statements.push(
+      db
+        .update(orderClaim)
+        .set({
+          refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
+          refundedAt,
+        })
+        .where(
+          and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+        )
+    );
+  }
+
+  const exchangeId = stringValue(metadata.exchange_id);
+  if (exchangeId) {
+    statements.push(
+      db
+        .update(orderExchange)
+        .set({
+          refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
+          refundedAt,
+        })
+        .where(
+          and(
+            eq(orderExchange.id, exchangeId),
+            eq(orderExchange.storeId, storeId)
+          )
+        )
+    );
+  }
+
+  return statements;
+}
+
 async function processStripeRefundEvent(
   db: CommerceDatabase,
   event: PaymentWebhookEvent
@@ -1395,20 +1560,43 @@ async function processStripeRefundEvent(
   const metadata = readObjectMetadata(object);
   const providerRefundId = stringValue(object.id);
   const providerStatus = stringValue(object.status);
-  const paymentId = stringValue(metadata.payment_id);
-  const storeId = stringValue(metadata.store_id);
+  let paymentId = stringValue(metadata.payment_id);
+  let storeId = stringValue(metadata.store_id);
   const refundId = stringValue(metadata.refund_id);
   const idempotencyKey = stringValue(metadata.idempotency_key);
   const amount = numberValue(object.amount);
 
-  if (!providerRefundId || !paymentId || !storeId || !amount) {
+  if (!providerRefundId || !amount) {
     return;
   }
 
-  if (providerStatus === "failed" || providerStatus === "canceled") {
-    // The API only writes a refund row after the provider accepts it. A
-    // failed provider refund therefore needs no local counter change.
+  // Only a succeeded refund moves the local counters. Pending and failed
+  // refunds are left for a later event or for the API retry.
+  if (providerStatus && providerStatus !== "succeeded") {
     return;
+  }
+
+  // Dashboard-created refunds do not inherit PaymentIntent metadata; fall
+  // back to the provider intent id stored on the local payment row.
+  if (!paymentId || !storeId) {
+    const providerIntentId = stringValue(object.payment_intent);
+    if (!providerIntentId) {
+      return;
+    }
+
+    const [paymentByIntent] = await db
+      .select()
+      .from(payment)
+      .where(
+        sql`json_extract(${payment.data}, '$.payment_intent_id') = ${providerIntentId}`
+      )
+      .limit(1);
+
+    if (!paymentByIntent) {
+      return;
+    }
+    paymentId = paymentByIntent.id;
+    storeId = paymentByIntent.storeId;
   }
 
   const [existing] = await db
@@ -1456,7 +1644,7 @@ async function processStripeRefundEvent(
       amount,
       reference: providerRefundId,
       idempotencyKey: idempotencyKey ?? null,
-      metadata: { provider: "stripe", source: "webhook" },
+      metadata: { ...metadata, provider: "stripe", source: "webhook" },
     }),
     db
       .update(paymentCollection)
@@ -1496,6 +1684,16 @@ async function processStripeRefundEvent(
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }
+
+  statements.push(
+    ...buildRefundBookkeepingStatements(
+      db,
+      storeId,
+      metadata,
+      amount,
+      now
+    )
+  );
 
   try {
     await db.batch(statements as never);
@@ -1992,6 +2190,42 @@ async function resolveOrderId(
   return row?.id ?? null;
 }
 
+const TERMINAL_COLLECTION_STATUSES = new Set([
+  "canceled",
+  "failed",
+  "completed",
+]);
+
+/**
+ * True when local state forbids new money movement: a canceled/failed/
+ * completed collection or a canceled/archived order. Late provider webhooks
+ * must not resurrect these states.
+ */
+async function paymentTargetIsTerminal(
+  db: CommerceDatabase,
+  storeId: string,
+  collection: PaymentCollectionRow
+): Promise<boolean> {
+  if (TERMINAL_COLLECTION_STATUSES.has(collection.status)) {
+    return true;
+  }
+
+  const orderId = await resolveOrderId(db, storeId, collection);
+  if (!orderId) {
+    return false;
+  }
+
+  const [orderRow] = await db
+    .select({ status: order.status })
+    .from(order)
+    .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    .limit(1);
+
+  return (
+    orderRow?.status === "canceled" || orderRow?.status === "archived"
+  );
+}
+
 function resolveOrderPaymentStatus(amounts: {
   amount: number;
   authorized: number;
@@ -2101,6 +2335,12 @@ function parseCaptureIdempotencyKey(input: unknown): string | null {
   return (
     optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
   );
+}
+
+function parseRefundMetadata(
+  input: unknown
+): Record<string, unknown> | null {
+  return optionalMetadata(expectObject(input)) ?? null;
 }
 
 function parseAmountInput(

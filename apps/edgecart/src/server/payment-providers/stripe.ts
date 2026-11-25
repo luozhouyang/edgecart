@@ -30,6 +30,25 @@ function intentIdFrom(
     return intentId;
 }
 
+function toStripeMetadata(
+    metadata: Record<string, unknown> | null | undefined
+): Record<string, string> {
+    const result: Record<string, string> = {};
+    if (!metadata) {
+        return result;
+    }
+    for (const [key, value] of Object.entries(metadata)) {
+        if (
+            typeof value === "string" ||
+            typeof value === "number" ||
+            typeof value === "boolean"
+        ) {
+            result[key] = String(value);
+        }
+    }
+    return result;
+}
+
 function mapIntentStatus(
     status: Stripe.PaymentIntent.Status
 ): PaymentAuthorizationProviderResult["status"] {
@@ -144,6 +163,7 @@ export function createStripePaymentProvider(
                     payment_intent: intentIdFrom(context.paymentData),
                     amount: context.amount,
                     metadata: {
+                        ...toStripeMetadata(context.metadata),
                         store_id: context.storeId,
                         payment_id: context.paymentId,
                         refund_id: context.refundId,
@@ -162,6 +182,35 @@ export function createStripePaymentProvider(
                     payment_intent_id: stringValue(refund.payment_intent),
                 },
             };
+        },
+
+        async cancelAuthorization(context) {
+            const intentId = stringValue(context.data?.payment_intent_id);
+            if (!intentId) {
+                return;
+            }
+
+            try {
+                const intent = await stripe.paymentIntents.retrieve(intentId);
+                if (
+                    intent.status === "requires_capture" ||
+                    intent.status === "requires_confirmation" ||
+                    intent.status === "requires_payment_method" ||
+                    intent.status === "requires_action"
+                ) {
+                    await stripe.paymentIntents.cancel(intentId);
+                }
+            } catch (error) {
+                // A missing intent is already gone; anything else must surface
+                // so order cancellation does not leave funds authorized.
+                if (
+                    error instanceof Stripe.errors.StripeInvalidRequestError &&
+                    error.code === "resource_missing"
+                ) {
+                    return;
+                }
+                throw error;
+            }
         },
     };
 

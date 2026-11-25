@@ -1,3 +1,4 @@
+import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -139,7 +140,11 @@ router.post(
         const order = await cancelOrderForStore(
             c.get("db"),
             c.get("storeId")!,
-            c.req.param("id")
+            c.req.param("id"),
+            {
+                resolveProvider: (providerId) =>
+                    resolvePaymentProvider(providerId, c.env),
+            }
         );
         return c.json(entityResponse("order", order));
     }

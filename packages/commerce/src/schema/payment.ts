@@ -122,6 +122,13 @@ export const paymentSession = sqliteTable(
   (table) => [
     index("ix_payment_session_collection_id").on(table.paymentCollectionId),
     index("ix_payment_session_status").on(table.status),
+    // One active session per provider and collection: concurrent creates
+    // cannot mint two full-amount intents for the same checkout.
+    uniqueIndex("uq_payment_session_active")
+      .on(table.paymentCollectionId, table.providerId)
+      .where(
+        sql`status in ('pending', 'requires_more', 'pending_authorization')`
+      ),
   ]
 );
 
@@ -197,6 +204,10 @@ export const capture = sqliteTable(
     uniqueIndex("uq_capture_payment_idempotency")
       .on(table.paymentId, table.idempotencyKey)
       .where(sql`idempotency_key is not null`),
+    // Provider references are stable across API and webhook paths.
+    uniqueIndex("uq_capture_payment_reference")
+      .on(table.paymentId, table.reference)
+      .where(sql`reference is not null`),
   ]
 );
 
@@ -233,6 +244,9 @@ export const refund = sqliteTable(
     uniqueIndex("uq_refund_payment_idempotency")
       .on(table.paymentId, table.idempotencyKey)
       .where(sql`idempotency_key is not null`),
+    uniqueIndex("uq_refund_payment_reference")
+      .on(table.paymentId, table.reference)
+      .where(sql`reference is not null`),
   ]
 );
 

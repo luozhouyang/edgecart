@@ -127,6 +127,13 @@
       "when": 1795613947873,
       "tag": "0017_narrow_ikaris",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1795615119594,
+      "tag": "0018_breezy_ender_wiggin",
+      "breakpoints": true
     }
   ]
 }

@@ -17,5 +17,11 @@ SMTP_USER=
 SMTP_PASS=
 SMTP_SECURE=false
 
-# Required for POST /api/payments/webhooks/:provider
+# Required for POST /api/payments/webhooks/:provider (manual provider)
 PAYMENT_WEBHOOK_SECRET=
+
+# Stripe (test keys are fine locally). The webhook secret comes from the
+# Stripe CLI or dashboard endpoint configuration.
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PUBLISHABLE_KEY=

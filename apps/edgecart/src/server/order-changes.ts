@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJson, readJsonWithIdempotency } from "@/server/http";
+import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -98,7 +99,11 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c)
+            await readJsonWithIdempotency(c),
+            {
+                resolveProvider: (providerId) =>
+                    resolvePaymentProvider(providerId, c.env),
+            }
         );
         return c.json(entityResponse("return", orderReturn));
     }
@@ -187,7 +192,11 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c)
+            await readJsonWithIdempotency(c),
+            {
+                resolveProvider: (providerId) =>
+                    resolvePaymentProvider(providerId, c.env),
+            }
         );
         return c.json(entityResponse("claim", claim));
     }
@@ -261,7 +270,11 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c)
+            await readJsonWithIdempotency(c),
+            {
+                resolveProvider: (providerId) =>
+                    resolvePaymentProvider(providerId, c.env),
+            }
         );
         return c.json(entityResponse("exchange", exchange));
     }

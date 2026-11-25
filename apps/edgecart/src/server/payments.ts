@@ -1,5 +1,6 @@
 import { getDb } from "@/server/db";
-import { readJson } from "@/server/http";
+import { readJson, readJsonWithIdempotency } from "@/server/http";
+import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
@@ -13,6 +14,7 @@ import {
     entityResponse,
     getPaymentCollectionForStore,
     getPaymentForStore,
+    handlePaymentWebhookEvent,
     listPaymentCollectionsForStore,
     listPaymentsForStore,
     listResponse,
@@ -23,6 +25,16 @@ import {
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+function providerOptions(c: {
+    env: CloudflareEnv;
+}) {
+    return {
+        resolveProvider: (providerId: string) =>
+            resolvePaymentProvider(providerId, c.env),
+    };
+}
+
 
 router.post(
     "/store/payment-collections",
@@ -63,9 +75,22 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            body
+            body,
+            providerOptions(c)
         );
         return c.json(entityResponse("payment_collection", collection), 201);
+    }
+);
+
+router.get(
+    "/store/payment-providers",
+    requirePublishableKey,
+    async (c) => {
+        const providers: { id: string }[] = [{ id: "manual" }];
+        if (c.env.STRIPE_SECRET_KEY) {
+            providers.push({ id: "stripe" });
+        }
+        return c.json({ payment_providers: providers });
     }
 );
 
@@ -76,7 +101,8 @@ router.post(
         const collection = await authorizePaymentSessionForStore(
             c.get("db"),
             c.get("storeId")!,
-            c.req.param("id")
+            c.req.param("id"),
+            providerOptions(c)
         );
         return c.json(entityResponse("payment_collection", collection));
     }
@@ -171,12 +197,13 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJsonWithIdempotency(c);
         const collection = await capturePaymentForStore(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            body
+            body,
+            providerOptions(c)
         );
         return c.json(
             entityResponse("payment_collection", collection)
@@ -189,12 +216,13 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJsonWithIdempotency(c);
         const collection = await refundPaymentForStore(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            body
+            body,
+            providerOptions(c)
         );
         return c.json(
             entityResponse("payment_collection", collection)
@@ -204,6 +232,37 @@ router.post(
 
 router.post("/payments/webhooks/:provider", async (c) => {
     c.set("db", getDb());
+    const providerId = c.req.param("provider");
+
+    if (providerId === "stripe") {
+        const provider = resolvePaymentProvider("stripe", c.env);
+        if (!provider?.verifyWebhook) {
+            throw new CommerceError(
+                "not_allowed",
+                "Stripe webhook is not configured"
+            );
+        }
+
+        // Signature verification must see the exact bytes Stripe sent.
+        const rawBody = await c.req.text();
+        const event = await provider.verifyWebhook({
+            rawBody,
+            headers: c.req.raw.headers,
+        });
+        const result = await handlePaymentWebhookEvent(
+            c.get("db"),
+            "stripe",
+            event
+        );
+        return c.json(
+            {
+                received: true,
+                duplicate: result.duplicate,
+                event: result.event,
+            },
+            202
+        );
+    }
 
     const expected = c.env.PAYMENT_WEBHOOK_SECRET;
     if (!expected) {

@@ -1,0 +1,205 @@
+import {
+    CommerceError,
+    type PaymentAuthorizationProviderContext,
+    type PaymentAuthorizationProviderResult,
+    type PaymentCaptureProviderContext,
+    type PaymentProvider,
+    type PaymentProviderOperationResult,
+    type PaymentRefundProviderContext,
+    type PaymentSessionProviderContext,
+    type PaymentSessionProviderResult,
+    type PaymentWebhookEvent,
+    type PaymentWebhookVerificationInput,
+} from "@edgecart/commerce";
+import Stripe from "stripe";
+
+function stringValue(value: unknown): string | null {
+    return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function intentIdFrom(
+    data: Record<string, unknown> | null
+): string {
+    const intentId = stringValue(data?.payment_intent_id);
+    if (!intentId) {
+        throw new CommerceError(
+            "conflict",
+            "Payment session is missing the Stripe PaymentIntent id"
+        );
+    }
+    return intentId;
+}
+
+function mapIntentStatus(
+    status: Stripe.PaymentIntent.Status
+): PaymentAuthorizationProviderResult["status"] {
+    switch (status) {
+        case "requires_capture":
+            return "authorized";
+        case "succeeded":
+            return "captured";
+        case "canceled":
+            return "failed";
+        default:
+            return "requires_action";
+    }
+}
+
+/**
+ * Stripe adapter. It only performs provider calls; the commerce service owns
+ * D1 writes, counters, and idempotent replay.
+ *
+ * Stripe amounts are already the smallest currency unit, which matches the
+ * platform's integer minor units (including zero-decimal currencies such as
+ * JPY and three-decimal currencies such as KWD).
+ */
+export function createStripePaymentProvider(
+    secretKey: string,
+    webhookSecret?: string | null
+): PaymentProvider {
+    const stripe = new Stripe(secretKey, {
+        httpClient: Stripe.createFetchHttpClient(),
+        maxNetworkRetries: 1,
+    });
+
+    const provider: PaymentProvider = {
+        id: "stripe",
+        external: true,
+        supportsMultipleCaptures: false,
+
+        async createSession(
+            context: PaymentSessionProviderContext
+        ): Promise<PaymentSessionProviderResult> {
+            const intent = await stripe.paymentIntents.create(
+                {
+                    amount: context.amount,
+                    currency: context.currencyCode.toLowerCase(),
+                    capture_method: "manual",
+                    automatic_payment_methods: { enabled: true },
+                    metadata: {
+                        store_id: context.storeId,
+                        payment_collection_id: context.collectionId,
+                        payment_session_id: context.sessionId,
+                    },
+                },
+                { idempotencyKey: `session:${context.sessionId}` }
+            );
+
+            return {
+                data: {
+                    provider: "stripe",
+                    payment_intent_id: intent.id,
+                    client_secret: intent.client_secret,
+                    provider_status: intent.status,
+                },
+                status: "pending_authorization",
+            };
+        },
+
+        async authorizeSession(
+            context: PaymentAuthorizationProviderContext
+        ): Promise<PaymentAuthorizationProviderResult> {
+            const intent = await stripe.paymentIntents.retrieve(
+                intentIdFrom(context.sessionData)
+            );
+
+            return {
+                status: mapIntentStatus(intent.status),
+                data: {
+                    payment_intent_id: intent.id,
+                    provider_status: intent.status,
+                    amount_received: intent.amount_received,
+                    latest_charge: stringValue(intent.latest_charge),
+                },
+                captureReference: stringValue(intent.latest_charge) ?? intent.id,
+            };
+        },
+
+        async capture(
+            context: PaymentCaptureProviderContext
+        ): Promise<PaymentProviderOperationResult> {
+            const intent = await stripe.paymentIntents.capture(
+                intentIdFrom(context.paymentData),
+                { amount_to_capture: context.amount },
+                { idempotencyKey: context.idempotencyKey }
+            );
+            const charge = stringValue(intent.latest_charge);
+
+            return {
+                reference: charge ?? intent.id,
+                data: {
+                    payment_intent_id: intent.id,
+                    provider_status: intent.status,
+                    charge_id: charge,
+                    amount_received: intent.amount_received,
+                },
+            };
+        },
+
+        async refund(
+            context: PaymentRefundProviderContext
+        ): Promise<PaymentProviderOperationResult> {
+            const refund = await stripe.refunds.create(
+                {
+                    payment_intent: intentIdFrom(context.paymentData),
+                    amount: context.amount,
+                    metadata: {
+                        store_id: context.storeId,
+                        payment_id: context.paymentId,
+                        refund_id: context.refundId,
+                        idempotency_key: context.idempotencyKey,
+                    },
+                },
+                { idempotencyKey: context.idempotencyKey }
+            );
+
+            return {
+                reference: refund.id,
+                data: {
+                    provider: "stripe",
+                    provider_status: refund.status,
+                    refund_id: refund.id,
+                    payment_intent_id: stringValue(refund.payment_intent),
+                },
+            };
+        },
+    };
+
+    if (webhookSecret) {
+        provider.verifyWebhook = async (
+            input: PaymentWebhookVerificationInput
+        ): Promise<PaymentWebhookEvent> => {
+            const signature = input.headers.get("stripe-signature");
+            if (!signature) {
+                throw new CommerceError(
+                    "unauthorized",
+                    "Missing Stripe-Signature header"
+                );
+            }
+
+            let event: Stripe.Event;
+            try {
+                event = await stripe.webhooks.constructEventAsync(
+                    input.rawBody,
+                    signature,
+                    webhookSecret
+                );
+            } catch (error) {
+                console.error("Stripe webhook signature verification failed", error);
+                throw new CommerceError(
+                    "unauthorized",
+                    "Invalid Stripe webhook signature"
+                );
+            }
+
+            return {
+                id: event.id,
+                type: event.type,
+                data: event.data as unknown as PaymentWebhookEvent["data"],
+                raw: event as unknown as Record<string, unknown>,
+            };
+        };
+    }
+
+    return provider;
+}

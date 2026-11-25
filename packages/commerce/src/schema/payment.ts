@@ -176,6 +176,11 @@ export const capture = sqliteTable(
       .references(() => payment.id, { onDelete: "cascade" }),
     amount: integer("amount").notNull(),
     reference: text("reference"),
+    /**
+     * Optional caller-supplied key for provider captures. Retries with the
+     * same key replay the existing capture instead of capturing twice.
+     */
+    idempotencyKey: text("idempotency_key"),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
@@ -187,7 +192,12 @@ export const capture = sqliteTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [index("ix_capture_payment_id").on(table.paymentId)]
+  (table) => [
+    index("ix_capture_payment_id").on(table.paymentId),
+    uniqueIndex("uq_capture_payment_idempotency")
+      .on(table.paymentId, table.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ]
 );
 
 export const refund = sqliteTable(

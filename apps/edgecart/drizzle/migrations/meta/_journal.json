@@ -113,6 +113,13 @@
       "when": 1795606235330,
       "tag": "0015_black_junta",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1795611239865,
+      "tag": "0016_wooden_franklin_storm",
+      "breakpoints": true
     }
   ]
 }

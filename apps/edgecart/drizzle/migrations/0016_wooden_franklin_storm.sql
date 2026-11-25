@@ -1,0 +1,2 @@
+ALTER TABLE `capture` ADD `idempotency_key` text;--> statement-breakpoint
+CREATE UNIQUE INDEX `uq_capture_payment_idempotency` ON `capture` (`payment_id`,`idempotency_key`) WHERE idempotency_key is not null;

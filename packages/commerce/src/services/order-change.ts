@@ -71,6 +71,7 @@ import {
 } from "../schema/inventory";
 import { buildOutboxEventStatement } from "./observability";
 import { refundPaymentForStore } from "./payment";
+import type { PaymentProviderOptions } from "./payment-provider";
 import { resolvePriceForVariant } from "./pricing";
 import { calculateCartTaxLinesForStore } from "./tax";
 
@@ -401,7 +402,8 @@ export async function refundReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   returnId: string,
-  body: unknown
+  body: unknown,
+  options: PaymentProviderOptions = {}
 ): Promise<OrderReturnDTO> {
   const returnRow = await getReturnRow(db, storeId, returnId);
   if (returnRow.status === "canceled") {
@@ -458,6 +460,7 @@ export async function refundReturnForStore(
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       },
       {
+        ...options,
         extraStatements: (context) => [
           db
             .update(orderReturn)
@@ -856,7 +859,8 @@ export async function refundClaimForStore(
   db: CommerceDatabase,
   storeId: string,
   claimId: string,
-  body: unknown
+  body: unknown,
+  options: PaymentProviderOptions = {}
 ): Promise<OrderClaimDTO> {
   const [claimRow] = await db
     .select()
@@ -919,6 +923,7 @@ export async function refundClaimForStore(
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       },
       {
+        ...options,
         extraStatements: (context) => [
           db
             .update(orderClaim)
@@ -1267,7 +1272,8 @@ export async function refundExchangeForStore(
   db: CommerceDatabase,
   storeId: string,
   exchangeId: string,
-  body: unknown
+  body: unknown,
+  options: PaymentProviderOptions = {}
 ): Promise<OrderExchangeDTO> {
   const [exchangeRow] = await db
     .select()
@@ -1340,6 +1346,7 @@ export async function refundExchangeForStore(
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       },
       {
+        ...options,
         extraStatements: (context) => [
           db
             .update(orderExchange)

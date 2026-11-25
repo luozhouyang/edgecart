@@ -19,6 +19,7 @@ const MIGRATIONS = [
   "apps/edgecart/drizzle/migrations/0014_pale_husk.sql",
   "apps/edgecart/drizzle/migrations/0015_review_invariants.sql",
   "apps/edgecart/drizzle/migrations/0015_black_junta.sql",
+  "apps/edgecart/drizzle/migrations/0016_wooden_franklin_storm.sql",
 ];
 
 const BASE_SCHEMA = `
@@ -40,7 +41,8 @@ const BASE_SCHEMA = `
   create table capture (
     id text primary key,
     payment_id text not null,
-    amount integer not null
+    amount integer not null,
+    idempotency_key text
   );
   create table refund (
     id text primary key,
@@ -117,7 +119,7 @@ function createDatabase(): DatabaseSync {
       const sql = statement.trim();
       if (
         /create\s+trigger/i.test(sql) ||
-        /^create unique index .*refund/i.test(sql)
+        /^create unique index .*(refund|capture)/i.test(sql)
       ) {
         db.exec(sql);
       }
@@ -246,6 +248,35 @@ test("refund idempotency keys are unique per payment", () => {
   ).run();
   db.prepare(
     "insert into refund (id, payment_id, amount, idempotency_key) values ('r5', 'p1', 10, NULL)"
+  ).run();
+});
+
+test("capture idempotency keys are unique per payment", () => {
+  const db = createDatabase();
+  db.prepare(
+    "insert into payment_collection (id, amount) values ('pc1', 100)"
+  ).run();
+  db.prepare(
+    "insert into payment (id, payment_collection_id, amount) values ('p1', 'pc1', 100)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount, idempotency_key) values ('c1', 'p1', 10, 'key-1')"
+  ).run();
+
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          "insert into capture (id, payment_id, amount, idempotency_key) values ('c2', 'p1', 10, 'key-1')"
+        )
+        .run(),
+    /UNIQUE constraint failed/
+  );
+  db.prepare(
+    "insert into capture (id, payment_id, amount, idempotency_key) values ('c3', 'p1', 10, NULL)"
+  ).run();
+  db.prepare(
+    "insert into capture (id, payment_id, amount, idempotency_key) values ('c4', 'p1', 10, NULL)"
   ).run();
 });
 

@@ -40,6 +40,7 @@ export * from "./services/observability";
 export * from "./services/order";
 export * from "./services/order-change";
 export * from "./services/payment";
+export * from "./services/payment-provider";
 export * from "./services/pricing";
 export * from "./services/promotion";
 export * from "./services/region";

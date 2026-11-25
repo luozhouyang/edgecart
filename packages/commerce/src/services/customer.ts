@@ -36,6 +36,31 @@ export interface CustomerListResult {
   count: number;
 }
 
+/**
+ * Resolves the buyer record linked to a Better Auth user inside one store.
+ * Used by storefront middleware to derive cart/order ownership from the
+ * session instead of trusting client-supplied customer ids.
+ */
+export async function getCustomerIdByAuthUserForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  authUserId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({ id: customer.id })
+    .from(customer)
+    .where(
+      and(
+        eq(customer.storeId, storeId),
+        eq(customer.authUserId, authUserId),
+        isNull(customer.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return row?.id ?? null;
+}
+
 export async function listCustomersForStore(
   db: CommerceDatabase,
   storeId: string,

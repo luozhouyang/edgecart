@@ -6,8 +6,10 @@ import {
   eq,
   inArray,
   isNull,
+  sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
@@ -94,7 +96,11 @@ export async function createPaymentCollectionForStore(
     .limit(1);
 
   if (existing) {
-    return await loadCollectionDTO(db, storeId, existing);
+    return await refreshCollection(db, storeId, existing, {
+      amount,
+      cartId,
+      orderId,
+    });
   }
 
   if (amount <= 0) {
@@ -260,14 +266,26 @@ export async function authorizePaymentSessionForStore(
 
   const paymentId = newId(ID_PREFIX.payment);
   const now = new Date();
-  const nextAuthorized = collection.authorizedAmount + session.amount;
   const orderId = await resolveOrderId(db, storeId, collection);
 
+  // The payment row and the collection counter are written in one D1 batch.
+  // The counter uses a relative increment so concurrent authorizations cannot
+  // overwrite each other, and the unique index on payment_session_id plus the
+  // payment amount trigger reject the losing request atomically.
   const statements: unknown[] = [
     db
       .update(paymentSession)
       .set({ status: "authorized", authorizedAt: now })
-      .where(eq(paymentSession.id, session.id)),
+      .where(
+        and(
+          eq(paymentSession.id, session.id),
+          inArray(paymentSession.status, [
+            "pending",
+            "requires_more",
+            "pending_authorization",
+          ])
+        )
+      ),
     db.insert(payment).values({
       id: paymentId,
       storeId,
@@ -281,11 +299,12 @@ export async function authorizePaymentSessionForStore(
     db
       .update(paymentCollection)
       .set({
-        authorizedAmount: nextAuthorized,
-        status:
-          nextAuthorized >= collection.amount
-            ? "authorized"
-            : "partially_authorized",
+        authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${session.amount}`,
+        status: sql`CASE
+          WHEN ${paymentCollection.authorizedAmount} + ${session.amount} >= ${paymentCollection.amount}
+          THEN 'authorized'
+          ELSE 'partially_authorized'
+        END`,
       })
       .where(
         and(
@@ -314,12 +333,7 @@ export async function authorizePaymentSessionForStore(
     statements.push(
       db
         .update(order)
-        .set({
-          paymentStatus:
-            nextAuthorized >= collection.amount
-              ? "authorized"
-              : "partially_authorized",
-        })
+        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }
@@ -364,8 +378,7 @@ export async function capturePaymentForStore(
 
   const now = new Date();
   const captureId = newId(ID_PREFIX.capture);
-  const nextCaptured = collection.capturedAmount + captureAmount;
-  const completed = nextCaptured >= collection.amount;
+  const completed = capturedSoFar + captureAmount >= collection.amount;
   const statements: unknown[] = [
     db.insert(capture).values({
       id: captureId,
@@ -377,9 +390,17 @@ export async function capturePaymentForStore(
     db
       .update(paymentCollection)
       .set({
-        capturedAmount: nextCaptured,
-        status: completed ? "completed" : "partially_captured",
-        ...(completed ? { completedAt: now } : {}),
+        capturedAmount: sql`${paymentCollection.capturedAmount} + ${captureAmount}`,
+        status: sql`CASE
+          WHEN ${paymentCollection.capturedAmount} + ${captureAmount} >= ${paymentCollection.amount}
+          THEN 'completed'
+          ELSE 'partially_captured'
+        END`,
+        completedAt: sql`CASE
+          WHEN ${paymentCollection.capturedAmount} + ${captureAmount} >= ${paymentCollection.amount}
+          THEN ${now.getTime()}
+          ELSE ${paymentCollection.completedAt}
+        END`,
       })
       .where(
         and(
@@ -389,14 +410,19 @@ export async function capturePaymentForStore(
       ),
   ];
 
-  if (capturedSoFar + captureAmount >= paymentRow.amount) {
-    statements.push(
-      db
-        .update(payment)
-        .set({ capturedAt: now })
-        .where(eq(payment.id, paymentId))
-    );
-  }
+  // Mark the payment fully captured from the rows that exist after the
+  // capture insert, not from a stale pre-read.
+  statements.push(
+    db
+      .update(payment)
+      .set({ capturedAt: now })
+      .where(
+        and(
+          eq(payment.id, paymentId),
+          sql`(SELECT COALESCE(SUM(${capture.amount}), 0) FROM ${capture} WHERE ${capture.paymentId} = ${paymentId}) >= ${paymentRow.amount}`
+        )
+      )
+  );
 
   const orderId = await resolveOrderId(db, storeId, collection);
   statements.push(
@@ -419,13 +445,14 @@ export async function capturePaymentForStore(
       db
         .update(order)
         .set({
-          ...(completed ? { status: "completed" as const } : {}),
-          paymentStatus: resolveOrderPaymentStatus({
-            amount: collection.amount,
-            authorized: collection.authorizedAmount,
-            captured: nextCaptured,
-            refunded: collection.refundedAmount,
-          }),
+          status: sql`CASE
+            WHEN ${order.status} IN ('canceled', 'archived') THEN ${order.status}
+            WHEN (SELECT ${paymentCollection.capturedAmount} >= ${paymentCollection.amount}
+                  FROM ${paymentCollection} WHERE ${paymentCollection.id} = ${collection.id})
+            THEN 'completed'
+            ELSE ${order.status}
+          END`,
+          paymentStatus: orderPaymentStatusSql(collection.id),
         })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
@@ -476,7 +503,7 @@ export async function refundPaymentForStore(
   }
 
   const refundId = newId(ID_PREFIX.refund);
-  const nextRefunded = collection.refundedAmount + refundAmount;
+  const nextRefunded = refunded + refundAmount;
   const orderId = await resolveOrderId(db, storeId, collection);
 
   const statements: unknown[] = [
@@ -490,7 +517,7 @@ export async function refundPaymentForStore(
     db
       .update(paymentCollection)
       .set({
-        refundedAmount: nextRefunded,
+        refundedAmount: sql`${paymentCollection.refundedAmount} + ${refundAmount}`,
       })
       .where(
         and(
@@ -520,14 +547,7 @@ export async function refundPaymentForStore(
     statements.push(
       db
         .update(order)
-        .set({
-          paymentStatus: resolveOrderPaymentStatus({
-            amount: collection.amount,
-            authorized: collection.authorizedAmount,
-            captured: collection.capturedAmount,
-            refunded: nextRefunded,
-          }),
-        })
+        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }
@@ -575,12 +595,10 @@ export async function listPaymentCollectionsForStore(
     .limit(params.limit)
     .offset(params.offset);
 
-  const collections: PaymentCollectionDTO[] = [];
-  for (const row of rows) {
-    collections.push(await loadCollectionDTO(db, storeId, row));
-  }
-
-  return { paymentCollections: collections, count: Number(value) };
+  return {
+    paymentCollections: await loadCollectionDTOs(db, storeId, rows),
+    count: Number(value),
+  };
 }
 
 export interface PaymentListResult {
@@ -731,38 +749,180 @@ async function getPaymentRow(
   return row;
 }
 
+/**
+ * Reconciles a collection that already exists for a cart or order with the
+ * cart's current total. The amount is never reduced below what has already
+ * been authorized or captured, and terminal collections are left untouched.
+ */
+async function refreshCollection(
+  db: CommerceDatabase,
+  storeId: string,
+  row: PaymentCollectionRow,
+  current: {
+    amount: number;
+    cartId: string | null;
+    orderId: string | null;
+  }
+): Promise<PaymentCollectionDTO> {
+  if (row.status === "completed" || row.status === "canceled") {
+    return await loadCollectionDTO(db, storeId, row);
+  }
+
+  const patch: {
+    cartId?: string;
+    orderId?: string;
+    amount?: number;
+  } = {};
+
+  if (current.cartId && !row.cartId) {
+    patch.cartId = current.cartId;
+  }
+  if (current.orderId && !row.orderId) {
+    patch.orderId = current.orderId;
+  }
+  if (current.amount > 0 && current.amount !== row.amount) {
+    const floor = Math.max(row.authorizedAmount, row.capturedAmount);
+    const nextAmount = Math.max(current.amount, floor);
+    if (nextAmount !== row.amount) {
+      patch.amount = nextAmount;
+    }
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return await loadCollectionDTO(db, storeId, row);
+  }
+
+  try {
+    await db
+      .update(paymentCollection)
+      .set(patch)
+      .where(
+        and(
+          eq(paymentCollection.id, row.id),
+          eq(paymentCollection.storeId, storeId)
+        )
+      );
+  } catch (error) {
+    if (
+      !isUniqueViolation(error) ||
+      (!patch.cartId && !patch.orderId)
+    ) {
+      throw error;
+    }
+    // Another collection was linked to this cart/order concurrently; prefer
+    // the existing linkage instead of surfacing a raw constraint failure.
+    const [raced] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          patch.cartId
+            ? eq(paymentCollection.cartId, patch.cartId)
+            : eq(paymentCollection.orderId, patch.orderId!)
+        )
+      )
+      .limit(1);
+    if (raced) {
+      return await loadCollectionDTO(db, storeId, raced);
+    }
+    throw new CommerceError(
+      "conflict",
+      "A payment collection already exists for this cart or order"
+    );
+  }
+
+  const [updated] = await db
+    .select()
+    .from(paymentCollection)
+    .where(eq(paymentCollection.id, row.id))
+    .limit(1);
+
+  return await loadCollectionDTO(db, storeId, updated ?? row);
+}
+
+/**
+ * Derives the order payment status from the collection row as it exists when
+ * the statement runs, so it is safe to place after counter updates in a batch.
+ */
+function orderPaymentStatusSql(
+  collectionId: string
+): SQL<OrderPaymentStatus> {
+  return sql<OrderPaymentStatus>`(
+    SELECT CASE
+      WHEN refunded_amount > 0 AND refunded_amount >= captured_amount THEN 'refunded'
+      WHEN refunded_amount > 0 THEN 'partially_refunded'
+      WHEN captured_amount >= amount THEN 'captured'
+      WHEN captured_amount > 0 THEN 'partially_captured'
+      WHEN authorized_amount >= amount THEN 'authorized'
+      WHEN authorized_amount > 0 THEN 'partially_authorized'
+      ELSE 'not_paid'
+    END
+    FROM ${paymentCollection}
+    WHERE ${paymentCollection.id} = ${collectionId}
+  )`;
+}
+
 async function loadCollectionDTO(
   db: CommerceDatabase,
   storeId: string,
   row: PaymentCollectionRow
 ): Promise<PaymentCollectionDTO> {
+  const [dto] = await loadCollectionDTOs(db, storeId, [row]);
+  return dto;
+}
+
+async function loadCollectionDTOs(
+  db: CommerceDatabase,
+  storeId: string,
+  rows: PaymentCollectionRow[]
+): Promise<PaymentCollectionDTO[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const ids = rows.map((row) => row.id);
+
   const [sessions, paymentRows] = await Promise.all([
-    db
-      .select()
-      .from(paymentSession)
-      .where(
-        and(
-          eq(paymentSession.storeId, storeId),
-          eq(paymentSession.paymentCollectionId, row.id)
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(paymentSession)
+        .where(
+          and(
+            eq(paymentSession.storeId, storeId),
+            inArray(paymentSession.paymentCollectionId, part)
+          )
         )
-      )
-      .orderBy(asc(paymentSession.createdAt)),
-    db
-      .select()
-      .from(payment)
-      .where(
-        and(
-          eq(payment.storeId, storeId),
-          eq(payment.paymentCollectionId, row.id)
+        .orderBy(asc(paymentSession.createdAt))
+    ),
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(payment)
+        .where(
+          and(
+            eq(payment.storeId, storeId),
+            inArray(payment.paymentCollectionId, part)
+          )
         )
-      )
-      .orderBy(asc(payment.createdAt)),
+        .orderBy(asc(payment.createdAt))
+    ),
   ]);
 
-  return toPaymentCollectionDTO(
-    row,
-    sessions,
-    await loadPaymentDTOs(db, storeId, paymentRows)
+  const paymentDTOs = await loadPaymentDTOs(db, storeId, paymentRows);
+  const paymentDTOById = new Map(paymentDTOs.map((dto) => [dto.id, dto]));
+
+  return rows.map((row) =>
+    toPaymentCollectionDTO(
+      row,
+      sessions.filter(
+        (session) => session.paymentCollectionId === row.id
+      ),
+      paymentRows
+        .filter((paymentRow) => paymentRow.paymentCollectionId === row.id)
+        .map((paymentRow) => paymentDTOById.get(paymentRow.id)!)
+    )
   );
 }
 
@@ -778,18 +938,25 @@ async function loadPaymentDTOs(
   const ids = rows.map((row) => row.id);
 
   const [captures, refunds] = await Promise.all([
-    db
-      .select()
-      .from(capture)
-      .where(
-        and(eq(capture.storeId, storeId), inArray(capture.paymentId, ids))
-      ),
-    db
-      .select()
-      .from(refund)
-      .where(
-        and(eq(refund.storeId, storeId), inArray(refund.paymentId, ids))
-      ),
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(capture)
+        .where(
+          and(
+            eq(capture.storeId, storeId),
+            inArray(capture.paymentId, part)
+          )
+        )
+    ),
+    inChunks(ids, (part) =>
+      db
+        .select()
+        .from(refund)
+        .where(
+          and(eq(refund.storeId, storeId), inArray(refund.paymentId, part))
+        )
+    ),
   ]);
 
   const capturesByPayment = groupByPayment(captures);

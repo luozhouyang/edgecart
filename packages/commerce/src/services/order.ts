@@ -55,7 +55,9 @@ import {
   orderShippingMethodTaxLine,
   orderSummary,
   storeSequence,
+  type OrderPaymentStatus,
 } from "../schema/order";
+import { paymentCollection } from "../schema/payment";
 import { campaign, promotion } from "../schema/promotion";
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
@@ -203,6 +205,58 @@ export async function getOrderById(
     .limit(1);
 
   if (!row) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
+  const [dto] = await loadOrderDTOs(db, storeId, [row]);
+  return dto;
+}
+
+export interface OrderBuyerAccess {
+  customerId?: string | null;
+  guestToken?: string | null;
+}
+
+/**
+ * Storefront order read authorization. An order belongs either to a signed-in
+ * customer or to a guest holding the one-time token returned at checkout.
+ * Unauthorized reads return not_found so order existence is not leaked.
+ */
+export async function getOrderForBuyer(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  access: OrderBuyerAccess
+): Promise<OrderDTO> {
+  const [row] = await db
+    .select()
+    .from(order)
+    .where(
+      and(
+        eq(order.id, orderId),
+        eq(order.storeId, storeId),
+        isNull(order.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
+  const customerMatches =
+    row.customerId !== null &&
+    access.customerId !== null &&
+    access.customerId !== undefined &&
+    row.customerId === access.customerId;
+  const guestMatches =
+    row.customerId === null &&
+    row.guestToken !== null &&
+    access.guestToken !== null &&
+    access.guestToken !== undefined &&
+    row.guestToken === access.guestToken;
+
+  if (!customerMatches && !guestMatches) {
     throw new CommerceError("not_found", "Order not found");
   }
 
@@ -519,6 +573,23 @@ async function performCheckout(
   const now = new Date();
 
   const orderId = newId(ID_PREFIX.order);
+  const guestToken = cart.customer_id ? null : newGuestToken();
+
+  const [existingCollection] = await db
+    .select()
+    .from(paymentCollection)
+    .where(
+      and(
+        eq(paymentCollection.storeId, storeId),
+        eq(paymentCollection.cartId, cartId)
+      )
+    )
+    .limit(1);
+
+  const initialPaymentStatus = resolveInitialPaymentStatus(
+    existingCollection,
+    cart.total
+  );
   const shippingAddressId = cart.shipping_address
     ? newId(ID_PREFIX.orderAddress)
     : null;
@@ -576,16 +647,46 @@ async function performCheckout(
       salesChannelId: cart.sales_channel_id,
       version: 1,
       status: "pending",
+      paymentStatus: initialPaymentStatus,
       isDraftOrder: false,
       email: cart.email.toLowerCase(),
       currencyCode: cart.currency_code,
       locale: cart.locale,
       noNotification: null,
       metadata: cart.metadata,
+      guestToken,
       shippingAddressId,
       billingAddressId,
     })
   );
+
+  if (existingCollection) {
+    // Link the collection created for the cart to the new order and align its
+    // amount with the amount actually charged. The amount is never reduced
+    // below what has already been authorized or captured.
+    const floor = Math.max(
+      existingCollection.authorizedAmount,
+      existingCollection.capturedAmount
+    );
+    const nextAmount = Math.max(cart.total, floor);
+    statements.push(
+      db
+        .update(paymentCollection)
+        .set({
+          orderId,
+          ...(nextAmount !== existingCollection.amount
+            ? { amount: nextAmount }
+            : {}),
+        })
+        .where(
+          and(
+            eq(paymentCollection.id, existingCollection.id),
+            eq(paymentCollection.storeId, storeId),
+            isNull(paymentCollection.orderId)
+          )
+        )
+    );
+  }
 
   statements.push(
     buildOutboxEventStatement(db, {
@@ -857,7 +958,50 @@ async function performCheckout(
     throw error;
   }
 
-  return await getOrderById(db, storeId, orderId);
+  const dto = await getOrderById(db, storeId, orderId);
+  return guestToken ? { ...dto, guest_token: guestToken } : dto;
+}
+
+function newGuestToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const hex = Array.from(bytes)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `gt_${hex}`;
+}
+
+function resolveInitialPaymentStatus(
+  collection: typeof paymentCollection.$inferSelect | undefined,
+  total: number
+): OrderPaymentStatus {
+  if (!collection) {
+    return "not_paid";
+  }
+
+  const amount = Math.max(
+    total,
+    collection.authorizedAmount,
+    collection.capturedAmount
+  );
+
+  if (collection.refundedAmount > 0) {
+    return collection.refundedAmount >= collection.capturedAmount
+      ? "refunded"
+      : "partially_refunded";
+  }
+  if (amount > 0 && collection.capturedAmount >= amount) {
+    return "captured";
+  }
+  if (collection.capturedAmount > 0) {
+    return "partially_captured";
+  }
+  if (amount > 0 && collection.authorizedAmount >= amount) {
+    return "authorized";
+  }
+  if (collection.authorizedAmount > 0) {
+    return "partially_authorized";
+  }
+  return "not_paid";
 }
 
 interface ReservationPlan {

@@ -1,7 +1,9 @@
 import { readJson } from "@/server/http";
+import { resolveCustomer } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
+    CommerceError,
     addCartShippingMethod,
     addLineItemToCart,
     applyCartPromotion,
@@ -12,7 +14,7 @@ import {
     deletedResponse,
     entityResponse,
     getCartForStore,
-    getOrderById,
+    getOrderForBuyer,
     removeCartPromotion,
     setCartCustomer,
     updateCartForStore,
@@ -135,16 +137,28 @@ router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
     return c.json(entityResponse("cart", cart));
 });
 
-router.post("/store/carts/:id/customer", async (c) => {
-    const body = await readJson(c);
-    const cart = await setCartCustomer(
-        c.get("db"),
-        c.get("storeId")!,
-        c.req.param("id"),
-        body
-    );
-    return c.json(entityResponse("cart", cart));
-});
+router.post(
+    "/store/carts/:id/customer",
+    resolveCustomer,
+    async (c) => {
+        const customerId = c.get("customerId");
+        if (!customerId) {
+            throw new CommerceError(
+                "unauthorized",
+                "Sign in to associate a customer with the cart"
+            );
+        }
+
+        // The buyer identity comes from the session, never from the body.
+        const cart = await setCartCustomer(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            { customer_id: customerId }
+        );
+        return c.json(entityResponse("cart", cart));
+    }
+);
 
 router.post("/store/carts/:id/complete", async (c) => {
     const order = await completeCartForStore(
@@ -161,11 +175,15 @@ router.post("/store/carts/:id/complete", async (c) => {
     return c.json(entityResponse("order", order));
 });
 
-router.get("/store/orders/:id", async (c) => {
-    const order = await getOrderById(
+router.get("/store/orders/:id", resolveCustomer, async (c) => {
+    const order = await getOrderForBuyer(
         c.get("db"),
         c.get("storeId")!,
-        c.req.param("id")
+        c.req.param("id"),
+        {
+            customerId: c.get("customerId") ?? null,
+            guestToken: c.req.header("x-guest-token") ?? null,
+        }
     );
     return c.json(entityResponse("order", order));
 });

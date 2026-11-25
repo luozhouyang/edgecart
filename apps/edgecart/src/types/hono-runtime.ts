@@ -21,6 +21,7 @@ export type HonoRuntimeVariables = {
     storeId?: string;
     membership?: StoreMembership;
     salesChannelIds?: string[];
+    customerId?: string;
     apiKeyId?: string;
     requestId?: string;
 };

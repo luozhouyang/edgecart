@@ -163,6 +163,11 @@ export interface OrderDTO extends OrderTotalsDTO {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  /**
+   * Bearer token for guest order reads. Only present in the cart completion
+   * response; admin and list responses never expose it.
+   */
+  guest_token?: string;
 }
 
 export function toOrderAddressDTO(row: OrderAddressRow): OrderAddressDTO {

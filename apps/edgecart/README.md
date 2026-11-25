@@ -151,7 +151,9 @@ GET                 /api/store/categories
 GET                 /api/store/collections
 GET                 /api/store/regions
 GET                 /api/orders
-GET                 /api/orders/:id
+GET/DELETE          /api/orders/:id
+POST                /api/orders/:id/cancel
+POST                /api/orders/:id/archive
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
@@ -201,7 +203,13 @@ order rows and inventory reservations in one atomic D1 batch. `(store_id,
 cart_id)` is unique, so concurrent/repeated completions return the same order.
 Pass `Idempotency-Key` to replay the exact stored response; the key row is
 removed if checkout fails so it can be retried. `display_id` is allocated per
-store from `store_sequence`, starting at 1.
+store from `store_sequence`, starting at 1. Unpaid orders can be canceled with
+`POST /api/orders/:id/cancel` (releases inventory reservations); completed or
+canceled orders can be archived with `POST /api/orders/:id/archive`. Admins can
+soft-delete terminal orders with `DELETE /api/orders/:id` (only
+`canceled`/`archived`, and only when no inventory reservations remain); deleted
+orders disappear from lists and reads unless an admin passes
+`with_deleted=true`.
 
 Payments use a manual provider for now (`SUPPORTED_PAYMENT_PROVIDERS` is the
 allow-list for future adapters). `POST /api/store/payment-collections` with
@@ -273,8 +281,9 @@ bumps the order again and reverts `return_requested_quantity`.
 Every request gets an `x-request-id` and emits one structured JSON log line
 (method, path, status, duration, store/user). Successful non-auth mutations are
 written to `audit_log` with the actor type (`user`, `api_key`, or `webhook`);
-domain events (`order.created`, `payment.captured`, `payment.refunded`,
-`fulfillment.*`, `order_change.confirmed`, `return.*`) are appended to
+domain events (`order.created`, `order.canceled`, `order.archived`,
+`payment.captured`, `payment.refunded`, `fulfillment.*`,
+`order_change.confirmed`, `return.*`) are appended to
 `outbox_event` inside the same database batch as the state change. Use
 `GET /api/audit-logs`, `GET /api/outbox-events`, and
 `POST /api/outbox-events/drain` to inspect and mark events processed;

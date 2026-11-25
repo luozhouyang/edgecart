@@ -969,7 +969,7 @@ Phase 1 可以不做计算，但 **cart/order 的 `adjustments`/`tax_lines` 表�
 
 **edgecart 已实现（2.4）**：新增 `campaign`/`promotion`/`application_method`/`promotion_rule`/`cart_promotion`。支持 code 与 automatic promotion、`percentage`/`fixed`、target `order`/`items`/`shipping_methods`、allocation `each`/`across`/`once`；rule 支持 `cart.subtotal`/`cart.total`/`cart.item_count`/`customer.id`/`currency_code` 及 `item.product_id`/`item.product_type_id`/`item.variant_id`/`shipping_option.id`，operator 为 `eq/ne/in/nin/gt/gte/lt/lte`。购物车读取时按手动 code 顺序、再按 automatic promotion 创建顺序叠加，折扣写入 line/shipping `adjustments`，税基先扣折扣再计税；`cart.promotions` 返回每个 promotion 的折扣金额。checkout 在同一 batch 内递增 `promotion.used` 与 campaign `budget_used`（`spend` 按金额、`usage` 按次数）。`buyget` 字段已保留但暂未实现购买条件计算。
 
-**edgecart 已实现（2.7）**：新增 `audit_log` 与 `outbox_event`。全局中间件为每个请求生成/透传 `x-request-id` 并输出结构化 JSON 日志（method/path/status/duration/store/user），成功 mutation（排除 `/api/auth/*`）写审计行，actor 区分 `user`/`api_key`/`webhook`；订单创建、payment authorized/captured/refunded、fulfillment created/shipped/delivered/canceled、order_change confirmed、return received/canceled 在各自事务 batch 内写 outbox 事件。`GET /api/health` 用一次 D1 查询检查数据库；`GET /api/audit-logs`、`GET /api/outbox-events`、`POST /api/outbox-events/drain` 提供查询与消费标记（真实投递可替换为 Cloudflare Queue）。
+**edgecart 已实现（2.7）**：新增 `audit_log` 与 `outbox_event`。全局中间件为每个请求生成/透传 `x-request-id` 并输出结构化 JSON 日志（method/path/status/duration/store/user），成功 mutation（排除 `/api/auth/*`）写审计行，actor 区分 `user`/`api_key`/`webhook`；订单创建/cancel/archive、payment authorized/captured/refunded、fulfillment created/shipped/delivered/canceled、order_change confirmed、return received/canceled 在各自事务 batch 内写 outbox 事件。`GET /api/health` 用一次 D1 查询检查数据库；`GET /api/audit-logs`、`GET /api/outbox-events`、`POST /api/outbox-events/drain` 提供查询与消费标记（真实投递可替换为 Cloudflare Queue）。
 
 **edgecart 已实现（2.6）**：所有 GET 响应经 `fieldSelection` 中间件支持 `fields`：`a,b`、`*relation`、`relation.field`、`-field`；未知字段静默丢弃，`count/offset/limit` 始终保留。products/orders 列表新增 `buildFilterConditions`：`field[]` 数组、`field[$eq|$ne|$in|$nin|$gt|$gte|$lt|$lte|$like|$ilike]`，字符串/数字/日期（ISO 或 epoch ms）按列配置转换。本地化新增 `translation` 表与 `/api/translations`，storefront 在 `x-medusa-locale` 或 `locale` 参数存在时覆盖 product 的 `title/subtitle/description/handle` 和 variant `title`；未命中翻译时保持原值。
 
@@ -1567,7 +1567,9 @@ packages/commerce/
 - [x] 同一 store 的 `display_id` 从 1 单调递增（允许因事务回滚出现空洞）；不同 store 互不影响。
 - [x] `order_summary.totals` 与 cart 合计一致。
 - [x] `Idempotency-Key` 重放返回同一订单，不重复扣库存。
-- [ ] 订单软删除后不出现在列表，但 `with_deleted=true` 可查（订单尚无删除端点，留待需要时实现）。
+- [x] 订单软删除后不出现在列表，但 `with_deleted=true` 可查。
+
+（`POST /api/orders/:id/cancel` 释放 reservation 并置为 `canceled`；`POST /api/orders/:id/archive` 归档 completed/canceled；`DELETE /api/orders/:id` 为 admin 软删除，仅允许 `canceled`/`archived` 且无 active reservation 的订单；`with_deleted=true` 也仅 admin 可用，历史行不物理删除。）
 
 ---
 

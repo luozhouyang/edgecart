@@ -4,18 +4,40 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     ORDER_STATUSES,
+    archiveOrderForStore,
     buildFilterConditions,
+    cancelOrderForStore,
+    deletedResponse,
+    deleteOrderForStore,
     entityResponse,
     getOrderById,
+    hasStoreRole,
     listOrdersForStore,
     listResponse,
     order as orderTable,
     parseListParams,
     type OrderStatus,
+    type StoreRole,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+function readWithDeleted(
+    value: string | undefined,
+    role: StoreRole | undefined
+): boolean {
+    if (value !== "true") {
+        return false;
+    }
+    if (!role || !hasStoreRole(role, "admin")) {
+        throw new CommerceError(
+            "not_allowed",
+            "with_deleted requires a store admin"
+        );
+    }
+    return true;
+}
 
 function readStatus(value: string | undefined): OrderStatus | undefined {
     if (!value) {
@@ -49,6 +71,10 @@ router.get(
                 status: readStatus(c.req.query("status")),
                 customerId: c.req.query("customer_id") || undefined,
                 email: c.req.query("email") || undefined,
+                withDeleted: readWithDeleted(
+                    c.req.query("with_deleted"),
+                    c.get("membership")?.role
+                ),
                 extra: buildFilterConditions(
                     new URL(c.req.url).searchParams,
                     {
@@ -93,9 +119,54 @@ router.get(
         const order = await getOrderById(
             c.get("db"),
             c.get("storeId")!,
+            c.req.param("id"),
+            {
+                withDeleted: readWithDeleted(
+                    c.req.query("with_deleted"),
+                    c.get("membership")?.role
+                ),
+            }
+        );
+        return c.json(entityResponse("order", order));
+    }
+);
+
+router.post(
+    "/orders/:id/cancel",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const order = await cancelOrderForStore(
+            c.get("db"),
+            c.get("storeId")!,
             c.req.param("id")
         );
         return c.json(entityResponse("order", order));
+    }
+);
+
+router.post(
+    "/orders/:id/archive",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const order = await archiveOrderForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id")
+        );
+        return c.json(entityResponse("order", order));
+    }
+);
+
+router.delete(
+    "/orders/:id",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const id = c.req.param("id");
+        await deleteOrderForStore(c.get("db"), c.get("storeId")!, id);
+        return c.json(deletedResponse(id, "order"));
     }
 );
 

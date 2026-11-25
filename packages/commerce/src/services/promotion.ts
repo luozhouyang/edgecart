@@ -598,6 +598,40 @@ export async function removePromotionFromCartForStore(
     );
 }
 
+export interface CartPromotionOrderEntry {
+  id: string;
+  type: PromotionType;
+  createdAt: Date;
+}
+
+/**
+ * Orders cart promotions the way they are applied. Medusa applies buyget
+ * promotions before standard ones so buyget unit reservations are not consumed
+ * by earlier item discounts. Within each type group, manually linked
+ * promotions keep link order and automatic promotions keep creation order.
+ */
+export function compareCartPromotions(
+  a: CartPromotionOrderEntry,
+  b: CartPromotionOrderEntry,
+  linkOrder: Map<string, number>
+): number {
+  const aBuyGet = a.type === "buyget";
+  const bBuyGet = b.type === "buyget";
+  if (aBuyGet !== bBuyGet) {
+    return aBuyGet ? -1 : 1;
+  }
+
+  const aManual = linkOrder.has(a.id);
+  const bManual = linkOrder.has(b.id);
+  if (aManual !== bManual) {
+    return aManual ? -1 : 1;
+  }
+  if (aManual) {
+    return (linkOrder.get(a.id) ?? 0) - (linkOrder.get(b.id) ?? 0);
+  }
+  return a.createdAt.getTime() - b.createdAt.getTime();
+}
+
 export async function calculateCartPromotionsForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -666,17 +700,9 @@ export async function calculateCartPromotionsForStore(
   );
 
   const linkOrder = new Map(links.map((link, index) => [link.promotionId, index]));
-  const ordered = [...promotions].sort((a, b) => {
-    const aManual = linkOrder.has(a.id);
-    const bManual = linkOrder.has(b.id);
-    if (aManual !== bManual) {
-      return aManual ? -1 : 1;
-    }
-    if (aManual) {
-      return (linkOrder.get(a.id) ?? 0) - (linkOrder.get(b.id) ?? 0);
-    }
-    return a.createdAt.getTime() - b.createdAt.getTime();
-  });
+  const ordered = [...promotions].sort((a, b) =>
+    compareCartPromotions(a, b, linkOrder)
+  );
 
   const remainingItems = new Map(
     items.map((item) => [item.id, item.unitPrice * item.quantity])
@@ -930,10 +956,12 @@ export interface BuyGetApplicationMethodInput {
 /**
  * Validates the Medusa buyget contract at promotion creation/update time.
  *
- * A buyget promotion discounts `apply_to_quantity` units for every complete
- * group of `buy_rules_min_quantity` qualifying units. It can only target
- * items, and `max_quantity` (when present) caps the total discounted units,
- * so it must fit at least one full group.
+ * Each application reserves `buy_rules_min_quantity` buy units and then
+ * discounts `apply_to_quantity` target units, so one complete application
+ * consumes `buy_rules_min_quantity + apply_to_quantity` units. It can only
+ * target items, and `max_quantity` (when present) caps the total discounted
+ * units across complete applications, so it must fit at least one full
+ * application.
  */
 export function validateBuyGetApplicationMethod(
   method: BuyGetApplicationMethodInput
@@ -1044,25 +1072,52 @@ export interface BuyGetLineDiscount {
   amount: number;
 }
 
+interface BuyGetEligibleLine extends BuyGetLineInput {
+  /** Input position; stable tie-break for equal unit prices. */
+  index: number;
+}
+
 /**
  * Computes Medusa-aligned buyget discounts without touching the database.
  *
- * - One complete group of `buy_rules_min_quantity` qualifying units grants
- *   `apply_to_quantity` discounted units:
- *   `groups = floor(totalQuantity / buy_rules_min_quantity)`.
- * - `max_quantity`, when set, caps the total discounted units.
- * - `target_selection_strategy` orders the unit pool by unit price
- *   (`most_expensive_first` by default, `cheapest_first` when requested);
- *   line id and unit index break ties so the result is deterministic.
- * - Each discounted unit receives `round(unitPrice * value / 100)` for
- *   percentage promotions or `min(unitPrice, value)` for fixed ones, capped
- *   by the line's remaining discountable amount.
+ * Each application reserves `buy_rules_min_quantity` buy units and then
+ * discounts `apply_to_quantity` target units:
  *
- * Simplification versus Medusa: Medusa reserves the "buy X" units from the
- * highest-priced units first and discounts the leftover target units. This
- * implementation selects `groups * apply_to_quantity` discounted units
- * directly from the full qualifying pool, which matches the group model
- * documented for edgecart.
+ * - Buy units are always the most expensive remaining units (ties keep input
+ *   line order), independent of `target_selection_strategy`.
+ * - Target units come from the quantities left after the buy reservation and
+ *   follow `target_selection_strategy` (`most_expensive_first` by default,
+ *   `cheapest_first` when requested).
+ * - An application is only valid when the full `apply_to_quantity` remains
+ *   available after the buy reservation; quantities consumed by one
+ *   application are unavailable for later applications.
+ * - `max_quantity`, when set, caps the total discounted target units across
+ *   complete applications (null means unlimited). Because every complete
+ *   application discounts exactly `apply_to_quantity` units, a cap smaller
+ *   than one application yields no discount.
+ * - Each discounted unit receives `round(unitPrice * value / 100)` for
+ *   percentage promotions or `min(unitPrice, value)` for fixed ones. A line's
+ *   remaining discountable amount caps its awarded discount; when a line is
+ *   exhausted, the slot moves to the next eligible line instead of being
+ *   dropped.
+ *
+ * The implementation only works with line-level quantities (sort lines, then
+ * award counts), so a line's quantity never allocates per-unit objects and the
+ * cost stays O(lines log lines) regardless of quantity.
+ *
+ * Stacking model: applications reserve quantities first, then award money.
+ * When a line runs out of discountable amount, its unfilled target slots move
+ * to units that the reservation plan did not use (a leftover partial group),
+ * without disturbing the buy/target quantities reserved for other
+ * applications. This keeps the calculation deterministic and bounded while
+ * preserving "continue to the next eligible line" for all units that can
+ * still receive a discount.
+ *
+ * Simplification versus Medusa: Medusa has separate `buy_rules` and
+ * `target_rules`; edgecart stores one promotion rule set, so the same
+ * qualifying lines fill both roles. Medusa's target-only `is_discountable`
+ * filter and its "prefer buy items that cannot be targets" reservation
+ * heuristic therefore collapse into a single eligible set.
  */
 export function computeBuyGetDiscounts(
   method: BuyGetDiscountMethod,
@@ -1087,13 +1142,21 @@ export function computeBuyGetDiscounts(
     return [];
   }
 
-  const eligible = lines.filter(
-    (line) =>
+  if (!Number.isFinite(method.value) || method.value <= 0) {
+    return [];
+  }
+
+  const eligible: BuyGetEligibleLine[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (
       line.isDiscountable !== false &&
       line.unitPrice > 0 &&
       line.quantity > 0 &&
       line.remaining > 0
-  );
+    ) {
+      eligible.push({ ...line, index });
+    }
+  }
   if (eligible.length === 0) {
     return [];
   }
@@ -1102,61 +1165,432 @@ export function computeBuyGetDiscounts(
     (sum, line) => sum + line.quantity,
     0
   );
-  const groups = Math.floor(totalQuantity / buyMin);
-  if (groups === 0) {
-    return [];
-  }
+  const groupSize = buyMin + applyTo;
 
-  let discountedUnits = groups * applyTo;
+  // Each complete application consumes buyMin + applyTo units. A leftover
+  // partial group cannot form an application, so it is never consumed.
+  let applications = Math.floor(totalQuantity / groupSize);
   if (method.maxQuantity !== undefined && method.maxQuantity !== null) {
-    discountedUnits = Math.min(discountedUnits, method.maxQuantity);
+    applications = Math.min(
+      applications,
+      Math.floor(method.maxQuantity / applyTo)
+    );
   }
-  discountedUnits = Math.min(discountedUnits, totalQuantity);
-  if (discountedUnits <= 0) {
+  if (applications <= 0) {
     return [];
   }
 
-  const units: { lineId: string; unitPrice: number; index: number }[] = [];
-  for (const line of eligible) {
-    for (let index = 0; index < line.quantity; index += 1) {
-      units.push({ lineId: line.id, unitPrice: line.unitPrice, index });
+  const cheapestFirst =
+    method.targetSelectionStrategy === "cheapest_first";
+  const descending = [...eligible].sort(
+    (a, b) => b.unitPrice - a.unitPrice || a.index - b.index
+  );
+  const targetOrder = cheapestFirst
+    ? [...eligible].sort(
+        (a, b) => a.unitPrice - b.unitPrice || a.index - b.index
+      )
+    : descending;
+
+  // Count how many of each line's units play the buy and target roles in the
+  // base plan. Buy units always come from the descending (most expensive)
+  // side; target units are the next units per application.
+  const buyCounts = new Map<string, number>();
+  const targetCounts = new Map<string, number>();
+
+  if (cheapestFirst) {
+    assignCheapestFirstCounts(
+      descending,
+      totalQuantity,
+      applications,
+      buyMin,
+      applyTo,
+      buyCounts,
+      targetCounts
+    );
+  } else {
+    // Both roles consume from the descending stream; application k covers
+    // positions [k * groupSize, (k + 1) * groupSize), where the first buyMin
+    // positions are buy units and the rest are target units.
+    const consumed = applications * groupSize;
+    let position = 0;
+    for (const line of descending) {
+      const start = position;
+      const lastConsumed = Math.min(position + line.quantity - 1, consumed - 1);
+      const target = countTargetPositions(
+        start,
+        lastConsumed,
+        groupSize,
+        buyMin
+      );
+      targetCounts.set(line.id, target);
+      buyCounts.set(
+        line.id,
+        Math.max(0, lastConsumed - start + 1) - target
+      );
+      position += line.quantity;
     }
   }
-
-  const direction =
-    method.targetSelectionStrategy === "cheapest_first" ? 1 : -1;
-  units.sort(
-    (a, b) =>
-      direction * (a.unitPrice - b.unitPrice) ||
-      a.lineId.localeCompare(b.lineId) ||
-      a.index - b.index
-  );
 
   const remainingByLine = new Map(
     eligible.map((line) => [line.id, line.remaining])
   );
-  const totals = new Map<string, number>();
+  const totals: BuyGetLineDiscount[] = [];
 
-  for (const unit of units.slice(0, discountedUnits)) {
-    const available = remainingByLine.get(unit.lineId) ?? 0;
-    if (available <= 0) {
+  // Slots unfilled because a line ran out of discountable amount move to the
+  // next line in target order. Only units outside the base plan (leftovers
+  // that cannot form another application) can absorb them, so the total
+  // number of discounted target units never exceeds the application cap.
+  let carry = 0;
+
+  for (const line of targetOrder) {
+    const targetCount = targetCounts.get(line.id) ?? 0;
+    const freeUnits = Math.max(
+      0,
+      line.quantity - (buyCounts.get(line.id) ?? 0) - targetCount
+    );
+    const extra = Math.min(carry, freeUnits);
+    carry -= extra;
+    const slots = targetCount + extra;
+    if (slots <= 0) {
       continue;
     }
 
     const unitDiscount =
       method.type === "percentage"
-        ? Math.round((unit.unitPrice * method.value) / 100)
-        : Math.min(unit.unitPrice, method.value);
-    if (unitDiscount <= 0) {
+        ? Math.round((line.unitPrice * method.value) / 100)
+        : Math.min(line.unitPrice, method.value);
+    const available = remainingByLine.get(line.id) ?? 0;
+
+    if (available <= 0 || unitDiscount <= 0) {
+      carry += slots;
       continue;
     }
 
-    const amount = Math.min(unitDiscount, available);
-    remainingByLine.set(unit.lineId, available - amount);
-    totals.set(unit.lineId, (totals.get(unit.lineId) ?? 0) + amount);
+    const amount = Math.min(unitDiscount * slots, available);
+    const awardedUnits = Math.min(
+      slots,
+      Math.ceil(amount / unitDiscount)
+    );
+    if (awardedUnits < slots) {
+      carry += slots - awardedUnits;
+    }
+
+    remainingByLine.set(line.id, available - amount);
+    totals.push({ id: line.id, amount });
   }
 
-  return Array.from(totals, ([id, amount]) => ({ id, amount }));
+  return totals;
+}
+
+/**
+ * Assigns buy and target unit counts for `cheapest_first`.
+ *
+ * At the price-group level buy consumes the most expensive units and targets
+ * consume the cheapest units left after the buy reservation. When both roles
+ * reach the same equal-price group, price alone cannot decide which lines own
+ * the units: Medusa processes applications one at a time (buy reservation
+ * first, then targets), so same-price units are labelled in application
+ * order. This reproduces that chronological labelling with run-length
+ * arithmetic instead of per-unit or per-application loops.
+ */
+function assignCheapestFirstCounts(
+  descending: BuyGetEligibleLine[],
+  totalQuantity: number,
+  applications: number,
+  buyMin: number,
+  applyTo: number,
+  buyCounts: Map<string, number>,
+  targetCounts: Map<string, number>
+): void {
+  // `descending` is stable, so each price group is already in input order.
+  const groups: BuyGetEligibleLine[][] = [];
+  for (const line of descending) {
+    const group = groups[groups.length - 1];
+    if (group && group[0].unitPrice === line.unitPrice) {
+      group.push(line);
+    } else {
+      groups.push([line]);
+    }
+  }
+
+  const quantities = groups.map((group) =>
+    group.reduce((sum, line) => sum + line.quantity, 0)
+  );
+  const buyPerGroup = quantities.map(() => 0);
+  const targetPerGroup = quantities.map(() => 0);
+
+  let remaining = applications * buyMin;
+  for (let index = 0; index < groups.length && remaining > 0; index += 1) {
+    buyPerGroup[index] = Math.min(remaining, quantities[index]);
+    remaining -= buyPerGroup[index];
+  }
+
+  remaining = applications * applyTo;
+  for (
+    let index = groups.length - 1;
+    index >= 0 && remaining > 0;
+    index -= 1
+  ) {
+    const available = quantities[index] - buyPerGroup[index];
+    targetPerGroup[index] = Math.min(remaining, available);
+    remaining -= targetPerGroup[index];
+  }
+
+  let higherQuantity = 0;
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index];
+    const quantity = quantities[index];
+    const buy = buyPerGroup[index];
+    const target = targetPerGroup[index];
+
+    if (buy > 0 && target > 0) {
+      assignBoundaryGroupCounts(
+        group,
+        buy,
+        target,
+        higherQuantity,
+        totalQuantity - higherQuantity - quantity,
+        applications,
+        buyMin,
+        applyTo,
+        buyCounts,
+        targetCounts
+      );
+    } else {
+      // A group consumed by one role only is consumed from its input-order
+      // start: buy reservations and target selections both walk a price group
+      // in input order.
+      const counts = buy > 0 ? buyCounts : targetCounts;
+      const assignedUnits = buy > 0 ? buy : target;
+      let offset = 0;
+      for (const line of group) {
+        counts.set(
+          line.id,
+          countRangeOverlap(
+            offset,
+            offset + line.quantity - 1,
+            0,
+            assignedUnits - 1
+          )
+        );
+        offset += line.quantity;
+      }
+    }
+
+    higherQuantity += quantity;
+  }
+}
+
+/**
+ * Labels the units of the one price group that both roles consume.
+ *
+ * Buy demand covers the first `buyUnits` units of the group and target demand
+ * the next `targetUnits` units per application, but the two are interleaved by
+ * application: each action reserves its buy units before selecting targets.
+ * Actions are grouped into run-length segments so the label sequence can be
+ * applied to the group's input-order unit ranges arithmetically.
+ */
+function assignBoundaryGroupCounts(
+  group: BuyGetEligibleLine[],
+  buyUnits: number,
+  targetUnits: number,
+  higherUnits: number,
+  lowerUnits: number,
+  applications: number,
+  buyMin: number,
+  applyTo: number,
+  buyCounts: Map<string, number>,
+  targetCounts: Map<string, number>
+): void {
+  const buyFirst = Math.floor(higherUnits / buyMin) + 1;
+  const buyLast = Math.floor((higherUnits + buyUnits - 1) / buyMin) + 1;
+  const targetFirst = Math.floor(lowerUnits / applyTo) + 1;
+  const targetLast = Math.floor((lowerUnits + targetUnits - 1) / applyTo) + 1;
+
+  const buyAt = (action: number) =>
+    countRangeOverlap(
+      (action - 1) * buyMin,
+      action * buyMin - 1,
+      higherUnits,
+      higherUnits + buyUnits - 1
+    );
+  const targetAt = (action: number) =>
+    countRangeOverlap(
+      (action - 1) * applyTo,
+      action * applyTo - 1,
+      lowerUnits,
+      lowerUnits + targetUnits - 1
+    );
+
+  interface Segment {
+    count: number;
+    buy: number;
+    target: number;
+  }
+
+  const specials = Array.from(
+    new Set([buyFirst, buyLast, targetFirst, targetLast])
+  ).sort((a, b) => a - b);
+
+  const segments: Segment[] = [];
+  let previous = 1;
+
+  for (const action of specials) {
+    if (action < 1 || action > applications) {
+      continue;
+    }
+    if (action > previous) {
+      segments.push({
+        count: action - previous,
+        buy:
+          previous >= buyFirst && action - 1 <= buyLast ? buyMin : 0,
+        target:
+          previous >= targetFirst && action - 1 <= targetLast
+            ? applyTo
+            : 0,
+      });
+    }
+    segments.push({
+      count: 1,
+      buy: buyAt(action),
+      target: targetAt(action),
+    });
+    previous = action + 1;
+  }
+
+  if (previous <= applications) {
+    segments.push({
+      count: applications - previous + 1,
+      buy: previous >= buyFirst && applications <= buyLast ? buyMin : 0,
+      target:
+        previous >= targetFirst && applications <= targetLast
+          ? applyTo
+          : 0,
+    });
+  }
+
+  const buyTotals = new Map<string, number>();
+  const targetTotals = new Map<string, number>();
+  let cursor = 0;
+
+  for (const segment of segments) {
+    const period = segment.buy + segment.target;
+    if (period === 0) {
+      continue;
+    }
+
+    const segmentUnits = segment.count * period;
+    const segmentStart = cursor;
+    const segmentEnd = cursor + segmentUnits - 1;
+
+    let offset = 0;
+    for (const line of group) {
+      const from = Math.max(offset, segmentStart);
+      const to = Math.min(offset + line.quantity - 1, segmentEnd);
+      if (from <= to) {
+        const localFrom = from - segmentStart;
+        const localTo = to - segmentStart;
+        const lineBuy = countBuyInPeriodicRange(
+          localFrom,
+          localTo,
+          period,
+          segment.buy
+        );
+        buyTotals.set(line.id, (buyTotals.get(line.id) ?? 0) + lineBuy);
+        targetTotals.set(
+          line.id,
+          (targetTotals.get(line.id) ?? 0) + (to - from + 1 - lineBuy)
+        );
+      }
+      offset += line.quantity;
+    }
+
+    cursor += segmentUnits;
+  }
+
+  for (const line of group) {
+    buyCounts.set(line.id, buyTotals.get(line.id) ?? 0);
+    targetCounts.set(line.id, targetTotals.get(line.id) ?? 0);
+  }
+}
+
+/**
+ * Counts "buy" positions in `[start, endInclusive]` for a repeating block of
+ * `buyUnits` buy positions followed by target positions up to `period`.
+ */
+function countBuyInPeriodicRange(
+  start: number,
+  endInclusive: number,
+  period: number,
+  buyUnits: number
+): number {
+  if (endInclusive < start) {
+    return 0;
+  }
+  return (
+    countBuyBefore(endInclusive + 1, period, buyUnits) -
+    countBuyBefore(start, period, buyUnits)
+  );
+}
+
+function countBuyBefore(
+  positionCount: number,
+  period: number,
+  buyUnits: number
+): number {
+  if (positionCount <= 0) {
+    return 0;
+  }
+  return (
+    Math.floor(positionCount / period) * buyUnits +
+    Math.min(positionCount % period, buyUnits)
+  );
+}
+
+/**
+ * Counts positions in `[start, endInclusive]` whose remainder modulo
+ * `groupSize` falls in the target part `[buyMin, groupSize)`.
+ */
+function countTargetPositions(
+  start: number,
+  endInclusive: number,
+  groupSize: number,
+  buyMin: number
+): number {
+  if (endInclusive < start) {
+    return 0;
+  }
+  return (
+    countTargetPositionsBefore(endInclusive + 1, groupSize, buyMin) -
+    countTargetPositionsBefore(start, groupSize, buyMin)
+  );
+}
+
+function countTargetPositionsBefore(
+  positionCount: number,
+  groupSize: number,
+  buyMin: number
+): number {
+  if (positionCount <= 0) {
+    return 0;
+  }
+  const fullGroups = Math.floor(positionCount / groupSize);
+  const remainder = positionCount % groupSize;
+  return (
+    fullGroups * (groupSize - buyMin) +
+    Math.max(0, remainder - buyMin)
+  );
+}
+
+function countRangeOverlap(
+  start: number,
+  endInclusive: number,
+  rangeStart: number,
+  rangeEndInclusive: number
+): number {
+  const from = Math.max(start, rangeStart);
+  const to = Math.min(endInclusive, rangeEndInclusive);
+  return to >= from ? to - from + 1 : 0;
 }
 
 export interface DiscountInput {

@@ -58,6 +58,13 @@ import {
 import { calculateCartTaxLinesForStore } from "./tax";
 import { assertSalesChannelsForStore } from "./sales-channels";
 
+/**
+ * Upper bound for a single cart line's quantity. Promotions and totals are
+ * recalculated on every cart read, so unbounded line quantities would make
+ * those reads disproportionately expensive.
+ */
+export const MAX_CART_LINE_QUANTITY = 10_000;
+
 export async function createCartForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -399,6 +406,13 @@ export async function addLineItemToCart(
   const quantity = existing
     ? existing.quantity + input.quantity
     : input.quantity;
+
+  if (quantity > MAX_CART_LINE_QUANTITY) {
+    throw new CommerceError(
+      "invalid_data",
+      `cart line quantity cannot exceed ${MAX_CART_LINE_QUANTITY}`
+    );
+  }
 
   // Quantity tiers live on the price list, so the unit price must be
   // re-resolved for the resulting line quantity, not just the new quantity.
@@ -1408,6 +1422,12 @@ function parseQuantity(
     throw new CommerceError(
       "invalid_data",
       `${field} must be an integer >= ${minimum}`
+    );
+  }
+  if (value > MAX_CART_LINE_QUANTITY) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must be an integer <= ${MAX_CART_LINE_QUANTITY}`
     );
   }
   return value;

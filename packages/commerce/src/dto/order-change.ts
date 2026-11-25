@@ -74,6 +74,7 @@ export interface OrderReturnDTO {
   refund_amount: number;
   items: OrderReturnItemDTO[];
   received_at: string | null;
+  refunded_at: string | null;
   canceled_at: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
@@ -85,6 +86,8 @@ export interface OrderClaimItemDTO {
   claim_id: string;
   item_id: string;
   quantity: number;
+  received_quantity: number;
+  damaged_quantity: number;
   reason: string | null;
   note: string | null;
   metadata: Record<string, unknown>;
@@ -98,6 +101,8 @@ export interface OrderClaimDTO {
   status: string;
   refund_amount: number;
   items: OrderClaimItemDTO[];
+  received_at: string | null;
+  refunded_at: string | null;
   canceled_at: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
@@ -111,6 +116,8 @@ export interface OrderExchangeItemDTO {
   item_id: string | null;
   variant_id: string | null;
   quantity: number;
+  received_quantity: number;
+  damaged_quantity: number;
   metadata: Record<string, unknown>;
 }
 
@@ -119,8 +126,11 @@ export interface OrderExchangeDTO {
   order_id: string;
   order_change_id: string | null;
   status: string;
+  refund_amount: number;
   return_items: OrderExchangeItemDTO[];
   additional_items: OrderExchangeItemDTO[];
+  received_at: string | null;
+  refunded_at: string | null;
   canceled_at: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
@@ -195,6 +205,7 @@ export function toOrderReturnDTO(
     refund_amount: row.refundAmount,
     items: items.map(toOrderReturnItemDTO),
     received_at: toIso(row.receivedAt),
+    refunded_at: toIso(row.refundedAt),
     canceled_at: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
@@ -210,6 +221,8 @@ export function toOrderClaimItemDTO(
     claim_id: row.claimId,
     item_id: row.itemId,
     quantity: row.quantity,
+    received_quantity: row.receivedQuantity,
+    damaged_quantity: row.damagedQuantity,
     reason: row.reason ?? null,
     note: row.note ?? null,
     metadata: row.metadata ?? {},
@@ -228,6 +241,8 @@ export function toOrderClaimDTO(
     status: row.status,
     refund_amount: row.refundAmount,
     items: items.map(toOrderClaimItemDTO),
+    received_at: toIso(row.receivedAt),
+    refunded_at: toIso(row.refundedAt),
     canceled_at: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
@@ -245,6 +260,8 @@ export function toOrderExchangeItemDTO(
     item_id: row.itemId ?? null,
     variant_id: row.variantId ?? null,
     quantity: row.quantity,
+    received_quantity: row.receivedQuantity,
+    damaged_quantity: row.damagedQuantity,
     metadata: row.metadata ?? {},
   };
 }
@@ -258,12 +275,15 @@ export function toOrderExchangeDTO(
     order_id: row.orderId,
     order_change_id: row.orderChangeId ?? null,
     status: row.status,
+    refund_amount: row.refundAmount,
     return_items: items
       .filter((item) => item.type === "return")
       .map(toOrderExchangeItemDTO),
     additional_items: items
       .filter((item) => item.type === "add")
       .map(toOrderExchangeItemDTO),
+    received_at: toIso(row.receivedAt),
+    refunded_at: toIso(row.refundedAt),
     canceled_at: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),

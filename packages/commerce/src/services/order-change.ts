@@ -7,8 +7,10 @@ import {
   isNull,
   sql,
 } from "drizzle-orm";
+import { inChunks } from "../common/chunks";
 import { CommerceError } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
+import { computeAmountTotals, type LineTotals } from "../common/totals";
 import {
   expectObject,
   optionalMetadata,
@@ -39,8 +41,10 @@ import {
 } from "../schema/catalog";
 import {
   order,
+  orderAddress,
   orderItem,
   orderLineItem,
+  orderLineItemTaxLine,
   orderSummary,
 } from "../schema/order";
 import {
@@ -54,6 +58,7 @@ import {
   orderReturnItem,
   type ClaimType,
   type ExchangeItemType,
+  type ReturnStatus,
 } from "../schema/order-change";
 import { fulfillment } from "../schema/fulfillment";
 import {
@@ -64,6 +69,7 @@ import {
 } from "../schema/inventory";
 import { buildOutboxEventStatement } from "./observability";
 import { resolvePriceForVariant } from "./pricing";
+import { calculateCartTaxLinesForStore } from "./tax";
 
 interface ChangeItemInput {
   id: string;
@@ -81,7 +87,14 @@ interface InventoryAllocation {
   item_id: string;
   inventory_item_id: string;
   location_id: string;
+  /** Component units consumed by the fulfillment. */
   quantity: number;
+  required_quantity?: number;
+}
+
+interface LineComponentRequirements {
+  managesInventory: boolean;
+  components: Map<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,18 +201,19 @@ export async function listReturnsForStore(
     return [];
   }
 
-  const items = await db
-    .select()
-    .from(orderReturnItem)
-    .where(
-      and(
-        eq(orderReturnItem.storeId, storeId),
-        inArray(
-          orderReturnItem.returnId,
-          rows.map((row) => row.id)
+  const items = await inChunks(
+    rows.map((row) => row.id),
+    (part) =>
+      db
+        .select()
+        .from(orderReturnItem)
+        .where(
+          and(
+            eq(orderReturnItem.storeId, storeId),
+            inArray(orderReturnItem.returnId, part)
+          )
         )
-      )
-    );
+  );
 
   return rows.map((row) =>
     toOrderReturnDTO(
@@ -238,6 +252,7 @@ export async function receiveReturnForStore(
   if (returnRow.status === "canceled") {
     throw new CommerceError("conflict", "Return is canceled");
   }
+  await assertChangeConfirmed(db, storeId, returnRow.orderChangeId);
 
   const input = parseReceiveInput(body);
   const returnItems = await db
@@ -268,21 +283,13 @@ export async function receiveReturnForStore(
     }
   }
 
-  const latestOrderItems = await loadLatestOrderItems(
-    db,
-    storeId,
-    returnRow.orderId
-  );
-  const priorReceived = await loadReceivedByLine(
-    db,
-    storeId,
-    returnRow.orderId
-  );
-  const allocations = await loadAllocationsByLine(
-    db,
-    storeId,
-    returnRow.orderId
-  );
+  const [latestOrderItems, priorReceived, allocations, requirements] =
+    await Promise.all([
+      loadLatestOrderItems(db, storeId, returnRow.orderId),
+      loadReceivedByLine(db, storeId, returnRow.orderId),
+      loadAllocationsByLine(db, storeId, returnRow.orderId),
+      loadComponentRequirements(db, storeId, returnRow.orderId),
+    ]);
 
   const statements: unknown[] = [];
   const now = new Date();
@@ -302,12 +309,14 @@ export async function receiveReturnForStore(
     }
 
     if (quantity > 0 || damaged > 0) {
+      // Relative increments are safe under concurrent receipts; the receipt
+      // cap trigger rejects any cumulative overflow.
       statements.push(
         db
           .update(orderReturnItem)
           .set({
-            receivedQuantity: nextReceived,
-            damagedQuantity: item.damagedQuantity + damaged,
+            receivedQuantity: sql`${orderReturnItem.receivedQuantity} + ${quantity}`,
+            damagedQuantity: sql`${orderReturnItem.damagedQuantity} + ${damaged}`,
           })
           .where(eq(orderReturnItem.id, item.id))
       );
@@ -320,26 +329,22 @@ export async function receiveReturnForStore(
           db
             .update(orderItem)
             .set({
-              returnReceivedQuantity:
-                orderItemRow.returnReceivedQuantity + quantity,
+              returnReceivedQuantity: sql`${orderItem.returnReceivedQuantity} + ${quantity}`,
             })
             .where(eq(orderItem.id, orderItemRow.id))
         );
       }
 
-      const restockQuantity = Math.max(
-        0,
-        quantity - damaged
-      );
-      const prior = priorReceived.get(item.itemId) ?? 0;
       enqueueRestock(
         db,
         statements,
         storeId,
         item.itemId,
-        restockQuantity,
-        prior,
-        allocations
+        quantity,
+        damaged,
+        priorReceived.get(item.itemId) ?? 0,
+        allocations,
+        requirements
       );
     }
   }
@@ -360,7 +365,12 @@ export async function receiveReturnForStore(
           ? { receivedAt: now }
           : {}),
       })
-      .where(eq(orderReturn.id, returnId))
+      .where(
+        and(
+          eq(orderReturn.id, returnId),
+          eq(orderReturn.storeId, storeId)
+        )
+      )
   );
   statements.push(
     buildOutboxEventStatement(db, {
@@ -378,6 +388,63 @@ export async function receiveReturnForStore(
   );
 
   await db.batch(statements as never);
+
+  await refreshReturnStatus(db, storeId, returnId);
+
+  return await getReturnForStore(db, storeId, returnId);
+}
+
+export async function refundReturnForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  returnId: string,
+  body: unknown
+): Promise<OrderReturnDTO> {
+  const returnRow = await getReturnRow(db, storeId, returnId);
+  if (returnRow.status === "canceled") {
+    throw new CommerceError("conflict", "Return is canceled");
+  }
+  if (returnRow.status === "requested") {
+    throw new CommerceError(
+      "conflict",
+      "Return must be received before refunding"
+    );
+  }
+
+  const items = await db
+    .select()
+    .from(orderReturnItem)
+    .where(
+      and(
+        eq(orderReturnItem.storeId, storeId),
+        eq(orderReturnItem.returnId, returnId)
+      )
+    );
+  const lines = await loadOrderLinesByIds(
+    db,
+    storeId,
+    items.map((item) => item.itemId)
+  );
+  const maxRefundable = items.reduce((sum, item) => {
+    const line = lines.get(item.itemId);
+    return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
+  }, 0);
+
+  const amount = parseRefundAmount(
+    body,
+    maxRefundable,
+    returnRow.refundAmount
+  );
+
+  await db
+    .update(orderReturn)
+    .set({
+      refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
+      refundedAt: new Date(),
+    })
+    .where(
+      and(eq(orderReturn.id, returnId), eq(orderReturn.storeId, storeId))
+    );
 
   return await getReturnForStore(db, storeId, returnId);
 }
@@ -567,18 +634,19 @@ export async function listClaimsForStore(
     return [];
   }
 
-  const items = await db
-    .select()
-    .from(orderClaimItem)
-    .where(
-      and(
-        eq(orderClaimItem.storeId, storeId),
-        inArray(
-          orderClaimItem.claimId,
-          rows.map((row) => row.id)
+  const items = await inChunks(
+    rows.map((row) => row.id),
+    (part) =>
+      db
+        .select()
+        .from(orderClaimItem)
+        .where(
+          and(
+            eq(orderClaimItem.storeId, storeId),
+            inArray(orderClaimItem.claimId, part)
+          )
         )
-      )
-    );
+  );
 
   return rows.map((row) =>
     toOrderClaimDTO(
@@ -616,6 +684,192 @@ export async function getClaimForStore(
     );
 
   return toOrderClaimDTO(row, items);
+}
+
+export async function receiveClaimForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  claimId: string,
+  body: unknown
+): Promise<OrderClaimDTO> {
+  const [claimRow] = await db
+    .select()
+    .from(orderClaim)
+    .where(
+      and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+    )
+    .limit(1);
+
+  if (!claimRow) {
+    throw new CommerceError("not_found", "Claim not found");
+  }
+  if (claimRow.status === "canceled") {
+    throw new CommerceError("conflict", "Claim is canceled");
+  }
+  await assertChangeConfirmed(db, storeId, claimRow.orderChangeId);
+
+  const input = parseReceiveInput(body);
+  const claimItems = await db
+    .select()
+    .from(orderClaimItem)
+    .where(
+      and(
+        eq(orderClaimItem.storeId, storeId),
+        eq(orderClaimItem.claimId, claimId)
+      )
+    );
+  const itemById = new Map(claimItems.map((item) => [item.id, item]));
+
+  for (const received of input) {
+    const item = itemById.get(received.id);
+    if (!item) {
+      throw new CommerceError(
+        "not_found",
+        `Claim item not found: ${received.id}`
+      );
+    }
+    const remaining = item.quantity - item.receivedQuantity;
+    if (received.quantity > remaining) {
+      throw new CommerceError(
+        "invalid_data",
+        `quantity exceeds remaining ${remaining} for ${received.id}`
+      );
+    }
+  }
+
+  const context = await loadReceiveContext(db, storeId, claimRow.orderId);
+  const statements: unknown[] = [];
+  let allReceived = true;
+  let anyReceived = false;
+
+  for (const item of claimItems) {
+    const received = input.find((entry) => entry.id === item.id);
+    const quantity = received?.quantity ?? 0;
+    const damaged = received?.damagedQuantity ?? 0;
+    const nextReceived = item.receivedQuantity + quantity;
+    anyReceived ||= nextReceived > 0;
+    allReceived &&= nextReceived >= item.quantity;
+
+    if (quantity > 0 || damaged > 0) {
+      statements.push(
+        db
+          .update(orderClaimItem)
+          .set({
+            receivedQuantity: sql`${orderClaimItem.receivedQuantity} + ${quantity}`,
+            damagedQuantity: sql`${orderClaimItem.damagedQuantity} + ${damaged}`,
+          })
+          .where(eq(orderClaimItem.id, item.id))
+      );
+    }
+
+    enqueueReceivedUnitStatements(
+      db,
+      statements,
+      storeId,
+      context,
+      item.itemId,
+      quantity,
+      damaged
+    );
+  }
+
+  const status: ReturnStatus =
+    allReceived && anyReceived
+      ? "received"
+      : anyReceived
+        ? "partially_received"
+        : claimRow.status;
+
+  statements.push(
+    db
+      .update(orderClaim)
+      .set({
+        status,
+        ...(status === "received" && !claimRow.receivedAt
+          ? { receivedAt: new Date() }
+          : {}),
+      })
+      .where(
+        and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "claim.received",
+      aggregateType: "claim",
+      aggregateId: claimId,
+      payload: {
+        claim_id: claimId,
+        order_id: claimRow.orderId,
+        status,
+        items: input,
+      },
+    })
+  );
+
+  await db.batch(statements as never);
+
+  return await getClaimForStore(db, storeId, claimId);
+}
+
+export async function refundClaimForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  claimId: string,
+  body: unknown
+): Promise<OrderClaimDTO> {
+  const [claimRow] = await db
+    .select()
+    .from(orderClaim)
+    .where(
+      and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+    )
+    .limit(1);
+
+  if (!claimRow) {
+    throw new CommerceError("not_found", "Claim not found");
+  }
+  if (claimRow.status === "canceled") {
+    throw new CommerceError("conflict", "Claim is canceled");
+  }
+  if (claimRow.status === "requested") {
+    throw new CommerceError(
+      "conflict",
+      "Claim must be received before refunding"
+    );
+  }
+
+  const items = await db
+    .select()
+    .from(orderClaimItem)
+    .where(
+      and(
+        eq(orderClaimItem.storeId, storeId),
+        eq(orderClaimItem.claimId, claimId)
+      )
+    );
+  const lines = await loadOrderLinesByIds(
+    db,
+    storeId,
+    items.map((item) => item.itemId)
+  );
+  const maxRefundable = items.reduce((sum, item) => {
+    const line = lines.get(item.itemId);
+    return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
+  }, 0);
+
+  const amount = parseRefundAmount(body, maxRefundable, claimRow.refundAmount);
+
+  await db
+    .update(orderClaim)
+    .set({
+      refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
+      refundedAt: new Date(),
+    })
+    .where(
+      and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+    );
+
+  return await getClaimForStore(db, storeId, claimId);
 }
 
 // ---------------------------------------------------------------------------
@@ -737,18 +991,19 @@ export async function listExchangesForStore(
     return [];
   }
 
-  const items = await db
-    .select()
-    .from(orderExchangeItem)
-    .where(
-      and(
-        eq(orderExchangeItem.storeId, storeId),
-        inArray(
-          orderExchangeItem.exchangeId,
-          rows.map((row) => row.id)
+  const items = await inChunks(
+    rows.map((row) => row.id),
+    (part) =>
+      db
+        .select()
+        .from(orderExchangeItem)
+        .where(
+          and(
+            eq(orderExchangeItem.storeId, storeId),
+            inArray(orderExchangeItem.exchangeId, part)
+          )
         )
-      )
-    );
+  );
 
   return rows.map((row) =>
     toOrderExchangeDTO(
@@ -789,6 +1044,218 @@ export async function getExchangeForStore(
     );
 
   return toOrderExchangeDTO(row, items);
+}
+
+export async function receiveExchangeForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  exchangeId: string,
+  body: unknown
+): Promise<OrderExchangeDTO> {
+  const [exchangeRow] = await db
+    .select()
+    .from(orderExchange)
+    .where(
+      and(
+        eq(orderExchange.id, exchangeId),
+        eq(orderExchange.storeId, storeId)
+      )
+    )
+    .limit(1);
+
+  if (!exchangeRow) {
+    throw new CommerceError("not_found", "Exchange not found");
+  }
+  if (exchangeRow.status === "canceled") {
+    throw new CommerceError("conflict", "Exchange is canceled");
+  }
+  await assertChangeConfirmed(db, storeId, exchangeRow.orderChangeId);
+
+  const input = parseReceiveInput(body);
+  const exchangeItems = await db
+    .select()
+    .from(orderExchangeItem)
+    .where(
+      and(
+        eq(orderExchangeItem.storeId, storeId),
+        eq(orderExchangeItem.exchangeId, exchangeId),
+        eq(orderExchangeItem.type, "return")
+      )
+    );
+  const itemById = new Map(exchangeItems.map((item) => [item.id, item]));
+
+  for (const received of input) {
+    const item = itemById.get(received.id);
+    if (!item) {
+      throw new CommerceError(
+        "not_found",
+        `Exchange return item not found: ${received.id}`
+      );
+    }
+    const remaining = item.quantity - item.receivedQuantity;
+    if (received.quantity > remaining) {
+      throw new CommerceError(
+        "invalid_data",
+        `quantity exceeds remaining ${remaining} for ${received.id}`
+      );
+    }
+  }
+
+  const context = await loadReceiveContext(
+    db,
+    storeId,
+    exchangeRow.orderId
+  );
+  const statements: unknown[] = [];
+  let allReceived = true;
+  let anyReceived = false;
+
+  for (const item of exchangeItems) {
+    const received = input.find((entry) => entry.id === item.id);
+    const quantity = received?.quantity ?? 0;
+    const damaged = received?.damagedQuantity ?? 0;
+    const nextReceived = item.receivedQuantity + quantity;
+    anyReceived ||= nextReceived > 0;
+    allReceived &&= nextReceived >= item.quantity;
+
+    if (quantity > 0 || damaged > 0) {
+      statements.push(
+        db
+          .update(orderExchangeItem)
+          .set({
+            receivedQuantity: sql`${orderExchangeItem.receivedQuantity} + ${quantity}`,
+            damagedQuantity: sql`${orderExchangeItem.damagedQuantity} + ${damaged}`,
+          })
+          .where(eq(orderExchangeItem.id, item.id))
+      );
+    }
+
+    if (item.itemId) {
+      enqueueReceivedUnitStatements(
+        db,
+        statements,
+        storeId,
+        context,
+        item.itemId,
+        quantity,
+        damaged
+      );
+    }
+  }
+
+  const status: ReturnStatus =
+    allReceived && anyReceived
+      ? "received"
+      : anyReceived
+        ? "partially_received"
+        : exchangeRow.status;
+
+  statements.push(
+    db
+      .update(orderExchange)
+      .set({
+        status,
+        ...(status === "received" && !exchangeRow.receivedAt
+          ? { receivedAt: new Date() }
+          : {}),
+      })
+      .where(
+        and(
+          eq(orderExchange.id, exchangeId),
+          eq(orderExchange.storeId, storeId)
+        )
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "exchange.received",
+      aggregateType: "exchange",
+      aggregateId: exchangeId,
+      payload: {
+        exchange_id: exchangeId,
+        order_id: exchangeRow.orderId,
+        status,
+        items: input,
+      },
+    })
+  );
+
+  await db.batch(statements as never);
+
+  return await getExchangeForStore(db, storeId, exchangeId);
+}
+
+export async function refundExchangeForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  exchangeId: string,
+  body: unknown
+): Promise<OrderExchangeDTO> {
+  const [exchangeRow] = await db
+    .select()
+    .from(orderExchange)
+    .where(
+      and(
+        eq(orderExchange.id, exchangeId),
+        eq(orderExchange.storeId, storeId)
+      )
+    )
+    .limit(1);
+
+  if (!exchangeRow) {
+    throw new CommerceError("not_found", "Exchange not found");
+  }
+  if (exchangeRow.status === "canceled") {
+    throw new CommerceError("conflict", "Exchange is canceled");
+  }
+  if (exchangeRow.status === "requested") {
+    throw new CommerceError(
+      "conflict",
+      "Exchange must be received before refunding"
+    );
+  }
+
+  const items = await db
+    .select()
+    .from(orderExchangeItem)
+    .where(
+      and(
+        eq(orderExchangeItem.storeId, storeId),
+        eq(orderExchangeItem.exchangeId, exchangeId),
+        eq(orderExchangeItem.type, "return")
+      )
+    );
+  const lines = await loadOrderLinesByIds(
+    db,
+    storeId,
+    items
+      .map((item) => item.itemId)
+      .filter((id): id is string => Boolean(id))
+  );
+  const maxRefundable = items.reduce((sum, item) => {
+    const line = item.itemId ? lines.get(item.itemId) : undefined;
+    return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
+  }, 0);
+
+  const amount = parseRefundAmount(
+    body,
+    maxRefundable,
+    exchangeRow.refundAmount
+  );
+
+  await db
+    .update(orderExchange)
+    .set({
+      refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
+      refundedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(orderExchange.id, exchangeId),
+        eq(orderExchange.storeId, storeId)
+      )
+    );
+
+  return await getExchangeForStore(db, storeId, exchangeId);
 }
 
 // ---------------------------------------------------------------------------
@@ -840,12 +1307,26 @@ export async function confirmOrderChangeForStore(
   }
 
   const orderRow = await getOrderRow(db, storeId, changeRow.orderId);
+  if (orderRow.status === "canceled" || orderRow.status === "archived") {
+    throw new CommerceError(
+      "conflict",
+      `Order is ${orderRow.status}`
+    );
+  }
   const newVersion = orderRow.version + 1;
   const statements: unknown[] = [];
   let addedTotal = 0;
+  let addedTotals: LineTotals[] = [];
 
   if (changeRow.type === "return" || changeRow.type === "claim") {
     const items = await loadChangeEntityItems(db, storeId, changeRow);
+    await validateReturnableItems(
+      db,
+      storeId,
+      changeRow.orderId,
+      { items, body: {} },
+      changeRow.id
+    );
     statements.push(
       ...(await buildRequestedStatements(
         db,
@@ -869,18 +1350,32 @@ export async function confirmOrderChangeForStore(
       );
 
     const returnItems = items.filter((item) => item.type === "return");
+    const returnPayload = returnItems.map((item) => ({
+      id: item.itemId!,
+      quantity: item.quantity,
+    }));
+    await validateReturnableItems(
+      db,
+      storeId,
+      changeRow.orderId,
+      { items: returnPayload, body: {} },
+      changeRow.id
+    );
     statements.push(
       ...(await buildRequestedStatements(
         db,
         storeId,
         changeRow.orderId,
         newVersion,
-        returnItems.map((item) => ({
-          id: item.itemId!,
-          quantity: item.quantity,
-        })),
+        returnPayload,
         "increase"
       ))
+    );
+
+    const taxAddress = await loadOrderTaxAddress(
+      db,
+      storeId,
+      orderRow.shippingAddressId
     );
 
     for (const item of items.filter((entry) => entry.type === "add")) {
@@ -892,7 +1387,8 @@ export async function confirmOrderChangeForStore(
         newVersion,
         item.variantId!,
         item.quantity,
-        changeRow.id
+        changeRow.id,
+        taxAddress
       );
       statements.push(...added.statements);
       statements.push(
@@ -902,6 +1398,7 @@ export async function confirmOrderChangeForStore(
           .where(eq(orderExchangeItem.id, item.id))
       );
       addedTotal += added.amount;
+      addedTotals.push(added.totals);
     }
   }
 
@@ -914,13 +1411,28 @@ export async function confirmOrderChangeForStore(
     const totals = {
       ...(latestSummary.totals as unknown as OrderTotalsDTO),
     };
-    if (addedTotal > 0) {
-      totals.item_total += addedTotal;
-      totals.item_subtotal += addedTotal;
-      totals.original_item_total += addedTotal;
-      totals.original_item_subtotal += addedTotal;
-      totals.total += addedTotal;
-      totals.subtotal += addedTotal;
+    if (addedTotals.length > 0) {
+      const sum = (pick: (line: LineTotals) => number) =>
+        addedTotals.reduce((acc, line) => acc + pick(line), 0);
+
+      const itemTotal = sum((line) => line.total);
+      const itemSubtotal = sum((line) => line.subtotal);
+      const itemTaxTotal = sum((line) => line.tax_total);
+      const originalItemTotal = sum((line) => line.original_total);
+      const originalItemSubtotal = sum((line) => line.original_subtotal);
+      const originalItemTaxTotal = sum(
+        (line) => line.original_tax_total
+      );
+
+      totals.item_total += itemTotal;
+      totals.item_subtotal += itemSubtotal;
+      totals.item_tax_total += itemTaxTotal;
+      totals.original_item_total += originalItemTotal;
+      totals.original_item_subtotal += originalItemSubtotal;
+      totals.original_item_tax_total += originalItemTaxTotal;
+      totals.total += itemTotal;
+      totals.subtotal += itemSubtotal;
+      totals.tax_total += itemTaxTotal;
     }
     statements.push(
       db.insert(orderSummary).values({
@@ -940,7 +1452,8 @@ export async function confirmOrderChangeForStore(
       .where(
         and(
           eq(order.id, changeRow.orderId),
-          eq(order.storeId, storeId)
+          eq(order.storeId, storeId),
+          eq(order.version, orderRow.version)
         )
       ),
     db
@@ -951,7 +1464,12 @@ export async function confirmOrderChangeForStore(
         confirmedBy: actorId ?? null,
         confirmedAt: new Date(),
       })
-      .where(eq(orderChange.id, changeId))
+      .where(
+        and(
+          eq(orderChange.id, changeId),
+          eq(orderChange.status, "requested")
+        )
+      )
   );
   statements.push(
     buildOutboxEventStatement(db, {
@@ -1153,8 +1671,14 @@ async function buildAddedLineStatements(
   version: number,
   variantId: string,
   quantity: number,
-  changeId: string
-): Promise<{ statements: unknown[]; lineId: string; amount: number }> {
+  changeId: string,
+  taxAddress: { countryCode: string | null; provinceCode: string | null } | null
+): Promise<{
+  statements: unknown[];
+  lineId: string;
+  amount: number;
+  totals: LineTotals;
+}> {
   const [variant] = await db
     .select({ variant: productVariant, product })
     .from(productVariant)
@@ -1190,17 +1714,60 @@ async function buildAddedLineStatements(
     );
   }
 
-  const optionRows = await db
-    .select({ value: productOptionValue.value })
-    .from(productVariantOption)
-    .innerJoin(
-      productOptionValue,
-      eq(productVariantOption.optionValueId, productOptionValue.id)
-    )
-    .where(eq(productVariantOption.variantId, variantId));
+  const [optionRows, links] = await Promise.all([
+    db
+      .select({ value: productOptionValue.value })
+      .from(productVariantOption)
+      .innerJoin(
+        productOptionValue,
+        eq(productVariantOption.optionValueId, productOptionValue.id)
+      )
+      .where(eq(productVariantOption.variantId, variantId)),
+    db
+      .select({
+        inventoryItemId: productVariantInventoryItem.inventoryItemId,
+        requiredQuantity: productVariantInventoryItem.requiredQuantity,
+        requiresShipping: inventoryItem.requiresShipping,
+      })
+      .from(productVariantInventoryItem)
+      .innerJoin(
+        inventoryItem,
+        eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
+      )
+      .where(
+        and(
+          eq(productVariantInventoryItem.variantId, variantId),
+          isNull(inventoryItem.deletedAt)
+        )
+      ),
+  ]);
 
   const lineId = newId(ID_PREFIX.orderLineItem);
   const amount = price.amount * quantity;
+
+  const computedTaxLines = await calculateCartTaxLinesForStore(
+    db,
+    storeId,
+    taxAddress ?? { countryCode: null, provinceCode: null },
+    [
+      {
+        id: lineId,
+        productId: variant.product.id,
+        productTypeId: variant.product.typeId ?? null,
+        variantId,
+      },
+    ],
+    []
+  );
+  const taxLines = computedTaxLines.items.get(lineId) ?? [];
+  const totals = computeAmountTotals({
+    unitAmount: price.amount,
+    quantity,
+    isTaxInclusive: false,
+    adjustments: [],
+    taxLines,
+  });
+
   const statements: unknown[] = [
     db.insert(orderLineItem).values({
       id: lineId,
@@ -1223,7 +1790,10 @@ async function buildAddedLineStatements(
       variantBarcode: variant.variant.barcode ?? null,
       variantTitle: variant.variant.title,
       variantOptionValues: optionRows.map((row) => row.value),
-      requiresShipping: true,
+      requiresShipping:
+        links.length > 0
+          ? links.some((link) => link.requiresShipping)
+          : true,
       isDiscountable: variant.product.discountable,
       isGiftcard: variant.product.isGiftcard,
       isTaxInclusive: false,
@@ -1255,22 +1825,25 @@ async function buildAddedLineStatements(
     }),
   ];
 
-  const links = await db
-    .select({
-      inventoryItemId: productVariantInventoryItem.inventoryItemId,
-      requiredQuantity: productVariantInventoryItem.requiredQuantity,
-    })
-    .from(productVariantInventoryItem)
-    .innerJoin(
-      inventoryItem,
-      eq(inventoryItem.id, productVariantInventoryItem.inventoryItemId)
-    )
-    .where(
-      and(
-        eq(productVariantInventoryItem.variantId, variantId),
-        isNull(inventoryItem.deletedAt)
-      )
+  for (const taxLine of taxLines) {
+    statements.push(
+      db.insert(orderLineItemTaxLine).values({
+        id: newId(ID_PREFIX.orderLineItemTaxLine),
+        storeId,
+        orderId,
+        itemId: lineId,
+        description: taxLine.description,
+        code: taxLine.code,
+        rate: taxLine.rate,
+        providerId: taxLine.provider_id,
+        taxRateId: taxLine.tax_rate_id,
+      })
     );
+  }
+
+  if (!variant.variant.manageInventory) {
+    return { statements, lineId, amount, totals };
+  }
 
   for (const link of links) {
     const required = quantity * link.requiredQuantity;
@@ -1326,7 +1899,31 @@ async function buildAddedLineStatements(
     );
   }
 
-  return { statements, lineId, amount };
+  return { statements, lineId, amount, totals };
+}
+
+async function loadOrderTaxAddress(
+  db: CommerceDatabase,
+  storeId: string,
+  addressId: string | null
+): Promise<{ countryCode: string | null; provinceCode: string | null } | null> {
+  if (!addressId) {
+    return null;
+  }
+  const [row] = await db
+    .select()
+    .from(orderAddress)
+    .where(
+      and(
+        eq(orderAddress.id, addressId),
+        eq(orderAddress.storeId, storeId)
+      )
+    )
+    .limit(1);
+
+  return row
+    ? { countryCode: row.countryCode ?? null, provinceCode: row.province ?? null }
+    : null;
 }
 
 async function loadLatestOrderItems(
@@ -1557,48 +2154,315 @@ async function loadAllocationsByLine(
   return map;
 }
 
+async function assertChangeConfirmed(
+  db: CommerceDatabase,
+  storeId: string,
+  changeId: string | null
+): Promise<void> {
+  if (!changeId) {
+    throw new CommerceError(
+      "conflict",
+      "Order change is required before receiving items"
+    );
+  }
+  const change = await getChangeRow(db, storeId, changeId);
+  if (change.status !== "confirmed") {
+    throw new CommerceError(
+      "conflict",
+      `Order change is ${change.status}`
+    );
+  }
+}
+
+async function refreshReturnStatus(
+  db: CommerceDatabase,
+  storeId: string,
+  returnId: string
+): Promise<void> {
+  const [row, items] = await Promise.all([
+    getReturnRow(db, storeId, returnId),
+    db
+      .select()
+      .from(orderReturnItem)
+      .where(
+        and(
+          eq(orderReturnItem.storeId, storeId),
+          eq(orderReturnItem.returnId, returnId)
+        )
+      ),
+  ]);
+
+  if (row.status === "canceled") {
+    return;
+  }
+
+  const total = items.reduce((sum, item) => sum + item.quantity, 0);
+  const received = items.reduce(
+    (sum, item) => sum + item.receivedQuantity,
+    0
+  );
+  const status =
+    received <= 0
+      ? "requested"
+      : received >= total
+        ? "received"
+        : "partially_received";
+
+  if (status === row.status && (status !== "received" || row.receivedAt)) {
+    return;
+  }
+
+  await db
+    .update(orderReturn)
+    .set({
+      status,
+      ...(status === "received" && !row.receivedAt
+        ? { receivedAt: new Date() }
+        : {}),
+    })
+    .where(
+      and(eq(orderReturn.id, returnId), eq(orderReturn.storeId, storeId))
+    );
+}
+
+interface ReceiveContext {
+  latestOrderItems: Map<string, typeof orderItem.$inferSelect>;
+  priorReceived: Map<string, number>;
+  allocations: Map<string, InventoryAllocation[]>;
+  requirements: Map<string, LineComponentRequirements>;
+}
+
+async function loadReceiveContext(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<ReceiveContext> {
+  const [latestOrderItems, priorReceived, allocations, requirements] =
+    await Promise.all([
+      loadLatestOrderItems(db, storeId, orderId),
+      loadReceivedByLine(db, storeId, orderId),
+      loadAllocationsByLine(db, storeId, orderId),
+      loadComponentRequirements(db, storeId, orderId),
+    ]);
+
+  return { latestOrderItems, priorReceived, allocations, requirements };
+}
+
+function enqueueReceivedUnitStatements(
+  db: CommerceDatabase,
+  statements: unknown[],
+  storeId: string,
+  context: ReceiveContext,
+  itemId: string,
+  quantity: number,
+  damaged: number
+): void {
+  if (quantity <= 0) {
+    return;
+  }
+
+  const orderItemRow = context.latestOrderItems.get(itemId);
+  if (orderItemRow) {
+    statements.push(
+      db
+        .update(orderItem)
+        .set({
+          returnReceivedQuantity: sql`${orderItem.returnReceivedQuantity} + ${quantity}`,
+        })
+        .where(eq(orderItem.id, orderItemRow.id))
+    );
+  }
+
+  enqueueRestock(
+    db,
+    statements,
+    storeId,
+    itemId,
+    quantity,
+    damaged,
+    context.priorReceived.get(itemId) ?? 0,
+    context.allocations,
+    context.requirements
+  );
+}
+
+/**
+ * Resolves, per order line, the inventory components and how many component
+ * units each ordered unit consumes. Restocking a returned unit must credit
+ * those component units instead of treating the line quantity as stock.
+ */
+async function loadComponentRequirements(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<Map<string, LineComponentRequirements>> {
+  const lines = await db
+    .select({ id: orderLineItem.id, variantId: orderLineItem.variantId })
+    .from(orderLineItem)
+    .where(
+      and(
+        eq(orderLineItem.storeId, storeId),
+        eq(orderLineItem.orderId, orderId)
+      )
+    );
+
+  const variantIds = Array.from(
+    new Set(
+      lines
+        .map((line) => line.variantId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const [variants, links] = await Promise.all([
+    variantIds.length > 0
+      ? inChunks(variantIds, (part) =>
+          db
+            .select({
+              id: productVariant.id,
+              manageInventory: productVariant.manageInventory,
+            })
+            .from(productVariant)
+            .where(
+              and(
+                eq(productVariant.storeId, storeId),
+                inArray(productVariant.id, part)
+              )
+            )
+        )
+      : Promise.resolve([]),
+    variantIds.length > 0
+      ? inChunks(variantIds, (part) =>
+          db
+            .select({
+              variantId: productVariantInventoryItem.variantId,
+              inventoryItemId:
+                productVariantInventoryItem.inventoryItemId,
+              requiredQuantity:
+                productVariantInventoryItem.requiredQuantity,
+            })
+            .from(productVariantInventoryItem)
+            .innerJoin(
+              inventoryItem,
+              eq(
+                inventoryItem.id,
+                productVariantInventoryItem.inventoryItemId
+              )
+            )
+            .where(
+              and(
+                inArray(productVariantInventoryItem.variantId, part),
+                isNull(inventoryItem.deletedAt)
+              )
+            )
+        )
+      : Promise.resolve([]),
+  ]);
+
+  const managesByVariant = new Map(
+    variants.map((variant) => [variant.id, variant.manageInventory])
+  );
+  const componentsByVariant = new Map<string, Map<string, number>>();
+  for (const link of links) {
+    const components =
+      componentsByVariant.get(link.variantId) ??
+      new Map<string, number>();
+    components.set(link.inventoryItemId, link.requiredQuantity);
+    componentsByVariant.set(link.variantId, components);
+  }
+
+  const result = new Map<string, LineComponentRequirements>();
+  for (const line of lines) {
+    const components =
+      (line.variantId
+        ? componentsByVariant.get(line.variantId)
+        : undefined) ?? new Map<string, number>();
+    result.set(line.id, {
+      managesInventory:
+        line.variantId
+          ? (managesByVariant.get(line.variantId) ?? true)
+          : true,
+      components,
+    });
+  }
+
+  return result;
+}
+
 function enqueueRestock(
   db: CommerceDatabase,
   statements: unknown[],
   storeId: string,
   lineId: string,
-  quantity: number,
-  priorReceived: number,
-  allocations: Map<string, InventoryAllocation[]>
+  receivedUnits: number,
+  damagedUnits: number,
+  priorReceivedUnits: number,
+  allocations: Map<string, InventoryAllocation[]>,
+  requirements: Map<string, LineComponentRequirements>
 ): void {
-  let remaining = quantity;
   const rows = allocations.get(lineId) ?? [];
-  const totalAllocated = rows.reduce((sum, row) => sum + row.quantity, 0);
-  let skip = Math.min(priorReceived, totalAllocated);
+  if (rows.length === 0) {
+    return;
+  }
 
-  for (const allocation of rows) {
-    if (remaining <= 0) {
-      break;
+  const requirement = requirements.get(lineId);
+  let components = requirement?.components;
+  if (!components || components.size === 0) {
+    // Legacy fulfillments predate the component metadata; fall back to the
+    // per-unit requirement recorded on the allocation when present.
+    components = new Map<string, number>();
+    for (const row of rows) {
+      if (!components.has(row.inventory_item_id)) {
+        components.set(row.inventory_item_id, row.required_quantity ?? 1);
+      }
     }
-    const skipped = Math.min(skip, allocation.quantity);
-    skip -= skipped;
-    const available = allocation.quantity - skipped;
-    if (available <= 0) {
+  }
+
+  const restockUnits = Math.max(0, receivedUnits - damagedUnits);
+
+  for (const [inventoryItemId, perUnit] of components) {
+    if (perUnit <= 0) {
       continue;
     }
+    let skip = priorReceivedUnits * perUnit;
+    let remaining = restockUnits * perUnit;
 
-    const restock = Math.min(remaining, available);
-    statements.push(
-      db
-        .update(inventoryLevel)
-        .set({
-          stockedQuantity: sql`${inventoryLevel.stockedQuantity} + ${restock}`,
-        })
-        .where(
-          and(
-            eq(inventoryLevel.storeId, storeId),
-            eq(inventoryLevel.inventoryItemId, allocation.inventory_item_id),
-            eq(inventoryLevel.locationId, allocation.location_id),
-            isNull(inventoryLevel.deletedAt)
+    for (const allocation of rows) {
+      if (remaining <= 0) {
+        break;
+      }
+      if (allocation.inventory_item_id !== inventoryItemId) {
+        continue;
+      }
+
+      const skipped = Math.min(skip, allocation.quantity);
+      skip -= skipped;
+      const available = allocation.quantity - skipped;
+      if (available <= 0) {
+        continue;
+      }
+
+      const restock = Math.min(remaining, available);
+      statements.push(
+        db
+          .update(inventoryLevel)
+          .set({
+            stockedQuantity: sql`${inventoryLevel.stockedQuantity} + ${restock}`,
+          })
+          .where(
+            and(
+              eq(inventoryLevel.storeId, storeId),
+              eq(
+                inventoryLevel.inventoryItemId,
+                allocation.inventory_item_id
+              ),
+              eq(inventoryLevel.locationId, allocation.location_id),
+              isNull(inventoryLevel.deletedAt)
+            )
           )
-        )
-    );
-    remaining -= restock;
+      );
+      remaining -= restock;
+    }
   }
 }
 
@@ -1618,18 +2482,19 @@ async function loadReceivedByLine(
     return new Map();
   }
 
-  const items = await db
-    .select()
-    .from(orderReturnItem)
-    .where(
-      and(
-        eq(orderReturnItem.storeId, storeId),
-        inArray(
-          orderReturnItem.returnId,
-          returns.map((row) => row.id)
+  const items = await inChunks(
+    returns.map((row) => row.id),
+    (part) =>
+      db
+        .select()
+        .from(orderReturnItem)
+        .where(
+          and(
+            eq(orderReturnItem.storeId, storeId),
+            inArray(orderReturnItem.returnId, part)
+          )
         )
-      )
-    );
+  );
 
   const map = new Map<string, number>();
   for (const item of items) {
@@ -1669,19 +2534,20 @@ async function loadChangeDTOs(
     return [];
   }
 
-  const actions = await db
-    .select()
-    .from(orderChangeAction)
-    .where(
-      and(
-        eq(orderChangeAction.storeId, storeId),
-        inArray(
-          orderChangeAction.orderChangeId,
-          rows.map((row) => row.id)
+  const actions = await inChunks(
+    rows.map((row) => row.id),
+    (part) =>
+      db
+        .select()
+        .from(orderChangeAction)
+        .where(
+          and(
+            eq(orderChangeAction.storeId, storeId),
+            inArray(orderChangeAction.orderChangeId, part)
+          )
         )
-      )
-    )
-    .orderBy(asc(orderChangeAction.createdAt));
+        .orderBy(asc(orderChangeAction.createdAt))
+  );
 
   return rows.map((row) =>
     toOrderChangeDTO(
@@ -1772,7 +2638,8 @@ async function validateReturnableItems(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  input: { items: ChangeItemInput[]; body: Record<string, unknown> }
+  input: { items: ChangeItemInput[]; body: Record<string, unknown> },
+  excludeChangeId?: string
 ): Promise<ChangeItemInput[]> {
   const lineRows = await db
     .select()
@@ -1785,7 +2652,10 @@ async function validateReturnableItems(
     );
   const lineById = new Map(lineRows.map((line) => [line.id, line]));
 
-  const latestItems = await loadLatestOrderItems(db, storeId, orderId);
+  const [latestItems, pending] = await Promise.all([
+    loadLatestOrderItems(db, storeId, orderId),
+    loadPendingReturnQuantities(db, storeId, orderId, excludeChangeId),
+  ]);
 
   for (const item of input.items) {
     const line = lineById.get(item.id);
@@ -1797,7 +2667,8 @@ async function validateReturnableItems(
     }
     const current = latestItems.get(item.id);
     const requested = current?.returnRequestedQuantity ?? 0;
-    const remaining = line.quantity - requested;
+    const pendingQuantity = pending.get(item.id) ?? 0;
+    const remaining = line.quantity - requested - pendingQuantity;
     if (item.quantity > remaining) {
       throw new CommerceError(
         "invalid_data",
@@ -1807,6 +2678,111 @@ async function validateReturnableItems(
   }
 
   return input.items;
+}
+
+/**
+ * Sums the quantities of returns, claims, and exchange return-items that are
+ * requested but not yet confirmed, so concurrent requests cannot collectively
+ * request more than the ordered quantity.
+ */
+async function loadPendingReturnQuantities(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  excludeChangeId?: string
+): Promise<Map<string, number>> {
+  const changes = await db
+    .select({ id: orderChange.id })
+    .from(orderChange)
+    .where(
+      and(
+        eq(orderChange.storeId, storeId),
+        eq(orderChange.orderId, orderId),
+        eq(orderChange.status, "requested")
+      )
+    );
+  const changeIds = changes
+    .map((change) => change.id)
+    .filter((id) => id !== excludeChangeId);
+
+  const pending = new Map<string, number>();
+  if (changeIds.length === 0) {
+    return pending;
+  }
+
+  const [returnRows, claimRows, exchangeRows] = await Promise.all([
+    inChunks(changeIds, (part) =>
+      db
+        .select({ id: orderReturn.id })
+        .from(orderReturn)
+        .where(inArray(orderReturn.orderChangeId, part))
+    ),
+    inChunks(changeIds, (part) =>
+      db
+        .select({ id: orderClaim.id })
+        .from(orderClaim)
+        .where(inArray(orderClaim.orderChangeId, part))
+    ),
+    inChunks(changeIds, (part) =>
+      db
+        .select({ id: orderExchange.id })
+        .from(orderExchange)
+        .where(inArray(orderExchange.orderChangeId, part))
+    ),
+  ]);
+
+  const returnIds = returnRows.map((row) => row.id);
+  const claimIds = claimRows.map((row) => row.id);
+  const exchangeIds = exchangeRows.map((row) => row.id);
+
+  const [returnItems, claimItems, exchangeItems] = await Promise.all([
+    returnIds.length > 0
+      ? inChunks(returnIds, (part) =>
+          db
+            .select()
+            .from(orderReturnItem)
+            .where(inArray(orderReturnItem.returnId, part))
+        )
+      : Promise.resolve([]),
+    claimIds.length > 0
+      ? inChunks(claimIds, (part) =>
+          db
+            .select()
+            .from(orderClaimItem)
+            .where(inArray(orderClaimItem.claimId, part))
+        )
+      : Promise.resolve([]),
+    exchangeIds.length > 0
+      ? inChunks(exchangeIds, (part) =>
+          db
+            .select()
+            .from(orderExchangeItem)
+            .where(
+              and(
+                inArray(orderExchangeItem.exchangeId, part),
+                eq(orderExchangeItem.type, "return")
+              )
+            )
+        )
+      : Promise.resolve([]),
+  ]);
+
+  const add = (itemId: string, quantity: number) => {
+    pending.set(itemId, (pending.get(itemId) ?? 0) + quantity);
+  };
+  for (const item of returnItems) {
+    add(item.itemId, item.quantity);
+  }
+  for (const item of claimItems) {
+    add(item.itemId, item.quantity);
+  }
+  for (const item of exchangeItems) {
+    if (item.itemId) {
+      add(item.itemId, item.quantity);
+    }
+  }
+
+  return pending;
 }
 
 function parseChangeItemsInput(
@@ -1914,6 +2890,58 @@ function parseReceiveInput(
       damagedQuantity: damaged ?? 0,
     };
   });
+}
+
+async function loadOrderLinesByIds(
+  db: CommerceDatabase,
+  storeId: string,
+  ids: string[]
+): Promise<Map<string, typeof orderLineItem.$inferSelect>> {
+  const unique = Array.from(new Set(ids));
+  if (unique.length === 0) {
+    return new Map();
+  }
+
+  const rows = await inChunks(unique, (part) =>
+    db
+      .select()
+      .from(orderLineItem)
+      .where(
+        and(
+          eq(orderLineItem.storeId, storeId),
+          inArray(orderLineItem.id, part)
+        )
+      )
+  );
+
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+function parseRefundAmount(
+  input: unknown,
+  maxRefundable: number,
+  alreadyRefunded: number
+): number {
+  const body = expectObject(input);
+  const amount = optionalNumber(body, "amount");
+  const remaining = maxRefundable - alreadyRefunded;
+
+  if (remaining <= 0) {
+    throw new CommerceError("conflict", "Nothing left to refund");
+  }
+  if (
+    amount === undefined ||
+    !Number.isInteger(amount) ||
+    amount <= 0 ||
+    amount > remaining
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      `amount must be between 1 and ${remaining}`
+    );
+  }
+
+  return amount;
 }
 
 function parsePositiveInt(

@@ -19,7 +19,12 @@ import {
     listExchangesForStore,
     listOrderChangesForStore,
     listReturnsForStore,
+    receiveClaimForStore,
+    receiveExchangeForStore,
     receiveReturnForStore,
+    refundClaimForStore,
+    refundExchangeForStore,
+    refundReturnForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -75,6 +80,21 @@ router.post(
     requireStore("header", "admin"),
     async (c) => {
         const orderReturn = await receiveReturnForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJson(c)
+        );
+        return c.json(entityResponse("return", orderReturn));
+    }
+);
+
+router.post(
+    "/returns/:id/refund",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const orderReturn = await refundReturnForStore(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
@@ -143,6 +163,36 @@ router.get(
     }
 );
 
+router.post(
+    "/claims/:id/receive",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const claim = await receiveClaimForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJson(c)
+        );
+        return c.json(entityResponse("claim", claim));
+    }
+);
+
+router.post(
+    "/claims/:id/refund",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const claim = await refundClaimForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJson(c)
+        );
+        return c.json(entityResponse("claim", claim));
+    }
+);
+
 router.get(
     "/orders/:id/exchanges",
     requireSession,
@@ -182,6 +232,36 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id")
+        );
+        return c.json(entityResponse("exchange", exchange));
+    }
+);
+
+router.post(
+    "/exchanges/:id/receive",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const exchange = await receiveExchangeForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJson(c)
+        );
+        return c.json(entityResponse("exchange", exchange));
+    }
+);
+
+router.post(
+    "/exchanges/:id/refund",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const exchange = await refundExchangeForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJson(c)
         );
         return c.json(entityResponse("exchange", exchange));
     }

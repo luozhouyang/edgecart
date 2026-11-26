@@ -67,6 +67,9 @@ describe("listPaymentCollectionsForStore filters", () => {
     expect(byCart.paymentCollections.map((row) => row.id)).toEqual([
       "paycol_cart",
     ]);
+    // The count must apply the same filter as the rows, or the admin
+    // pagination shows phantom pages.
+    expect(byCart.count).toBe(1);
 
     const byOrder = await listPaymentCollectionsForStore(
       db,
@@ -77,9 +80,56 @@ describe("listPaymentCollectionsForStore filters", () => {
     expect(byOrder.paymentCollections.map((row) => row.id)).toEqual([
       "paycol_order",
     ]);
+    expect(byOrder.count).toBe(1);
 
     const all = await listPaymentCollectionsForStore(db, storeId, listParams);
     expect(all.count).toBe(3);
+  });
+
+  test("combines the cart filter with a status filter", async () => {
+    const { db, storeId } = await seedPricedVariant();
+    // One collection per cart is a unique index; use one cart per status.
+    await db.insert(cart).values([
+      { id: "cart_pending", storeId, currencyCode: "usd" },
+      { id: "cart_authorized", storeId, currencyCode: "usd" },
+    ] as never);
+    await db.insert(paymentCollection).values([
+      {
+        id: "paycol_pending",
+        storeId,
+        cartId: "cart_pending",
+        currencyCode: "usd",
+        amount: 1_000,
+        status: "awaiting",
+      },
+      {
+        id: "paycol_authorized",
+        storeId,
+        cartId: "cart_authorized",
+        currencyCode: "usd",
+        amount: 1_000,
+        status: "authorized",
+      },
+    ] as never);
+
+    const result = await listPaymentCollectionsForStore(
+      db,
+      storeId,
+      listParams,
+      { cartId: "cart_authorized", status: "authorized" }
+    );
+    expect(result.paymentCollections.map((row) => row.id)).toEqual([
+      "paycol_authorized",
+    ]);
+    expect(result.count).toBe(1);
+
+    const mismatched = await listPaymentCollectionsForStore(
+      db,
+      storeId,
+      listParams,
+      { cartId: "cart_pending", status: "authorized" }
+    );
+    expect(mismatched.count).toBe(0);
   });
 
   test("still scopes results to the store", async () => {

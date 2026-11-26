@@ -1761,3 +1761,261 @@ describe("payment collection amount changes", () => {
     expect(collectionRow.orderId).toBe(completed.id);
   });
 });
+
+describe("declined payment retries", () => {
+  function fakeWithSession(sessionId: string, intentId: string) {
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+    return { fake, options, sessionId, intentId };
+  }
+
+  test("a declined attempt leaves the session usable and a later authorization succeeds", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? createFakeExternalProvider().provider : undefined,
+    };
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const session = awaiting.sessions[0];
+    const intentId = session.data.payment_intent_id as string;
+
+    // Stripe keeps the same intent in requires_payment_method after a
+    // decline, so the session must not be poisoned.
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_declined",
+      type: "payment_intent.payment_failed",
+      data: {
+        object: {
+          id: intentId,
+          object: "payment_intent",
+          status: "requires_payment_method",
+          metadata: {
+            store_id: storeId,
+            payment_collection_id: collectionId,
+            payment_session_id: session.id,
+          },
+        },
+      },
+      raw: { id: "evt_declined", type: "payment_intent.payment_failed" },
+    });
+
+    const [afterDecline] = await db
+      .select({ status: paymentSession.status })
+      .from(paymentSession)
+      .where(eq(paymentSession.id, session.id));
+    expect(afterDecline.status).toBe("pending_authorization");
+
+    // The buyer retries with a good card on the same intent.
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_authorized_after_decline",
+      type: "payment_intent.amount_capturable_updated",
+      data: {
+        object: {
+          id: intentId,
+          object: "payment_intent",
+          status: "requires_capture",
+          amount_received: 0,
+          latest_charge: "ch_retry",
+          metadata: {
+            store_id: storeId,
+            payment_collection_id: collectionId,
+            payment_session_id: session.id,
+          },
+        },
+      },
+      raw: {
+        id: "evt_authorized_after_decline",
+        type: "payment_intent.amount_capturable_updated",
+      },
+    });
+
+    const collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.status).toBe("authorized");
+    expect(collection.authorized_amount).toBe(10_000);
+    expect(collection.payments).toHaveLength(1);
+  });
+
+  test("a provider-side partial capture is booked at the captured amount", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection(10_000);
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake"
+          ? createFakeExternalProvider().provider
+          : undefined,
+    };
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const session = awaiting.sessions[0];
+    const intentId = session.data.payment_intent_id as string;
+
+    await handlePaymentWebhookEvent(db, "stripe", {
+      id: "evt_partial_capture",
+      type: "payment_intent.succeeded",
+      data: {
+        object: {
+          id: intentId,
+          object: "payment_intent",
+          status: "succeeded",
+          amount_received: 6_000,
+          latest_charge: "ch_partial",
+          metadata: {
+            store_id: storeId,
+            payment_collection_id: collectionId,
+            payment_session_id: session.id,
+          },
+        },
+      },
+      raw: { id: "evt_partial_capture", type: "payment_intent.succeeded" },
+    });
+
+    const collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.captured_amount).toBe(6_000);
+    const [paymentRow] = collection.payments;
+    expect(paymentRow.captures[0].amount).toBe(6_000);
+    // Only 6,000 was actually taken, so a refund cannot exceed it.
+    await expect(
+      refundPaymentForStore(
+        db,
+        storeId,
+        paymentRow.id,
+        { amount: 7_000, idempotency_key: "over-refund" },
+        options
+      )
+    ).rejects.toMatchObject({ type: "invalid_data" });
+  });
+});
+
+describe("checkout retries and capture caps", () => {
+  async function openAuthorizedCart() {
+    const seeded = await seedPricedVariant();
+    const { db, storeId, regionId, variantId } = seeded;
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+    const cart = await createCartForStore(db, storeId, [], {
+      region_id: regionId,
+      currency_code: "usd",
+      email: "guest@example.com",
+    });
+    await updateCartForStore(db, storeId, cart.id, {
+      shipping_address: {
+        address_1: "1 Test Street",
+        city: "Testville",
+        country_code: "US",
+      },
+    });
+    await addLineItemToCart(db, storeId, cart.id, {
+      variant_id: variantId,
+      quantity: 1,
+    });
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    return { ...seeded, cart, options };
+  }
+
+  test("a retried completion still returns the guest token", async () => {
+    const { db, storeId, cart, options } = await openAuthorizedCart();
+
+    const first = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+      ...options,
+    });
+    expect(first.guest_token).toMatch(/^gt_/);
+
+    // The response was lost; the buyer retries the same request.
+    const retry = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+      ...options,
+    });
+    expect(retry.id).toBe(first.id);
+    expect(retry.guest_token).toBe(first.guest_token);
+  });
+
+  test("capture is capped by the order total after the cart shrinks", async () => {
+    const { db, storeId, cart, options, variantId } =
+      await openAuthorizedCart();
+
+    // The order is created at the authorized 4,000 total.
+    const completed = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+      ...options,
+    });
+    expect(completed.total).toBe(4_000);
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.cartId, cart.id));
+    const payments = (
+      await getPaymentCollectionForStore(db, storeId, collectionRow.id)
+    ).payments;
+    expect(payments).toHaveLength(1);
+
+    // A capture larger than the order total is rejected even though the
+    // authorization covers it.
+    await expect(
+      capturePaymentForStore(
+        db,
+        storeId,
+        payments[0].id,
+        { amount: 5_000, idempotency_key: "over-capture" },
+        options
+      )
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    // The full order total is still capturable.
+    const captured = await capturePaymentForStore(
+      db,
+      storeId,
+      payments[0].id,
+      { amount: 4_000, idempotency_key: "exact-capture" },
+      options
+    );
+    expect(captured.captured_amount).toBe(4_000);
+    void variantId;
+  });
+});

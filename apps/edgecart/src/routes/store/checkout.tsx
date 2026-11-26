@@ -371,6 +371,17 @@ function CheckoutPage() {
     let active = findActivePaymentSession(nextCollection);
 
     if (!active) {
+      // Without a Stripe publishable key the browser cannot mount Payment
+      // Element, so do not create a real PaymentIntent the buyer can never
+      // confirm. The payment step renders a configuration message instead.
+      if (!stripeKey) {
+        setCollection(nextCollection);
+        setClientSecret(null);
+        setSessionId(null);
+        setStep("payment");
+        return;
+      }
+
       const created = await request<StorefrontCollectionResponse>(
         `/store/payment-collections/${nextCollection.id}/sessions`,
         { body: { provider_id: "stripe" } }

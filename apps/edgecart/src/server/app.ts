@@ -62,6 +62,8 @@ app.use("*", requestObservability);
 app.use("*", auditMutations);
 app.use("*", idempotentAdminMutations);
 app.use("/store/*", rateLimit("basic"));
+// Key-free bootstrap: rate-limit it too, since it can provision a key.
+app.use("/storefront-config", rateLimit("basic"));
 app.use("*", fieldSelection);
 
 app.route("/", authRouter);

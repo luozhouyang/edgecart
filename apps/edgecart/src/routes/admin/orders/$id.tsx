@@ -418,6 +418,24 @@ function PaymentCard({
   const [busy, setBusy] = useState<"capture" | "refund" | null>(null);
   const captureKey = useRef(newKey());
   const refundKey = useRef(newKey());
+  const [failedAction, setFailedAction] = useState<
+    "capture" | "refund" | null
+  >(null);
+
+  /**
+   * A failed attempt keeps its idempotency key: if the provider actually
+   * moved money but the local write failed, retrying with the same key
+   * replays the provider's original result instead of moving money twice.
+   * Starting a deliberately new attempt rotates the key.
+   */
+  function startNewAttempt(action: "capture" | "refund") {
+    if (action === "capture") {
+      captureKey.current = newKey();
+    } else {
+      refundKey.current = newKey();
+    }
+    setFailedAction(null);
+  }
 
   async function submitCapture() {
     const amount = majorToMinor(captureAmount, currencyCode);
@@ -426,6 +444,7 @@ function PaymentCard({
       return;
     }
     setBusy("capture");
+    setFailedAction(null);
     try {
       await request(`/payments/${payment.id}/capture`, {
         body: { amount },
@@ -434,6 +453,7 @@ function PaymentCard({
       captureKey.current = newKey();
       await onChanged();
     } catch (err) {
+      setFailedAction("capture");
       onError(adminErrorMessage(err));
     } finally {
       setBusy(null);
@@ -454,6 +474,7 @@ function PaymentCard({
       return;
     }
     setBusy("refund");
+    setFailedAction(null);
     try {
       await request(`/payments/${payment.id}/refund`, {
         body: { amount },
@@ -462,9 +483,8 @@ function PaymentCard({
       refundKey.current = newKey();
       await onChanged();
     } catch (err) {
-      onError(
-        `${adminErrorMessage(err)} (same key retried — use "New attempt" if the provider rejected it)`
-      );
+      setFailedAction("refund");
+      onError(adminErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -542,6 +562,21 @@ function PaymentCard({
           </div>
         </div>
       </div>
+
+      {failedAction && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          The last {failedAction} attempt failed. Retrying reuses the same
+          idempotency key so a provider success that was not recorded locally
+          cannot move money twice.{" "}
+          <button
+            type="button"
+            onClick={() => startNewAttempt(failedAction)}
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Start a new {failedAction} attempt
+          </button>
+        </p>
+      )}
 
       {(payment.captures.length > 0 || payment.refunds.length > 0) && (
         <ul className="mt-3 space-y-1 border-t pt-2 text-xs text-muted-foreground">

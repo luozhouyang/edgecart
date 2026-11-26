@@ -152,7 +152,11 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             params,
-            { status: c.req.query("status") || undefined }
+            {
+                status: c.req.query("status") || undefined,
+                orderId: c.req.query("order_id") || undefined,
+                cartId: c.req.query("cart_id") || undefined,
+            }
         );
 
         return c.json(

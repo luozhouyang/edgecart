@@ -1207,11 +1207,17 @@ export async function listPaymentCollectionsForStore(
   db: CommerceDatabase,
   storeId: string,
   params: ListParams,
-  filters: { status?: string } = {}
+  filters: { status?: string; orderId?: string; cartId?: string } = {}
 ): Promise<PaymentCollectionListResult> {
   const conditions: SQL[] = [eq(paymentCollection.storeId, storeId)];
   if (filters.status) {
     conditions.push(eq(paymentCollection.status, filters.status as never));
+  }
+  if (filters.orderId) {
+    conditions.push(eq(paymentCollection.orderId, filters.orderId));
+  }
+  if (filters.cartId) {
+    conditions.push(eq(paymentCollection.cartId, filters.cartId));
   }
 
   const where = and(...conditions);

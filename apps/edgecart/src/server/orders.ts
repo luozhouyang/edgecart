@@ -80,6 +80,12 @@ router.get(
                     new URL(c.req.url).searchParams,
                     {
                         status: { column: orderTable.status },
+                        payment_status: {
+                            column: orderTable.paymentStatus,
+                        },
+                        fulfillment_status: {
+                            column: orderTable.fulfillmentStatus,
+                        },
                         email: { column: orderTable.email },
                         customer_id: { column: orderTable.customerId },
                         display_id: {

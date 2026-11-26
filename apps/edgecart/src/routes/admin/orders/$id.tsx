@@ -1,0 +1,566 @@
+import {
+  useAdminOrder,
+  useAdminRequest,
+  useOrderPaymentCollection,
+} from "@/hooks/use-admin-orders";
+import { adminErrorMessage } from "@/lib/admin/api";
+import {
+  currencyDecimals,
+  formatMoney,
+  majorToMinor,
+  minorToMajor,
+} from "@/lib/storefront/money";
+import type {
+  PaymentCollectionDTO,
+  PaymentDTO,
+} from "@edgecart/commerce";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ChevronLeft, Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
+
+export const Route = createFileRoute("/admin/orders/$id")({
+  head: () => ({ meta: [{ title: "Order — EdgeCart" }] }),
+  component: OrderDetailPage,
+});
+
+/**
+ * Mutations only render on an order page, which requires a selected store;
+ * throwing here is a programming error, not a user-facing state.
+ */
+function useRequiredAdminRequest() {
+  const { request } = useAdminRequest();
+  if (!request) {
+    throw new Error("Select a store before managing orders");
+  }
+  return request;
+}
+
+function newKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function paymentCaptured(payment: PaymentDTO): number {
+  return payment.captures.reduce((sum, capture) => sum + capture.amount, 0);
+}
+
+function paymentRefunded(payment: PaymentDTO): number {
+  return payment.refunds
+    .filter((refund) => refund.status === "succeeded")
+    .reduce((sum, refund) => sum + refund.amount, 0);
+}
+
+function OrderDetailPage() {
+  const { id } = Route.useParams();
+  const { order, error, isLoading, mutate: mutateOrder } = useAdminOrder(id);
+  const { collection, mutate: mutateCollection } =
+    useOrderPaymentCollection(order);
+
+  async function refresh() {
+    await Promise.all([mutateOrder(), mutateCollection()]);
+  }
+
+  if (isLoading) {
+    return <div className="m-8 h-64 animate-pulse rounded-lg bg-muted" />;
+  }
+
+  if (error || !order) {
+    return (
+      <div className="m-8 space-y-3">
+        <p className="text-sm text-destructive">
+          {error ? adminErrorMessage(error) : "Order not found."}
+        </p>
+        <Link
+          to="/admin/orders"
+          className="inline-flex items-center gap-1 text-sm underline underline-offset-4"
+        >
+          <ChevronLeft className="h-4 w-4" />
+          Back to orders
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 p-8">
+      <Link
+        to="/admin/orders"
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        Orders
+      </Link>
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Order #{order.display_id}</h1>
+          <p className="text-sm text-muted-foreground">
+            {new Date(order.created_at).toLocaleString()} ·{" "}
+            {order.email ?? "Guest checkout"}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className="rounded-full border px-2.5 py-1">
+            {order.status.replaceAll("_", " ")}
+          </span>
+          <span className="rounded-full border px-2.5 py-1">
+            Payment: {order.payment_status.replaceAll("_", " ")}
+          </span>
+          <span className="rounded-full border px-2.5 py-1">
+            Fulfillment: {order.fulfillment_status.replaceAll("_", " ")}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+        <section className="space-y-4">
+          <div className="overflow-hidden rounded-lg border">
+            <h2 className="border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold">
+              Items
+            </h2>
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-2">Item</th>
+                  <th className="px-4 py-2 text-right">Qty</th>
+                  <th className="px-4 py-2 text-right">Unit</th>
+                  <th className="px-4 py-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {order.items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="px-4 py-2.5">
+                      <span className="block">{item.title}</span>
+                      {item.variant_title && (
+                        <span className="text-xs text-muted-foreground">
+                          {item.variant_title}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {item.quantity}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatMoney(item.unit_price, order.currency_code)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {formatMoney(item.total, order.currency_code)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <h2 className="mb-2 text-sm font-semibold">Totals</h2>
+            <dl className="space-y-1.5 text-sm">
+              <Row
+                label="Subtotal"
+                value={formatMoney(order.item_subtotal, order.currency_code)}
+              />
+              {order.discount_total > 0 && (
+                <Row
+                  label="Discounts"
+                  value={`−${formatMoney(order.discount_total, order.currency_code)}`}
+                />
+              )}
+              {order.shipping_total > 0 && (
+                <Row
+                  label="Shipping"
+                  value={formatMoney(order.shipping_total, order.currency_code)}
+                />
+              )}
+              {order.tax_total > 0 && (
+                <Row
+                  label="Tax"
+                  value={formatMoney(order.tax_total, order.currency_code)}
+                />
+              )}
+              <div className="flex justify-between border-t pt-2 font-semibold">
+                <dt>Total</dt>
+                <dd>{formatMoney(order.total, order.currency_code)}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {order.shipping_address && (
+              <AddressCard
+                title="Shipping address"
+                address={order.shipping_address}
+              />
+            )}
+            {order.billing_address && (
+              <AddressCard
+                title="Billing address"
+                address={order.billing_address}
+              />
+            )}
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <PaymentPanel
+            orderId={order.id}
+            currencyCode={order.currency_code}
+            collection={collection}
+            onChanged={refresh}
+          />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+function AddressCard({
+  title,
+  address,
+}: {
+  title: string;
+  address: {
+    first_name: string | null;
+    last_name: string | null;
+    company: string | null;
+    address_1: string | null;
+    address_2: string | null;
+    city: string | null;
+    province: string | null;
+    postal_code: string | null;
+    country_code: string | null;
+  };
+}) {
+  return (
+    <div className="rounded-lg border p-4 text-sm">
+      <h2 className="mb-2 font-semibold">{title}</h2>
+      <p className="text-muted-foreground">
+        {[address.first_name, address.last_name]
+          .filter(Boolean)
+          .join(" ") || "—"}
+        {address.company ? `, ${address.company}` : ""}
+        <br />
+        {address.address_1}
+        {address.address_2 ? `, ${address.address_2}` : ""}
+        <br />
+        {[address.city, address.province, address.postal_code]
+          .filter(Boolean)
+          .join(", ")}
+        <br />
+        {address.country_code}
+      </p>
+    </div>
+  );
+}
+
+function PaymentPanel({
+  orderId,
+  currencyCode,
+  collection,
+  onChanged,
+}: {
+  orderId: string;
+  currencyCode: string;
+  collection: PaymentCollectionDTO | null;
+  onChanged: () => Promise<void>;
+}) {
+  const request = useRequiredAdminRequest();
+  const [error, setError] = useState("");
+  const [cancelBusy, setCancelBusy] = useState(false);
+
+  async function cancelOrder() {
+    if (!window.confirm("Cancel this order? Reservations will be released.")) {
+      return;
+    }
+    setCancelBusy(true);
+    setError("");
+    try {
+      await request(`/orders/${orderId}/cancel`, { method: "POST" });
+      await onChanged();
+    } catch (err) {
+      setError(adminErrorMessage(err));
+    } finally {
+      setCancelBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border">
+        <h2 className="border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold">
+          Payment
+        </h2>
+
+        {!collection ? (
+          <p className="px-4 py-4 text-sm text-muted-foreground">
+            No payment collection is linked to this order.
+          </p>
+        ) : (
+          <div className="space-y-4 p-4">
+            <dl className="space-y-1.5 text-sm">
+              <Row label="Status" value={collection.status.replaceAll("_", " ")} />
+              <Row
+                label="Amount"
+                value={formatMoney(collection.amount, currencyCode)}
+              />
+              <Row
+                label="Authorized"
+                value={formatMoney(collection.authorized_amount, currencyCode)}
+              />
+              <Row
+                label="Captured"
+                value={formatMoney(collection.captured_amount, currencyCode)}
+              />
+              <Row
+                label="Refunded"
+                value={formatMoney(collection.refunded_amount, currencyCode)}
+              />
+            </dl>
+
+            {collection.sessions.length > 0 && (
+              <div>
+                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Sessions
+                </h3>
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {collection.sessions.map((session) => (
+                    <li
+                      key={session.id}
+                      className="flex justify-between gap-2"
+                    >
+                      <span>
+                        {session.provider_id} · {session.status.replaceAll("_", " ")}
+                      </span>
+                      <span>
+                        {formatMoney(session.amount, currencyCode)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {collection.payments.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No payment has been authorized yet.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {collection.payments.map((payment) => (
+                  <PaymentCard
+                    key={payment.id}
+                    payment={payment}
+                    currencyCode={currencyCode}
+                    onChanged={onChanged}
+                    onError={setError}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      {collection?.captured_amount === 0 && (
+        <button
+          type="button"
+          onClick={cancelOrder}
+          disabled={cancelBusy}
+          className="w-full rounded-md border border-destructive/40 px-4 py-2 text-sm font-medium text-destructive disabled:opacity-50"
+        >
+          {cancelBusy ? "Canceling..." : "Cancel order"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PaymentCard({
+  payment,
+  currencyCode,
+  onChanged,
+  onError,
+}: {
+  payment: PaymentDTO;
+  currencyCode: string;
+  onChanged: () => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const request = useRequiredAdminRequest();
+  const decimals = currencyDecimals(currencyCode);
+  const captured = paymentCaptured(payment);
+  const refunded = paymentRefunded(payment);
+  const capturable = payment.amount - captured;
+  const refundable = captured - refunded;
+
+  const [captureAmount, setCaptureAmount] = useState(
+    minorToMajor(capturable, currencyCode).toFixed(decimals)
+  );
+  const [refundAmount, setRefundAmount] = useState(
+    minorToMajor(Math.max(refundable, 0), currencyCode).toFixed(decimals)
+  );
+  const [busy, setBusy] = useState<"capture" | "refund" | null>(null);
+  const captureKey = useRef(newKey());
+  const refundKey = useRef(newKey());
+
+  async function submitCapture() {
+    const amount = majorToMinor(captureAmount, currencyCode);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onError("Enter a capture amount greater than zero.");
+      return;
+    }
+    setBusy("capture");
+    try {
+      await request(`/payments/${payment.id}/capture`, {
+        body: { amount },
+        idempotencyKey: captureKey.current,
+      });
+      captureKey.current = newKey();
+      await onChanged();
+    } catch (err) {
+      onError(adminErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitRefund() {
+    const amount = majorToMinor(refundAmount, currencyCode);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onError("Enter a refund amount greater than zero.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Refund ${formatMoney(amount, currencyCode)}? This moves money at the provider.`
+      )
+    ) {
+      return;
+    }
+    setBusy("refund");
+    try {
+      await request(`/payments/${payment.id}/refund`, {
+        body: { amount },
+        idempotencyKey: refundKey.current,
+      });
+      refundKey.current = newKey();
+      await onChanged();
+    } catch (err) {
+      onError(
+        `${adminErrorMessage(err)} (same key retried — use "New attempt" if the provider rejected it)`
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="rounded-md border p-3">
+      <div className="flex items-start justify-between gap-2 text-sm">
+        <div>
+          <p className="font-medium">
+            {payment.provider_id} ·{" "}
+            {formatMoney(payment.amount, currencyCode)}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {payment.captured_at ? "Captured" : "Authorized"} ·{" "}
+            {new Date(payment.created_at).toLocaleString()}
+          </p>
+        </div>
+        <div className="text-right text-xs text-muted-foreground">
+          <p>Captured {formatMoney(captured, currencyCode)}</p>
+          <p>Refunded {formatMoney(refunded, currencyCode)}</p>
+        </div>
+      </div>
+
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-muted-foreground">
+            Capture amount
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              value={captureAmount}
+              onChange={(event) => setCaptureAmount(event.target.value)}
+              inputMode="decimal"
+              disabled={capturable <= 0}
+              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-40"
+            />
+            <button
+              type="button"
+              onClick={submitCapture}
+              disabled={busy !== null || capturable <= 0}
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-40"
+            >
+              {busy === "capture" && (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+              Capture
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-muted-foreground">
+            Refund amount
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              value={refundAmount}
+              onChange={(event) => setRefundAmount(event.target.value)}
+              inputMode="decimal"
+              disabled={refundable <= 0}
+              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-40"
+            />
+            <button
+              type="button"
+              onClick={submitRefund}
+              disabled={busy !== null || refundable <= 0}
+              className="inline-flex items-center gap-1 rounded-md border border-destructive/40 px-3 text-xs font-medium text-destructive disabled:opacity-40"
+            >
+              {busy === "refund" && (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+              Refund
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {(payment.captures.length > 0 || payment.refunds.length > 0) && (
+        <ul className="mt-3 space-y-1 border-t pt-2 text-xs text-muted-foreground">
+          {payment.captures.map((capture) => (
+            <li key={capture.id} className="flex justify-between gap-2">
+              <span>Capture {capture.id}</span>
+              <span>{formatMoney(capture.amount, currencyCode)}</span>
+            </li>
+          ))}
+          {payment.refunds.map((refund) => (
+            <li key={refund.id} className="flex justify-between gap-2">
+              <span>
+                Refund {refund.id} · {refund.status}
+              </span>
+              <span>{formatMoney(refund.amount, currencyCode)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

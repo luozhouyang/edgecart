@@ -158,9 +158,21 @@ export function useStorefrontCart() {
     [mutateCart, request]
   );
 
-  const addShippingOption = useCallback(
-    async (shippingOptionId: string) => {
+  /**
+   * The cart API appends shipping methods (a cart may be split across
+   * fulfillments), so choosing a method at checkout must first clear the
+   * previously selected ones or a repeated submit would charge shipping
+   * twice.
+   */
+  const selectShippingOption = useCallback(
+    async (shippingOptionId: string, existingMethodIds: string[]) => {
       return mutateCart(async (cartId) => {
+        for (const methodId of existingMethodIds) {
+          await request(
+            `/store/carts/${cartId}/shipping-methods/${methodId}`,
+            { method: "DELETE" }
+          );
+        }
         const response = await request<StorefrontCartResponse>(
           `/store/carts/${cartId}/shipping-methods`,
           { body: { shipping_option_id: shippingOptionId } }
@@ -212,7 +224,7 @@ export function useStorefrontCart() {
     updateItem,
     removeItem,
     updateCart,
-    addShippingOption,
+    selectShippingOption,
     applyPromotion,
     removePromotion,
   };

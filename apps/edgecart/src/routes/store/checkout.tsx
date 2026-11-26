@@ -89,7 +89,7 @@ function CheckoutPage() {
     isLoading,
     refresh,
     updateCart,
-    addShippingOption,
+    selectShippingOption,
   } = useStorefrontCart();
   const { config, request, currencyCode } = useStorefront();
   const storeHandle = config.store.handle;
@@ -310,6 +310,7 @@ function CheckoutPage() {
 
   async function handleShippingSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (!cart) return;
     if (!selectedOptionId) {
       setError("Please choose a shipping method.");
       return;
@@ -317,7 +318,10 @@ function CheckoutPage() {
     setBusy(true);
     setError("");
     try {
-      const updated = await addShippingOption(selectedOptionId);
+      const updated = await selectShippingOption(
+        selectedOptionId,
+        cart.shipping_methods.map((method) => method.id)
+      );
       await preparePayment(updated);
     } catch (err) {
       setError(errorMessage(err));

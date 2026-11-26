@@ -123,9 +123,12 @@ function CheckoutPage() {
       ? providers.publishable_key
       : null;
 
-  // Prefill the address form from a cart that already has one.
+  // Prefill the address form from the cart once it first loads. A ref keeps
+  // later cart updates from overwriting what the buyer is typing.
+  const prefilled = useRef(false);
   useEffect(() => {
-    if (!cart || address.email) return;
+    if (!cart || prefilled.current) return;
+    prefilled.current = true;
     setAddress({
       email: cart.email ?? "",
       firstName: cart.shipping_address?.first_name ?? "",
@@ -138,9 +141,7 @@ function CheckoutPage() {
       countryCode: cart.shipping_address?.country_code ?? "",
       phone: cart.shipping_address?.phone ?? "",
     });
-    // Only prefill once; later edits must not be overwritten.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart === null]);
+  }, [cart]);
 
   const regionCountries = config.default_region?.countries ?? [];
 

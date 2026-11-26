@@ -346,6 +346,23 @@ function CheckoutPage() {
     );
 
     let nextCollection = collected.payment_collection;
+
+    // Already authorized (for example the webhook landed while the page was
+    // reloading, or the user pressed back after a successful confirmation):
+    // skip straight to completion instead of trying to create a second
+    // session, which the server would reject as "already authorized".
+    if (
+      nextCollection.authorized_amount >= cartToPay.total ||
+      nextCollection.status === "completed"
+    ) {
+      setCollection(nextCollection);
+      setClientSecret(null);
+      setSessionId(null);
+      setStep("payment");
+      await handleAlreadyAuthorized(cartToPay.id, nextCollection);
+      return;
+    }
+
     let active = findActivePaymentSession(nextCollection);
 
     if (!active) {
@@ -381,6 +398,30 @@ function CheckoutPage() {
     setSessionId(active.id);
     setClientSecret(secret);
     setStep("payment");
+  }
+
+  /**
+   * The collection is already funded: complete the order without a second
+   * payment attempt. This is the reload/back-button path after a webhook or
+   * a confirmation that did not finish locally.
+   */
+  async function handleAlreadyAuthorized(
+    cartIdToUse: string,
+    collectionToUse: PaymentCollectionDTO
+  ) {
+    setBusy(true);
+    setStatusText("Finalizing your order...");
+    try {
+      await finalizeOrder({
+        cartIdToUse,
+        sessionIdToAuthorize: null,
+        collectionIdToUse: collectionToUse.id,
+      });
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+      setStatusText("");
+    }
   }
 
   async function handlePaymentConfirmed() {

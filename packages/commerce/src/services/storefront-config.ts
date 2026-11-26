@@ -3,7 +3,7 @@ import { CommerceError } from "../common/errors";
 import type { CommerceDatabase } from "../db";
 import type { RegionDTO } from "../dto/region";
 import { apiKey } from "../schema/api-key";
-import { store } from "../schema/store";
+import { store, storeCurrency } from "../schema/store";
 import { storeMember } from "../schema/store-member";
 import { createApiKeyForStore } from "./api-keys";
 import { listStorefrontRegions } from "./storefront";
@@ -17,6 +17,11 @@ export interface StorefrontConfig {
     logo_url: string | null;
   };
   default_region: RegionDTO | null;
+  /**
+   * The store's default currency. Used for display before a region exists,
+   * so a fresh store priced in EUR is not formatted as USD.
+   */
+  default_currency_code: string | null;
   /**
    * The store's publishable API key. Publishable keys are public by design
    * (they identify the sales channels a storefront may read), so returning
@@ -101,8 +106,34 @@ export async function resolveStorefrontConfig(
       logo_url: row.logoUrl ?? null,
     },
     default_region: defaultRegion,
+    default_currency_code: await findDefaultCurrencyCode(db, row.id),
     publishable_key: publicToken,
   };
+}
+
+async function findDefaultCurrencyCode(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<string | null> {
+  const [row] = await db
+    .select({ currencyCode: storeCurrency.currencyCode })
+    .from(storeCurrency)
+    .where(
+      and(
+        eq(storeCurrency.storeId, storeId),
+        eq(storeCurrency.isDefault, true)
+      )
+    )
+    .limit(1);
+  if (row) {
+    return row.currencyCode;
+  }
+  const [fallback] = await db
+    .select({ currencyCode: storeCurrency.currencyCode })
+    .from(storeCurrency)
+    .where(eq(storeCurrency.storeId, storeId))
+    .limit(1);
+  return fallback?.currencyCode ?? null;
 }
 
 async function findPublicToken(

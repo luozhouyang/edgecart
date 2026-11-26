@@ -23,6 +23,8 @@ export interface StorefrontConfig {
     logo_url: string | null;
   };
   default_region: RegionDTO | null;
+  /** Store currency used before any region exists. */
+  default_currency_code: string | null;
   publishable_key: string | null;
 }
 

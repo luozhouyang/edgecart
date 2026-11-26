@@ -53,7 +53,10 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
     return {
       config: data,
       request: createStorefrontRequest(data.publishable_key),
-      currencyCode: data.default_region?.currency_code ?? "usd",
+      currencyCode:
+        data.default_region?.currency_code ??
+        data.default_currency_code ??
+        "usd",
     };
   }, [data]);
 

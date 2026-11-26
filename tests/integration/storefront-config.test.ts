@@ -8,6 +8,7 @@ import {
   createApiKeyForStore,
   resolveStorefrontConfig,
   store,
+  storeCurrency,
   storeMember,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
@@ -44,6 +45,7 @@ describe("resolveStorefrontConfig", () => {
     expect(config.store.id).toBe(storeId);
     expect(config.store.handle).toBe("test-store");
     expect(config.default_region?.id).toBe(regionId);
+    expect(config.default_currency_code).toBeNull();
     expect(config.publishable_key).toMatch(/^pk_/);
 
     const auth = await authenticatePublishableKey(
@@ -56,6 +58,21 @@ describe("resolveStorefrontConfig", () => {
     // The raw token is stored separately so later reads keep working.
     const second = await resolveStorefrontConfig(db);
     expect(second.publishable_key).toBe(config.publishable_key);
+  });
+
+  test("reports the store's default currency when no region exists", async () => {
+    const { db, storeId } = await seedStorefront();
+    await db.update(store).set({ defaultRegionId: null });
+    await db.insert(storeCurrency).values({
+      id: "scur_default",
+      storeId,
+      currencyCode: "usd",
+      isDefault: true,
+    });
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.default_region?.id).toBe("reg_test");
+    expect(config.default_currency_code).toBe("usd");
   });
 
   test("returns the newest live publishable key and ignores revoked keys", async () => {

@@ -54,7 +54,7 @@ function paymentLabel(order: OrderDTO): string {
 
 function OrderPage() {
   const { id } = Route.useParams();
-  const { request, currencyCode } = useStorefront();
+  const { request } = useStorefront();
   const token = getOrderToken(id);
 
   const { data, error, isLoading } = useSWR<StorefrontOrderResponse>(
@@ -89,6 +89,9 @@ function OrderPage() {
   }
 
   const order = data.order;
+  // Amounts are formatted in the order currency, not the storefront's
+  // current default, so a later region change does not relabel old orders.
+  const currencyCode = order.currency_code;
   const address = order.shipping_address;
 
   return (

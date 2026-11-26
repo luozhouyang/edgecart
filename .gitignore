@@ -40,6 +40,9 @@ yarn-error.log*
 .DS_Store
 *.tsbuildinfo
 
+# Browser automation artifacts
+.playwright-mcp/
+
 # Sandbox leftovers (could not unlink inside the mounted folder)
 .sandbox-junk/
 _tmp_*

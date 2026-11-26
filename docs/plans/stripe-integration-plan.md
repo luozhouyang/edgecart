@@ -146,6 +146,28 @@ Billing/Invoicing 开票，与本仓库的购物车支付是两条独立链路�
   `Idempotency-Key` 一次操作一个，失败重试复用同一个 key。
 - 上线前跑 Stripe 官方 test cards：成功、拒付、3DS、异步、退款失败。
 
+### 自动化测试（Cloudflare 官方 Workers Vitest）
+
+两个套件都跑在 `@cloudflare/vitest-plugin` 提供的真实 `workerd` 运行时里，
+用真实绑定而不是 Node 模拟：
+
+| 套件 | 配置 | 覆盖 |
+|---|---|---|
+| `pnpm test` | `vitest.unit.config.mts` → `tests/unit` | 金额/税计算、定价规则、促销、metadata、ID、分页、ISO 3166 |
+| `pnpm test:integration` | `vitest.workers.config.mts` → `tests/integration` | 真实 D1（`readD1Migrations`/`applyD1Migrations` + `tests/integration/setup.ts`）、真实 Hono 路由、队列（`createMessageBatch`/`getQueueResult`）、cron（`createScheduledController`）、真实 Stripe SDK 验签 |
+
+要点：
+
+- **存储按测试文件隔离**（Vitest 4 语义），所以迁移只在 setup 文件里跑一次；
+  `resetDatabase()` 用 `PRAGMA defer_foreign_keys` + 批量 DELETE 清空全表，
+  不再维护手写删除顺序。
+- 支付/履约的关键路径都有测试：授权门禁、部分捕获按 `amount_received` 记账、
+  捕获上限、退款幂等、卡死会话替换、履约 create→ship→deliver 与越界拒绝。
+- 管理员接口用真实 Better Auth 会话走 HTTP：未登录 401、非成员 404、
+  viewer 不能捕获、`Idempotency-Key` 重放返回原结果。
+- Stripe webhook 验签用 SDK 自带的 `generateTestHeaderString`，不调用网络；
+  需要真实事件时仍走 `stripe listen`（见 §1 本地测试流程）。
+
 ## 7. 待办优先级
 
 1. ~~Checkout UI（Payment Element）~~：已完成（`/store/checkout`）。

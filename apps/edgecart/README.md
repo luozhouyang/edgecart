@@ -542,8 +542,10 @@ the main app. `GET /api/health` checks the database.
   (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as
   `STRIPE_SECRET_KEY`; without both, order creation is blocked by the payment
   gate (zero-total carts still complete).
-- Order fulfillment (create/ship/deliver) is available through the API; the
-  admin UI currently covers capture, refund, and cancellation.
+- The admin order page covers payment capture/refund/cancellation and
+  fulfillment (create → ship with a tracking number → deliver, plus cancel
+  before shipping). Partial and repeated fulfillments are supported; the UI
+  offers "fulfill all open items".
 
 ## Development
 
@@ -552,20 +554,28 @@ pnpm dev      # vite dev on http://localhost:3000
 pnpm build    # production build
 pnpm preview  # preview the Worker build
 pnpm deploy   # build + wrangler deploy
-pnpm test              # node --test over tests/*.test.ts
-pnpm test:integration  # D1 service flows inside the Workers runtime
+pnpm test              # pure logic (tests/unit) in workerd
+pnpm test:integration  # service + HTTP flows on real D1 in workerd
 pnpm test:all          # both suites
 ```
 
 CI (`.github/workflows/ci.yml`) typechecks, runs both suites, checks for
-Drizzle migration drift, and builds the Worker. The integration suite applies
-the real migration files to an in-memory D1 database for each run.
+Drizzle migration drift, and builds the Worker.
 
-Tests use Node's built-in runner with type stripping, so they run without a
-build step (`tests/register-hooks.mjs` resolves extensionless imports). They
-cover money/tax rounding, metadata, IDs, error mapping, pagination, partial
-unique indexes, display-id sequencing, and inventory triggers via
-`node:sqlite`.
+Both suites use Cloudflare's official Workers Vitest integration
+(`@cloudflare/vitest-plugin`), so tests execute inside the real `workerd`
+runtime with real bindings rather than Node emulation:
+
+- `vitest.unit.config.mts` → `tests/unit`: pure functions (money/tax
+  rounding, pricing rules, promotions, metadata, IDs, pagination, ISO 3166).
+- `vitest.workers.config.mts` → `tests/integration`: the real D1 schema is
+  applied per test file with the official `readD1Migrations` /
+  `applyD1Migrations` helpers in `tests/integration/setup.ts`; tests drive
+  real HTTP routes through the Hono app, queue handlers with
+  `createMessageBatch`/`getQueueResult`, cron with
+  `createScheduledController`, and the real Stripe SDK for webhook signature
+  verification. Storage is isolated per test file, and `resetDatabase()`
+  truncates every table between tests.
 
 Requires Node 22.12+ (the Better Auth 1.7 CLI `auth` enforces this).
 `pnpm-workspace.yaml` pins `better-sqlite3` to 13.x because the Better Auth CLI's

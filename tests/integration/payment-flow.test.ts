@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, test } from "vitest";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import {
   addLineItemToCart,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   capturePaymentForStore,
+  cartLineItem,
   completeCartForStore,
   createCartForStore,
   createPaymentCollectionForStore,
@@ -1382,6 +1383,152 @@ describe("stripe webhook reconciliation", () => {
   });
 });
 
+describe("checkout payment gate", () => {
+  async function openCart() {
+    const seeded = await seedPricedVariant();
+    const cart = await createCartForStore(seeded.db, seeded.storeId, [], {
+      region_id: seeded.regionId,
+      currency_code: "usd",
+      email: "buyer@example.com",
+    });
+    await updateCartForStore(seeded.db, seeded.storeId, cart.id, {
+      shipping_address: {
+        address_1: "1 Test Street",
+        city: "Testville",
+        country_code: "US",
+      },
+    });
+    const added = await addLineItemToCart(
+      seeded.db,
+      seeded.storeId,
+      cart.id,
+      { variant_id: seeded.variantId, quantity: 1 }
+    );
+    return { ...seeded, cart, lineId: added.items[0].id };
+  }
+
+  test("refuses to create an order for an unpaid cart", async () => {
+    const { db, storeId, cart } = await openCart();
+    await expect(
+      completeCartForStore(db, storeId, cart.id, {
+        requestPath: `/store/carts/${cart.id}/complete`,
+        requestMethod: "POST",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const orders = await db.select().from(order);
+    expect(orders).toHaveLength(0);
+  });
+
+  test("refuses a cart whose collection exists but is only awaiting payment", async () => {
+    const { db, storeId, cart } = await openCart();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+
+    await expect(
+      completeCartForStore(db, storeId, cart.id, {
+        requestPath: `/store/carts/${cart.id}/complete`,
+        requestMethod: "POST",
+        ...options,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("creates the order once the session is authorized", async () => {
+    const { db, storeId, cart } = await openCart();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+
+    const completed = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+      ...options,
+    });
+    expect(completed.total).toBe(4_000);
+    expect(completed.payment_status).toBe("authorized");
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.id, collection.id));
+    expect(collectionRow.orderId).toBe(completed.id);
+  });
+
+  test("allows a zero-total cart without payment", async () => {
+    const { db, storeId, cart, lineId } = await openCart();
+    // A fully discounted line: no payment collection is created for it.
+    await db
+      .update(cartLineItem)
+      .set({ unitPrice: 0 })
+      .where(eq(cartLineItem.id, lineId));
+
+    const completed = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+    });
+    expect(completed.total).toBe(0);
+    expect(completed.payment_status).toBe("not_paid");
+  });
+
+  test("rejects an explicitly canceled collection", async () => {
+    const { db, storeId, cart } = await openCart();
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id }
+    );
+    await db
+      .update(paymentCollection)
+      .set({ status: "canceled" })
+      .where(eq(paymentCollection.id, collection.id));
+
+    await expect(
+      completeCartForStore(db, storeId, cart.id, {
+        requestPath: `/store/carts/${cart.id}/complete`,
+        requestMethod: "POST",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+  });
+});
+
 describe("payment collection amount changes", () => {
   test("cancels an active session when a refreshed cart total changes", async () => {
     const { db, storeId, regionId, variantId } = await seedPricedVariant();
@@ -1451,7 +1598,7 @@ describe("payment collection amount changes", () => {
     expect(recreated.sessions[1].amount).toBe(8_000);
   });
 
-  test("voids the old session when checkout aligns the collection amount", async () => {
+  test("requires the remainder to be paid when the cart grows after authorization", async () => {
     const { db, storeId, regionId, variantId } = await seedPricedVariant();
     const fake = createFakeExternalProvider();
     const options = {
@@ -1482,7 +1629,7 @@ describe("payment collection amount changes", () => {
       { cart_id: cart.id },
       options
     );
-    await createPaymentSessionForStore(
+    const awaiting = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
@@ -1490,10 +1637,50 @@ describe("payment collection amount changes", () => {
       options
     );
     expect(fake.calls.created).toBe(1);
+    await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
 
+    // The cart grows after the 4,000 authorization; checkout must refuse
+    // until the 4,000 remainder is paid.
     await updateCartLineItem(db, storeId, cart.id, added.items[0].id, {
       quantity: 2,
     });
+    await expect(
+      completeCartForStore(db, storeId, cart.id, {
+        requestPath: `/store/carts/${cart.id}/complete`,
+        requestMethod: "POST",
+        ...options,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    // Refreshing the collection raises it to the new total, then a second
+    // session covers only the outstanding amount.
+    const refreshed = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    expect(refreshed.amount).toBe(8_000);
+    expect(refreshed.authorized_amount).toBe(4_000);
+    const remainder = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    expect(remainder.sessions.at(-1)!.amount).toBe(4_000);
+    await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      remainder.sessions.at(-1)!.id,
+      options
+    );
 
     const completed = await completeCartForStore(
       db,
@@ -1506,19 +1693,14 @@ describe("payment collection amount changes", () => {
       }
     );
     expect(completed.total).toBe(8_000);
-    expect(fake.calls.canceled).toBe(1);
+    expect(completed.payment_status).toBe("authorized");
 
     const [collectionRow] = await db
       .select()
       .from(paymentCollection)
       .where(eq(paymentCollection.id, collection.id));
     expect(collectionRow.amount).toBe(8_000);
+    expect(collectionRow.authorizedAmount).toBe(8_000);
     expect(collectionRow.orderId).toBe(completed.id);
-
-    const sessionRows = await db
-      .select()
-      .from(paymentSession)
-      .where(eq(paymentSession.paymentCollectionId, collection.id));
-    expect(sessionRows[0].status).toBe("canceled");
   });
 });

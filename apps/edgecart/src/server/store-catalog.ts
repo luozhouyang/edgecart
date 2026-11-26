@@ -4,6 +4,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     entityResponse,
+    getStoreById,
     getStorefrontProduct,
     listResponse,
     listStorefrontCategories,
@@ -163,6 +164,35 @@ router.get(
         );
     }
 );
+
+/**
+ * Storefront bootstrap: the store profile plus its default region, so the
+ * storefront can render branding and default pricing without extra calls.
+ */
+router.get("/store/storefront", requirePublishableKey, async (c) => {
+    const record = await getStoreById(c.get("db"), c.get("storeId")!);
+    const regions = await listStorefrontRegions(c.get("db"), c.get("storeId")!, {
+        limit: 100,
+        offset: 0,
+    });
+    const defaultRegion =
+        regions.regions.find(
+            (region) => region.id === record.default_region_id
+        ) ?? null;
+    return c.json({
+        store: {
+            id: record.id,
+            name: record.name,
+            handle: record.handle,
+            description: record.description,
+            logo_url: record.logo_url,
+            default_region_id: record.default_region_id,
+            supported_currencies: record.supported_currencies,
+            supported_locales: record.supported_locales,
+        },
+        default_region: defaultRegion,
+    });
+});
 
 router.get("/store/regions", requirePublishableKey, async (c) => {
     const params = parseListParams(c.req.query(), {

@@ -2110,6 +2110,7 @@ async function refreshCollection(
     cartId?: string;
     orderId?: string;
     amount?: number;
+    status?: SQL;
   } = {};
 
   if (current.cartId && !row.cartId) {
@@ -2123,6 +2124,16 @@ async function refreshCollection(
     const nextAmount = Math.max(current.amount, floor);
     if (nextAmount !== row.amount) {
       patch.amount = nextAmount;
+      // A raised total can outgrow what is authorized; the stored status must
+      // follow, otherwise `createPaymentSessionForStore` would keep rejecting
+      // the remainder session as "already authorized".
+      patch.status = sql`CASE
+        WHEN ${paymentCollection.capturedAmount} >= ${nextAmount} THEN 'completed'
+        WHEN ${paymentCollection.capturedAmount} > 0 THEN 'partially_captured'
+        WHEN ${paymentCollection.authorizedAmount} >= ${nextAmount} THEN 'authorized'
+        WHEN ${paymentCollection.authorizedAmount} > 0 THEN 'partially_authorized'
+        ELSE 'awaiting'
+      END`;
     }
   }
 

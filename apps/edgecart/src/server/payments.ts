@@ -99,15 +99,27 @@ router.post(
     }
 );
 
+/**
+ * Storefront payment configuration. The Stripe publishable key is safe to
+ * expose (it identifies the account, it cannot move money); the secret key is
+ * never read here. A client initializes Stripe.js with the publishable key
+ * and confirms the PaymentIntent with the session's `client_secret`.
+ */
 router.get(
     "/store/payment-providers",
     requirePublishableKey,
     async (c) => {
         const providers: { id: string }[] = [{ id: "manual" }];
-        if (c.env.STRIPE_SECRET_KEY) {
+        const stripeConfigured = Boolean(c.env.STRIPE_SECRET_KEY);
+        if (stripeConfigured) {
             providers.push({ id: "stripe" });
         }
-        return c.json({ payment_providers: providers });
+        return c.json({
+            payment_providers: providers,
+            publishable_key: stripeConfigured
+                ? c.env.STRIPE_PUBLISHABLE_KEY ?? null
+                : null,
+        });
     }
 );
 

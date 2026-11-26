@@ -1127,6 +1127,24 @@ async function performCheckout(
     );
   }
 
+  const [existingCollection] = await db
+    .select()
+    .from(paymentCollection)
+    .where(
+      and(
+        eq(paymentCollection.storeId, storeId),
+        eq(paymentCollection.cartId, cartId)
+      )
+    )
+    .limit(1);
+
+  await assertPaymentReadyForCheckout(
+    db,
+    storeId,
+    cart.total,
+    existingCollection
+  );
+
   const lineIdByItem = new Map<string, string>();
   for (const item of cart.items) {
     lineIdByItem.set(item.id, newId(ID_PREFIX.orderLineItem));
@@ -1145,17 +1163,6 @@ async function performCheckout(
 
   const orderId = newId(ID_PREFIX.order);
   const guestToken = cart.customer_id ? null : newGuestToken();
-
-  const [existingCollection] = await db
-    .select()
-    .from(paymentCollection)
-    .where(
-      and(
-        eq(paymentCollection.storeId, storeId),
-        eq(paymentCollection.cartId, cartId)
-      )
-    )
-    .limit(1);
 
   const initialPaymentStatus = resolveInitialPaymentStatus(
     existingCollection,
@@ -1560,6 +1567,58 @@ function newGuestToken(): string {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
   return `gt_${hex}`;
+}
+
+/**
+ * Medusa parity: an order may only be created once the payment collection is
+ * authorized (or captured).
+ *
+ * `authorized_amount` already includes captured funds, so a single comparison
+ * covers authorized, partially captured, and completed collections. A cart
+ * that grew after authorization fails here until the remainder is paid.
+ *
+ * Two documented deviations keep the gate honest:
+ *
+ * - A zero-total cart (fully discounted) needs no payment.
+ * - Async methods that leave a session `pending_authorization` are *not*
+ *   trusted: this platform's only external provider (Stripe manual capture)
+ *   uses that state for every brand-new intent, so allowing it would let an
+ *   unpaid cart complete. If a genuinely asynchronous method (bank transfer,
+ *   OXXO) is added later, it must mark its session differently before it can
+ *   open this path.
+ */
+async function assertPaymentReadyForCheckout(
+  db: CommerceDatabase,
+  storeId: string,
+  total: number,
+  collection: typeof paymentCollection.$inferSelect | undefined
+): Promise<void> {
+  if (total <= 0) {
+    return;
+  }
+
+  if (!collection) {
+    throw new CommerceError(
+      "conflict",
+      "Payment must be authorized before checkout"
+    );
+  }
+
+  if (collection.status === "canceled" || collection.status === "failed") {
+    throw new CommerceError(
+      "conflict",
+      `Payment collection is ${collection.status}`
+    );
+  }
+
+  if (collection.authorizedAmount >= total) {
+    return;
+  }
+
+  throw new CommerceError(
+    "conflict",
+    "Payment must be authorized before checkout"
+  );
 }
 
 function resolveInitialPaymentStatus(

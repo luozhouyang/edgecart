@@ -16,7 +16,7 @@ import type {
 } from "@edgecart/commerce";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronLeft, Loader2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const Route = createFileRoute("/admin/orders/$id")({
   head: () => ({ meta: [{ title: "Order — EdgeCart" }] }),
@@ -61,7 +61,9 @@ function OrderDetailPage() {
     await Promise.all([mutateOrder(), mutateCollection()]);
   }
 
-  if (isLoading) {
+  // SWR has no data during SSR, so "not loading yet" without an order is
+  // still the loading state; treating it as not-found breaks hydration.
+  if (isLoading || (!order && !error)) {
     return <div className="m-8 h-64 animate-pulse rounded-lg bg-muted" />;
   }
 
@@ -409,12 +411,25 @@ function PaymentCard({
   const capturable = payment.amount - captured;
   const refundable = captured - refunded;
 
-  const [captureAmount, setCaptureAmount] = useState(
-    minorToMajor(capturable, currencyCode).toFixed(decimals)
+  // The amount inputs follow the payment's money state whenever it changes
+  // (a capture makes the refundable amount non-zero, for example). The effect
+  // runs only when one of the maxima actually changes, so typing is not
+  // overwritten by an unrelated re-render.
+  const captureDefault = minorToMajor(capturable, currencyCode).toFixed(
+    decimals
   );
-  const [refundAmount, setRefundAmount] = useState(
-    minorToMajor(Math.max(refundable, 0), currencyCode).toFixed(decimals)
-  );
+  const refundDefault = minorToMajor(
+    Math.max(refundable, 0),
+    currencyCode
+  ).toFixed(decimals);
+  const [captureAmount, setCaptureAmount] = useState(captureDefault);
+  const [refundAmount, setRefundAmount] = useState(refundDefault);
+  useEffect(() => {
+    setCaptureAmount(captureDefault);
+  }, [captureDefault]);
+  useEffect(() => {
+    setRefundAmount(refundDefault);
+  }, [refundDefault]);
   const [busy, setBusy] = useState<"capture" | "refund" | null>(null);
   const captureKey = useRef(newKey());
   const refundKey = useRef(newKey());

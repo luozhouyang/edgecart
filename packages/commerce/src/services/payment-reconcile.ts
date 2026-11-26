@@ -66,6 +66,36 @@ export async function cancelActivePaymentSessionsForAmountChange(
 
   let canceled = 0;
   for (const session of sessions) {
+    // Re-read the row: between the list query and this loop the webhook (or
+    // the buyer's own authorize call) may have finalized a real
+    // authorization. Voiding it at the provider would silently take money
+    // back after the buyer already paid, so a session that moved on is left
+    // alone and the caller sizes the collection against the new amount.
+    const [current] = await db
+      .select({
+        status: paymentSession.status,
+        data: paymentSession.data,
+      })
+      .from(paymentSession)
+      .where(
+        and(
+          eq(paymentSession.storeId, storeId),
+          eq(paymentSession.id, session.id)
+        )
+      )
+      .limit(1);
+
+    if (
+      !current ||
+      !ACTIVE_SESSION_STATUSES.includes(current.status) ||
+      // A provider status of `requires_capture`/`succeeded` means the money
+      // is (or is about to be) held; the webhook is authoritative and the
+      // local row is simply stale.
+      current.data?.authorized === true
+    ) {
+      continue;
+    }
+
     if (session.providerId !== "manual") {
       const provider = options.resolveProvider?.(session.providerId);
       if (!provider) {
@@ -89,7 +119,7 @@ export async function cancelActivePaymentSessionsForAmountChange(
       });
     }
 
-    await db
+    const updated = (await db
       .update(paymentSession)
       .set({ status: "canceled" })
       .where(
@@ -98,8 +128,12 @@ export async function cancelActivePaymentSessionsForAmountChange(
           eq(paymentSession.id, session.id),
           inArray(paymentSession.status, ACTIVE_SESSION_STATUSES)
         )
-      );
-    canceled += 1;
+      )) as { meta?: { changes?: number } } | undefined;
+    // D1 reports `meta.changes`; other sqlite drivers return no metadata, in
+    // which case the CAS above is the only guard and we count the attempt.
+    if (updated?.meta === undefined || (updated.meta.changes ?? 0) > 0) {
+      canceled += 1;
+    }
   }
 
   return canceled;

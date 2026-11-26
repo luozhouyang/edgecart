@@ -1878,6 +1878,12 @@ async function nextDisplayId(
   return row.value;
 }
 
+/**
+ * Completion-path lookup. Only the checkout flow calls this, so the stored
+ * guest token is attached: a retried `/complete` (lost response, replayed
+ * idempotency row, or a reload after the order rows committed) must still
+ * hand a guest the token that is their only way to read the order.
+ */
 async function getOrderByCartId(
   db: CommerceDatabase,
   storeId: string,
@@ -1900,7 +1906,10 @@ async function getOrderByCartId(
   }
 
   const [dto] = await loadOrderDTOs(db, storeId, [row]);
-  return dto ?? null;
+  if (!dto) {
+    return null;
+  }
+  return row.guestToken ? { ...dto, guest_token: row.guestToken } : dto;
 }
 
 // ---------------------------------------------------------------------------

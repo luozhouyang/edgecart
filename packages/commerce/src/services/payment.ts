@@ -381,6 +381,11 @@ interface FinalizeAuthorizationInput {
   data?: Record<string, unknown>;
   captured?: boolean;
   captureReference?: string | null;
+  /**
+   * Amount actually captured when the provider reports it. Defaults to the
+   * session amount for providers that capture the full authorization.
+   */
+  capturedAmount?: number;
 }
 
 /**
@@ -402,6 +407,10 @@ async function finalizePaymentAuthorization(
   const captured = input.captured === true;
   const captureReference =
     input.captureReference ?? (captured ? paymentId : null);
+  const capturedAmount =
+    captured && input.capturedAmount !== undefined
+      ? input.capturedAmount
+      : session.amount;
 
   const statements: unknown[] = [
     db
@@ -447,9 +456,9 @@ async function finalizePaymentAuthorization(
         authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${session.amount}`,
         ...(captured
           ? {
-              capturedAmount: sql`${paymentCollection.capturedAmount} + ${session.amount}`,
+              capturedAmount: sql`${paymentCollection.capturedAmount} + ${capturedAmount}`,
               completedAt: sql`CASE
-                WHEN ${paymentCollection.capturedAmount} + ${session.amount} >= ${paymentCollection.amount}
+                WHEN ${paymentCollection.capturedAmount} + ${capturedAmount} >= ${paymentCollection.amount}
                 THEN ${now.getTime()}
                 ELSE ${paymentCollection.completedAt}
               END`,
@@ -457,7 +466,7 @@ async function finalizePaymentAuthorization(
           : {}),
         status: captured
           ? sql`CASE
-              WHEN ${paymentCollection.capturedAmount} + ${session.amount} >= ${paymentCollection.amount}
+              WHEN ${paymentCollection.capturedAmount} + ${capturedAmount} >= ${paymentCollection.amount}
               THEN 'completed'
               ELSE 'partially_captured'
             END`
@@ -481,7 +490,9 @@ async function finalizePaymentAuthorization(
         id: newId(ID_PREFIX.capture),
         storeId,
         paymentId,
-        amount: session.amount,
+        // A provider-side partial capture must be recorded at the amount
+        // actually taken, otherwise refunds could exceed the captured money.
+        amount: capturedAmount,
         reference: captureReference,
         metadata: { provider: session.providerId, source: "authorization" },
       })
@@ -514,8 +525,8 @@ async function finalizePaymentAuthorization(
           payment_id: paymentId,
           payment_collection_id: collection.id,
           order_id: orderId,
-          amount: session.amount,
-          fully_captured: true,
+          amount: capturedAmount,
+          fully_captured: capturedAmount >= session.amount,
         },
       })
     );
@@ -673,6 +684,10 @@ export async function authorizePaymentSessionForStore(
       data: result.data,
       captured: result.status === "captured",
       captureReference: result.captureReference ?? null,
+      capturedAmount:
+        result.capturedAmount === null
+          ? undefined
+          : result.capturedAmount ?? undefined,
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -777,11 +792,34 @@ export async function capturePaymentForStore(
     throw new CommerceError("conflict", "Payment is already fully captured");
   }
 
-  const captureAmount = amount ?? remaining;
-  if (captureAmount <= 0 || captureAmount > remaining) {
+  // The authorization can exceed what the order owes: the collection amount
+  // never drops below the authorized floor, so a cart that shrank after
+  // authorization keeps the larger authorized amount. Capture is capped by
+  // the order total to avoid charging for items the buyer removed.
+  let orderRemaining: number | null = null;
+  if (collection.orderId) {
+    const orderDto = await getOrderById(db, storeId, collection.orderId);
+    orderRemaining = Math.max(
+      orderDto.total - collection.capturedAmount,
+      0
+    );
+  }
+
+  const capturable =
+    orderRemaining === null ? remaining : Math.min(remaining, orderRemaining);
+
+  if (capturable <= 0) {
+    throw new CommerceError(
+      "conflict",
+      "Payment is already captured for this order"
+    );
+  }
+
+  const captureAmount = amount ?? capturable;
+  if (captureAmount <= 0 || captureAmount > capturable) {
     throw new CommerceError(
       "invalid_data",
-      `amount must be between 1 and ${remaining}`
+      `amount must be between 1 and ${capturable}`
     );
   }
 
@@ -1510,6 +1548,9 @@ async function processStripeAuthorizationEvent(
         captured
           ? stringValue(object.latest_charge) ?? paymentIntentId
           : null,
+      capturedAmount: captured
+        ? numberValue(object.amount_received) ?? undefined
+        : undefined,
     });
   } catch (error) {
     if (!isUniqueViolation(error)) {
@@ -1948,14 +1989,11 @@ export async function handlePaymentWebhookEvent(
     ) {
       await processStripeRefundEvent(db, event);
     } else if (event.type === "payment_intent.payment_failed") {
-      const metadata = readObjectMetadata(event.data.object);
-      const sessionId = stringValue(metadata.payment_session_id);
-      if (sessionId) {
-        await db
-          .update(paymentSession)
-          .set({ status: "error" })
-          .where(eq(paymentSession.id, sessionId));
-      }
+      // A declined attempt is not terminal for the session: Stripe keeps the
+      // same PaymentIntent in `requires_payment_method`, and Payment Element
+      // retries on that same intent, so the buyer may still succeed. The
+      // session stays usable; a real authorization later finalizes it, and an
+      // intent Stripe cancels arrives as `payment_intent.canceled`.
     } else if (event.type === "payment_intent.canceled") {
       const metadata = readObjectMetadata(event.data.object);
       const sessionId = stringValue(metadata.payment_session_id);

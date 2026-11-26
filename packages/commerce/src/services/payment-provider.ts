@@ -36,6 +36,12 @@ export interface PaymentAuthorizationProviderResult {
    * true so the service can store the capture reference.
    */
   captureReference?: string | null;
+  /**
+   * Amount actually captured when the provider reports one. A provider-side
+   * partial capture would otherwise be booked at the full session amount and
+   * later refunds could exceed the captured money.
+   */
+  capturedAmount?: number | null;
 }
 
 export interface PaymentCaptureProviderContext {

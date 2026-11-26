@@ -135,6 +135,10 @@ export function createStripePaymentProvider(
                     latest_charge: stringValue(intent.latest_charge),
                 },
                 captureReference: stringValue(intent.latest_charge) ?? intent.id,
+                capturedAmount:
+                    intent.status === "succeeded"
+                        ? intent.amount_received
+                        : null,
             };
         },
 

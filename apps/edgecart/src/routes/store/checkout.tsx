@@ -191,29 +191,40 @@ function CheckoutPage() {
       }
 
       const total = cart?.total ?? 0;
-      for (let attempt = 0; attempt < 40; attempt += 1) {
-        if (!current) {
-          const response = await request<StorefrontCollectionResponse>(
-            `/store/payment-collections/${params.collectionIdToUse}`
+      // Zero-total carts have no collection at all; skip polling entirely so
+      // the empty collection id never reaches the API.
+      if (total > 0) {
+        let authorized = false;
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          if (!current) {
+            const response = await request<StorefrontCollectionResponse>(
+              `/store/payment-collections/${params.collectionIdToUse}`
+            );
+            current = response.payment_collection;
+          }
+          if (
+            current.authorized_amount >= total ||
+            current.status === "completed"
+          ) {
+            authorized = true;
+            break;
+          }
+          if (
+            current.status === "canceled" ||
+            current.status === "failed"
+          ) {
+            throw new Error("The payment was not completed. Please try again.");
+          }
+          setStatusText("Waiting for the payment to be confirmed...");
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          current = null;
+        }
+
+        if (!authorized) {
+          throw new Error(
+            "The payment has not been confirmed yet. If your bank is still processing it, reload this page in a moment; otherwise try again."
           );
-          current = response.payment_collection;
         }
-        if (
-          total <= 0 ||
-          current.authorized_amount >= total ||
-          current.status === "completed"
-        ) {
-          break;
-        }
-        if (
-          current.status === "canceled" ||
-          current.status === "failed"
-        ) {
-          throw new Error("The payment was not completed. Please try again.");
-        }
-        setStatusText("Waiting for the payment to be confirmed...");
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        current = null;
       }
 
       const order = await request<StorefrontOrderResponse>(

@@ -217,8 +217,12 @@ export async function createPaymentSessionForStore(
     );
   }
 
-  const activeSession = await db
-    .select({ id: paymentSession.id })
+  const activeSessions = await db
+    .select({
+      id: paymentSession.id,
+      providerId: paymentSession.providerId,
+      data: paymentSession.data,
+    })
     .from(paymentSession)
     .where(
       and(
@@ -230,10 +234,33 @@ export async function createPaymentSessionForStore(
           "pending_authorization",
         ])
       )
-    )
-    .limit(1);
+    );
 
-  if (activeSession.length > 0) {
+  // An *external* session with no provider data never got its
+  // `client_secret`: the Worker failed between the intent call and the D1
+  // write. It cannot be confirmed, so retire it rather than let it block a
+  // replacement through the active-session unique index. Manual sessions
+  // legitimately carry no data.
+  const unusable = activeSessions.filter(
+    (session) => session.providerId !== "manual" && session.data === null
+  );
+  if (unusable.length > 0) {
+    await db
+      .update(paymentSession)
+      .set({ status: "error" })
+      .where(
+        and(
+          eq(paymentSession.storeId, storeId),
+          inArray(
+            paymentSession.id,
+            unusable.map((session) => session.id)
+          ),
+          eq(paymentSession.status, "pending")
+        )
+      );
+  }
+
+  if (activeSessions.length > unusable.length) {
     throw new CommerceError(
       "conflict",
       "A payment session is already active for this collection"

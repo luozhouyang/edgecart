@@ -2019,3 +2019,44 @@ describe("checkout retries and capture caps", () => {
     void variantId;
   });
 });
+
+describe("stuck payment sessions", () => {
+  test("a session that never received provider data does not block a replacement", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    // Simulate a crash between the provider creating the intent and the D1
+    // write that stores its client secret.
+    const { paymentSession: sessionTable } = await import(
+      "../../packages/commerce/src/schema/payment.ts"
+    );
+    await db.insert(sessionTable).values({
+      id: "pses_stuck",
+      storeId,
+      paymentCollectionId: collectionId,
+      currencyCode: "usd",
+      amount: 10_000,
+      providerId: "fake",
+      data: null,
+      status: "pending",
+    } as never);
+
+    const created = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+
+    expect(created.sessions).toHaveLength(2);
+    const stuck = created.sessions.find((row) => row.id === "pses_stuck");
+    expect(stuck?.status).toBe("error");
+    const active = created.sessions.find((row) => row.id !== "pses_stuck");
+    expect(active?.data.client_secret).toBe("secret_1");
+  });
+});

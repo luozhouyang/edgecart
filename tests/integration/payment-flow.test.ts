@@ -1508,6 +1508,63 @@ describe("checkout payment gate", () => {
     expect(completed.payment_status).toBe("not_paid");
   });
 
+  test("reloading after authorization reports the funded collection instead of allowing a second session", async () => {
+    const { db, storeId, cart } = await openCart();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+    const collection = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { provider_id: "fake" },
+      options
+    );
+    await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+
+    // This is what the storefront does on reload: refresh the collection and
+    // read authorized_amount rather than creating another session.
+    const refreshed = await createPaymentCollectionForStore(
+      db,
+      storeId,
+      { cart_id: cart.id },
+      options
+    );
+    expect(refreshed.amount).toBe(4_000);
+    expect(refreshed.status).toBe("authorized");
+    expect(refreshed.authorized_amount).toBe(refreshed.amount);
+
+    await expect(
+      createPaymentSessionForStore(
+        db,
+        storeId,
+        collection.id,
+        { provider_id: "fake" },
+        options
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const completed = await completeCartForStore(db, storeId, cart.id, {
+      requestPath: `/store/carts/${cart.id}/complete`,
+      requestMethod: "POST",
+      ...options,
+    });
+    expect(completed.payment_status).toBe("authorized");
+  });
+
   test("rejects an explicitly canceled collection", async () => {
     const { db, storeId, cart } = await openCart();
     const collection = await createPaymentCollectionForStore(

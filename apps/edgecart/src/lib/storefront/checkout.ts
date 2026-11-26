@@ -1,5 +1,3 @@
-import type { CartDTO, PaymentCollectionDTO } from "@edgecart/commerce";
-
 /**
  * Checkout progress that must survive a redirect-based payment method.
  *
@@ -57,15 +55,4 @@ export function storeCheckoutState(state: StoredCheckoutState): void {
 
 export function clearCheckoutState(cartId: string): void {
   storage()?.removeItem(`${CHECKOUT_STATE_PREFIX}${cartId}`);
-}
-
-export function cartNeedsShipping(cart: CartDTO | null): boolean {
-  return Boolean(cart?.items.some((item) => item.requires_shipping));
-}
-
-export function collectionFullyAuthorized(
-  collection: PaymentCollectionDTO,
-  total: number
-): boolean {
-  return total <= 0 || collection.authorized_amount >= total;
 }

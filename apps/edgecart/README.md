@@ -4,8 +4,10 @@ Single Cloudflare Worker application built with **TanStack Start**, **shadcn/ui 
 
 It serves both surfaces:
 
-- `/` — server-rendered storefront
-- `/admin` — authenticated admin dashboard
+- `/` — landing page; `/store/*` — server-rendered storefront (products, cart,
+  Stripe checkout, guest order page)
+- `/admin` — authenticated admin dashboard (dashboard, orders with
+  capture/refund, stores)
 - `/api/*` — Hono commerce API and Better Auth routes
 
 ## Quick start
@@ -155,11 +157,13 @@ GET                 /api/health
 GET                 /api/audit-logs
 GET                 /api/outbox-events
 POST                /api/outbox-events/drain
+GET                 /api/storefront-config
 GET                 /api/store/products
 GET                 /api/store/products/:id
 GET                 /api/store/categories
 GET                 /api/store/collections
 GET                 /api/store/regions
+GET                 /api/store/storefront
 GET                 /api/orders
 GET/DELETE          /api/orders/:id
 POST                /api/orders/:id/cancel
@@ -172,6 +176,15 @@ GET                 /api/currencies
 Storefront routes (`/api/store/*`) use `x-publishable-api-key`, never the
 admin session. Create a key with `POST /api/api-keys`; the raw token is only
 returned once. A missing sales channel is created lazily as "Default".
+
+`GET /api/storefront-config` is the one key-free exception: it resolves the
+deployment's active store (oldest by default, or `?handle=`), returns its
+profile plus default region, and includes the newest live publishable key.
+Publishable tokens are public by design, so the raw value is stored in
+`api_key.public_token` (unique, partial index) for publishable keys only;
+secret keys stay hashed. A store with no live publishable key gets one
+auto-provisioned on first load (only when it has an owner member), so a fresh
+single-store deployment works with no manual setup.
 
 Storefront reads are scoped to the publishable key's sales channels: only
 products linked to at least one of those channels are listed or readable, and
@@ -320,8 +333,31 @@ For local Stripe testing, put test-mode `STRIPE_SECRET_KEY`,
 `STRIPE_PUBLISHABLE_KEY`, and the `stripe listen` signing secret in
 `apps/edgecart/.dev.vars`, run `pnpm dev`, then run `pnpm stripe:listen` in a
 second terminal. The script forwards payment-intent and refund events to
-`/api/payments/webhooks/stripe`. Integration notes and the Connect/Invoicing/
-Tax plan are in `docs/plans/stripe-integration-plan.md`.
+`/api/payments/webhooks/stripe`. **Both keys must come from the same test
+sandbox**; a mismatched pair makes Payment Element fail with
+`client_secret does not match any associated PaymentIntent`. Integration notes
+are in `docs/plans/stripe-integration-plan.md` (the deployment model is one
+self-hosted store per Stripe account, so Connect/Invoicing are not used).
+
+### Storefront checkout
+
+`/store` renders published products for the deployment's store and keeps the
+guest cart id in `sessionStorage`. Checkout collects contact and address,
+loads `GET /api/store/shipping-options?cart_id=...`, creates or refreshes the
+payment collection, then mounts Stripe Payment Element with the session's
+`client_secret`. Orders are only created after the collection is authorized
+(`authorized_amount >= cart.total`, Medusa parity; zero-total carts exempt) —
+the checkout calls `POST /api/store/payment-sessions/:id/authorize`, follows
+the webhook for a moment if the intent is still processing, and then calls
+`POST /api/store/carts/:id/complete` with a stable `Idempotency-Key`. Redirect
+payment methods resume from `sessionStorage` when Stripe returns to
+`/store/checkout?payment_intent=...`. Guest orders are readable at
+`/store/order/:id` only with the `guest_token` from the completion response.
+
+`/admin/orders` lists orders with status/payment/fulfillment filters and opens
+an order with its payment collection: capture (full or partial) and refund
+move money through the provider with a per-attempt `Idempotency-Key`; an
+uncaptured order can be canceled, releasing reservations.
 
 Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
 `shipping_option` plus `shipping_option_price`. Prices are unique per
@@ -501,8 +537,12 @@ the main app. `GET /api/health` checks the database.
   subscribers are the supported downstream integration, and additional queue
   handlers should be added when other integrations need them.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
-- The admin store selector creates stores, but there is no storefront
-  checkout/payment UI; Stripe returns `client_secret` for a future client.
+- The storefront checkout requires a Stripe publishable key
+  (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as
+  `STRIPE_SECRET_KEY`; without both, order creation is blocked by the payment
+  gate (zero-total carts still complete).
+- Order fulfillment (create/ship/deliver) is available through the API; the
+  admin UI currently covers capture, refund, and cancellation.
 
 ## Development
 

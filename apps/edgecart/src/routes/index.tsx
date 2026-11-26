@@ -50,8 +50,14 @@ function StorefrontHome() {
               the admin is protected, and both share one commerce contract.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/admin" className={buttonVariants({ size: "lg" })}>
-                Open admin <ArrowRight className="ml-2 h-4 w-4" />
+              <Link to="/store" className={buttonVariants({ size: "lg" })}>
+                Shop the storefront <ArrowRight className="ml-2 h-4 w-4" />
+              </Link>
+              <Link
+                to="/admin"
+                className={buttonVariants({ variant: "outline", size: "lg" })}
+              >
+                Open admin
               </Link>
               <Link
                 to="/login"

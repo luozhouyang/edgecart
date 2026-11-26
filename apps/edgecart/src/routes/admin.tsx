@@ -50,7 +50,7 @@ function AdminLayout() {
             <Store className="h-4 w-4" />
             Stores
           </Link>
-          <Link to="/" className={navClass}>
+          <Link to="/store" className={navClass}>
             <ShoppingBag className="h-4 w-4" />
             Storefront
           </Link>

@@ -1,6 +1,20 @@
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { readD1Migrations, cloudflareTest } from "@cloudflare/vitest-plugin";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+
+/**
+ * Cloudflare's official Workers Vitest integration.
+ *
+ * Everything under `tests/integration` runs inside workerd with real bindings
+ * (D1, queues, rate limiters), and the suite uses the official helpers:
+ * `applyD1Migrations`/`readD1Migrations` for schema, `createMessageBatch`/
+ * `getQueueResult` for queue handlers, `createScheduledController` for cron.
+ * Storage is isolated per test file (Vitest 4 model), so the migration setup
+ * file runs once per file and tests share that file's database.
+ */
+const migrationsPath = fileURLToPath(
+  new URL("./apps/edgecart/drizzle/migrations", import.meta.url)
+);
 
 export default defineConfig({
   // The Workers pool does not read the app's tsconfig, so the `@/` alias the
@@ -8,32 +22,48 @@ export default defineConfig({
   resolve: {
     alias: {
       "@/": fileURLToPath(new URL("./apps/edgecart/src/", import.meta.url)),
+      // `stripe` is an app dependency, and the Workers pool resolves bare
+      // specifiers from the repository root. App code resolves it through its
+      // own node_modules; tests importing it directly need this alias.
+      stripe: fileURLToPath(
+        new URL("./apps/edgecart/node_modules/stripe", import.meta.url)
+      ),
     },
   },
   plugins: [
-    cloudflareTest({
-      main: "./tests/integration/worker.ts",
-      miniflare: {
-        compatibilityDate: "2026-11-24",
-        compatibilityFlags: ["nodejs_compat"],
-        d1Databases: ["DB"],
-        // The app's global middleware rate-limits before routing; without
-        // these bindings every request through the real Hono app would 500.
-        ratelimits: {
-          EDGECART_ADMIN_BASIC_RATELIMITER: {
-            namespace_id: "2001",
-            simple: { limit: 1_000, period: 60 },
+    cloudflareTest(async () => {
+      // Read migrations in Node (the plugin API is not available in workerd)
+      // and hand them to the tests as a binding.
+      const migrations = await readD1Migrations(migrationsPath);
+      return {
+        main: "./tests/integration/worker.ts",
+        miniflare: {
+          compatibilityDate: "2026-11-24",
+          compatibilityFlags: ["nodejs_compat"],
+          d1Databases: ["DB"],
+          // Mirrors wrangler.jsonc so queue producer/consumer code paths can be
+          // exercised with the real binding shape.
+          queueProducers: { OUTBOX_QUEUE: "edgecart-outbox" },
+          // The app's global middleware rate-limits before routing; without
+          // these bindings every request through the real Hono app would 500.
+          ratelimits: {
+            EDGECART_ADMIN_BASIC_RATELIMITER: {
+              namespace_id: "2001",
+              simple: { limit: 1_000, period: 60 },
+            },
+            EDGECART_ADMIN_STRICT_RATELIMITER: {
+              namespace_id: "2002",
+              simple: { limit: 100, period: 60 },
+            },
           },
-          EDGECART_ADMIN_STRICT_RATELIMITER: {
-            namespace_id: "2002",
-            simple: { limit: 100, period: 60 },
-          },
+          bindings: { TEST_MIGRATIONS: migrations },
         },
-      },
+      };
     }),
   ],
   test: {
     include: ["tests/integration/**/*.test.ts"],
+    setupFiles: ["./tests/integration/setup.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },

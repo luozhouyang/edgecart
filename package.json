@@ -11,7 +11,7 @@
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
     "typecheck": "pnpm --filter @edgecart/commerce exec tsc --noEmit && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
-    "test": "node --import ./tests/register-hooks.mjs --test \"tests/*.test.ts\"",
+    "test": "vitest run --config vitest.unit.config.mts",
     "test:integration": "vitest run --config vitest.workers.config.mts",
     "test:all": "pnpm test && pnpm test:integration",
     "ba:generate": "pnpm --filter edgecart ba:generate",

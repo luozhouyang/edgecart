@@ -1,10 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
-import {
-  applyD1Migrations,
-  type D1Migration,
-} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import {
   currency,
@@ -25,44 +21,31 @@ import {
 } from "../../packages/commerce/src/index.ts";
 import { drizzle } from "drizzle-orm/d1";
 
-const migrationModules = import.meta.glob(
-  "../../apps/edgecart/drizzle/migrations/*.sql",
-  { query: "?raw", import: "default", eager: true }
-) as Record<string, string>;
-
-/**
- * Sorted by filename. The only order-sensitive pair is 0014 before 0015/0016;
- * the manual 0015_review_invariants migration is independent of the generated
- * 0015_black_junta index migration.
- */
-export const migrations: D1Migration[] = Object.keys(migrationModules)
-  .sort()
-  .map((path) => ({
-    name: path.split("/").pop()!,
-    queries: migrationModules[path]
-      .split("--> statement-breakpoint")
-      .map((query) => query.trim())
-      .filter((query) => query.length > 0),
-  }));
-
 export function testDb(): CommerceDatabase {
   return drizzle(env.DB) as unknown as CommerceDatabase;
 }
 
+/**
+ * Empties every table between tests. Migrations are applied once per test
+ * file by `tests/integration/setup.ts` (official `applyD1Migrations`), so this
+ * only resets rows.
+ *
+ * Deleting in one batch with `defer_foreign_keys` avoids maintaining a
+ * hand-written table order: SQLite checks the FKs at the end of the
+ * transaction, by which point every table is empty.
+ */
 export async function resetDatabase(): Promise<void> {
-  await applyD1Migrations(env.DB, migrations);
-  // The pool keeps D1 storage across tests in a file. Clear the payment
-  // tables in FK-safe order so each test starts from an empty state.
-  await env.DB.exec(`
-    DELETE FROM payment_webhook_event;
-    DELETE FROM refund;
-    DELETE FROM capture;
-    DELETE FROM payment;
-    DELETE FROM payment_session;
-    DELETE FROM payment_collection;
-    DELETE FROM store;
-    DELETE FROM currency;
-  `);
+  const { results } = await env.DB.prepare(
+    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations'"
+  ).all<{ name: string }>();
+
+  const statements = [
+    env.DB.prepare("PRAGMA defer_foreign_keys = ON"),
+    ...results.map(({ name }) =>
+      env.DB.prepare(`DELETE FROM "${name.replaceAll('"', '""')}"`)
+    ),
+  ];
+  await env.DB.batch(statements);
 }
 
 export interface SeededCollection {

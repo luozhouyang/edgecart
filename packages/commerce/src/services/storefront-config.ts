@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, isNotNull } from "drizzle-orm";
 import { CommerceError } from "../common/errors";
 import type { CommerceDatabase } from "../db";
 import type { RegionDTO } from "../dto/region";
@@ -36,10 +36,12 @@ export interface StorefrontConfig {
  * when one is given; otherwise it uses the deployment's oldest active store,
  * which makes single-store installs work with no configuration.
  *
- * A store without any publishable key yields `publishable_key: null`; the
- * storefront surfaces a setup hint instead of failing every read. Keys
- * created before raw public tokens were stored have no readable token — the
- * admin must create a new publishable key.
+ * A store without a storefront-scoped publishable key yields
+ * `publishable_key: null`; the storefront surfaces a setup hint instead of
+ * failing every read. Keys created before raw public tokens were stored have
+ * no readable token, and those are deliberately skipped rather than replaced:
+ * minting a new key would silently widen the storefront to the store's
+ * default sales channel and ignore the scope the admin chose.
  */
 export async function resolveStorefrontConfig(
   db: CommerceDatabase,
@@ -54,7 +56,9 @@ export async function resolveStorefrontConfig(
     .select()
     .from(store)
     .where(and(...conditions))
-    .orderBy(store.createdAt)
+    // `created_at` has second resolution, so ties are broken by id to keep
+    // "the deployment's store" stable across concurrent requests.
+    .orderBy(store.createdAt, store.id)
     .limit(1);
 
   if (!row) {
@@ -62,11 +66,12 @@ export async function resolveStorefrontConfig(
   }
 
   let publicToken = await findPublicToken(db, row.id);
-  if (!publicToken) {
-    // A store created before publishable tokens were stored, or one whose
-    // keys were all revoked, gets a key on first storefront load. Keys are
-    // public data, so provisioning here is safe; a concurrent duplicate is
-    // harmless (both keys are valid and the newest wins).
+  if (!publicToken && !(await hasAnyPublishableKey(db, row.id))) {
+    // A brand-new store has no storefront scope to respect, so a first
+    // publishable key is provisioned to make a single-store deployment work
+    // with no setup. A store that already has keys (legacy, unscoped, or all
+    // revoked) is left alone: minting one would silently widen the
+    // storefront to the default sales channel.
     const [owner] = await db
       .select({ userId: storeMember.userId })
       .from(storeMember)
@@ -76,6 +81,7 @@ export async function resolveStorefrontConfig(
           eq(storeMember.role, "owner")
         )
       )
+      .orderBy(asc(storeMember.createdAt), asc(storeMember.id))
       .limit(1);
     if (owner) {
       const created = await createApiKeyForStore(
@@ -136,6 +142,10 @@ async function findDefaultCurrencyCode(
   return fallback?.currencyCode ?? null;
 }
 
+/**
+ * Newest live publishable key that has a readable token. `created_at` is
+ * second-resolution, so the id breaks ties.
+ */
 async function findPublicToken(
   db: CommerceDatabase,
   storeId: string
@@ -148,10 +158,31 @@ async function findPublicToken(
         eq(apiKey.storeId, storeId),
         eq(apiKey.type, "publishable"),
         isNull(apiKey.deletedAt),
+        isNull(apiKey.revokedAt),
+        isNotNull(apiKey.publicToken)
+      )
+    )
+    .orderBy(desc(apiKey.createdAt), desc(apiKey.id))
+    .limit(1);
+  return key?.publicToken ?? null;
+}
+
+/** Any live publishable key, readable or not. */
+async function hasAnyPublishableKey(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<boolean> {
+  const [key] = await db
+    .select({ id: apiKey.id })
+    .from(apiKey)
+    .where(
+      and(
+        eq(apiKey.storeId, storeId),
+        eq(apiKey.type, "publishable"),
+        isNull(apiKey.deletedAt),
         isNull(apiKey.revokedAt)
       )
     )
-    .orderBy(desc(apiKey.createdAt))
     .limit(1);
-  return key?.publicToken ?? null;
+  return Boolean(key);
 }

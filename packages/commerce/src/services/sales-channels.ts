@@ -109,6 +109,10 @@ export async function createSalesChannelForStore(
 /**
  * Storefront keys need a channel. Creates "Default" lazily if the store has
  * none and points `store.default_sales_channel_id` at it.
+ *
+ * Enabled channels are preferred: binding a publishable key to a disabled
+ * channel authenticates but resolves to zero sales channels, and storefront
+ * reads fail closed with no visible reason.
  */
 export async function ensureDefaultSalesChannel(
   db: CommerceDatabase,
@@ -120,10 +124,11 @@ export async function ensureDefaultSalesChannel(
     .where(
       and(
         eq(salesChannel.storeId, storeId),
+        eq(salesChannel.isDisabled, false),
         isNull(salesChannel.deletedAt)
       )
     )
-    .orderBy(asc(salesChannel.createdAt))
+    .orderBy(asc(salesChannel.createdAt), asc(salesChannel.id))
     .limit(1);
 
   let channel = existing;

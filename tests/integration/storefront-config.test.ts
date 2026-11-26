@@ -95,6 +95,77 @@ describe("resolveStorefrontConfig", () => {
     expect(config.publishable_key).toBe(older.token);
   });
 
+  test("does not mint a replacement when the only key is a legacy key without a public token", async () => {
+    const { db, storeId } = await seedStorefront();
+    await createApiKeyForStore(db, storeId, "user_owner", {
+      title: "Legacy",
+      type: "publishable",
+    });
+    // Simulate a key created before raw tokens were stored.
+    await db.update(apiKey).set({ publicToken: null });
+    const before = await db.select({ id: apiKey.id }).from(apiKey);
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.publishable_key).toBeNull();
+
+    const after = await db.select({ id: apiKey.id }).from(apiKey);
+    expect(after).toHaveLength(before.length);
+  });
+
+  test("prefers a readable key over a newer legacy key", async () => {
+    const { db, storeId } = await seedStorefront();
+    const readable = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      { title: "Readable", type: "publishable" }
+    );
+    const legacy = await createApiKeyForStore(db, storeId, "user_owner", {
+      title: "Legacy",
+      type: "publishable",
+    });
+    await db
+      .update(apiKey)
+      .set({ publicToken: null })
+      .where(eq(apiKey.id, legacy.id));
+    await db
+      .update(apiKey)
+      .set({ createdAt: new Date(Date.now() - 60_000) })
+      .where(eq(apiKey.id, readable.id));
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.publishable_key).toBe(readable.token);
+  });
+
+  test("binds a provisioned key to an enabled sales channel", async () => {
+    const { db, storeId } = await seedStorefront();
+    const { salesChannel } = await import(
+      "../../packages/commerce/src/schema/sales-channel.ts"
+    );
+    await db.insert(salesChannel).values([
+      {
+        id: "sc_disabled",
+        storeId,
+        name: "Disabled",
+        isDisabled: true,
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        id: "sc_active",
+        storeId,
+        name: "Active",
+        isDisabled: false,
+      },
+    ] as never);
+
+    const config = await resolveStorefrontConfig(db);
+    const auth = await authenticatePublishableKey(
+      db,
+      config.publishable_key!
+    );
+    expect(auth.salesChannelIds).toEqual(["sc_active"]);
+  });
+
   test("never returns a secret key as the publishable key", async () => {
     const { db, storeId } = await seedStorefront();
 

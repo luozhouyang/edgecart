@@ -74,9 +74,9 @@ function OrderPage() {
     return (
       <div className="space-y-3 py-16 text-center">
         <p className="text-muted-foreground">
-          {error
+          {token
             ? errorMessage(error)
-            : "This order could not be found."}
+            : "Guest orders can only be viewed in the browser tab that placed them. Contact the store if you need a copy of this order."}
         </p>
         <Link
           to="/store"
@@ -103,8 +103,8 @@ function OrderPage() {
             Thank you — order #{order.display_id}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {paymentLabel(order)}. A confirmation has been sent to{" "}
-            {order.email ?? "your email"}.
+            {paymentLabel(order)}.
+            {order.email ? ` Ordered with ${order.email}.` : ""}
           </p>
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
             <span className="rounded-full border px-2.5 py-1">

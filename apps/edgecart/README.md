@@ -4,8 +4,9 @@ Single Cloudflare Worker application built with **TanStack Start**, **shadcn/ui 
 
 It serves both surfaces:
 
-- `/` — landing page; `/store/*` — server-rendered storefront (products, cart,
-  Stripe checkout, guest order page)
+- `/` — landing page; `/store/*` — storefront (products, cart, Stripe
+  checkout, guest order page); the shell renders on the server and the data
+  loads client-side over the storefront API
 - `/admin` — authenticated admin dashboard (dashboard, orders with
   capture/refund, stores)
 - `/api/*` — Hono commerce API and Better Auth routes

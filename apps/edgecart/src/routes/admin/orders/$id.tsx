@@ -1,3 +1,4 @@
+import { FulfillmentPanel } from "@/components/admin/fulfillment-panel";
 import {
   useAdminOrder,
   useAdminRequest,
@@ -211,6 +212,7 @@ function OrderDetailPage() {
             collection={collection}
             onChanged={refresh}
           />
+          <FulfillmentPanel order={order} onChanged={refresh} />
         </section>
       </div>
     </div>

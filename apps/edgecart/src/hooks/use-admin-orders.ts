@@ -1,6 +1,7 @@
 import { useCurrentStore } from "@/hooks/use-stores";
 import { createAdminRequest } from "@/lib/admin/api";
 import type {
+  FulfillmentDTO,
   OrderDTO,
   PaymentCollectionDTO,
 } from "@edgecart/commerce";
@@ -77,6 +78,30 @@ export function useAdminOrder(orderId: string) {
     { revalidateOnFocus: false }
   );
   return { order: data?.order ?? null, error, isLoading, mutate };
+}
+
+export interface AdminFulfillmentListResponse {
+  fulfillments: FulfillmentDTO[];
+}
+
+export function useOrderFulfillments(orderId: string | null) {
+  const { storeId, request } = useAdminRequest();
+  const { data, error, isLoading, mutate } =
+    useSWR<AdminFulfillmentListResponse>(
+      storeId && orderId ? ["admin-order-fulfillments", storeId, orderId] : null,
+      () =>
+        request!<AdminFulfillmentListResponse>(
+          `/orders/${orderId}/fulfillments`
+        ),
+      { revalidateOnFocus: false }
+    );
+
+  return {
+    fulfillments: data?.fulfillments ?? [],
+    error,
+    isLoading,
+    mutate,
+  };
 }
 
 export function useOrderPaymentCollection(order: OrderDTO | null) {

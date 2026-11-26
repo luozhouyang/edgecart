@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "decimal.js": "^10.4.3",
-    "drizzle-orm": "^0.44.6",
+    "drizzle-orm": "^0.45.4",
     "ulid": "^2.3.0"
   },
   "devDependencies": {

@@ -23,8 +23,14 @@ export const {
   signOut,
   useSession,
   getSession,
-  forgetPassword,
+  requestPasswordReset,
   resetPassword,
   verifyEmail,
   sendVerificationEmail,
 } = authClient;
+/**
+ * Better Auth 1.7 renamed the client method (`forgetPassword` -> the
+ * `/request-password-reset` endpoint). Keep the old name as an alias so the
+ * existing form code reads naturally.
+ */
+export const forgetPassword = requestPasswordReset;

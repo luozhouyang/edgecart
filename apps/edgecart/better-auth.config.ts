@@ -44,7 +44,7 @@ const stripePlugin = stripe({
     }
 })
 
-export const auth: ReturnType<typeof betterAuth> = betterAuth({
+export const auth = betterAuth({
     database: drizzleAdapter(db, { provider: 'sqlite' }),
     plugins: [
         username(),

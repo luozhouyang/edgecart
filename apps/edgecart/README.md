@@ -526,6 +526,8 @@ cover money/tax rounding, metadata, IDs, error mapping, pagination, partial
 unique indexes, display-id sequencing, and inventory triggers via
 `node:sqlite`.
 
-Requires Node 22+. `pnpm-workspace.yaml` pins `better-sqlite3` to 13.x because
-Better Auth 1.3's default peer (`^12.4.1`) does not build on Node 26; it is only
-used by the Better Auth CLI.
+Requires Node 22.12+ (the Better Auth 1.7 CLI `auth` enforces this).
+`pnpm-workspace.yaml` pins `better-sqlite3` to 13.x because the Better Auth CLI's
+default peer (`^12.4.1`) does not build on Node 26; it is only used by
+`pnpm ba:generate`. `ba:generate` runs `auth generate` from the `auth@1.7`
+package (the old `@better-auth/cli` stopped at 1.4.x).

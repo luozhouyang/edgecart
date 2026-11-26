@@ -23,6 +23,13 @@ export const apiKey = sqliteTable(
     token: text("token").notNull(),
     salt: text("salt").notNull(),
     redacted: text("redacted").notNull(),
+    /**
+     * Raw token for *publishable* keys only. Publishable keys are public by
+     * design (they ship in the storefront bundle), so the raw value is kept
+     * here to let the storefront bootstrap endpoint hand it to the browser.
+     * Secret keys never populate this column.
+     */
+    publicToken: text("public_token"),
     title: text("title").notNull(),
     type: text("type").$type<ApiKeyType>().notNull(),
     lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
@@ -40,6 +47,9 @@ export const apiKey = sqliteTable(
   },
   (table) => [
     uniqueIndex("uq_api_key_token").on(table.token),
+    uniqueIndex("uq_api_key_public_token")
+      .on(table.publicToken)
+      .where(sql`public_token is not null`),
     index("ix_api_key_store_id").on(table.storeId),
     index("ix_api_key_type").on(table.type),
     index("ix_api_key_redacted").on(table.redacted),

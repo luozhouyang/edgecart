@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `uq_api_key_public_token` ON `api_key` (`public_token`) WHERE public_token is not null;

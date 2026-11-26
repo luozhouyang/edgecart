@@ -162,6 +162,20 @@
       "when": 1795656731213,
       "tag": "0022_conscious_kingpin",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1795659189231,
+      "tag": "0023_ancient_morg",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795659491155,
+      "tag": "0024_light_cable",
+      "breakpoints": true
     }
   ]
 }

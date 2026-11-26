@@ -112,6 +112,9 @@ export async function createApiKeyForStore(
         token,
         salt,
         redacted: `${kind}_...${rawToken.slice(-4)}`,
+        // Publishable tokens are public by design; keep the raw value so the
+        // storefront can receive it without an admin session.
+        publicToken: kind === "pk" ? rawToken : null,
         title: input.title,
         type: input.type,
         createdBy: userId,

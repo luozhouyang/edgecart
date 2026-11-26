@@ -51,6 +51,7 @@ export * from "./services/region";
 export * from "./services/sales-channels";
 export * from "./services/store";
 export * from "./services/storefront";
+export * from "./services/storefront-config";
 export * from "./services/tax";
 export * from "./services/translation";
 export * from "./services/webhook";

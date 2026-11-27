@@ -64,7 +64,7 @@ import type {
 } from "@edgecart/commerce-core";
 
 import { getCartForStore } from "./cart";
-import { buildOutboxEventStatement } from "./observability";
+import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 
 export interface FulfillmentListResult {
   fulfillments: FulfillmentDTO[];

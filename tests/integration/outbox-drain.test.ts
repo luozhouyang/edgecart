@@ -8,7 +8,7 @@ import {
   OUTBOX_LEASE_MS,
   OUTBOX_MAX_ATTEMPTS,
   purgeOutboxEvents,
-} from "../../packages/commerce/src/services/observability.ts";
+} from "../../packages/commerce-observability/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 /**

@@ -71,7 +71,7 @@ import type {
 } from "@edgecart/commerce-core";
 
 import { getCartForStore } from "./cart";
-import { buildOutboxEventStatement } from "./observability";
+import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
 const IDEMPOTENCY_LOCK_MS = 60_000;

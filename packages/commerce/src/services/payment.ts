@@ -55,7 +55,7 @@ import type {
 } from "@edgecart/commerce-core";
 
 import { getCartForStore } from "./cart";
-import { buildOutboxEventStatement } from "./observability";
+import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "./order";
 
 export const SUPPORTED_PAYMENT_PROVIDERS = ["manual", "stripe"] as const;

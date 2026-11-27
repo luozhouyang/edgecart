@@ -70,7 +70,7 @@ import {
   getCustomerGroupIdsForCustomer,
   calculateCartTaxLinesForStore,
 } from "@edgecart/commerce-sales";
-import { buildOutboxEventStatement } from "./observability";
+import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "./payment";
 
 import { resolvePriceForVariant } from "@edgecart/commerce-catalog";

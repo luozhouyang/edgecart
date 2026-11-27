@@ -21,6 +21,7 @@
   "dependencies": {
     "@edgecart/commerce-catalog": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/commerce-observability": "workspace:*",
     "@edgecart/commerce-sales": "workspace:*",
     "decimal.js": "^10.4.3",
     "drizzle-orm": "^0.45.4",

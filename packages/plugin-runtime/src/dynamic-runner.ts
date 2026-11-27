@@ -1,7 +1,4 @@
-import type {
-  HookResponse,
-  PluginManifest,
-} from "@edgecart/plugin-sdk";
+import type { HookResponse } from "@edgecart/plugin-sdk";
 import type { PluginReleaseRow } from "@edgecart/commerce-core";
 import type { PluginRunner, PluginRunnerInput } from "./dispatch";
 
@@ -114,13 +111,4 @@ export function pluginWorkerId(
   release: Pick<PluginReleaseRow, "pluginId" | "version" | "bundleHash">
 ): string {
   return `plugin:${release.pluginId}@${release.version}:${release.bundleHash}`;
-}
-
-export function pluginLimits(
-  manifest: PluginManifest
-): { cpuMs: number; subRequests: number } {
-  return {
-    cpuMs: manifest.limits?.cpuMs ?? 50,
-    subRequests: manifest.limits?.subRequests ?? 20,
-  };
 }

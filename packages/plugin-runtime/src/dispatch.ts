@@ -73,6 +73,9 @@ export interface PluginHookResult {
 }
 
 const MAX_SYNC_PLUGINS = 3;
+const MAX_ADJUSTMENTS = 100;
+const MAX_ADJUSTMENT_CODE = 100;
+const MAX_ADJUSTMENT_MESSAGE = 500;
 const DEFAULT_CPU_MS = 50;
 const DEFAULT_SUBREQUESTS = 20;
 const DEFAULT_WALL_MS = 2_000;
@@ -96,6 +99,12 @@ function validateAdjustments(
     throw new CommerceError(
       "invalid_data",
       "cart:calculate must return { adjustments: [] }"
+    );
+  }
+  if (value.adjustments.length > MAX_ADJUSTMENTS) {
+    throw new CommerceError(
+      "invalid_data",
+      `cart:calculate returned more than ${MAX_ADJUSTMENTS} adjustments`
     );
   }
   const adjustments: Adjustment[] = [];
@@ -140,6 +149,18 @@ function validateAdjustments(
     }
     if (raw.message !== undefined && typeof raw.message !== "string") {
       throw new CommerceError("invalid_data", "Invalid adjustment message");
+    }
+    if (typeof raw.targetId === "string" && raw.targetId.length > 128) {
+      throw new CommerceError("invalid_data", "Adjustment target is too long");
+    }
+    if (typeof raw.code === "string" && raw.code.length > MAX_ADJUSTMENT_CODE) {
+      throw new CommerceError("invalid_data", "Adjustment code is too long");
+    }
+    if (
+      typeof raw.message === "string" &&
+      raw.message.length > MAX_ADJUSTMENT_MESSAGE
+    ) {
+      throw new CommerceError("invalid_data", "Adjustment message is too long");
     }
     adjustments.push({
       kind,

@@ -44,6 +44,7 @@ interface AuthorizedContext {
 }
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
+const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
 function isPrivateHostname(hostname: string): boolean {
   if (
@@ -258,6 +259,12 @@ export class PluginHost extends WorkerEntrypoint<
       throw new Error("HOST_DENIED");
     }
     if (
+      typeof input.body === "string" &&
+      new TextEncoder().encode(input.body).length > MAX_REQUEST_BODY_BYTES
+    ) {
+      throw new Error("REQUEST_TOO_LARGE");
+    }
+    if (
       !context.claims.capabilities.includes(
         "network:request:unrestricted"
       ) &&
@@ -273,6 +280,10 @@ export class PluginHost extends WorkerEntrypoint<
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+      throw new Error("RESPONSE_TOO_LARGE");
+    }
     const body = await response.text();
     if (body.length > MAX_RESPONSE_BYTES) {
       throw new Error("RESPONSE_TOO_LARGE");

@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   CommerceError,
+  isCommerceError,
   pluginInvocation,
   toPluginInvocationDTO,
   type CommerceDatabase,
@@ -10,7 +11,16 @@ import {
   type PluginInvocationDTO,
   type PluginReleaseDTO,
 } from "@edgecart/commerce-core";
-import type { PluginHook } from "@edgecart/plugin-sdk";
+import {
+  decodeBase64,
+  publishRegistryRelease,
+  verifyPublisherApiKey,
+} from "@edgecart/plugin-registry";
+import {
+  PluginManifestError,
+  parsePluginManifest,
+  type PluginHook,
+} from "@edgecart/plugin-sdk";
 import {
   DynamicWorkerRunner,
   installPluginRelease,
@@ -21,6 +31,7 @@ import {
   setPluginInstallationEnabled,
   uninstallPlugin,
   updatePluginInstallationSettings,
+  upgradePluginInstallation,
   getPluginInstallation,
   getPluginRelease,
   type InvocationSubject,
@@ -49,7 +60,18 @@ interface HookInvocationInput {
   subject?: InvocationSubject;
 }
 
+interface UpgradeInstallInput {
+  storeId: string;
+  installId: string;
+  releaseId: string;
+  trustHash: string;
+  grantedCapabilities: string[];
+  actorId?: string;
+}
+
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
+// Base64 inflates by 4/3; leave room for the manifest and JSON envelope.
+const MAX_REQUEST_BYTES = Math.ceil((MAX_BUNDLE_BYTES * 4) / 3) + 64 * 1024;
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -62,17 +84,246 @@ function db(env: PluginKernelEnv): CommerceDatabase {
   return drizzle(env.DB) as unknown as CommerceDatabase;
 }
 
+function errorResponse(error: unknown): Response {
+  if (error instanceof PluginManifestError) {
+    return Response.json(
+      { error: { type: "invalid_data", message: error.message } },
+      { status: 400 }
+    );
+  }
+  if (isCommerceError(error)) {
+    // Map the two public-API semantics that differ from the app's defaults:
+    // a duplicate release is 409 and a suspended/forbidden publisher is 403.
+    const status =
+      error.type === "duplicate_error"
+        ? 409
+        : error.type === "not_allowed"
+          ? 403
+          : error.status;
+    return Response.json(
+      { error: { type: error.type, message: error.message } },
+      { status }
+    );
+  }
+  console.error("Unhandled plugin registry API error", error);
+  return Response.json(
+    { error: { type: "unknown_error", message: "Internal Server Error" } },
+    { status: 500 }
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function readRequestBody(request: Request): Promise<Record<string, unknown>> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_REQUEST_BYTES) {
+    throw new CommerceError("invalid_data", "Request body is too large");
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_REQUEST_BYTES) {
+    throw new CommerceError("invalid_data", "Request body is too large");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new CommerceError("invalid_data", "Request body must be valid JSON");
+  }
+  if (!isRecord(parsed)) {
+    throw new CommerceError("invalid_data", "Request body must be an object");
+  }
+  return parsed;
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization");
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1].trim() : null;
+}
+
+function unauthorized(message: string): Response {
+  return Response.json(
+    { error: { type: "unauthorized", message } },
+    { status: 401, headers: { "WWW-Authenticate": "Bearer" } }
+  );
+}
+
 /**
  * Plugin kernel RPC surface. It is called only through a service binding from
  * the app Worker; store authorization is enforced by the caller before it
  * reaches this entrypoint.
+ *
+ * The kernel also exposes `/v1` for external publishers. Those routes use
+ * publisher API keys instead of the service binding: a self-hosted deployment
+ * treats store admins as registry operators, while a public multi-publisher
+ * registry would need a separate platform role (out of scope).
  */
 export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
-  async fetch(): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.handleFetch(request);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  }
+
+  private async handleFetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/" && request.method === "GET") {
+      return Response.json({
+        status: "ok",
+        service: "edgecart-plugins",
+      });
+    }
+
+    if (url.pathname === "/v1/releases") {
+      if (request.method !== "POST") {
+        return Response.json(
+          { error: { type: "invalid_request", message: "Method not allowed" } },
+          { status: 405, headers: { Allow: "POST" } }
+        );
+      }
+      return await this.publishExternalRelease(request);
+    }
+
+    if (url.pathname === "/v1/publishers/me") {
+      if (request.method !== "GET") {
+        return Response.json(
+          { error: { type: "invalid_request", message: "Method not allowed" } },
+          { status: 405, headers: { Allow: "GET" } }
+        );
+      }
+      return await this.publisherMe(request);
+    }
+
+    return Response.json(
+      { error: { type: "not_found", message: "Not Found" } },
+      { status: 404 }
+    );
+  }
+
+  private async authenticatePublisher(
+    request: Request
+  ): Promise<
+    | { ok: true; publisherId: string; publisherName: string }
+    | { ok: false; response: Response }
+  > {
+    const rawKey = bearerToken(request);
+    if (!rawKey) {
+      return {
+        ok: false,
+        response: unauthorized("A publisher API key is required"),
+      };
+    }
+    const verification = await verifyPublisherApiKey(db(this.env), rawKey);
+    if (verification.status === "invalid") {
+      return { ok: false, response: unauthorized("Invalid publisher API key") };
+    }
+    if (verification.status === "suspended") {
+      return {
+        ok: false,
+        response: Response.json(
+          {
+            error: {
+              type: "not_allowed",
+              message: "Publisher is suspended",
+            },
+          },
+          { status: 403 }
+        ),
+      };
+    }
+    return {
+      ok: true,
+      publisherId: verification.publisher.id,
+      publisherName: verification.publisher.name,
+    };
+  }
+
+  private async publisherMe(request: Request): Promise<Response> {
+    const auth = await this.authenticatePublisher(request);
+    if (!auth.ok) return auth.response;
     return Response.json({
-      status: "ok",
-      service: "edgecart-plugins",
+      publisher: {
+        id: auth.publisherId,
+        name: auth.publisherName,
+        status: "active",
+      },
     });
+  }
+
+  private async publishExternalRelease(request: Request): Promise<Response> {
+    const auth = await this.authenticatePublisher(request);
+    if (!auth.ok) return auth.response;
+
+    const body = await readRequestBody(request);
+    const allowed = new Set([
+      "manifest",
+      "bundle",
+      "bundle_base64",
+      "signature",
+    ]);
+    for (const key of Object.keys(body)) {
+      if (!allowed.has(key)) {
+        throw new CommerceError(
+          "invalid_data",
+          `Unknown request field: ${key}`
+        );
+      }
+    }
+
+    const bundleRaw = body.bundle_base64 ?? body.bundle;
+    if (typeof bundleRaw !== "string" || bundleRaw.length === 0) {
+      throw new CommerceError(
+        "invalid_data",
+        "bundle_base64 must be a base64 string"
+      );
+    }
+    let bundleBytes: Uint8Array;
+    try {
+      bundleBytes = decodeBase64(bundleRaw);
+    } catch {
+      throw new CommerceError("invalid_data", "bundle_base64 is malformed");
+    }
+    if (bundleBytes.byteLength > MAX_BUNDLE_BYTES) {
+      throw new CommerceError(
+        "invalid_data",
+        `Plugin bundle exceeds ${MAX_BUNDLE_BYTES} bytes`
+      );
+    }
+
+    const manifest = parsePluginManifest(body.manifest);
+    const bundleHash = await sha256Hex(bundleBytes.buffer as ArrayBuffer);
+    const bundleKey = `bundles/${manifest.id}/${manifest.version}/${bundleHash}.js`;
+
+    await this.env.PLUGIN_BUNDLES.put(bundleKey, bundleBytes, {
+      httpMetadata: { contentType: "application/javascript" },
+    });
+
+    try {
+      const release = await publishRegistryRelease({
+        db: db(this.env),
+        manifest,
+        bundleKey,
+        bundleHash,
+        publisherId: auth.publisherId,
+        signature: typeof body.signature === "string" ? body.signature : "",
+      });
+      return Response.json({ plugin_release: release }, { status: 201 });
+    } catch (error) {
+      // The bundle only becomes reachable through an approved release; drop an
+      // orphaned upload when publishing fails.
+      try {
+        await this.env.PLUGIN_BUNDLES.delete(bundleKey);
+      } catch (deleteError) {
+        console.error("Failed to remove orphaned plugin bundle", deleteError);
+      }
+      throw error;
+    }
   }
 
   async listReleases(pluginId?: string): Promise<PluginReleaseDTO[]> {
@@ -88,6 +339,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     bundleKey: string;
     bundleHash: string;
     signature?: string | null;
+    publisherId?: string | null;
   }): Promise<PluginReleaseDTO> {
     // A release records only a bundle reference; verify the object exists and
     // matches the declared hash so a typo or tampered upload cannot become an
@@ -109,12 +361,28 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
         "Bundle hash does not match the uploaded object"
       );
     }
+
+    // Publisher releases go through registry review: active publisher,
+    // signature over the canonical payload, then `pending` review. Operator
+    // service-binding publishes stay approved for backward compatibility.
+    if (input.publisherId) {
+      return await publishRegistryRelease({
+        db: db(this.env),
+        manifest: input.manifest,
+        bundleKey: input.bundleKey,
+        bundleHash: input.bundleHash,
+        signature: input.signature ?? "",
+        publisherId: input.publisherId,
+      });
+    }
+
     return await publishPluginRelease({
       db: db(this.env),
       manifest: input.manifest,
       bundleKey: input.bundleKey,
       bundleHash: input.bundleHash,
       signature: input.signature ?? null,
+      publisherId: null,
     });
   }
 
@@ -139,6 +407,20 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     return await installPluginRelease({
       db: db(this.env),
       ...input,
+    });
+  }
+
+  async upgradeInstall(
+    input: UpgradeInstallInput
+  ): Promise<PluginInstallationDTO> {
+    return await upgradePluginInstallation({
+      db: db(this.env),
+      storeId: input.storeId,
+      installId: input.installId,
+      releaseId: input.releaseId,
+      trustHash: input.trustHash,
+      grantedCapabilities: input.grantedCapabilities,
+      actorId: input.actorId,
     });
   }
 

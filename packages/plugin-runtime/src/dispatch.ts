@@ -3,9 +3,11 @@ import {
   ID_PREFIX,
   newId,
   pluginInvocation,
+  pluginUsage,
   type CommerceDatabase,
   type PluginReleaseRow,
 } from "@edgecart/commerce-core";
+import { sql } from "drizzle-orm";
 import {
   PLUGIN_HOOK_DEFINITIONS,
   type Adjustment,
@@ -232,6 +234,11 @@ async function withTimeout<T>(
   }
 }
 
+/** UTC month key (`YYYY-MM`) used by `plugin_usage`. */
+function usagePeriod(now = new Date()): string {
+  return now.toISOString().slice(0, 7);
+}
+
 async function recordInvocation(
   db: CommerceDatabase,
   input: {
@@ -260,6 +267,31 @@ async function recordInvocation(
     });
   } catch (error) {
     console.error("Failed to record plugin invocation", error);
+  }
+
+  // Metering is best-effort and never changes the invocation outcome. The
+  // counter is one row per installation and UTC month.
+  try {
+    const failed = input.status === "ok" ? 0 : 1;
+    await db
+      .insert(pluginUsage)
+      .values({
+        installId: input.installation.installation.id,
+        storeId: input.storeId,
+        period: usagePeriod(),
+        invocations: 1,
+        errors: failed,
+      })
+      .onConflictDoUpdate({
+        target: [pluginUsage.installId, pluginUsage.period],
+        set: {
+          invocations: sql`${pluginUsage.invocations} + 1`,
+          errors: sql`${pluginUsage.errors} + ${failed}`,
+          updatedAt: new Date(),
+        },
+      });
+  } catch (error) {
+    console.error("Failed to record plugin usage", error);
   }
 }
 

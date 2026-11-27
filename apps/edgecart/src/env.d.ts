@@ -30,6 +30,7 @@ interface PluginKernelBinding {
     bundleKey: string;
     bundleHash: string;
     signature?: string | null;
+    publisherId?: string | null;
   }): Promise<import("@edgecart/commerce").PluginReleaseDTO>;
   listInstalls(
     storeId: string
@@ -51,6 +52,14 @@ interface PluginKernelBinding {
     enabled: boolean,
     actorId?: string
   ): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  upgradeInstall(input: {
+    storeId: string;
+    installId: string;
+    releaseId: string;
+    trustHash: string;
+    grantedCapabilities: string[];
+    actorId?: string;
+  }): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
   updateSettings(
     storeId: string,
     installId: string,

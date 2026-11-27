@@ -39,6 +39,8 @@ export interface PublishPluginReleaseInput {
   bundleKey: string;
   bundleHash: string;
   signature?: string | null;
+  /** Set for external publisher releases; null for operator publishes. */
+  publisherId?: string | null;
 }
 
 export interface InstallPluginInput {
@@ -176,6 +178,7 @@ export async function publishPluginRelease(
       bundleKey: input.bundleKey,
       bundleHash: input.bundleHash,
       signature: input.signature ?? null,
+      publisherId: input.publisherId ?? null,
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -235,6 +238,9 @@ export async function installPluginRelease(
   const release = await getPluginReleaseRow(input.db, input.releaseId);
   if (release.yankedAt) {
     throw new CommerceError("conflict", "Plugin release was yanked");
+  }
+  if (release.reviewStatus !== "approved") {
+    throw new CommerceError("conflict", "Plugin release is not approved");
   }
   if (release.trustHash !== input.trustHash) {
     throw new CommerceError(
@@ -319,6 +325,171 @@ export async function installPluginRelease(
     input.storeId,
     installId
   );
+}
+
+export interface UpgradePluginInstallationInput {
+  db: CommerceDatabase;
+  storeId: string;
+  installId: string;
+  /** Target release; it must belong to the installed plugin. */
+  releaseId: string;
+  /** Trust hash the operator consented to for the target release. */
+  trustHash: string;
+  grantedCapabilities: string[];
+  actorId?: string;
+}
+
+function compareVersions(left: string, right: string): number {
+  const parse = (version: string) => {
+    const withoutBuild = version.split("+")[0];
+    const [core, ...prerelease] = withoutBuild.split("-");
+    return {
+      numbers: core.split(".").map((part) => Number(part) || 0),
+      prerelease: prerelease.join("-"),
+    };
+  };
+  const leftParsed = parse(left);
+  const rightParsed = parse(right);
+  const length = Math.max(
+    leftParsed.numbers.length,
+    rightParsed.numbers.length
+  );
+  for (let index = 0; index < length; index += 1) {
+    const leftPart = leftParsed.numbers[index] ?? 0;
+    const rightPart = rightParsed.numbers[index] ?? 0;
+    if (leftPart !== rightPart) return leftPart < rightPart ? -1 : 1;
+  }
+  // A release version sorts after its prereleases.
+  if (leftParsed.prerelease === rightParsed.prerelease) return 0;
+  if (leftParsed.prerelease === "") return 1;
+  if (rightParsed.prerelease === "") return -1;
+  return leftParsed.prerelease < rightParsed.prerelease ? -1 : 1;
+}
+
+/**
+ * Moves an installation to another approved release of the same plugin.
+ *
+ * Used both for upgrades and rollbacks: any version is allowed (the direction
+ * is recorded in the audit trail), but the target must be approved, not
+ * yanked, and the target trust hash must match the operator's explicit
+ * consent. Settings and the active/disabled status are preserved.
+ */
+export async function upgradePluginInstallation(
+  input: UpgradePluginInstallationInput
+): Promise<PluginInstallationDTO> {
+  const installation = await getPluginInstallationRow(
+    input.db,
+    input.storeId,
+    input.installId
+  );
+  if (installation.status !== "active" && installation.status !== "disabled") {
+    throw new CommerceError(
+      "conflict",
+      `Cannot upgrade a plugin installation in status ${installation.status}`
+    );
+  }
+
+  const release = await getPluginReleaseRow(input.db, input.releaseId);
+  if (release.pluginId !== installation.pluginId) {
+    throw new CommerceError(
+      "invalid_data",
+      "Release belongs to a different plugin"
+    );
+  }
+  if (release.yankedAt) {
+    throw new CommerceError("conflict", "Plugin release was yanked");
+  }
+  if (release.reviewStatus !== "approved") {
+    throw new CommerceError("conflict", "Plugin release is not approved");
+  }
+  if (release.version === installation.version) {
+    throw new CommerceError(
+      "conflict",
+      `Plugin is already on version ${release.version}`
+    );
+  }
+  if (release.trustHash !== input.trustHash) {
+    throw new CommerceError(
+      "conflict",
+      "Consent was given for a different trust contract"
+    );
+  }
+
+  const manifest = parsePluginManifest(release.manifest);
+  if (manifest.runtime !== "sandboxed") {
+    throw new CommerceError(
+      "conflict",
+      "Only sandboxed releases can be installed through the plugin kernel"
+    );
+  }
+  const capabilities = validateGrantedCapabilities(
+    manifest,
+    input.grantedCapabilities
+  );
+
+  const consentId = newId(ID_PREFIX.pluginConsent);
+  await input.db.batch([
+    input.db
+      .update(pluginInstallation)
+      .set({
+        releaseId: release.id,
+        version: release.version,
+        trustHash: release.trustHash,
+        grantedCapabilities: capabilities,
+        lastError: null,
+      })
+      .where(
+        and(
+          eq(pluginInstallation.id, installation.id),
+          eq(pluginInstallation.storeId, input.storeId)
+        )
+      ),
+    input.db.insert(pluginConsent).values({
+      id: consentId,
+      installationId: installation.id,
+      releaseId: release.id,
+      capabilities,
+      trustHash: release.trustHash,
+      acceptedBy: input.actorId ?? "unknown",
+      acceptedAt: new Date(),
+    }),
+  ] as never);
+
+  const direction =
+    compareVersions(release.version, installation.version) < 0
+      ? "downgrade"
+      : "upgrade";
+  await recordPluginAudit(input.db, {
+    storeId: input.storeId,
+    installId: installation.id,
+    actorId: input.actorId,
+    action: "plugin.upgrade",
+    detail: {
+      direction,
+      plugin_id: installation.pluginId,
+      from_release_id: installation.releaseId,
+      from_version: installation.version,
+      to_release_id: release.id,
+      to_version: release.version,
+      capabilities,
+    },
+  });
+
+  return await getPluginInstallation(
+    input.db,
+    input.storeId,
+    installation.id
+  );
+}
+
+/**
+ * Rollback is the same consented transition to an older approved release;
+ * keeping one helper guarantees identical checks and consent records.
+ */
+export async function rollbackPluginInstallation(
+  input: UpgradePluginInstallationInput
+): Promise<PluginInstallationDTO> {
+  return await upgradePluginInstallation(input);
 }
 
 export async function listPluginInstallations(
@@ -516,7 +687,10 @@ export async function getActivePluginInstallationsForHook(
       and(
         eq(pluginInstallation.storeId, storeId),
         eq(pluginInstallation.status, "active"),
-        isNull(pluginInstallation.deletedAt)
+        isNull(pluginInstallation.deletedAt),
+        // The kill switch: a yanked release stops running immediately, even
+        // for stores that installed it before the yank.
+        isNull(pluginRelease.yankedAt)
       )
     );
 

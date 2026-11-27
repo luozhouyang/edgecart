@@ -8,6 +8,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import {
+  KeyRound,
   LayoutDashboard,
   Puzzle,
   ShoppingBag,
@@ -64,6 +65,14 @@ function AdminLayout() {
           >
             <Puzzle className="h-4 w-4" />
             Plugins
+          </Link>
+          <Link
+            to="/admin/plugin-registry"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <KeyRound className="h-4 w-4" />
+            Plugin registry
           </Link>
           <Link
             to="/admin/merchant-rules"

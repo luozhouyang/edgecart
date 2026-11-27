@@ -1,8 +1,8 @@
 # packages/commerce 物理拆包实施方案（v2）
 
 > 日期：2026-11-27
-> 状态：已按审核决策定稿，**待最终审核，未开始实施**
-> 决策：直接做方案 B；9 个包划分通过；保留 `@edgecart/commerce` 兼容门面；大文件拆分纳入本次范围
+> 状态：已实施（2026-11-27），实施结果见 §13
+> 决策：直接做方案 B；9 个包划分通过；保留 `@edgecart/commerce` 兼容门面；大文件拆分纳入本次范围，`pricing.ts` 与 `inventory.ts` 一并拆分
 > 范围：包划分、导出契约、包内文件拆分；业务行为、D1 schema、事务边界零变化
 
 ## 0. 结论
@@ -545,3 +545,15 @@ Phase 结束（core 后、9 包后、每次文件细分后、最终）：
 4. 测试深路径统一改为“具体包入口的相对路径”（推荐，能同时验证包入口），
    还是统一收敛到门面 `src/index.ts`？
 5. 确认后按 §5 的提交序列实施；不创建远程资源、不推送远程。
+
+## 13. 实施结果（2026-11-27）
+
+- 9 个包 + `@edgecart/commerce` 门面已落地；门面导出快照 834 个名称与拆分前
+  逐项一致。
+- 6 个大文件全部拆分；按审核决定，`pricing.ts`、`inventory.ts` 也已完成拆分。
+- 新增 `scripts/check-commerce-boundaries.mjs`（依赖表、深路径、包内循环）与
+  `packages/commerce/scripts/check-exports.mjs`（门面导出快照），CI 强制执行。
+- 验证结果：`pnpm typecheck`、unit 57/57、integration 135/135、`pnpm build`、
+  `pnpm db:generate` 无 schema diff、outbox worker dry-run 均通过。
+- 应用、worker、迁移与业务行为零改动；所有提交保留在本地
+  `refactor/commerce-package-split` 分支。

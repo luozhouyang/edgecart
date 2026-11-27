@@ -59,6 +59,32 @@ for example `https://shop.example.com,https://admin.example.com`). The
 defaults cover only local development and the upstream demo origin, so a
 self-hosted deployment must set it.
 
+### Package layout
+
+`packages/commerce` is a compatibility facade that re-exports nine private
+workspace packages. New code should import the narrowest package it needs; the
+facade stays for existing app/worker/test imports and for the
+`@edgecart/commerce/schema` and `@edgecart/commerce/currency` subpaths.
+
+```text
+commerce-core             schema, DTOs, db types, common utilities, payment contracts
+commerce-sales            stores, sales channels, API keys, customers, regions, tax, promotions
+commerce-catalog          catalog, collections, categories, pricing, translation, inventory
+commerce-observability    audit/outbox, webhooks, email delivery
+commerce-cart             cart lifecycle and totals
+commerce-storefront       storefront bootstrap and configuration
+commerce-orders           checkout, orders, fulfillment
+commerce-payments         payment collections, sessions, capture, refunds, webhooks
+commerce-order-changes    returns, claims, exchanges and order-change confirmation
+```
+
+Dependency direction is enforced by `scripts/check-commerce-boundaries.mjs`:
+core has no business dependencies; `cart` and `storefront` depend on catalog
+and sales; `orders` on cart and observability; `payments` on orders; and
+`order-changes` sits on top of payments. Cross-package imports must use the
+package entrypoint, and the facade export surface is snapshotted by
+`packages/commerce/scripts/check-exports.mjs`.
+
 ```text
 GET/POST            /api/stores
 GET/POST            /api/products

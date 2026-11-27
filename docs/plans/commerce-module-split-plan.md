@@ -335,8 +335,29 @@ src/catalog/
   index.ts
 ```
 
-> `pricing.ts`（1,726）和 `inventory.ts`（1,640）本次不拆：它们低于上述 6 个
-> 文件的规模，先控制改动面；作为后续独立计划。
+### 4.7 `commerce-catalog`：`pricing.ts`（1,810，按审核决定纳入）
+
+```text
+src/pricing/
+  prices.ts       价格 CRUD、价格查询、按 variant 批量读取
+  price-lists.ts  价格表 CRUD 与查询
+  rules.ts        价格规则评估与解析
+  resolution.ts   价格选择与按 variant 解析
+  _shared.ts      价格/价格表规则加载
+  index.ts
+```
+
+### 4.8 `commerce-catalog`：`inventory.ts`（1,720，按审核决定纳入）
+
+```text
+src/inventory/
+  stock-locations.ts  库存地点 CRUD
+  items.ts            库存项、库存级别与连接 variant 的库存项
+  reservations.ts     库存预留 CRUD
+  variant-links.ts    variant 与库存项的关联/解除/批量读取
+  _shared.ts          共享行读取、断言与数量解析
+  index.ts
+```
 
 ## 5. 提交序列
 
@@ -520,7 +541,6 @@ Phase 结束（core 后、9 包后、每次文件细分后、最终）：
 - 不重写任何业务逻辑、SQL、状态机或错误码；
 - 不发布 npm 包、不做版本管理、不引入新构建系统；
 - 不把 app/worker 的 49 个门面 import 改成具体包（可选后续，单独计划）；
-- 不拆 `pricing.ts`、`inventory.ts`（后续独立计划）；
 - 不引入 dependency-cruiser；边界脚本足够。
 
 ## 11. 工作量
@@ -535,16 +555,13 @@ Phase 结束（core 后、9 包后、每次文件细分后、最终）：
 | 5 | 边界脚本、CI、文档、最终验证 | 0.5 天 |
 | 合计 | | **6–7 天** |
 
-## 12. 请审核的决策点
+## 12. 审核结论
 
-1. `services/currency.ts` 放 core（推荐，保持 catalog 只依赖 core），还是放
-   sales（则 catalog 需增加 `sales` 依赖）？
-2. `payments → observability` 这条边确认保留（当前 `payment.ts` 直接写 outbox）？
-3. 大文件拆分范围限定为上述 6 个文件；`pricing.ts`、`inventory.ts` 放到后续，
-   是否接受？
-4. 测试深路径统一改为“具体包入口的相对路径”（推荐，能同时验证包入口），
-   还是统一收敛到门面 `src/index.ts`？
-5. 确认后按 §5 的提交序列实施；不创建远程资源、不推送远程。
+1. `services/currency.ts` 放 core。
+2. `payments → observability` 这条边保留。
+3. 大文件拆分包含 `pricing.ts`、`inventory.ts`。
+4. 测试深路径统一改为“具体包入口的相对路径”。
+5. 按 §5 的提交序列实施；未创建远程资源、未推送远程。
 
 ## 13. 实施结果（2026-11-27）
 

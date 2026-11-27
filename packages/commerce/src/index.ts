@@ -7,4 +7,4 @@ export * from "@edgecart/commerce-storefront";
 export * from "@edgecart/commerce-orders";
 export * from "@edgecart/commerce-payments";
 
-export * from "./services/order-change";
+export * from "@edgecart/commerce-order-changes";

@@ -23,13 +23,11 @@
     "@edgecart/commerce-catalog": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/commerce-observability": "workspace:*",
+    "@edgecart/commerce-order-changes": "workspace:*",
     "@edgecart/commerce-orders": "workspace:*",
     "@edgecart/commerce-payments": "workspace:*",
     "@edgecart/commerce-sales": "workspace:*",
-    "@edgecart/commerce-storefront": "workspace:*",
-    "decimal.js": "^10.4.3",
-    "drizzle-orm": "^0.45.4",
-    "ulid": "^2.3.0"
+    "@edgecart/commerce-storefront": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241127.0",

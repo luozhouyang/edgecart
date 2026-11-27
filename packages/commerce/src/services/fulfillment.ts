@@ -63,7 +63,7 @@ import type {
   OrderFulfillmentStatus,
 } from "@edgecart/commerce-core";
 
-import { getCartForStore } from "./cart";
+import { getCartForStore } from "@edgecart/commerce-cart";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 
 export interface FulfillmentListResult {

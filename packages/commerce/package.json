@@ -19,6 +19,7 @@
     }
   },
   "dependencies": {
+    "@edgecart/commerce-cart": "workspace:*",
     "@edgecart/commerce-catalog": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/commerce-observability": "workspace:*",

@@ -70,7 +70,7 @@ import type {
   PaymentProviderOptions,
 } from "@edgecart/commerce-core";
 
-import { getCartForStore } from "./cart";
+import { getCartForStore } from "@edgecart/commerce-cart";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";

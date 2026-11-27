@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local development (gitignored).
+# `wrangler dev` reads this file.
+
+# HMAC secret for plugin invocation tokens. The kernel signs and the kernel's
+# PluginHost entrypoint verifies with this same value, so any long random hex
+# string works. Generate one with `openssl rand -hex 32`.
+TOKEN_SECRET=

@@ -1,0 +1,177 @@
+import { and, eq, sql } from "drizzle-orm";
+import {
+  CommerceError,
+  pluginDocument,
+  pluginKv,
+  type CommerceDatabase,
+} from "@edgecart/commerce-core";
+
+const MAX_KEY_LENGTH = 255;
+const MAX_VALUE_BYTES = 64 * 1024;
+const MAX_COLLECTION_LENGTH = 64;
+
+function validateKey(key: string): void {
+  if (!key || key.length > MAX_KEY_LENGTH) {
+    throw new CommerceError(
+      "invalid_data",
+      `Storage key must be 1-${MAX_KEY_LENGTH} characters`
+    );
+  }
+}
+
+function validateValue(value: unknown): void {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    throw new CommerceError("invalid_data", "Storage value must be JSON");
+  }
+  if (serialized.length > MAX_VALUE_BYTES) {
+    throw new CommerceError(
+      "invalid_data",
+      `Storage value must be at most ${MAX_VALUE_BYTES} bytes`
+    );
+  }
+}
+
+function validateCollection(collection: string): void {
+  if (
+    !collection ||
+    collection.length > MAX_COLLECTION_LENGTH ||
+    !/^[a-z][a-z0-9_]*$/.test(collection)
+  ) {
+    throw new CommerceError("invalid_data", "Invalid storage collection");
+  }
+}
+
+export async function getPluginKv(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  key: string
+): Promise<unknown> {
+  validateKey(key);
+  const [row] = await db
+    .select({ value: pluginKv.value })
+    .from(pluginKv)
+    .where(
+      and(
+        eq(pluginKv.installId, installId),
+        eq(pluginKv.storeId, storeId),
+        eq(pluginKv.key, key)
+      )
+    )
+    .limit(1);
+  return row?.value ?? null;
+}
+
+export async function putPluginKv(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  key: string,
+  value: unknown
+): Promise<void> {
+  validateKey(key);
+  validateValue(value);
+  await db
+    .insert(pluginKv)
+    .values({ installId, storeId, key, value })
+    .onConflictDoUpdate({
+      target: [pluginKv.installId, pluginKv.key],
+      set: {
+        value,
+        revision: sql`${pluginKv.revision} + 1`,
+        updatedAt: new Date(),
+      },
+    });
+}
+
+export async function deletePluginKv(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  key: string
+): Promise<void> {
+  validateKey(key);
+  await db
+    .delete(pluginKv)
+    .where(
+      and(
+        eq(pluginKv.installId, installId),
+        eq(pluginKv.storeId, storeId),
+        eq(pluginKv.key, key)
+      )
+    );
+}
+
+export async function getPluginDocument(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  collection: string,
+  docId: string
+): Promise<Record<string, unknown> | null> {
+  validateCollection(collection);
+  const [row] = await db
+    .select({ data: pluginDocument.data })
+    .from(pluginDocument)
+    .where(
+      and(
+        eq(pluginDocument.installId, installId),
+        eq(pluginDocument.storeId, storeId),
+        eq(pluginDocument.collection, collection),
+        eq(pluginDocument.docId, docId)
+      )
+    )
+    .limit(1);
+  return row?.data ?? null;
+}
+
+export async function putPluginDocument(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  collection: string,
+  docId: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  validateCollection(collection);
+  validateKey(docId);
+  validateValue(data);
+  await db
+    .insert(pluginDocument)
+    .values({ installId, storeId, collection, docId, data })
+    .onConflictDoUpdate({
+      target: [
+        pluginDocument.installId,
+        pluginDocument.collection,
+        pluginDocument.docId,
+      ],
+      set: {
+        data,
+        revision: sql`${pluginDocument.revision} + 1`,
+        updatedAt: new Date(),
+      },
+    });
+}
+
+export async function deletePluginDocument(
+  db: CommerceDatabase,
+  installId: string,
+  storeId: string,
+  collection: string,
+  docId: string
+): Promise<void> {
+  validateCollection(collection);
+  await db
+    .delete(pluginDocument)
+    .where(
+      and(
+        eq(pluginDocument.installId, installId),
+        eq(pluginDocument.storeId, storeId),
+        eq(pluginDocument.collection, collection),
+        eq(pluginDocument.docId, docId)
+      )
+    );
+}

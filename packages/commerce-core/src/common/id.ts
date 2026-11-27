@@ -102,6 +102,13 @@ export const ID_PREFIX = {
   webhookEndpoint: "whook",
   webhookDelivery: "whdel",
   emailDelivery: "emdel",
+  pluginRelease: "plrel",
+  pluginInstallation: "plinst",
+  pluginConsent: "plcons",
+  pluginDocumentIndex: "pldocidx",
+  pluginInvocation: "plinv",
+  pluginDelivery: "pldel",
+  pluginAudit: "plaud",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

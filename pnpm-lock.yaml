@@ -32,6 +32,9 @@ importers:
       '@edgecart/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
+      '@edgecart/plugin-runtime':
+        specifier: workspace:*
+        version: link:../../packages/plugin-runtime
       '@react-email/render':
         specifier: ^1.4.0
         version: 1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -139,6 +142,31 @@ importers:
         specifier: ^4.167.0
         version: 4.167.0(@cloudflare/workers-types@5.20261124.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
 
+  apps/edgecart-plugins:
+    dependencies:
+      '@edgecart/commerce-core':
+        specifier: workspace:*
+        version: link:../../packages/commerce-core
+      '@edgecart/plugin-runtime':
+        specifier: workspace:*
+        version: link:../../packages/plugin-runtime
+      '@edgecart/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+      wrangler:
+        specifier: ^4.167.0
+        version: 4.167.0(@cloudflare/workers-types@5.20261124.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
+
   packages/commerce:
     dependencies:
       '@edgecart/commerce-cart':
@@ -170,8 +198,8 @@ importers:
         version: link:../commerce-storefront
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -189,11 +217,11 @@ importers:
         version: link:../commerce-sales
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -205,11 +233,11 @@ importers:
         version: link:../commerce-core
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -221,14 +249,14 @@ importers:
         version: 10.6.0
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
       ulid:
         specifier: ^2.3.0
         version: 2.4.0
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -240,11 +268,11 @@ importers:
         version: link:../commerce-core
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -268,11 +296,11 @@ importers:
         version: link:../commerce-sales
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -290,11 +318,11 @@ importers:
         version: link:../commerce-observability
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -315,11 +343,11 @@ importers:
         version: link:../commerce-orders
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -331,11 +359,11 @@ importers:
         version: link:../commerce-core
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -353,11 +381,45 @@ importers:
         version: link:../commerce-sales
       drizzle-orm:
         specifier: ^0.45.4
-        version: 0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
     devDependencies:
       '@cloudflare/workers-types':
-        specifier: ^4.20241127.0
-        version: 4.20260702.1
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
+  packages/plugin-runtime:
+    dependencies:
+      '@edgecart/commerce-cart':
+        specifier: workspace:*
+        version: link:../commerce-cart
+      '@edgecart/commerce-catalog':
+        specifier: workspace:*
+        version: link:../commerce-catalog
+      '@edgecart/commerce-core':
+        specifier: workspace:*
+        version: link:../commerce-core
+      '@edgecart/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
+  packages/plugin-sdk:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -856,9 +918,6 @@ packages:
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
-
-  '@cloudflare/workers-types@4.20260702.1':
-    resolution: {integrity: sha512-mOhf5TUEB1m2vPrxtqoIGfz0fUC9xyxRDx5gWHy5s+OCo6dcV+g7wI1R7gYCMFohhqF/2y2xeKVwMwCJjfn/WA==}
 
   '@cloudflare/workers-types@5.20261124.1':
     resolution: {integrity: sha512-n99jv9oDm6AYg7dTkRYJVgD5GhXG14Cd8rLDtbld28ZjGJVKFtQPXJxnVoOV2IBSRuqHt0PnP/4oqoiUKw2SAA==}
@@ -4460,8 +4519,6 @@ snapshots:
   '@cloudflare/workerd-windows-64@1.20261123.1':
     optional: true
 
-  '@cloudflare/workers-types@4.20260702.1': {}
-
   '@cloudflare/workers-types@5.20261124.1': {}
 
   '@cloudflare/workers-utils@0.57.0(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))':
@@ -4472,6 +4529,15 @@ snapshots:
       undici: 7.30.2
     optionalDependencies:
       vitest: 4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1))
+
+  '@cloudflare/workers-utils@0.57.0(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))':
+    dependencies:
+      '@cspotcode/source-map-support': 0.8.1
+      chalk: 5.3.0
+      dotenv: 16.3.1
+      undici: 7.30.2
+    optionalDependencies:
+      vitest: 4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1))
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -6018,18 +6084,6 @@ snapshots:
       postgres: 3.4.7
       prisma: 5.22.0
 
-  drizzle-orm@0.45.4(@cloudflare/workers-types@4.20260702.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0):
-    optionalDependencies:
-      '@cloudflare/workers-types': 4.20260702.1
-      '@prisma/client': 5.22.0(prisma@5.22.0)
-      '@types/better-sqlite3': 7.6.13
-      '@types/pg': 8.15.5
-      better-sqlite3: 13.2.0
-      kysely: 0.29.9
-      pg: 8.16.3
-      postgres: 3.4.7
-      prisma: 5.22.0
-
   drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0):
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261124.1
@@ -6922,6 +6976,32 @@ snapshots:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261123.1)
       '@cloudflare/workers-utils': 0.57.0(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
+      '@cspotcode/source-map-support': 0.8.1
+      '@types/yargs': 17.0.24
+      cloudflare: 5.2.0
+      devtools-protocol: 0.0.1182435
+      esbuild: 0.28.2
+      miniflare: 5.20261123.0-beta(@types/node@22.20.5)
+      path-to-regexp: 6.3.0
+      undici: 7.30.2
+      unenv: 2.0.0-rc.24
+      workerd: 1.20261123.1
+    optionalDependencies:
+      '@cloudflare/workers-types': 5.20261124.1
+      fsevents: 2.3.3
+    transitivePeerDependencies:
+      - '@types/node'
+      - bufferutil
+      - encoding
+      - kerberos
+      - utf-8-validate
+      - vitest
+
+  wrangler@4.167.0(@cloudflare/workers-types@5.20261124.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1))):
+    dependencies:
+      '@cloudflare/kv-asset-handler': 0.5.1
+      '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261123.1)
+      '@cloudflare/workers-utils': 0.57.0(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
       '@cspotcode/source-map-support': 0.8.1
       '@types/yargs': 17.0.24
       cloudflare: 5.2.0

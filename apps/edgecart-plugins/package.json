@@ -1,0 +1,23 @@
+{
+  "name": "@edgecart/plugin-kernel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --config wrangler.jsonc",
+    "deploy": "wrangler deploy --config wrangler.jsonc",
+    "dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/plugin-runtime": "workspace:*",
+    "@edgecart/plugin-sdk": "workspace:*",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261123.1",
+    "typescript": "^5",
+    "wrangler": "^4.167.0"
+  }
+}

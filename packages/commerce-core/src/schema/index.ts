@@ -11,6 +11,7 @@ export * from "./observability";
 export * from "./order";
 export * from "./order-change";
 export * from "./payment";
+export * from "./plugin";
 export * from "./pricing";
 export * from "./promotion";
 export * from "./region";

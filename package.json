@@ -10,7 +10,7 @@
     "build": "pnpm --filter edgecart build",
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
-    "typecheck": "pnpm -r --filter \"./packages/commerce*\" exec tsc --noEmit && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
+    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
     "test": "vitest run --config vitest.unit.config.mts",
     "test:integration": "vitest run --config vitest.workers.config.mts",
     "test:all": "pnpm test && pnpm test:integration",
@@ -18,7 +18,9 @@
     "stripe:listen": "stripe listen --events payment_intent.amount_capturable_updated,payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.created,refund.updated,refund.failed --forward-to http://localhost:3000/api/payments/webhooks/stripe",
     "db:generate": "pnpm --filter edgecart db:generate",
     "db:migrate:local": "pnpm --filter edgecart db:migrate:local",
-    "db:migrate:remote": "pnpm --filter edgecart db:migrate:remote"
+    "db:migrate:remote": "pnpm --filter edgecart db:migrate:remote",
+    "plugin:dev": "pnpm --filter @edgecart/plugin-kernel dev",
+    "plugin:dry-run": "pnpm --filter @edgecart/plugin-kernel dry-run"
   },
   "keywords": [],
   "author": "",

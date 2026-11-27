@@ -22,6 +22,7 @@ export * from "./dto/observability";
 export * from "./dto/order";
 export * from "./dto/order-change";
 export * from "./dto/payment";
+export * from "./dto/plugin";
 export * from "./dto/pricing";
 export * from "./dto/product";
 export * from "./dto/promotion";

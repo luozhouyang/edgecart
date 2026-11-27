@@ -168,32 +168,6 @@ export async function paymentTargetIsTerminal(
   );
 }
 
-function resolveOrderPaymentStatus(amounts: {
-  amount: number;
-  authorized: number;
-  captured: number;
-  refunded: number;
-}): OrderPaymentStatus {
-  if (amounts.refunded > 0) {
-    return amounts.refunded >= amounts.captured
-      ? "refunded"
-      : "partially_refunded";
-  }
-  if (amounts.captured >= amounts.amount) {
-    return "captured";
-  }
-  if (amounts.captured > 0) {
-    return "partially_captured";
-  }
-  if (amounts.authorized >= amounts.amount) {
-    return "authorized";
-  }
-  if (amounts.authorized > 0) {
-    return "partially_authorized";
-  }
-  return "not_paid";
-}
-
 function assertProvider(providerId: string): void {
   if (!SUPPORTED_PAYMENT_PROVIDERS.includes(providerId as never)) {
     throw new CommerceError(

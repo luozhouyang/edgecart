@@ -12,7 +12,6 @@ import type { CommerceDatabase, ProductVariantDTO } from "@edgecart/commerce-cor
 import { eq, and } from "drizzle-orm";
 import { loadProductOptionRecords, loadVariantDTO, getVariantRow } from "./_hydrate";
 import { parseVariantInput } from "./_inputs";
-import type { VariantInput } from "./_inputs";
 import { getProductById } from "./products";
 
 export async function createVariantForStore(

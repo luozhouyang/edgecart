@@ -48,13 +48,6 @@ import {
   resolveTagRecords,
   parseUpdateProductInput,
 } from "./_inputs";
-import type {
-  CreateProductInput,
-  ParsedOption,
-  ParsedVariant,
-  ParsedImage,
-  UpdateProductInput,
-} from "./_inputs";
 
 export interface ProductListResult {
   products: ProductDTO[];

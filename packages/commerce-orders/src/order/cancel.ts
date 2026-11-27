@@ -28,7 +28,6 @@ import type {
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
 import { readOrderAllocations } from "./_checkout";
-import type { OrderInventoryAllocation } from "./_checkout";
 import { getOrderById } from "./reads";
 
 /**

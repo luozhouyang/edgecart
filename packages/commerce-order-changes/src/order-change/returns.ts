@@ -42,7 +42,6 @@ import {
   assertPaymentBelongsToOrder,
   getChangeRow,
 } from "./_shared";
-import type { ChangeItemInput } from "./_shared";
 import { buildRequestedRevertStatements } from "./changes";
 
 // ---------------------------------------------------------------------------

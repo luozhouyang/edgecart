@@ -46,7 +46,6 @@ import {
   orderLineItemValues,
   orderShippingMethodValues,
 } from "./_checkout";
-import type { ReservationPlan } from "./_checkout";
 import { getOrderById } from "./reads";
 
 export interface CompleteCartOptions extends PaymentProviderOptions {

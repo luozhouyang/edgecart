@@ -37,7 +37,6 @@ import {
   assertPaymentBelongsToOrder,
   parsePositiveInt,
 } from "./_shared";
-import type { ChangeItemInput } from "./_shared";
 
 interface AdditionalItemInput {
   variantId: string;

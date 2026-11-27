@@ -71,7 +71,7 @@ import {
   calculateCartTaxLinesForStore,
 } from "@edgecart/commerce-sales";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
-import { refundPaymentForStore } from "./payment";
+import { refundPaymentForStore } from "@edgecart/commerce-payments";
 
 import { resolvePriceForVariant } from "@edgecart/commerce-catalog";
 

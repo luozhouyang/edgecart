@@ -24,6 +24,7 @@
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/commerce-observability": "workspace:*",
     "@edgecart/commerce-orders": "workspace:*",
+    "@edgecart/commerce-payments": "workspace:*",
     "@edgecart/commerce-sales": "workspace:*",
     "@edgecart/commerce-storefront": "workspace:*",
     "decimal.js": "^10.4.3",

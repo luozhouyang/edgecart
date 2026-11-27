@@ -1,0 +1,24 @@
+{
+  "name": "@edgecart/commerce-payments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@edgecart/commerce-cart": "workspace:*",
+    "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/commerce-observability": "workspace:*",
+    "@edgecart/commerce-orders": "workspace:*",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241127.0",
+    "typescript": "^5"
+  }
+}

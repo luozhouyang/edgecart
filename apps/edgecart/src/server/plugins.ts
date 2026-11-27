@@ -4,13 +4,23 @@ import {
     type PluginInvocationDTO,
     type PluginReleaseDTO,
 } from "@edgecart/commerce";
-import { readJson } from "@/server/http";
+import { readJsonLimited } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+router.use("/plugins", async (c, next) => {
+    await next();
+    // Settings are write-only and the catalog contains consent material.
+    c.header("Cache-Control", "no-store");
+});
+router.use("/plugins/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+});
 
 function kernel(c: {
     env: CloudflareEnv;
@@ -22,6 +32,10 @@ function kernel(c: {
         );
     }
     return c.env.PLUGIN_KERNEL;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringField(
@@ -74,7 +88,13 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = (await readJson(c)) as Record<string, unknown>;
+        const body = await readJsonLimited(c);
+        if (!isRecord(body)) {
+            throw new CommerceError(
+                "invalid_data",
+                "Request body must be an object"
+            );
+        }
         const storeId = c.get("storeId")!;
         const installation = await kernel(c).install({
             storeId,
@@ -138,7 +158,13 @@ router.patch(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = (await readJson(c)) as Record<string, unknown>;
+        const body = await readJsonLimited(c);
+        if (!isRecord(body)) {
+            throw new CommerceError(
+                "invalid_data",
+                "Request body must be an object"
+            );
+        }
         const settings = body.settings;
         if (
             typeof settings !== "object" ||

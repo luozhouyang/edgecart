@@ -513,12 +513,15 @@ function CheckoutPage() {
         )}
 
         {step !== "payment" ? (
-          <form
-            onSubmit={
-              step === "details" ? handleDetailsSubmit : handleShippingSubmit
-            }
-            className="space-y-5"
-          >
+          <>
+            <form
+              onSubmit={
+                step === "details"
+                  ? handleDetailsSubmit
+                  : handleShippingSubmit
+              }
+              className="space-y-5"
+            >
             {step === "details" ? (
               <>
                 <section className="space-y-3">
@@ -725,8 +728,6 @@ function CheckoutPage() {
               </section>
             )}
 
-            <PluginSlot slot="checkout.beforeSubmit" />
-
             <button
               type="submit"
               disabled={
@@ -745,7 +746,11 @@ function CheckoutPage() {
                 "Continue to payment"
               )}
             </button>
-          </form>
+            </form>
+            {/* Outside the checkout form: a plugin's own form must never
+                submit the host form or bypass its native validation. */}
+            <PluginSlot slot="checkout.beforeSubmit" />
+          </>
         ) : busy && statusText ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border py-16 text-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />

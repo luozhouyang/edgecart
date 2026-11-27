@@ -285,6 +285,9 @@ router.post(
             c.req.param("id"),
             requiredString(body, "name", NAME_MAX)
         );
+        // One-time raw key: do not cache and do not let the generic
+        // idempotency middleware persist it in a response body.
+        c.header("Cache-Control", "no-store");
         return c.json(
             { key: created.key, publisher_key: created.publisherKey },
             201

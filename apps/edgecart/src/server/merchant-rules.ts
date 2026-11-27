@@ -18,7 +18,7 @@ import {
     parseMerchantRuleList,
     type MerchantRule,
 } from "@edgecart/merchant-rules";
-import { readJson } from "@/server/http";
+import { readJsonLimited } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -81,7 +81,7 @@ router.post(
         const ruleSet = await createMerchantRuleSet(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c),
+            await readJsonLimited(c),
             c.get("session")?.user.id
         );
         return c.json({ merchant_rule_set: ruleSet }, 201);
@@ -93,7 +93,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = expectObject(await readJson(c), "body");
+        const body = expectObject(await readJsonLimited(c), "body");
         for (const key of Object.keys(body)) {
             if (!SIMULATE_KEYS.has(key)) {
                 throw new CommerceError(
@@ -187,7 +187,8 @@ router.delete(
         const ruleSet = await archiveMerchantRuleSet(
             c.get("db"),
             c.get("storeId")!,
-            c.req.param("id")
+            c.req.param("id"),
+            c.get("session")?.user.id
         );
         return c.json({ merchant_rule_set: ruleSet });
     }

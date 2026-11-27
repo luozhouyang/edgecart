@@ -41,15 +41,30 @@ async function cartResponse(
 ) {
     const customerId = c.get("customerId");
     const apiKeyId = c.get("apiKeyId");
-    const adjusted = await applyPluginCartHooks(c.env, {
-        db: c.get("db"),
-        storeId: c.get("storeId")!,
-        requestId: c.get("requestId"),
-        actor: customerId
-            ? { type: "customer", id: customerId }
-            : { type: "system", ...(apiKeyId ? { id: apiKeyId } : {}) },
-        cart,
-    });
+    let adjusted: CartDTO;
+    try {
+        adjusted = await applyPluginCartHooks(c.env, {
+            db: c.get("db"),
+            storeId: c.get("storeId")!,
+            requestId: c.get("requestId"),
+            actor: customerId
+                ? { type: "customer", id: customerId }
+                : { type: "system", ...(apiKeyId ? { id: apiKeyId } : {}) },
+            cart,
+        });
+    } catch (error) {
+        // A cart mutation has already committed by the time we build the
+        // response. Returning an error would invite the client to retry (and
+        // possibly double-apply a line change), so mutations return the
+        // committed cart unadjusted with a warning header. Reads still fail
+        // closed per the cart:calculate contract.
+        if (c.req.method === "GET") {
+            throw error;
+        }
+        console.error("Plugin cart overlay failed after a mutation", error);
+        c.header("x-plugin-pricing-unavailable", "1");
+        return c.json(entityResponse("cart", cart), status);
+    }
     return c.json(entityResponse("cart", adjusted), status);
 }
 

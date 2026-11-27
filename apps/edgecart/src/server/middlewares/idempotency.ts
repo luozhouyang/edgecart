@@ -272,6 +272,19 @@ async function persistResponse(
         return;
     }
 
+    if (
+        c.res.headers
+            .get("cache-control")
+            ?.toLowerCase()
+            .includes("no-store")
+    ) {
+        // The response may contain a one-time secret (a publisher API key) or
+        // other no-store data; persisting it would defeat the key's hashed
+        // storage and keep the secret beyond the request.
+        await releaseClaim(db, claim);
+        return;
+    }
+
     try {
         const result = await db
             .prepare(

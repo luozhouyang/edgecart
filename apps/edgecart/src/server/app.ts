@@ -1,7 +1,8 @@
 import {
+    CommerceError,
+    commerceErrorLike,
     constraintError,
     errorBody,
-    isCommerceError,
 } from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { trustedOrigins } from "@/lib/trusted-origins";
@@ -66,6 +67,46 @@ app.use(
 );
 
 app.use("*", requestObservability);
+// Cookie-authenticated mutations must not be submittable by another origin.
+// Browsers send Origin for cross-site form/fetch submissions; API clients
+// without cookies (publishable keys, bearer tokens) are unaffected, and
+// non-browser callers can omit Origin. A missing Origin is not proof of a
+// browser request, so it stays allowed for CLI compatibility.
+app.use("*", async (c, next) => {
+    const method = c.req.method;
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+        return next();
+    }
+    if (!c.req.header("cookie")) {
+        return next();
+    }
+    const origin = c.req.header("origin");
+    if (!origin) {
+        return next();
+    }
+    let parsed: URL;
+    try {
+        parsed = new URL(origin);
+    } catch {
+        throw new CommerceError(
+            "not_allowed",
+            "Cross-origin mutation is not allowed",
+            "csrf_origin_rejected"
+        );
+    }
+    const requestHost = c.req.header("host");
+    if (
+        trustedOrigins().includes(parsed.origin) ||
+        (requestHost !== undefined && parsed.host === requestHost)
+    ) {
+        return next();
+    }
+    throw new CommerceError(
+        "not_allowed",
+        "Cross-origin mutation is not allowed",
+        "csrf_origin_rejected"
+    );
+});
 app.use("*", auditMutations);
 app.use("*", idempotentAdminMutations);
 app.use("/store/*", rateLimit("basic"));
@@ -106,10 +147,17 @@ app.route("/", storefrontConfigRouter);
 app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
 
 app.onError((error, c) => {
-    if (isCommerceError(error)) {
+    // Kernel RPC errors cross a service binding and lose their prototype;
+    // normalize both local instances and reconstructed errors.
+    const commerceError = commerceErrorLike(error);
+    if (commerceError) {
         return c.json(
-            errorBody(error.type, error.message, error.code),
-            error.status as 400
+            errorBody(
+                commerceError.type,
+                commerceError.message,
+                commerceError.code
+            ),
+            commerceError.status as 400
         );
     }
 

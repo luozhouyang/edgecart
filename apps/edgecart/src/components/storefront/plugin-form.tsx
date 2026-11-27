@@ -46,6 +46,9 @@ export function PluginForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A host page may render this form inside another form (or a future
+    // slot may); never let the plugin submission advance host UI.
+    event.stopPropagation();
     if (submitting) return;
 
     const payload: Record<string, string | number | boolean> = {};

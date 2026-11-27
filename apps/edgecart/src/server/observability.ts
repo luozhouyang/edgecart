@@ -14,6 +14,7 @@ import {
     listResponse,
     parseListParams,
 } from "@edgecart/commerce";
+import { fanOutPluginDeliveriesForEvent } from "@edgecart/plugin-runtime";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
@@ -134,6 +135,7 @@ router.post(
                     // drain idempotent.
                     await fanOutWebhookDeliveriesForEvent(c.get("db"), event);
                     await fanOutEmailDeliveriesForEvent(c.get("db"), event);
+                    await fanOutPluginDeliveriesForEvent(c.get("db"), event);
                     await queue?.send(event);
                 },
             }

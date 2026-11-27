@@ -8,7 +8,7 @@ import {
     type PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
 import { getActivePluginInstallationsForStore } from "@edgecart/plugin-runtime";
-import { readJson } from "@/server/http";
+import { readJsonLimited } from "@/server/http";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
@@ -56,6 +56,15 @@ router.get(
         const entries: StorefrontPluginUi[] = [];
 
         for (const installation of installations) {
+            // Rendering UI is a distinct consent: a plugin that only
+            // proposes discounts must not inject blocks or frames.
+            if (
+                !installation.installation.grantedCapabilities.includes(
+                    "storefront:ui"
+                )
+            ) {
+                continue;
+            }
             const rawStorefront = installation.manifest.storefront;
             // A plugin opts into the storefront by declaring `slots`; a
             // manifest with only admin UI (or none) is not rendered here.
@@ -102,7 +111,9 @@ router.get(
             });
         }
 
-        c.header("Cache-Control", "public, max-age=60");
+        // Per-store content; shared caches must not key this on the URL and
+        // hand one store's plugin UI to another store's publishable key.
+        c.header("Cache-Control", "private, max-age=30");
         c.header("Vary", "x-publishable-api-key");
         return c.json(capPluginUiResponse(entries));
     }
@@ -117,18 +128,7 @@ router.post(
     "/store/plugins/forms/:installId/:formId",
     requirePublishableKey,
     async (c) => {
-        const contentLength = c.req.header("content-length");
-        if (
-            contentLength &&
-            Number(contentLength) > MAX_PLUGIN_FORM_BYTES * 2
-        ) {
-            throw new CommerceError(
-                "invalid_data",
-                "Request body is too large"
-            );
-        }
-
-        const body = await readJson(c);
+        const body = await readJsonLimited(c, MAX_PLUGIN_FORM_BYTES * 2);
         if (!isRecord(body) || !isRecord(body.values)) {
             throw new CommerceError(
                 "invalid_data",
@@ -152,6 +152,13 @@ router.post(
                 "not_found",
                 "Plugin installation not found"
             );
+        }
+        if (
+            !installation.installation.grantedCapabilities.includes(
+                "storefront:ui"
+            )
+        ) {
+            throw new CommerceError("not_found", "Plugin form not found");
         }
 
         let config;

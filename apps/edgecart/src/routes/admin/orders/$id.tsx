@@ -266,6 +266,9 @@ function OrderPluginPanels() {
     if (installation.status !== "active") {
       continue;
     }
+    if (!installation.granted_capabilities.includes("admin:ui")) {
+      continue;
+    }
     const release = releasesById.get(installation.release_id);
     if (!release) {
       continue;

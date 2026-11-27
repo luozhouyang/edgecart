@@ -254,6 +254,12 @@ function InstalledPluginCard({
   const admin = readPluginAdmin(release?.manifest);
   const name = manifest?.name ?? installation.plugin_id;
   const active = installation.status === "active";
+  const showAdminUi =
+    installation.granted_capabilities.includes("admin:ui");
+  const settingsSchema = admin.config?.settings ?? [];
+  const showSettings =
+    settingsSchema.length > 0 &&
+    installation.granted_capabilities.includes("settings");
   const { setEnabled, isToggling } = useSetPluginEnabled();
   const { uninstall, isUninstalling } = useUninstallPlugin();
   const [showInvocations, setShowInvocations] = useState(false);
@@ -408,7 +414,9 @@ function InstalledPluginCard({
           </p>
         )}
 
-        {admin.config && admin.config.blocks.length > 0 && (
+        {showAdminUi &&
+          admin.config &&
+          admin.config.blocks.length > 0 && (
           <details className="rounded-md border p-3">
             <summary className="cursor-pointer text-sm font-medium select-none">
               Plugin interface
@@ -420,17 +428,23 @@ function InstalledPluginCard({
         )}
 
         {release ? (
-          <details className="rounded-md border p-3">
-            <summary className="cursor-pointer text-sm font-medium select-none">
-              Settings
-            </summary>
-            <div className="pt-3">
-              <PluginSettings
-                installation={installation}
-                schema={admin.config?.settings ?? []}
-              />
-            </div>
-          </details>
+          showSettings ? (
+            <details className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm font-medium select-none">
+                Settings
+              </summary>
+              <div className="pt-3">
+                <PluginSettings
+                  installation={installation}
+                  schema={settingsSchema}
+                />
+              </div>
+            </details>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              This plugin does not declare editable settings.
+            </p>
+          )
         ) : (
           <p className="text-xs text-muted-foreground">
             Release metadata is unavailable, so settings cannot be edited.

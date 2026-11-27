@@ -24,6 +24,7 @@
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/commerce-observability": "workspace:*",
     "@edgecart/commerce-sales": "workspace:*",
+    "@edgecart/commerce-storefront": "workspace:*",
     "decimal.js": "^10.4.3",
     "drizzle-orm": "^0.45.4",
     "ulid": "^2.3.0"

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/plugin-registry": "workspace:*",
     "@edgecart/plugin-runtime": "workspace:*",
     "@edgecart/plugin-sdk": "workspace:*",
     "drizzle-orm": "^0.45.4"

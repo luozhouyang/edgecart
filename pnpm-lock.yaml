@@ -44,6 +44,9 @@ importers:
       '@edgecart/plugin-runtime':
         specifier: workspace:*
         version: link:../../packages/plugin-runtime
+      '@edgecart/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
       '@react-email/render':
         specifier: ^1.4.0
         version: 1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -168,6 +171,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../../packages/commerce-core
+      '@edgecart/plugin-registry':
+        specifier: workspace:*
+        version: link:../../packages/plugin-registry
       '@edgecart/plugin-runtime':
         specifier: workspace:*
         version: link:../../packages/plugin-runtime

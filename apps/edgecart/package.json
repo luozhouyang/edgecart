@@ -29,6 +29,7 @@
     "@edgecart/plugin-blocks": "workspace:*",
     "@edgecart/plugin-registry": "workspace:*",
     "@edgecart/plugin-runtime": "workspace:*",
+    "@edgecart/plugin-sdk": "workspace:*",
     "@react-email/render": "^1.4.0",
     "@stripe/react-stripe-js": "^7.1.0",
     "@stripe/stripe-js": "^10.4.0",

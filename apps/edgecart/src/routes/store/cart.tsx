@@ -2,6 +2,7 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { PluginSlot } from "@/components/storefront/plugin-slot";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import { formatMoney } from "@/lib/storefront/money";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -65,12 +66,17 @@ function CartPage() {
         >
           Browse products
         </Link>
+        <PluginSlot
+          slot="cart.empty"
+          className="w-full max-w-xl space-y-4 text-left text-foreground"
+        />
       </div>
     );
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[1.6fr_1fr]">
+    <div className="space-y-8">
+      <div className="grid gap-8 lg:grid-cols-[1.6fr_1fr]">
       <div className="space-y-4">
         <h1 className="text-2xl font-semibold tracking-tight">Your cart</h1>
 
@@ -252,6 +258,9 @@ function CartPage() {
           Continue shopping
         </Link>
       </aside>
+      </div>
+
+      <PluginSlot slot="cart.footer" />
     </div>
   );
 }

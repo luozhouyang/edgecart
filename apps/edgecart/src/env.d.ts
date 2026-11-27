@@ -119,6 +119,12 @@ declare namespace Cloudflare {
     OUTBOX_QUEUE?: Queue<OutboxQueueMessage>;
     /** RPC service binding to apps/edgecart-plugins. */
     PLUGIN_KERNEL?: PluginKernelBinding;
+    /**
+     * Origin of the isolated plugin asset Worker (for example
+     * `https://plugin-assets.example.com`). When set, relative iframe URLs in
+     * storefront slots are resolved against it; otherwise they stay relative.
+     */
+    PLUGIN_ASSETS_ORIGIN?: string;
     EDGECART_ADMIN_BASIC_RATELIMITER: RateLimit;
     EDGECART_ADMIN_STRICT_RATELIMITER: RateLimit;
   }

@@ -1,4 +1,5 @@
 import { StripePaymentForm } from "@/components/storefront/payment-element-form";
+import { PluginSlot } from "@/components/storefront/plugin-slot";
 import {
   errorMessage,
   useStorefront,
@@ -724,6 +725,8 @@ function CheckoutPage() {
               </section>
             )}
 
+            <PluginSlot slot="checkout.beforeSubmit" />
+
             <button
               type="submit"
               disabled={
@@ -753,6 +756,7 @@ function CheckoutPage() {
             <p className="text-sm text-muted-foreground">
               This order has no amount due, so no payment is required.
             </p>
+            <PluginSlot slot="checkout.beforeSubmit" />
             <button
               type="button"
               onClick={handleZeroTotalCheckout}
@@ -764,6 +768,7 @@ function CheckoutPage() {
           </div>
         ) : clientSecret && stripeKey ? (
           <div className="space-y-4 rounded-xl border p-6">
+            <PluginSlot slot="checkout.beforeSubmit" />
             <StripePaymentForm
               stripePromise={getStripe(stripeKey)}
               clientSecret={clientSecret}

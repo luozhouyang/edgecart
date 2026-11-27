@@ -1,18 +1,198 @@
 export interface PluginAssetsEnv {
   ASSETS: R2Bucket;
-  /** Origin embedded in the CSP served with every asset. */
-  ASSET_ALLOWED_ORIGIN?: string;
+  /**
+   * Comma-separated origins allowed to frame plugin HTML assets. Defaults to
+   * `'self'`; a wildcard is never accepted.
+   */
+  STOREFRONT_ORIGINS?: string;
+}
+
+/** Strict plugin id: publisher.slug (the same shape the registry accepts). */
+const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)+$/;
+
+const CONTENT_TYPES: Record<string, string> = {
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  html: "text/html; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  woff2: "font/woff2",
+  map: "application/json; charset=utf-8",
+};
+
+const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+
+export interface PluginAssetRef {
+  pluginId: string;
+  assetPath: string;
+  contentType: string;
 }
 
 /**
- * Serves immutable plugin assets from R2 under a dedicated origin.
- * The implementation is added with the storefront slot work.
+ * Parses `/plugins/<pluginId>/<asset path>` and rejects anything that could
+ * escape the plugin prefix or name a file type the Worker does not serve.
+ * Returns null for every unacceptable request so the caller can answer 404
+ * without revealing why.
  */
+export function parsePluginAssetPath(
+  pathname: string
+): PluginAssetRef | null {
+  const match = pathname.match(/^\/plugins\/([^/]+)\/(.+)$/);
+  if (!match) return null;
+
+  const pluginId = match[1];
+  if (!PLUGIN_ID_PATTERN.test(pluginId)) return null;
+
+  const segments: string[] = [];
+  for (const raw of match[2].split("/")) {
+    if (!raw) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+    if (
+      decoded.length === 0 ||
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      decoded.includes("\0")
+    ) {
+      return null;
+    }
+    segments.push(decoded);
+  }
+
+  const last = segments[segments.length - 1];
+  const extension = last.includes(".")
+    ? last.slice(last.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  const contentType = CONTENT_TYPES[extension];
+  if (!contentType) return null;
+
+  return {
+    pluginId,
+    assetPath: segments.join("/"),
+    contentType,
+  };
+}
+
+function originFrom(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed === "'self'") return trimmed;
+  if (trimmed.includes("*")) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    // Only a bare origin is allowed; paths could smuggle directives.
+    if (url.pathname !== "/" || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Builds the `frame-ancestors` source list; never a wildcard. */
+export function frameAncestors(value: string | undefined): string {
+  const origins = (value ?? "")
+    .split(",")
+    .map(originFrom)
+    .filter((origin): origin is string => origin !== null);
+  return origins.length > 0 ? origins.join(" ") : "'self'";
+}
+
+function htmlCsp(storefrontOrigins: string | undefined): string {
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' https: data:",
+    "connect-src 'self' https:",
+    `frame-ancestors ${frameAncestors(storefrontOrigins)}`,
+  ].join("; ");
+}
+
+function securityHeaders(
+  ref: PluginAssetRef,
+  env: PluginAssetsEnv
+): Headers {
+  const headers = new Headers();
+  headers.set("Content-Type", ref.contentType);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+  headers.set("Cache-Control", IMMUTABLE_CACHE);
+  if (ref.contentType.startsWith("text/html")) {
+    headers.set("Content-Security-Policy", htmlCsp(env.STOREFRONT_ORIGINS));
+  }
+  return headers;
+}
+
+function notFound(): Response {
+  return new Response("Not found", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function methodNotAllowed(): Response {
+  return new Response("Method not allowed", {
+    status: 405,
+    headers: {
+      Allow: "GET, HEAD",
+      "Content-Type": "text/plain; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/**
+ * Serves immutable plugin assets from R2 under a dedicated origin, isolated
+ * from the storefront and admin app.
+ */
+export async function handlePluginAssetRequest(
+  request: Request,
+  env: PluginAssetsEnv
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return methodNotAllowed();
+  }
+
+  const ref = parsePluginAssetPath(new URL(request.url).pathname);
+  if (!ref) return notFound();
+
+  const key = `plugins/${ref.pluginId}/${ref.assetPath}`;
+  const headers = securityHeaders(ref, env);
+
+  if (request.method === "HEAD") {
+    const object = await env.ASSETS.head(key);
+    if (!object) return notFound();
+    headers.set("Content-Length", String(object.size));
+    return new Response(null, { status: 200, headers });
+  }
+
+  const object = await env.ASSETS.get(key);
+  if (!object) return notFound();
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { status: 200, headers });
+}
+
 export default {
   async fetch(
-    _request: Request,
-    _env: PluginAssetsEnv
+    request: Request,
+    env: PluginAssetsEnv
   ): Promise<Response> {
-    return Response.json({ status: "ok", service: "edgecart-plugin-assets" });
+    return await handlePluginAssetRequest(request, env);
   },
 };

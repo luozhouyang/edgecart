@@ -1,4 +1,5 @@
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
+import { PluginSlot } from "@/components/storefront/plugin-slot";
 import {
   errorMessage,
   useStorefront,
@@ -239,8 +240,12 @@ function ProductDetailPage() {
               View cart
             </Link>
           </div>
+
+          <PluginSlot slot="product.detail.sidebar" />
         </div>
       </div>
+
+      <PluginSlot slot="product.detail.below" />
     </div>
   );
 }

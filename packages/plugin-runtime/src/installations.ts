@@ -547,3 +547,63 @@ export async function getActivePluginInstallationsForHook(
     left.installation.pluginId.localeCompare(right.installation.pluginId)
   );
 }
+
+/**
+ * Active installations whose release has not been yanked. Used by the
+ * storefront UI endpoint, which renders manifest-declared blocks for any
+ * plugin, regardless of which hooks it subscribes to.
+ *
+ * A release with an unparseable manifest is skipped instead of failing the
+ * caller: one broken installation must not take the whole storefront down.
+ * This is deliberately read-only, unlike the hook lookup, which records the
+ * error on the installation.
+ */
+export async function getActivePluginInstallationsForStore(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<ActivePluginInstallation[]> {
+  const rows = await db
+    .select({
+      installation: pluginInstallation,
+      release: pluginRelease,
+    })
+    .from(pluginInstallation)
+    .innerJoin(
+      pluginRelease,
+      eq(pluginInstallation.releaseId, pluginRelease.id)
+    )
+    .where(
+      and(
+        eq(pluginInstallation.storeId, storeId),
+        eq(pluginInstallation.status, "active"),
+        isNull(pluginInstallation.deletedAt),
+        isNull(pluginRelease.yankedAt)
+      )
+    );
+
+  const active: ActivePluginInstallation[] = [];
+  for (const row of rows) {
+    let manifest: PluginManifest;
+    try {
+      manifest = parsePluginManifest(row.release.manifest);
+    } catch (error) {
+      console.error(
+        `Skipping plugin installation ${row.installation.id} with an invalid manifest`,
+        error
+      );
+      continue;
+    }
+    active.push({
+      installation: row.installation,
+      release: row.release,
+      manifest,
+    });
+  }
+
+  return active.sort(
+    (left, right) =>
+      left.installation.pluginId.localeCompare(
+        right.installation.pluginId
+      ) || left.installation.id.localeCompare(right.installation.id)
+  );
+}

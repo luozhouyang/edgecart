@@ -52,8 +52,10 @@ import {
   assertSalesChannelsForStore,
 } from "@edgecart/commerce-sales";
 
-import { isProductVisibleInSalesChannels } from "./catalog";
-import { resolvePriceForVariant } from "./pricing";
+import {
+  isProductVisibleInSalesChannels,
+  resolvePriceForVariant,
+} from "@edgecart/commerce-catalog";
 
 /**
  * Upper bound for a single cart line's quantity. Promotions and totals are

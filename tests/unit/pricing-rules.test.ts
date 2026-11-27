@@ -17,7 +17,7 @@ import {
   type PriceCandidate,
   type PriceRuleEvaluationContext,
   type PriceRuleInput,
-} from "../../packages/commerce/src/services/pricing.ts";
+} from "../../packages/commerce-catalog/src/index.ts";
 
 function isInvalidData(error: unknown): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";

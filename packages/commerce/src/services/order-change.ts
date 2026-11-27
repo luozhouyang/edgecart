@@ -73,7 +73,7 @@ import {
 import { buildOutboxEventStatement } from "./observability";
 import { refundPaymentForStore } from "./payment";
 
-import { resolvePriceForVariant } from "./pricing";
+import { resolvePriceForVariant } from "@edgecart/commerce-catalog";
 
 interface ChangeItemInput {
   id: string;

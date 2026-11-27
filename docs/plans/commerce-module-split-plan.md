@@ -553,7 +553,8 @@ Phase 结束（core 后、9 包后、每次文件细分后、最终）：
 - 6 个大文件全部拆分；按审核决定，`pricing.ts`、`inventory.ts` 也已完成拆分。
 - 新增 `scripts/check-commerce-boundaries.mjs`（依赖表、深路径、包内循环）与
   `packages/commerce/scripts/check-exports.mjs`（门面导出快照），CI 强制执行。
-- 验证结果：`pnpm typecheck`、unit 57/57、integration 135/135、`pnpm build`、
+- 验证结果：`pnpm typecheck`、unit 57/57、integration 141/141（新增 6 个
+  order-change 集成测试）、`pnpm build`、
   `pnpm db:generate` 无 schema diff、outbox worker dry-run 均通过。
 - 应用、worker、迁移与业务行为零改动；所有提交保留在本地
   `refactor/commerce-package-split` 分支。

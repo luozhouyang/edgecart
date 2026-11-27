@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "edgecart.loyalty",
+  "name": "Loyalty Discount",
+  "version": "1.0.0",
+  "description": "Applies a merchant-configured order discount. Example plugin for the EdgeCart sandboxed runtime.",
+  "license": "MIT",
+  "runtime": "sandboxed",
+  "capabilities": ["discounts:propose"],
+  "hooks": ["cart:calculate"],
+  "admin": {
+    "settings": [
+      {
+        "name": "percent",
+        "label": "Discount percent",
+        "type": "number",
+        "description": "Applied to the cart subtotal, before tax.",
+        "required": true,
+        "min": 1,
+        "max": 50,
+        "default": 5
+      }
+    ],
+    "blocks": [
+      {
+        "type": "callout",
+        "tone": "info",
+        "title": "Example plugin",
+        "text": "The discount amount is computed by the plugin and validated by the host."
+      }
+    ]
+  },
+  "limits": { "cpuMs": 20, "wallMs": 500 }
+}

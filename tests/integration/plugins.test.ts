@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 
 import {
   pluginAuditLog,
+  pluginInstallation,
   pluginInvocation,
   type CommerceDatabase,
 } from "../../packages/commerce-core/src/index.ts";
@@ -256,6 +257,42 @@ describe("plugin releases and installations", () => {
       { percent: 5 }
     );
     expect(updated.settings).toEqual({ percent: 5 });
+  });
+
+  test("caps installations per store", async () => {
+    const firstManifest = manifest();
+    const firstRelease = await publish(firstManifest);
+    const now = new Date();
+    for (let index = 0; index < 25; index += 1) {
+      await db.insert(pluginInstallation).values({
+        id: `plinst_limit_${index}`,
+        storeId,
+        releaseId: firstRelease.id,
+        pluginId: `acme.limit${index}`,
+        version: "1.0.0",
+        status: "active",
+        grantedCapabilities: [],
+        trustHash: firstRelease.trust_hash,
+        settings: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const extraManifest = manifest({ id: "acme.extra" });
+    const extraRelease = await publish(extraManifest);
+    await expect(
+      installPluginRelease({
+        db,
+        storeId,
+        releaseId: extraRelease.id,
+        grantedCapabilities: extraManifest.capabilities,
+        trustHash: extraRelease.trust_hash,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: expect.stringContaining("at most"),
+    });
   });
 
   test("rejects malformed adjustments from a plugin", async () => {

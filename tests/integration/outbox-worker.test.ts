@@ -262,3 +262,90 @@ test("scheduled handler drains pending outbox events into processed rows", async
   // as an error.
   expect(errors).toEqual([]);
 });
+
+test("scheduled handler queues and sends the order confirmation email", async () => {
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      "insert into store (id, name, handle) values (?, ?, ?)"
+    ).bind("store_mail", "Mail store", "mail-store"),
+    env.DB.prepare(
+      "insert into currency (code, symbol, symbol_native, name, decimal_digits, rounding) values ('usd', '$', '$', 'US Dollar', 2, 0)"
+    ),
+    env.DB.prepare(
+      `insert into "order"
+         (id, store_id, cart_id, display_id, currency_code, email,
+          payment_status, status, fulfillment_status, version, is_draft_order,
+          created_at, updated_at)
+       values (?, ?, ?, ?, 'usd', ?, 'authorized', 'pending', 'not_fulfilled',
+               1, 0, ?, ?)`
+    ).bind(
+      "order_mail_1",
+      "store_mail",
+      "cart_mail_1",
+      101,
+      "Buyer@Example.com",
+      now,
+      now
+    ),
+    env.DB.prepare(
+      `insert into outbox_event
+         (id, store_id, event_type, aggregate_type, aggregate_id, payload,
+          status, attempts, available_at, created_at, updated_at)
+       values (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`
+    ).bind(
+      "obx_mail_1",
+      "store_mail",
+      "order.created",
+      "order",
+      "order_mail_1",
+      JSON.stringify({ order_id: "order_mail_1" }),
+      now - 1_000,
+      now - 1_000,
+      now - 1_000
+    ),
+  ]);
+
+  const ctx = createExecutionContext();
+  const controller = createScheduledController({ cron: "* * * * *" });
+  const { logs, errors } = await captureConsole(() =>
+    worker.scheduled(controller, workerEnv, ctx)
+  );
+  await waitOnExecutionContext(ctx);
+
+  expect(errors).toEqual([]);
+
+  const delivery = await env.DB.prepare(
+    `select status, attempts, recipient, template, provider,
+            provider_message_id, sent_at, error
+     from email_delivery where order_id = 'order_mail_1'`
+  ).first<{
+    status: string;
+    attempts: number;
+    recipient: string;
+    template: string;
+    provider: string;
+    provider_message_id: string | null;
+    sent_at: number | null;
+    error: string | null;
+  }>();
+  expect(delivery).toMatchObject({
+    status: "sent",
+    attempts: 1,
+    recipient: "buyer@example.com",
+    template: "order_confirmation",
+    provider: "cloudflare_email",
+    error: null,
+  });
+  expect(delivery?.provider_message_id).toBeTruthy();
+  expect(delivery?.sent_at).not.toBeNull();
+
+  const emailLog = logs
+    .map((line) => JSON.parse(line))
+    .find((line) => line.event === "email.deliver");
+  expect(emailLog).toMatchObject({
+    provider: "cloudflare_email",
+    attempted: 1,
+    sent: 1,
+  });
+});

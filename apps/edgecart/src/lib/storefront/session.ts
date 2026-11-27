@@ -38,6 +38,38 @@ export function getOrderToken(orderId: string): string | null {
   return storage()?.getItem(`${ORDER_TOKEN_PREFIX}${orderId}`) ?? null;
 }
 
+/**
+ * Guest order links in transactional email carry the token in the URL
+ * fragment (`#token=...`). A fragment never reaches the server, the access
+ * logs, or a `Referer` header, unlike a query string.
+ */
+export function readOrderTokenFromHash(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const hash = window.location.hash;
+  if (!hash.startsWith("#token=")) {
+    return null;
+  }
+  const value = decodeURIComponent(hash.slice("#token=".length));
+  return value.length > 0 ? value : null;
+}
+
+/** Replaces the URL with the same page minus the token fragment. */
+export function clearOrderTokenHash(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  if (!window.location.hash.startsWith("#token=")) {
+    return;
+  }
+  window.history.replaceState(
+    null,
+    "",
+    window.location.pathname + window.location.search
+  );
+}
+
 export function storeOrderToken(orderId: string, token: string): void {
   storage()?.setItem(`${ORDER_TOKEN_PREFIX}${orderId}`, token);
 }

@@ -28,6 +28,10 @@ export default defineConfig({
       stripe: fileURLToPath(
         new URL("./apps/edgecart/node_modules/stripe", import.meta.url)
       ),
+      // Same reason: the email transport imports nodemailer from app code.
+      nodemailer: fileURLToPath(
+        new URL("./apps/edgecart/node_modules/nodemailer", import.meta.url)
+      ),
     },
   },
   plugins: [
@@ -44,6 +48,11 @@ export default defineConfig({
           // Mirrors wrangler.jsonc so queue producer/consumer code paths can be
           // exercised with the real binding shape.
           queueProducers: { OUTBOX_QUEUE: "edgecart-outbox" },
+          // Email Sending is emulated locally: the outbox worker's confirmation
+          // emails are captured instead of delivered.
+          email: {
+            send_email: [{ name: "EMAIL" }],
+          },
           // The app's global middleware rate-limits before routing; without
           // these bindings every request through the real Hono app would 500.
           ratelimits: {
@@ -56,7 +65,10 @@ export default defineConfig({
               simple: { limit: 100, period: 60 },
             },
           },
-          bindings: { TEST_MIGRATIONS: migrations },
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            EMAIL_FROM: "orders@example.com",
+          },
         },
       };
     }),

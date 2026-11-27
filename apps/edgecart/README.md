@@ -53,6 +53,12 @@ All tenant routes take the store from the `x-store-id` header and require a
 signed-in store member. Money is always integer **minor units** (`2050` =
 `$20.50`).
 
+Browser origins allowed to call the API with credentials (CORS) and to
+complete Better Auth flows are read from `TRUSTED_ORIGINS` (comma separated,
+for example `https://shop.example.com,https://admin.example.com`). The
+defaults cover only local development and the upstream demo origin, so a
+self-hosted deployment must set it.
+
 ```text
 GET/POST            /api/stores
 GET/POST            /api/products
@@ -503,6 +509,38 @@ migration: `wrangler queues create edgecart-outbox`, `wrangler queues create
 edgecart-outbox-dlq`, then `pnpm --filter edgecart outbox:deploy` and deploy
 the main app. `GET /api/health` checks the database.
 
+### Order confirmation email
+
+`order.created` also fans out one `email_delivery` row per order (unique per
+order and template) when the event is drained — by the outbox cron or by
+`POST /api/outbox-events/drain` — and the same outbox-worker tick sends it
+after webhook delivery. The row carries its own lease, attempts, and
+exponential backoff, so a failed send is retried across ticks and never blocks
+checkout. Orders
+without an email, orders with `no_notification`, and orders deleted before
+the send are marked `skipped` instead of retried; after five failed attempts
+the row is marked `failed`. Sent/failed/skipped rows older than 30 days are
+purged; pending rows are kept. The email includes the order lines, totals,
+shipping address, and a link to `/store/order/:id` (guest tokens travel in
+the URL fragment, which never reaches the server).
+
+Transport selection happens once per tick:
+
+1. `send_email` binding (`EMAIL`) plus `EMAIL_FROM` — Cloudflare Email
+   Service. It is declared in `workers/outbox/wrangler.jsonc`; locally
+   Wrangler captures sent mail in the Local Explorer instead of delivering
+   it. A deployed worker needs the sender domain onboarded with
+   `wrangler email sending enable <domain>` and `EMAIL_FROM` set.
+2. `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_SECURE` — any SMTP
+   provider, for deployers who prefer it. Set these as secrets on the outbox
+   worker (`wrangler secret put SMTP_PASS --config workers/outbox/wrangler.jsonc`).
+
+With neither configured, the tick logs `email.deliver.skipped` and leaves
+rows pending, so configuring email later does not lose earlier orders.
+`STOREFRONT_URL` (optional) sets the link origin; otherwise the store's
+`domain` is used, and emails omit the link when neither exists. Auth mail
+(Better Auth verification/reset) still uses the main app's SMTP settings.
+
 ## Known limitations
 
 - Stripe supports one capture per PaymentIntent; partial capture releases the
@@ -534,9 +572,12 @@ the main app. `GET /api/health` checks the database.
   Medusa).
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
-  `workers/outbox`. Its consumer currently logs events; external webhook
-  subscribers are the supported downstream integration, and additional queue
-  handlers should be added when other integrations need them.
+  `workers/outbox`. Its queue consumer logs events; external webhook
+  subscribers and the order-confirmation email are the supported downstream
+  integrations, and additional queue handlers should be added when other
+  integrations need them. The outbox worker also needs its own email
+  configuration (see "Order confirmation email"): the main app's `SMTP_*`
+  secrets are not shared with it automatically.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
 - The storefront checkout requires a Stripe publishable key
   (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as

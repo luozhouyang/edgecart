@@ -1,19 +1,39 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import {
+  CommerceError,
+  deliverPendingEmailDeliveries,
   deliverPendingWebhookDeliveries,
   drainAllPendingOutbox,
+  EMAIL_DELIVERY_BATCH,
+  EMAIL_DELIVERY_PURGE_MAX_ROWS,
+  EMAIL_DELIVERY_RETENTION_DAYS,
+  fanOutEmailDeliveriesForEvent,
   fanOutWebhookDeliveriesForEvent,
+  getOrderById,
+  getOrderGuestTokenForStore,
+  getStoreById,
   OUTBOX_PURGE_MAX_ROWS,
   OUTBOX_RETENTION_DAYS,
+  purgeEmailDeliveries,
   purgeOutboxEvents,
   purgeWebhookDeliveries,
   WEBHOOK_DELIVERY_BATCH,
   WEBHOOK_DELIVERY_PURGE_MAX_ROWS,
   WEBHOOK_DELIVERY_RETENTION_DAYS,
   type CommerceDatabase,
+  type EmailDeliveryDTO,
+  type EmailDeliveryOutcome,
+  type OrderDTO,
   type OutboxEventDTO,
+  type StoreDTO,
 } from "@edgecart/commerce";
+import { renderOrderConfirmationEmail } from "../../../src/lib/emails/order-confirmation";
+import {
+  createEmailTransportFromEnv,
+  type EmailTransportEnv,
+} from "../../../src/lib/emails/transport";
+import type { EmailTransport } from "../../../src/lib/emails/types";
 import { drizzle } from "drizzle-orm/d1";
 
 /**
@@ -36,9 +56,14 @@ interface OutboxProducer {
   send(body: unknown, options?: { contentType?: "json" }): Promise<unknown>;
 }
 
-export interface OutboxWorkerEnv {
+export interface OutboxWorkerEnv extends EmailTransportEnv {
   DB: D1Database;
   OUTBOX_QUEUE: OutboxProducer;
+  /**
+   * Public storefront origin used to build order links in email. Falls back
+   * to the store's `domain` when unset.
+   */
+  STOREFRONT_URL?: string;
 }
 
 type ValidatedOutboxMessage = OutboxEventDTO;
@@ -108,6 +133,7 @@ export default {
   ): Promise<void> {
     const db = drizzle(env.DB) as unknown as CommerceDatabase;
     let webhookDeliveries = 0;
+    let emailDeliveries = 0;
 
     const result = await drainAllPendingOutbox(db, {
       storeLimit: 20,
@@ -121,6 +147,9 @@ export default {
           db,
           event
         );
+        // The order-confirmation email is fanned out the same way; the unique
+        // (store_id, order_id, template) index makes repeated fan-out a no-op.
+        emailDeliveries += await fanOutEmailDeliveriesForEvent(db, event);
         // A successful send marks the row processed; a failed send is retried
         // by the outbox with exponential backoff.
         await env.OUTBOX_QUEUE.send(event);
@@ -137,6 +166,7 @@ export default {
         stores: result.stores,
         drained: result.drained,
         webhook_deliveries: webhookDeliveries,
+        email_deliveries: emailDeliveries,
         error_count: result.errorCount,
         failed_store_ids: failedStoreIds,
       })
@@ -163,6 +193,50 @@ export default {
           error: error instanceof Error ? error.message : String(error),
         })
       );
+    }
+
+    const emailTransport = createEmailTransportFromEnv(env);
+    if (!emailTransport) {
+      // Without a transport queued rows stay `pending`; enabling email later
+      // sends them instead of losing them.
+      console.log(
+        JSON.stringify({
+          event: "email.deliver.skipped",
+          reason: "no email transport configured",
+        })
+      );
+    } else {
+      try {
+        const deliveries = await deliverPendingEmailDeliveries(db, {
+          limit: EMAIL_DELIVERY_BATCH,
+          deliver: (delivery) =>
+            deliverOrderConfirmationEmail(
+              db,
+              env,
+              delivery,
+              emailTransport
+            ),
+        });
+        console.log(
+          JSON.stringify({
+            event: "email.deliver",
+            provider: emailTransport.provider,
+            attempted: deliveries.attempted,
+            sent: deliveries.sent,
+            failed: deliveries.failed,
+            skipped: deliveries.skipped,
+          })
+        );
+      } catch (error) {
+        // Pending email rows remain durable; a failed sweep is retried by the
+        // next tick.
+        console.error(
+          JSON.stringify({
+            event: "email.deliver.error",
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+      }
     }
 
     try {
@@ -207,6 +281,29 @@ export default {
       console.error(
         JSON.stringify({
           event: "webhook.purge.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
+
+    try {
+      const purge = await purgeEmailDeliveries(db, {
+        olderThanDays: EMAIL_DELIVERY_RETENTION_DAYS,
+        limit: EMAIL_DELIVERY_PURGE_MAX_ROWS,
+      });
+
+      console.log(
+        JSON.stringify({
+          event: "email.purge",
+          deleted: purge.deleted,
+          batches: purge.batches,
+          older_than_days: EMAIL_DELIVERY_RETENTION_DAYS,
+        })
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "email.purge.error",
           error: error instanceof Error ? error.message : String(error),
         })
       );
@@ -265,3 +362,109 @@ export default {
     }
   },
 };
+
+/**
+ * Composes and sends one queued email, reporting the transport outcome back
+ * to the delivery queue (which owns retries/backoff).
+ *
+ * Permanent failures — unsupported template, deleted order/store, recipient
+ * opted out — are reported as `permanent` so the row is skipped instead of
+ * retried. Transport failures stay retryable.
+ */
+export async function deliverOrderConfirmationEmail(
+  db: CommerceDatabase,
+  env: OutboxWorkerEnv,
+  delivery: EmailDeliveryDTO,
+  transport: EmailTransport
+): Promise<EmailDeliveryOutcome> {
+  if (delivery.template !== "order_confirmation") {
+    return {
+      ok: false,
+      permanent: true,
+      error: `Unsupported email template: ${delivery.template}`,
+    };
+  }
+
+  let order: OrderDTO;
+  let store: StoreDTO;
+  let guestToken: string | null;
+  try {
+    [order, store, guestToken] = await Promise.all([
+      getOrderById(db, delivery.store_id, delivery.order_id),
+      getStoreById(db, delivery.store_id),
+      getOrderGuestTokenForStore(
+        db,
+        delivery.store_id,
+        delivery.order_id
+      ),
+    ]);
+  } catch (error) {
+    if (error instanceof CommerceError && error.type === "not_found") {
+      return {
+        ok: false,
+        permanent: true,
+        error: "Order or store was deleted before the email was sent",
+      };
+    }
+    throw error;
+  }
+
+  if (order.no_notification === true) {
+    return {
+      ok: false,
+      permanent: true,
+      error: "Order opted out of notifications",
+    };
+  }
+
+  const message = renderOrderConfirmationEmail({
+    storeName: store.name,
+    orderNumber: String(order.display_id),
+    orderUrl: buildOrderUrl(env, store, order, guestToken),
+    order,
+  });
+
+  const sent = await transport.send({
+    to: delivery.recipient,
+    fromName: store.name,
+    subject: message.subject,
+    html: message.html,
+    text: message.text,
+  });
+
+  return {
+    ok: true,
+    provider: transport.provider,
+    messageId: sent.messageId,
+  };
+}
+
+/**
+ * Builds the public order link. Guest tokens travel in the URL fragment so
+ * they never reach the server, logs, or a `Referer` header.
+ */
+export function buildOrderUrl(
+  env: Pick<OutboxWorkerEnv, "STOREFRONT_URL">,
+  store: Pick<StoreDTO, "domain">,
+  order: Pick<OrderDTO, "id">,
+  guestToken: string | null
+): string | null {
+  const configured = env.STOREFRONT_URL?.trim();
+  const domain = store.domain
+    ?.trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  const base = configured
+    ? configured.replace(/\/+$/, "")
+    : domain
+      ? `https://${domain}`
+      : "";
+  if (!base) {
+    return null;
+  }
+
+  const url = `${base}/store/order/${encodeURIComponent(order.id)}`;
+  return guestToken
+    ? `${url}#token=${encodeURIComponent(guestToken)}`
+    : url;
+}

@@ -101,6 +101,7 @@ export const ID_PREFIX = {
   outboxEvent: "obx",
   webhookEndpoint: "whook",
   webhookDelivery: "whdel",
+  emailDelivery: "emdel",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

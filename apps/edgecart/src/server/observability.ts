@@ -7,6 +7,7 @@ import {
     CommerceError,
     auditLog,
     drainOutboxEventsForStore,
+    fanOutEmailDeliveriesForEvent,
     fanOutWebhookDeliveriesForEvent,
     listAuditLogsForStore,
     listOutboxEventsForStore,
@@ -109,10 +110,10 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        // Draining always fans out to webhook subscribers (the cron delivers
-        // the rows). When a Cloudflare Queue producer binding is configured,
-        // drain also publishes each event to it; without one, event delivery
-        // beyond webhooks is a no-op.
+        // Draining always fans out to webhook subscribers and to the email
+        // queue (the cron delivers both). When a Cloudflare Queue producer
+        // binding is configured, drain also publishes each event to it;
+        // without one, event delivery beyond webhooks/email is a no-op.
         const queue = (
             env as unknown as {
                 OUTBOX_QUEUE?: {
@@ -127,11 +128,12 @@ router.post(
             readLimit(c.req.query("limit")),
             {
                 deliver: async (event) => {
-                    // Fan out webhook rows before the outbox row is marked
+                    // Fan out rows before the outbox row is marked
                     // processed: a failure here keeps the event pending for
-                    // the next drain. The unique (endpoint, event) index
-                    // makes a repeated drain idempotent.
+                    // the next drain. The unique indexes make a repeated
+                    // drain idempotent.
                     await fanOutWebhookDeliveriesForEvent(c.get("db"), event);
+                    await fanOutEmailDeliveriesForEvent(c.get("db"), event);
                     await queue?.send(event);
                 },
             }

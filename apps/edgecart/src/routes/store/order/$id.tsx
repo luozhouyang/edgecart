@@ -4,10 +4,16 @@ import {
 } from "@/components/storefront/storefront-provider";
 import type { StorefrontOrderResponse } from "@/lib/storefront/api";
 import { formatMoney } from "@/lib/storefront/money";
-import { getOrderToken } from "@/lib/storefront/session";
+import {
+  clearOrderTokenHash,
+  getOrderToken,
+  readOrderTokenFromHash,
+  storeOrderToken,
+} from "@/lib/storefront/session";
 import type { OrderDTO } from "@edgecart/commerce";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Package, Receipt } from "lucide-react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/store/order/$id")({
@@ -55,7 +61,18 @@ function paymentLabel(order: OrderDTO): string {
 function OrderPage() {
   const { id } = Route.useParams();
   const { request } = useStorefront();
-  const token = getOrderToken(id);
+  // A token arriving from an email link is persisted before the request so
+  // the page works exactly like the tab that placed the order.
+  const [linkedToken] = useState(readOrderTokenFromHash);
+  const token = linkedToken ?? getOrderToken(id);
+
+  useEffect(() => {
+    if (!linkedToken) {
+      return;
+    }
+    storeOrderToken(id, linkedToken);
+    clearOrderTokenHash();
+  }, [id, linkedToken]);
 
   const { data, error, isLoading } = useSWR<StorefrontOrderResponse>(
     ["storefront-order", id, token],

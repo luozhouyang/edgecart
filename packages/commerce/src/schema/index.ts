@@ -2,6 +2,7 @@ export * from "./api-key";
 export * from "./cart";
 export * from "./catalog";
 export * from "./currency";
+export * from "./email";
 export * from "./customer";
 export * from "./fulfillment";
 export * from "./idempotency";

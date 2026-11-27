@@ -12,6 +12,7 @@ import type { SQL } from "drizzle-orm";
 import { chunk, MAX_IN_ARRAY_SIZE } from "../common/chunks";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
+import { appliedRowCount } from "../common/rows";
 import type { CommerceDatabase } from "../db";
 import {
   toAuditLogDTO,
@@ -165,24 +166,6 @@ export interface DrainOutboxOptions {
   onDeliveryError?: (event: OutboxEventDTO, error: unknown) => void;
 }
 
-/**
- * Drizzle's D1 driver returns the raw `D1Result`; SQLite-backed test drivers
- * expose `changes` directly. Treat anything unrecognized as "not applied" so
- * an unclaimed row is never delivered.
- */
-function appliedRowCount(result: unknown): number {
-  if (typeof result !== "object" || result === null) {
-    return 0;
-  }
-
-  const meta = (result as { meta?: { changes?: unknown } }).meta;
-  if (typeof meta?.changes === "number") {
-    return meta.changes;
-  }
-
-  const changes = (result as { changes?: unknown }).changes;
-  return typeof changes === "number" ? changes : 0;
-}
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) {

@@ -69,46 +69,75 @@ export function isCommerceError(error: unknown): error is CommerceError {
 }
 
 const CONSTRAINT_MESSAGES: {
-  pattern: RegExp;
+  needle: string;
   type: CommerceErrorType;
   message: string;
 }[] = [
   {
-    pattern: /insufficient_stock/i,
+    needle: "insufficient_stock",
     type: "conflict",
     message: "Insufficient inventory to complete this operation",
   },
   {
-    pattern: /quantity_exceeded/i,
+    needle: "quantity_exceeded",
     type: "conflict",
     message: "Quantity exceeds the remaining ordered quantity",
   },
   {
-    pattern: /payment_amount_exceeded/i,
+    needle: "payment_amount_exceeded",
     type: "conflict",
     message: "Payment amount exceeds the collection or payment balance",
   },
   {
-    pattern: /promotion_usage_limit/i,
+    needle: "promotion_usage_limit",
     type: "conflict",
     message: "Promotion usage limit or campaign budget has been reached",
   },
   {
-    pattern: /invalid_fulfillment_state/i,
+    needle: "invalid_fulfillment_state",
     type: "conflict",
     message: "Fulfillment state transition is not allowed",
   },
   {
-    pattern: /invalid_return_state/i,
+    needle: "invalid_return_state",
     type: "conflict",
     message: "Return state transition is not allowed",
   },
   {
-    pattern: /invalid_order_state/i,
+    needle: "invalid_order_state",
     type: "conflict",
     message: "Order state transition is not allowed",
   },
 ];
+
+/**
+ * Walks a D1 error chain looking for a specific SQLite trigger/constraint
+ * message (for example `insufficient_stock`). Services use this to translate
+ * or deliberately ignore database invariants they know about.
+ */
+export function errorMatchesConstraint(
+  error: unknown,
+  message: string
+): boolean {
+  let current: unknown = error;
+
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== "object" || current === null) {
+      return false;
+    }
+
+    const text = String(
+      (current as { message?: unknown }).message ?? ""
+    );
+    if (text.includes(message)) {
+      return true;
+    }
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return false;
+}
 
 /**
  * Maps SQLite trigger/D1 constraint failures that are part of the commerce
@@ -116,24 +145,10 @@ const CONSTRAINT_MESSAGES: {
  * caller can fall back to generic error handling.
  */
 export function constraintError(error: unknown): CommerceError | null {
-  let current: unknown = error;
-
-  for (let depth = 0; depth < 5; depth += 1) {
-    if (typeof current !== "object" || current === null) {
-      break;
+  for (const entry of CONSTRAINT_MESSAGES) {
+    if (errorMatchesConstraint(error, entry.needle)) {
+      return new CommerceError(entry.type, entry.message);
     }
-
-    const message = String(
-      (current as { message?: unknown }).message ?? ""
-    );
-
-    for (const entry of CONSTRAINT_MESSAGES) {
-      if (entry.pattern.test(message)) {
-        return new CommerceError(entry.type, entry.message);
-      }
-    }
-
-    current = (current as { cause?: unknown }).cause;
   }
 
   if (isUniqueViolation(error)) {

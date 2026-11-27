@@ -13,6 +13,7 @@ import type { SQL } from "drizzle-orm";
 import { CommerceError, isUniqueViolation } from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
+import { appliedRowCount } from "../common/rows";
 import {
   expectObject,
   optionalString,
@@ -710,17 +711,6 @@ async function getWebhookEndpointRow(
   return row;
 }
 
-function appliedRowCount(result: unknown): number {
-  if (typeof result !== "object" || result === null) {
-    return 0;
-  }
-  const meta = (result as { meta?: { changes?: unknown } }).meta;
-  if (typeof meta?.changes === "number") {
-    return meta.changes;
-  }
-  const changes = (result as { changes?: unknown }).changes;
-  return typeof changes === "number" ? changes : 0;
-}
 
 async function claimDelivery(
   db: CommerceDatabase,

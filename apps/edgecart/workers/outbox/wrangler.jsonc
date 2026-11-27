@@ -34,6 +34,12 @@
       }
     ]
   },
+  // Order-confirmation email. Locally wrangler emulates Email Sending (sent
+  // mail is captured in the Local Explorer, nothing leaves the machine). A
+  // deployed worker needs a sender domain onboarded with
+  // `wrangler email sending enable <domain>` plus EMAIL_FROM — or SMTP_*
+  // secrets instead. See the README's email section.
+  "send_email": [{ "name": "EMAIL" }],
   "triggers": {
     "crons": ["* * * * *"]
   }

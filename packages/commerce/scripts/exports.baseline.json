@@ -106,6 +106,7 @@
     "CommerceDatabase",
     "CommerceError",
     "CommerceErrorBody",
+    "commerceErrorLike",
     "CommerceErrorType",
     "compareCartPromotions",
     "compareRuleValues",

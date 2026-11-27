@@ -415,6 +415,10 @@ export const pluginDelivery = sqliteTable(
       table.status,
       table.nextAttemptAt
     ),
+    index("ix_plugin_delivery_status_created").on(
+      table.status,
+      table.createdAt
+    ),
     index("ix_plugin_delivery_store_status_created").on(
       table.storeId,
       table.status,

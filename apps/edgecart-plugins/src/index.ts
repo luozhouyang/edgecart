@@ -117,13 +117,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function readRequestBody(request: Request): Promise<Record<string, unknown>> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
+  const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_REQUEST_BYTES) {
     throw new CommerceError("invalid_data", "Request body is too large");
   }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_REQUEST_BYTES) {
-    throw new CommerceError("invalid_data", "Request body is too large");
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_REQUEST_BYTES) {
+        await reader.cancel();
+        throw new CommerceError("invalid_data", "Request body is too large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
   }
   let parsed: unknown;
   try {
@@ -297,37 +310,46 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     }
 
     const manifest = parsePluginManifest(body.manifest);
+    if (
+      body.signature !== undefined &&
+      (typeof body.signature !== "string" || body.signature.length > 8192)
+    ) {
+      throw new CommerceError(
+        "invalid_data",
+        "signature must be a base64 string of at most 8192 characters"
+      );
+    }
     const bundleHash = await sha256Hex(bundleBytes.buffer as ArrayBuffer);
     const bundleKey = `bundles/${manifest.id}/${manifest.version}/${bundleHash}.js`;
 
-    await this.env.PLUGIN_BUNDLES.put(bundleKey, bundleBytes, {
-      httpMetadata: { contentType: "application/javascript" },
-    });
-
-    try {
-      const release = await publishRegistryRelease({
-        db: db(this.env),
-        manifest,
-        bundleKey,
-        bundleHash,
-        publisherId: auth.publisherId,
-        signature: typeof body.signature === "string" ? body.signature : "",
+    // The key is content-addressed. Never overwrite or delete an object here:
+    // a retried publish of an existing version, or two concurrent retries,
+    // must not remove the bundle that installed stores are still running.
+    // An upload that never reaches an approved release is an unreachable
+    // orphan, which is cheaper and safer than a deletion race.
+    const existing = await this.env.PLUGIN_BUNDLES.head(bundleKey);
+    if (!existing) {
+      await this.env.PLUGIN_BUNDLES.put(bundleKey, bundleBytes, {
+        httpMetadata: { contentType: "application/javascript" },
       });
-      return Response.json({ plugin_release: release }, { status: 201 });
-    } catch (error) {
-      // The bundle only becomes reachable through an approved release; drop an
-      // orphaned upload when publishing fails.
-      try {
-        await this.env.PLUGIN_BUNDLES.delete(bundleKey);
-      } catch (deleteError) {
-        console.error("Failed to remove orphaned plugin bundle", deleteError);
-      }
-      throw error;
     }
+
+    const release = await publishRegistryRelease({
+      db: db(this.env),
+      manifest,
+      bundleKey,
+      bundleHash,
+      publisherId: auth.publisherId,
+      signature: typeof body.signature === "string" ? body.signature : "",
+    });
+    return Response.json({ plugin_release: release }, { status: 201 });
   }
 
-  async listReleases(pluginId?: string): Promise<PluginReleaseDTO[]> {
-    return await listPluginReleases(db(this.env), pluginId);
+  async listReleases(
+    pluginId?: string,
+    limit?: number
+  ): Promise<PluginReleaseDTO[]> {
+    return await listPluginReleases(db(this.env), pluginId, limit);
   }
 
   async getRelease(releaseId: string): Promise<PluginReleaseDTO> {
@@ -404,15 +426,34 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     trustHash: string;
     actorId?: string;
   }): Promise<PluginInstallationDTO> {
+    await this.assertBundleAvailable(input.releaseId);
     return await installPluginRelease({
       db: db(this.env),
       ...input,
     });
   }
 
+  private async assertBundleAvailable(releaseId: string): Promise<void> {
+    const release = await getPluginRelease(db(this.env), releaseId);
+    const object = await this.env.PLUGIN_BUNDLES.head(release.bundle_key);
+    if (!object) {
+      throw new CommerceError(
+        "conflict",
+        "Plugin bundle is missing; the release cannot be installed"
+      );
+    }
+    if (object.size > MAX_BUNDLE_BYTES) {
+      throw new CommerceError(
+        "conflict",
+        `Plugin bundle exceeds ${MAX_BUNDLE_BYTES} bytes`
+      );
+    }
+  }
+
   async upgradeInstall(
     input: UpgradeInstallInput
   ): Promise<PluginInstallationDTO> {
+    await this.assertBundleAvailable(input.releaseId);
     return await upgradePluginInstallation({
       db: db(this.env),
       storeId: input.storeId,

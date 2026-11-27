@@ -204,6 +204,13 @@
       "when": 1795770182768,
       "tag": "0028_careless_arclight",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1795779003652,
+      "tag": "0029_acoustic_supreme_intelligence",
+      "breakpoints": true
     }
   ]
 }

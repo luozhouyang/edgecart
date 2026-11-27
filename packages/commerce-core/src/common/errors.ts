@@ -68,6 +68,40 @@ export function isCommerceError(error: unknown): error is CommerceError {
   return error instanceof CommerceError;
 }
 
+/**
+ * Normalizes a CommerceError across the Workers RPC boundary. Service-binding
+ * calls reconstruct errors and drop the prototype, so `instanceof` fails even
+ * though the enumerable `name`/`type`/`code`/`message` fields survive.
+ */
+export function commerceErrorLike(error: unknown): CommerceError | null {
+  if (error instanceof CommerceError) {
+    return error;
+  }
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+  const candidate = error as {
+    name?: unknown;
+    type?: unknown;
+    message?: unknown;
+    code?: unknown;
+  };
+  if (
+    candidate.name !== "CommerceError" ||
+    typeof candidate.type !== "string" ||
+    !Object.prototype.hasOwnProperty.call(ERROR_STATUS, candidate.type)
+  ) {
+    return null;
+  }
+  return new CommerceError(
+    candidate.type as CommerceErrorType,
+    typeof candidate.message === "string" && candidate.message.length > 0
+      ? candidate.message
+      : "Internal Server Error",
+    typeof candidate.code === "string" ? candidate.code : undefined
+  );
+}
+
 const CONSTRAINT_MESSAGES: {
   needle: string;
   type: CommerceErrorType;

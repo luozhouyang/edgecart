@@ -35,6 +35,7 @@ import {
   PLUGIN_DELIVERY_PURGE_MAX_ROWS,
   PLUGIN_DELIVERY_RETENTION_DAYS,
   purgePluginDeliveries,
+  PluginDeliveryTransportError,
   type PluginDeliveryInvocation,
   type PluginDeliveryOutcome,
 } from "@edgecart/plugin-runtime";
@@ -469,16 +470,25 @@ async function invokePluginDelivery(
   kernel: PluginKernelInvoker,
   invocation: PluginDeliveryInvocation
 ): Promise<PluginDeliveryOutcome> {
-  const result = await kernel.invokeHook({
-    storeId: invocation.storeId,
-    installId: invocation.installId,
-    hook: invocation.hook,
-    payload: invocation.payload,
-    context: {
-      requestId: `plugin-delivery:${invocation.deliveryId}`,
-      actor: { type: "system" },
-    },
-  });
+  let result: Awaited<ReturnType<PluginKernelInvoker["invokeHook"]>>;
+  try {
+    result = await kernel.invokeHook({
+      storeId: invocation.storeId,
+      installId: invocation.installId,
+      hook: invocation.hook,
+      payload: invocation.payload,
+      context: {
+        requestId: `plugin-delivery:${invocation.deliveryId}`,
+        actor: { type: "system" },
+      },
+    });
+  } catch (error) {
+    // Kernel/service failures are infrastructure: retry without consuming a
+    // plugin failure attempt.
+    throw new PluginDeliveryTransportError(
+      error instanceof Error ? error.message : String(error)
+    );
+  }
   const entry = (result.results ?? []).find(
     (candidate) => candidate.installId === invocation.installId
   );

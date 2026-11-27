@@ -12,15 +12,16 @@ import {
 import { getProductById } from "@edgecart/commerce-catalog";
 import { getCartForStore } from "@edgecart/commerce-cart";
 import {
-  parsePluginManifest,
   type PluginCapability,
   type PluginManifest,
 } from "@edgecart/plugin-sdk";
+import { getReleaseManifest } from "./manifest-cache";
 import {
   PluginTokenError,
   verifyInvocationToken,
   type InvocationClaims,
 } from "./token";
+import { isDeniedHostname } from "./url-policy";
 import {
   deletePluginKv,
   getPluginKv,
@@ -45,22 +46,8 @@ interface AuthorizedContext {
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
-
-function isPrivateHostname(hostname: string): boolean {
-  if (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local") ||
-    hostname === "169.254.169.254"
-  ) {
-    return true;
-  }
-  if (/^10\./.test(hostname) || /^127\./.test(hostname)) return true;
-  if (/^192\.168\./.test(hostname)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true;
-  if (hostname === "[::1]" || hostname === "::1") return true;
-  return false;
-}
+const MAX_RESPONSE_HEADERS = 50;
+const MAX_RESPONSE_HEADER_BYTES = 8 * 1024;
 
 function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
   return allowedHosts.some((allowed) => {
@@ -71,6 +58,54 @@ function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
     }
     return hostname.toLowerCase() === normalized;
   });
+}
+
+async function readCappedText(response: Response): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    throw new Error("RESPONSE_TOO_LARGE");
+  }
+  if (!response.body) {
+    return await response.text();
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error("RESPONSE_TOO_LARGE");
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
+function copyResponseHeaders(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  let count = 0;
+  let bytes = 0;
+  for (const [name, value] of response.headers.entries()) {
+    count += 1;
+    bytes += name.length + value.length + 4;
+    if (
+      count > MAX_RESPONSE_HEADERS ||
+      bytes > MAX_RESPONSE_HEADER_BYTES
+    ) {
+      throw new Error("RESPONSE_TOO_LARGE");
+    }
+    headers[name] = value;
+  }
+  return headers;
 }
 
 /**
@@ -131,6 +166,12 @@ export class PluginHost extends WorkerEntrypoint<
     if (!row || row.installation.status !== "active") {
       throw new Error("INSTALL_INACTIVE");
     }
+    if (row.release.yankedAt || row.release.reviewStatus !== "approved") {
+      // The kill switch also invalidates tokens that were signed before the
+      // release was yanked, so an in-flight invocation cannot keep mutating
+      // storage or calling the network.
+      throw new Error("RELEASE_INACTIVE");
+    }
     if (
       row.installation.pluginId !== claims.pluginId ||
       row.installation.version !== row.release.version
@@ -145,7 +186,7 @@ export class PluginHost extends WorkerEntrypoint<
       claims,
       installation: row.installation,
       release: row.release,
-      manifest: parsePluginManifest(row.release.manifest),
+      manifest: getReleaseManifest(row.release),
     };
   }
 
@@ -255,7 +296,7 @@ export class PluginHost extends WorkerEntrypoint<
     if (url.protocol !== "https:" && url.protocol !== "http:") {
       throw new Error("INVALID_URL");
     }
-    if (url.username || url.password || isPrivateHostname(url.hostname)) {
+    if (url.username || url.password || isDeniedHostname(url.hostname)) {
       throw new Error("HOST_DENIED");
     }
     if (
@@ -280,17 +321,11 @@ export class PluginHost extends WorkerEntrypoint<
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
-    const declaredLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
-      throw new Error("RESPONSE_TOO_LARGE");
-    }
-    const body = await response.text();
-    if (body.length > MAX_RESPONSE_BYTES) {
-      throw new Error("RESPONSE_TOO_LARGE");
-    }
+    const headers = copyResponseHeaders(response);
+    const body = await readCappedText(response);
     return {
       status: response.status,
-      headers: Object.fromEntries(response.headers.entries()),
+      headers,
       body,
     };
   }

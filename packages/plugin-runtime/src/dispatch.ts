@@ -17,6 +17,11 @@ import {
   type PluginManifest,
 } from "@edgecart/plugin-sdk";
 import {
+  parseAdminConfig,
+  settingsForPlugin,
+} from "@edgecart/plugin-blocks";
+import { MAX_SYNC_PLUGINS_PER_HOOK } from "./limits";
+import {
   getActivePluginInstallationsForHook,
   type ActivePluginInstallation,
 } from "./installations";
@@ -74,7 +79,6 @@ export interface PluginHookResult {
   errors: PluginCallResult[];
 }
 
-const MAX_SYNC_PLUGINS = 3;
 const MAX_ADJUSTMENTS = 100;
 const MAX_ADJUSTMENT_CODE = 100;
 const MAX_ADJUSTMENT_MESSAGE = 500;
@@ -91,6 +95,65 @@ class PluginTimeoutError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Removes cart fields the installation did not consent to read. Cart pricing
+ * hooks only need prices; a customer id or merchant line metadata would
+ * otherwise be disclosed to every discount plugin regardless of its granted
+ * capabilities.
+ */
+function payloadForInstallation(
+  hook: PluginHook,
+  capabilities: string[],
+  payload: unknown
+): unknown {
+  if (
+    hook !== "cart:calculate" &&
+    hook !== "checkout:validate" &&
+    hook !== "checkout:beforeComplete" &&
+    hook !== "discount:validate"
+  ) {
+    return payload;
+  }
+  if (!isRecord(payload)) return payload;
+  const filtered: Record<string, unknown> = { ...payload };
+  if (!capabilities.includes("customers:read")) {
+    delete filtered.customer_id;
+  }
+  if (
+    !capabilities.includes("catalog:read") &&
+    Array.isArray(filtered.items)
+  ) {
+    filtered.items = filtered.items.map((item) => {
+      if (!isRecord(item)) return item;
+      const copy = { ...item };
+      delete copy.metadata;
+      return copy;
+    });
+  }
+  return filtered;
+}
+
+/**
+ * Settings serialized into the invocation. Secret fields never leave the
+ * host: a sandboxed plugin can persist or re-emit anything it observes, and
+ * public hook output would turn that into an exfiltration channel. Host-side
+ * egress injection is the supported use of secret settings.
+ */
+function invocationSettings(
+  manifest: PluginManifest,
+  settings: Record<string, unknown>
+): Record<string, unknown> {
+  try {
+    return settingsForPlugin(
+      parseAdminConfig(manifest.admin).settings,
+      settings
+    );
+  } catch (error) {
+    console.error("Withholding plugin settings for an invalid admin config", error);
+    return {};
+  }
 }
 
 function validateAdjustments(
@@ -130,11 +193,11 @@ function validateAdjustments(
       typeof amount.currency !== "string" ||
       typeof amount.minorUnits !== "number" ||
       !Number.isInteger(amount.minorUnits) ||
-      amount.minorUnits < 0
+      amount.minorUnits <= 0
     ) {
       throw new CommerceError(
         "invalid_data",
-        "Adjustment amount must be non-negative integer minor units"
+        "Adjustment amount must be a positive integer in minor units"
       );
     }
     if (currency && amount.currency !== currency) {
@@ -252,46 +315,43 @@ async function recordInvocation(
     errorCode?: string;
   }
 ): Promise<void> {
+  // One D1 round trip for the audit row and the monthly counter. Failure is
+  // logged and never changes the plugin invocation outcome.
+  const failed = input.status === "ok" ? 0 : 1;
   try {
-    await db.insert(pluginInvocation).values({
-      id: input.invocationId,
-      requestId: input.requestId,
-      storeId: input.storeId,
-      installId: input.installation.installation.id,
-      pluginId: input.installation.installation.pluginId,
-      pluginVersion: input.installation.installation.version,
-      hook: input.hook,
-      status: input.status,
-      durationMs: input.durationMs,
-      errorCode: input.errorCode ?? null,
-    });
-  } catch (error) {
-    console.error("Failed to record plugin invocation", error);
-  }
-
-  // Metering is best-effort and never changes the invocation outcome. The
-  // counter is one row per installation and UTC month.
-  try {
-    const failed = input.status === "ok" ? 0 : 1;
-    await db
-      .insert(pluginUsage)
-      .values({
-        installId: input.installation.installation.id,
+    await db.batch([
+      db.insert(pluginInvocation).values({
+        id: input.invocationId,
+        requestId: input.requestId,
         storeId: input.storeId,
-        period: usagePeriod(),
-        invocations: 1,
-        errors: failed,
-      })
-      .onConflictDoUpdate({
-        target: [pluginUsage.installId, pluginUsage.period],
-        set: {
-          invocations: sql`${pluginUsage.invocations} + 1`,
-          errors: sql`${pluginUsage.errors} + ${failed}`,
-          updatedAt: new Date(),
-        },
-      });
+        installId: input.installation.installation.id,
+        pluginId: input.installation.installation.pluginId,
+        pluginVersion: input.installation.installation.version,
+        hook: input.hook,
+        status: input.status,
+        durationMs: input.durationMs,
+        errorCode: input.errorCode ?? null,
+      }),
+      db
+        .insert(pluginUsage)
+        .values({
+          installId: input.installation.installation.id,
+          storeId: input.storeId,
+          period: usagePeriod(),
+          invocations: 1,
+          errors: failed,
+        })
+        .onConflictDoUpdate({
+          target: [pluginUsage.installId, pluginUsage.period],
+          set: {
+            invocations: sql`${pluginUsage.invocations} + 1`,
+            errors: sql`${pluginUsage.errors} + ${failed}`,
+            updatedAt: new Date(),
+          },
+        }),
+    ] as never);
   } catch (error) {
-    console.error("Failed to record plugin usage", error);
+    console.error("Failed to record plugin invocation and usage", error);
   }
 }
 
@@ -334,8 +394,12 @@ async function invokeOne(
     installId: installation.installation.id,
     pluginId: installation.installation.pluginId,
     pluginVersion: installation.installation.version,
-    payload: options.payload,
-    config: installation.installation.settings,
+    payload: payloadForInstallation(
+      options.hook,
+      installation.installation.grantedCapabilities,
+      options.payload
+    ),
+    config: invocationSettings(manifest, installation.installation.settings),
     context: {
       requestId: options.context.requestId,
       now: now.toISOString(),
@@ -465,7 +529,16 @@ export async function invokePluginHook(
     (installation) =>
       !options.installId ||
       installation.installation.id === options.installId
-  ).slice(0, options.maxPlugins ?? MAX_SYNC_PLUGINS);
+  );
+
+  const maxPlugins = options.maxPlugins ?? MAX_SYNC_PLUGINS_PER_HOOK;
+  if (installations.length > maxPlugins) {
+    throw new CommerceError(
+      "conflict",
+      `More than ${maxPlugins} plugins are enabled for ${options.hook}`,
+      "plugin_capacity_exceeded"
+    );
+  }
 
   // A misconfigured kernel must not break stores that have no plugins for
   // this hook; with an installation present, signing must fail closed.
@@ -477,10 +550,12 @@ export async function invokePluginHook(
   }
 
   const now = options.now ?? new Date();
-  const results: PluginCallResult[] = [];
-  for (const installation of installations) {
-    results.push(await invokeOne(options, installation, now));
-  }
+  // Synchronous plugins are independent filters/policies; run them in
+  // parallel under their own per-plugin wall budgets. Promise.all preserves
+  // declaration order, so adjustment stacking stays deterministic.
+  const results = await Promise.all(
+    installations.map((installation) => invokeOne(options, installation, now))
+  );
 
   const errors = results.filter((result) => !result.ok);
   const definition = PLUGIN_HOOK_DEFINITIONS[options.hook];

@@ -53,9 +53,6 @@ export const PLUGIN_HOOK_DEFINITIONS = {
   "order:fulfilled": { kind: "action", failure: "retry" },
   "order:cancelled": { kind: "action", failure: "retry" },
   "refund:created": { kind: "action", failure: "retry" },
-  "customer:created": { kind: "action", failure: "retry" },
-  "inventory:low": { kind: "action", failure: "retry" },
-  "cart:abandoned": { kind: "action", failure: "retry" },
   "plugin:install": { kind: "lifecycle", failure: "closed" },
   "plugin:activate": { kind: "lifecycle", failure: "closed" },
   "plugin:deactivate": { kind: "lifecycle", failure: "closed" },
@@ -92,9 +89,6 @@ export const PLUGIN_HOOK_CAPABILITY: Partial<
   "order:fulfilled": "orders:read",
   "order:cancelled": "orders:read",
   "refund:created": "payments:read",
-  "customer:created": "customers:read",
-  "inventory:low": "inventory:read",
-  "cart:abandoned": "cart:read",
   "storefront:slot": "storefront:ui",
   "storefront:action": "storefront:ui",
   "admin:page": "admin:ui",
@@ -167,6 +161,10 @@ const SEMVER_PATTERN =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const HOST_PATTERN = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
 const COLLECTION_PATTERN = /^[a-z][a-z0-9_]*$/;
+const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_CAPABILITIES = 50;
+const MAX_HOOKS = 50;
+const MAX_ALLOWED_HOSTS = 50;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -276,6 +274,12 @@ function validateLimits(value: unknown): PluginManifest["limits"] {
 
 export function parsePluginManifest(input: unknown): PluginManifest {
   if (!isRecord(input)) fail("manifest", "must be an object");
+  if (
+    new TextEncoder().encode(JSON.stringify(input)).length >
+    MAX_MANIFEST_BYTES
+  ) {
+    fail("manifest", `must be at most ${MAX_MANIFEST_BYTES} bytes`);
+  }
   for (const key of Object.keys(input)) {
     if (!TOP_LEVEL_KEYS.has(key)) {
       fail(key, "unknown manifest field");
@@ -297,6 +301,9 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
 
   const capabilities = stringArray(input, "capabilities");
+  if (capabilities.length > MAX_CAPABILITIES) {
+    fail("capabilities", `must have at most ${MAX_CAPABILITIES} entries`);
+  }
   for (const capability of capabilities) {
     if (!(PLUGIN_CAPABILITIES as readonly string[]).includes(capability)) {
       fail("capabilities", `unknown capability ${capability}`);
@@ -304,6 +311,9 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
 
   const hooks = stringArray(input, "hooks");
+  if (hooks.length > MAX_HOOKS) {
+    fail("hooks", `must have at most ${MAX_HOOKS} entries`);
+  }
   for (const hook of hooks) {
     if (!(hook in PLUGIN_HOOK_DEFINITIONS)) {
       fail("hooks", `unknown hook ${hook}`);
@@ -314,6 +324,9 @@ export function parsePluginManifest(input: unknown): PluginManifest {
     ? undefined
     : stringArray(input, "allowedHosts");
   if (allowedHosts) {
+    if (allowedHosts.length > MAX_ALLOWED_HOSTS) {
+      fail("allowedHosts", `must have at most ${MAX_ALLOWED_HOSTS} entries`);
+    }
     for (const host of allowedHosts) {
       if (!HOST_PATTERN.test(host)) {
         fail("allowedHosts", `invalid host ${host}`);

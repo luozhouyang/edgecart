@@ -118,6 +118,10 @@ export class PluginBlockError extends Error {
   }
 }
 
+export function jsonByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
 function fail(path: string, message: string): never {
   throw new PluginBlockError(`${path}: ${message}`);
 }
@@ -517,7 +521,7 @@ export function parseBlocks(
   if (input.length > MAX_BLOCKS) {
     fail(path, `must have at most ${MAX_BLOCKS} blocks`);
   }
-  if (JSON.stringify(input).length > MAX_BLOCK_BYTES) {
+  if (jsonByteLength(JSON.stringify(input)) > MAX_BLOCK_BYTES) {
     fail(path, `must be at most ${MAX_BLOCK_BYTES} bytes`);
   }
   return input.map((block, index) =>

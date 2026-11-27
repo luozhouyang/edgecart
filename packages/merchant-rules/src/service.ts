@@ -1,8 +1,10 @@
 import {
   CommerceError,
+  ID_PREFIX,
   isUniqueViolation,
   merchantRuleSet,
   newId,
+  pluginAuditLog,
   toMerchantRuleSetDTO,
   type CartDTO,
   type CommerceDatabase,
@@ -15,8 +17,29 @@ import {
   type MerchantRuleEvaluation,
 } from "./dsl";
 
-/** New rows use the same `prefix_<ULID>` shape as the rest of commerce. */
-const MERCHANT_RULE_SET_ID_PREFIX = "mrs";
+/** Control-plane audit; merchant pricing changes are attributable. */
+async function recordRuleAudit(
+  db: CommerceDatabase,
+  storeId: string,
+  ruleSetId: string,
+  actorId: string | null | undefined,
+  action: string,
+  detail: Record<string, unknown> = {}
+): Promise<void> {
+  try {
+    await db.insert(pluginAuditLog).values({
+      id: newId(ID_PREFIX.pluginAudit),
+      storeId,
+      installId: null,
+      actorId: actorId ?? null,
+      action,
+      capability: null,
+      detail: { rule_set_id: ruleSetId, ...detail },
+    });
+  } catch (error) {
+    console.error("Failed to record merchant rule audit", error);
+  }
+}
 
 async function getRuleSetRow(
   db: CommerceDatabase,
@@ -111,7 +134,7 @@ export async function createMerchantRuleSet(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const version = await nextVersion(db, storeId);
-    const id = newId(MERCHANT_RULE_SET_ID_PREFIX);
+    const id = newId(ID_PREFIX.merchantRuleSet);
     try {
       await db.insert(merchantRuleSet).values({
         id,
@@ -121,7 +144,18 @@ export async function createMerchantRuleSet(
         rules: parsed,
         createdBy: actorId ?? null,
       });
-      return toMerchantRuleSetDTO(await getRuleSetRow(db, storeId, id));
+      const created = toMerchantRuleSetDTO(
+        await getRuleSetRow(db, storeId, id)
+      );
+      await recordRuleAudit(
+        db,
+        storeId,
+        id,
+        actorId,
+        "merchant.rules.create",
+        { version }
+      );
+      return created;
     } catch (error) {
       if (attempt === 0 && isUniqueViolation(error)) {
         continue;
@@ -144,7 +178,7 @@ export async function activateMerchantRuleSet(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  _actorId?: string | null
+  actorId?: string | null
 ): Promise<MerchantRuleSetDTO> {
   const target = await getRuleSetRow(db, storeId, id);
   if (target.status !== "draft") {
@@ -218,6 +252,14 @@ export async function activateMerchantRuleSet(
     );
   }
 
+  await recordRuleAudit(
+    db,
+    storeId,
+    id,
+    actorId,
+    "merchant.rules.activate",
+    { version: activated.version }
+  );
   return toMerchantRuleSetDTO(activated);
 }
 
@@ -229,7 +271,8 @@ export async function activateMerchantRuleSet(
 export async function archiveMerchantRuleSet(
   db: CommerceDatabase,
   storeId: string,
-  id: string
+  id: string,
+  actorId?: string | null
 ): Promise<MerchantRuleSetDTO> {
   const row = await getRuleSetRow(db, storeId, id);
   if (row.status === "archived") {
@@ -243,6 +286,9 @@ export async function archiveMerchantRuleSet(
       and(eq(merchantRuleSet.storeId, storeId), eq(merchantRuleSet.id, id))
     );
 
+  await recordRuleAudit(db, storeId, id, actorId, "merchant.rules.archive", {
+    version: row.version,
+  });
   return toMerchantRuleSetDTO(await getRuleSetRow(db, storeId, id));
 }
 

@@ -70,15 +70,16 @@ function parseHookResponse(value: unknown): HookResponse {
 
 /**
  * Runs a sandboxed plugin bundle in a Dynamic Worker with no outbound
- * network and only the loopback HOST binding. The worker ID is stable for a
- * release (plugin + version + bundle hash), so warm isolates can be reused.
+ * network and only the loopback HOST binding. The worker id includes the
+ * installation so a warm isolate never serves two tenants that happen to run
+ * the same release.
  */
 export class DynamicWorkerRunner implements PluginRunner {
   constructor(private readonly options: DynamicWorkerRunnerOptions) {}
 
   async run(input: PluginRunnerInput): Promise<HookResponse> {
     const { release, invocation, limits } = input;
-    const workerId = `plugin:${release.pluginId}@${release.version}:${release.bundleHash}`;
+    const workerId = `plugin:${release.pluginId}@${release.version}:${release.bundleHash}:${invocation.installId}`;
 
     const stub = this.options.loader.get(workerId, async () => {
       const bundle = await this.options.bundles.get(release.bundleKey);

@@ -1,0 +1,1 @@
+CREATE INDEX `ix_plugin_delivery_status_created` ON `plugin_delivery` (`status`,`created_at`);

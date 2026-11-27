@@ -2,6 +2,7 @@ import {
   CommerceError,
   ID_PREFIX,
   PLUGIN_REVIEW_STATUSES,
+  appliedRowCount,
   isUniqueViolation,
   newId,
   pluginPublisher,
@@ -142,6 +143,33 @@ export async function publishRegistryRelease(
   if (publisher.status !== "active") {
     throw new CommerceError("not_allowed", "Plugin publisher is suspended");
   }
+  // The install UI displays the manifest publisher name. Without this check
+  // any publisher could claim another publisher's identity in the consent
+  // dialog; publisher names are unique in the registry.
+  if (
+    manifest.publisher !== undefined &&
+    manifest.publisher.name !== publisher.name
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "Manifest publisher does not match the authenticated publisher"
+    );
+  }
+  // A plugin id is a global namespace. Without an ownership check, any
+  // active publisher could publish the next version of another publisher's
+  // plugin and claim its install base. The first release decides the owner;
+  // operator (publisherId null) releases are also owned by the operator.
+  const [owner] = await input.db
+    .select({ publisherId: pluginRelease.publisherId })
+    .from(pluginRelease)
+    .where(eq(pluginRelease.pluginId, manifest.id))
+    .limit(1);
+  if (owner && owner.publisherId !== publisher.id) {
+    throw new CommerceError(
+      "conflict",
+      `Plugin id ${manifest.id} is owned by another publisher`
+    );
+  }
   if (typeof input.signature !== "string" || input.signature.length === 0) {
     throw new CommerceError(
       "invalid_data",
@@ -277,24 +305,32 @@ async function decideReview(
   const reviewId = newId(ID_PREFIX.pluginReview);
   const reviewerId = normalizeReviewerId(input.reviewerId);
   const note = normalizeNote(input.note);
-  await db.batch([
-    db
-      .update(pluginRelease)
-      .set({ reviewStatus: status })
-      .where(
-        and(
-          eq(pluginRelease.id, releaseId),
-          eq(pluginRelease.reviewStatus, "pending")
-        )
-      ),
-    db.insert(pluginReview).values({
-      id: reviewId,
-      releaseId,
-      status,
-      reviewerId,
-      note,
-    }),
-  ] as never);
+  // Win the conditional transition before writing the decision row; two
+  // concurrent reviewers must not both report success or leave contradictory
+  // audit rows.
+  const updateResult = await db
+    .update(pluginRelease)
+    .set({ reviewStatus: status })
+    .where(
+      and(
+        eq(pluginRelease.id, releaseId),
+        eq(pluginRelease.reviewStatus, "pending")
+      )
+    )
+    .run();
+  if (appliedRowCount(updateResult) !== 1) {
+    throw new CommerceError(
+      "conflict",
+      "Release review was decided concurrently"
+    );
+  }
+  await db.insert(pluginReview).values({
+    id: reviewId,
+    releaseId,
+    status,
+    reviewerId,
+    note,
+  });
 
   const [review] = await db
     .select()

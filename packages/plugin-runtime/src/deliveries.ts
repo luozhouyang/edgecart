@@ -18,13 +18,26 @@ import {
 import type { PluginHook } from "@edgecart/plugin-sdk";
 import { getActivePluginInstallationsForHook } from "./installations";
 
-export const PLUGIN_DELIVERY_BATCH = 10;
+export const PLUGIN_DELIVERY_BATCH = 20;
 export const PLUGIN_DELIVERY_MAX_ATTEMPTS = 5;
 export const PLUGIN_DELIVERY_BACKOFF_MS = 30_000;
 export const PLUGIN_DELIVERY_RETENTION_DAYS = 30;
 export const PLUGIN_DELIVERY_PURGE_MAX_ROWS = 500;
 const PLUGIN_DELIVERY_PURGE_BATCH_SIZE = 100;
 const PLUGIN_DELIVERY_MAX_BACKOFF_MS = 60 * 60_000;
+const PLUGIN_DELIVERY_TRANSPORT_BACKOFF_MS = 5 * 60_000;
+
+/**
+ * A kernel/service failure is infrastructure, not a plugin failure: retrying
+ * must not consume the plugin's five attempts or a platform outage would
+ * permanently fail every queued action.
+ */
+export class PluginDeliveryTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PluginDeliveryTransportError";
+  }
+}
 
 /**
  * Outbox event types with an asynchronous action-hook equivalent. Action
@@ -37,9 +50,6 @@ export const PLUGIN_ACTION_HOOK_FOR_EVENT: Record<string, PluginHook> = {
   "fulfillment.shipped": "order:fulfilled",
   "order.canceled": "order:cancelled",
   "payment.refunded": "refund:created",
-  "customer.created": "customer:created",
-  "inventory.low": "inventory:low",
-  "cart.abandoned": "cart:abandoned",
 };
 
 export interface PluginDeliveryInvocation {
@@ -160,16 +170,16 @@ export async function deliverPendingPluginDeliveries(
   let failed = 0;
   let skipped = 0;
 
-  for (const row of rows) {
+  const processRow = async (row: PluginDeliveryRow): Promise<void> => {
     if (!(await claimDelivery(db, row, now, leaseUntil))) {
-      continue;
+      return;
     }
 
     const hook = PLUGIN_ACTION_HOOK_FOR_EVENT[row.eventType];
     if (!hook) {
       await markSkipped(db, row, now, "No action hook for event type");
       skipped += 1;
-      continue;
+      return;
     }
 
     const event = row.event as unknown as Partial<OutboxEventDTO>;
@@ -206,15 +216,40 @@ export async function deliverPendingPluginDeliveries(
         failed += 1;
       }
     } catch (error) {
-      await markDeliveryFailure(
-        db,
-        row,
-        now,
-        error instanceof Error ? error.message : String(error)
-      );
-      failed += 1;
+      if (error instanceof PluginDeliveryTransportError) {
+        await markTransportRetry(
+          db,
+          row,
+          now,
+          error instanceof Error ? error.message : String(error)
+        );
+      } else {
+        await markDeliveryFailure(
+          db,
+          row,
+          now,
+          error instanceof Error ? error.message : String(error)
+        );
+        failed += 1;
+      }
     }
-  }
+  };
+
+  // Bounded concurrency keeps a burst within the Worker's subrequest/CPU
+  // budget while avoiding one-at-a-time delivery.
+  let cursor = 0;
+  const workers = Array.from(
+    { length: Math.min(4, rows.length) },
+    async () => {
+      for (;;) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= rows.length) return;
+        await processRow(rows[index]);
+      }
+    }
+  );
+  await Promise.all(workers);
 
   return {
     attempted: rows.length,
@@ -371,8 +406,7 @@ async function markDeliveryFailure(
   row: PluginDeliveryRow,
   now: Date,
   error: string
-): Promise<void> {
-  const attempts = row.attempts + 1;
+): Promise<void> {  const attempts = row.attempts + 1;
   const exhausted = attempts >= PLUGIN_DELIVERY_MAX_ATTEMPTS;
   const backoffMs = Math.min(
     PLUGIN_DELIVERY_BACKOFF_MS * 2 ** Math.max(attempts - 1, 0),
@@ -385,6 +419,32 @@ async function markDeliveryFailure(
       status: exhausted ? "failed" : "pending",
       attempts,
       nextAttemptAt: new Date(now.getTime() + backoffMs),
+      lastAttemptAt: now,
+      error: error.slice(0, 1_000),
+    })
+    .where(
+      and(
+        eq(pluginDelivery.id, row.id),
+        eq(pluginDelivery.status, "pending"),
+        eq(pluginDelivery.attempts, row.attempts)
+      )
+    );
+}
+
+/**
+ * Schedules a retry without consuming an attempt. Used for kernel/service
+ * outages so a platform incident never exhausts plugin delivery attempts.
+ */
+async function markTransportRetry(
+  db: CommerceDatabase,
+  row: PluginDeliveryRow,
+  now: Date,
+  error: string
+): Promise<void> {
+  await db
+    .update(pluginDelivery)
+    .set({
+      nextAttemptAt: new Date(now.getTime() + PLUGIN_DELIVERY_TRANSPORT_BACKOFF_MS),
       lastAttemptAt: now,
       error: error.slice(0, 1_000),
     })

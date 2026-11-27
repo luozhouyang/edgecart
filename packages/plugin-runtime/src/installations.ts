@@ -8,6 +8,7 @@ import {
 import {
   CommerceError,
   ID_PREFIX,
+  appliedRowCount,
   isUniqueViolation,
   newId,
   pluginConsent,
@@ -24,16 +25,22 @@ import {
 } from "@edgecart/commerce-core";
 import {
   PLUGIN_HOOK_CAPABILITY,
+  PLUGIN_HOOK_DEFINITIONS,
   computePluginTrustHash,
   parsePluginManifest,
   type PluginCapability,
   type PluginHook,
   type PluginManifest,
 } from "@edgecart/plugin-sdk";
+import { MAX_SYNC_PLUGINS_PER_HOOK } from "./limits";
+import { getReleaseManifest } from "./manifest-cache";
 import {
   PluginBlockError,
+  mergeSecretSettingUpdates,
   parseAdminConfig,
+  redactSettingsValues,
   validateSettingsValues,
+  type SettingField,
 } from "@edgecart/plugin-blocks";
 
 const BUNDLE_HASH_PATTERN = /^[a-f0-9]{64}$/;
@@ -104,11 +111,42 @@ function assertReleaseHash(bundleHash: string): void {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Builds the DTO returned by every admin API. Secret settings are write-only:
+ * the value is replaced with a sentinel so neither the API nor the browser
+ * ever receives the stored secret. Settings that cannot be classified because
+ * the manifest is unreadable are withheld entirely.
+ */
+function redactedInstallationDTO(
+  row: PluginInstallationRow,
+  manifest: PluginManifest
+): PluginInstallationDTO {
+  let schema: SettingField[];
+  try {
+    schema = parseAdminConfig(manifest.admin).settings;
+  } catch {
+    return withheldInstallationDTO(row);
+  }
+  return {
+    ...toPluginInstallationDTO(row),
+    settings: redactSettingsValues(schema, row.settings),
+  };
+}
+
+function withheldInstallationDTO(
+  row: PluginInstallationRow
+): PluginInstallationDTO {
+  return { ...toPluginInstallationDTO(row), settings: {} };
+}
+
 function validateGrantedCapabilities(
   manifest: PluginManifest,
   granted: string[]
-): PluginCapability[] {
-  const grantedSet = new Set(granted);
+): PluginCapability[] {  const grantedSet = new Set(granted);
   for (const capability of grantedSet) {
     if (!manifest.capabilities.includes(capability as PluginCapability)) {
       throw new CommerceError(
@@ -145,7 +183,86 @@ function validateGrantedCapabilities(
     );
   }
 
+  // UI and settings sections have no hook through which the capability
+  // mapping could enforce them. Require the matching capability at install
+  // time so the consent screen lists everything the plugin can render or
+  // configure.
+  const admin = isRecord(manifest.admin) ? manifest.admin : undefined;
+  if (
+    admin &&
+    (Array.isArray(admin.settings) && admin.settings.length > 0) &&
+    !grantedSet.has("settings")
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "Plugin settings require the settings capability"
+    );
+  }
+  if (
+    admin &&
+    ((Array.isArray(admin.blocks) && admin.blocks.length > 0) ||
+      (Array.isArray(admin.orderPanel) && admin.orderPanel.length > 0)) &&
+    !grantedSet.has("admin:ui")
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "Admin UI blocks require the admin:ui capability"
+    );
+  }
+  const storefront = isRecord(manifest.storefront)
+    ? manifest.storefront
+    : undefined;
+  if (
+    storefront &&
+    storefront.slots !== undefined &&
+    storefront.slots !== null &&
+    !grantedSet.has("storefront:ui")
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      "Storefront UI slots require the storefront:ui capability"
+    );
+  }
+
   return [...grantedSet] as PluginCapability[];
+}
+
+/**
+ * Refuses an installation that would exceed the synchronous hook fan-out.
+ * `storefront:action` is invoked for one installation only, so it does not
+ * count against the fan-out budget.
+ */
+async function assertSyncHookCapacity(
+  db: CommerceDatabase,
+  storeId: string,
+  manifest: PluginManifest,
+  excludeInstallId?: string
+): Promise<void> {
+  for (const hook of manifest.hooks) {
+    const definition = PLUGIN_HOOK_DEFINITIONS[hook];
+    if (
+      hook === "storefront:action" ||
+      (definition.kind !== "filter" &&
+        definition.kind !== "policy" &&
+        definition.kind !== "provider")
+    ) {
+      continue;
+    }
+    const active = await getActivePluginInstallationsForHook(
+      db,
+      storeId,
+      hook
+    );
+    const count = active.filter(
+      (entry) => entry.installation.id !== excludeInstallId
+    ).length;
+    if (count >= MAX_SYNC_PLUGINS_PER_HOOK) {
+      throw new CommerceError(
+        "conflict",
+        `At most ${MAX_SYNC_PLUGINS_PER_HOOK} plugins can handle ${hook}; disable or uninstall one first`
+      );
+    }
+  }
 }
 
 export async function publishPluginRelease(
@@ -188,13 +305,15 @@ export async function publishPluginRelease(
 
 export async function listPluginReleases(
   db: CommerceDatabase,
-  pluginId?: string
+  pluginId?: string,
+  limit = 100
 ): Promise<PluginReleaseDTO[]> {
   const rows = await db
     .select()
     .from(pluginRelease)
     .where(pluginId ? eq(pluginRelease.pluginId, pluginId) : undefined)
-    .orderBy(desc(pluginRelease.publishedAt));
+    .orderBy(desc(pluginRelease.publishedAt))
+    .limit(Math.min(Math.max(limit, 1), 500));
   return rows.map(toPluginReleaseDTO);
 }
 
@@ -236,7 +355,7 @@ export async function installPluginRelease(
       "Consent was given for a different trust contract"
     );
   }
-  const manifest = parsePluginManifest(release.manifest);
+  const manifest = getReleaseManifest(release);
   if (manifest.runtime !== "sandboxed") {
     // Native plugins are compiled into the host; the kernel cannot execute
     // them, so accepting the install would silently do nothing at hook time.
@@ -250,13 +369,20 @@ export async function installPluginRelease(
     input.grantedCapabilities
   );
 
+  await assertSyncHookCapacity(
+    input.db,
+    input.storeId,
+    manifest
+  );
+
   const [existing] = await input.db
     .select({ id: pluginInstallation.id })
     .from(pluginInstallation)
     .where(
       and(
         eq(pluginInstallation.storeId, input.storeId),
-        eq(pluginInstallation.pluginId, manifest.id)
+        eq(pluginInstallation.pluginId, manifest.id),
+        isNull(pluginInstallation.deletedAt)
       )
     )
     .limit(1);
@@ -287,29 +413,39 @@ export async function installPluginRelease(
   const consentId = newId(ID_PREFIX.pluginConsent);
   const now = new Date();
 
-  await input.db.batch([
-    input.db.insert(pluginInstallation).values({
-      id: installId,
-      storeId: input.storeId,
-      releaseId: release.id,
-      pluginId: manifest.id,
-      version: manifest.version,
-      status: "active",
-      grantedCapabilities: capabilities,
-      trustHash: release.trustHash,
-      settings: {},
-      installedBy: input.actorId ?? null,
-    }),
-    input.db.insert(pluginConsent).values({
-      id: consentId,
-      installationId: installId,
-      releaseId: release.id,
-      capabilities,
-      trustHash: release.trustHash,
-      acceptedBy: input.actorId ?? "unknown",
-      acceptedAt: now,
-    }),
-  ] as never);
+  try {
+    await input.db.batch([
+      input.db.insert(pluginInstallation).values({
+        id: installId,
+        storeId: input.storeId,
+        releaseId: release.id,
+        pluginId: manifest.id,
+        version: manifest.version,
+        status: "active",
+        grantedCapabilities: capabilities,
+        trustHash: release.trustHash,
+        settings: {},
+        installedBy: input.actorId ?? null,
+      }),
+      input.db.insert(pluginConsent).values({
+        id: consentId,
+        installationId: installId,
+        releaseId: release.id,
+        capabilities,
+        trustHash: release.trustHash,
+        acceptedBy: input.actorId ?? "unknown",
+        acceptedAt: now,
+      }),
+    ] as never);
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new CommerceError(
+        "conflict",
+        `Plugin ${manifest.id} is already installed for this store`
+      );
+    }
+    throw error;
+  }
 
   await recordPluginAudit(input.db, {
     storeId: input.storeId,
@@ -419,7 +555,7 @@ export async function upgradePluginInstallation(
     );
   }
 
-  const manifest = parsePluginManifest(release.manifest);
+  const manifest = getReleaseManifest(release);
   if (manifest.runtime !== "sandboxed") {
     throw new CommerceError(
       "conflict",
@@ -431,33 +567,51 @@ export async function upgradePluginInstallation(
     input.grantedCapabilities
   );
 
+  await assertSyncHookCapacity(
+    input.db,
+    input.storeId,
+    manifest,
+    installation.id
+  );
+
   const consentId = newId(ID_PREFIX.pluginConsent);
-  await input.db.batch([
-    input.db
-      .update(pluginInstallation)
-      .set({
-        releaseId: release.id,
-        version: release.version,
-        trustHash: release.trustHash,
-        grantedCapabilities: capabilities,
-        lastError: null,
-      })
-      .where(
-        and(
-          eq(pluginInstallation.id, installation.id),
-          eq(pluginInstallation.storeId, input.storeId)
-        )
-      ),
-    input.db.insert(pluginConsent).values({
-      id: consentId,
-      installationId: installation.id,
+  // Compare-and-set on the release the caller read: a concurrent upgrade or
+  // uninstall that already changed the installation loses instead of being
+  // overwritten with a consent record for a stale transition.
+  const updateResult = await input.db
+    .update(pluginInstallation)
+    .set({
       releaseId: release.id,
-      capabilities,
+      version: release.version,
       trustHash: release.trustHash,
-      acceptedBy: input.actorId ?? "unknown",
-      acceptedAt: new Date(),
-    }),
-  ] as never);
+      grantedCapabilities: capabilities,
+      lastError: null,
+    })
+    .where(
+      and(
+        eq(pluginInstallation.id, installation.id),
+        eq(pluginInstallation.storeId, input.storeId),
+        eq(pluginInstallation.releaseId, installation.releaseId),
+        eq(pluginInstallation.status, installation.status)
+      )
+    )
+    .run();
+  if (appliedRowCount(updateResult) !== 1) {
+    throw new CommerceError(
+      "conflict",
+      "Plugin installation changed concurrently; retry the upgrade"
+    );
+  }
+
+  await input.db.insert(pluginConsent).values({
+    id: consentId,
+    installationId: installation.id,
+    releaseId: release.id,
+    capabilities,
+    trustHash: release.trustHash,
+    acceptedBy: input.actorId ?? "unknown",
+    acceptedAt: new Date(),
+  });
 
   const direction =
     compareVersions(release.version, installation.version) < 0
@@ -501,8 +655,15 @@ export async function listPluginInstallations(
   storeId: string
 ): Promise<PluginInstallationDTO[]> {
   const rows = await db
-    .select()
+    .select({
+      installation: pluginInstallation,
+      release: pluginRelease,
+    })
     .from(pluginInstallation)
+    .innerJoin(
+      pluginRelease,
+      eq(pluginInstallation.releaseId, pluginRelease.id)
+    )
     .where(
       and(
         eq(pluginInstallation.storeId, storeId),
@@ -510,7 +671,20 @@ export async function listPluginInstallations(
       )
     )
     .orderBy(desc(pluginInstallation.createdAt));
-  return rows.map(toPluginInstallationDTO);
+  return rows.map((row) => {
+    try {
+      return redactedInstallationDTO(
+        row.installation,
+        getReleaseManifest(row.release)
+      );
+    } catch (error) {
+      console.error(
+        `Withholding settings for installation ${row.installation.id}: invalid manifest`,
+        error
+      );
+      return withheldInstallationDTO(row.installation);
+    }
+  });
 }
 
 export async function getPluginInstallationRow(
@@ -539,9 +713,17 @@ export async function getPluginInstallation(
   storeId: string,
   installId: string
 ): Promise<PluginInstallationDTO> {
-  return toPluginInstallationDTO(
-    await getPluginInstallationRow(db, storeId, installId)
-  );
+  const row = await getPluginInstallationRow(db, storeId, installId);
+  const release = await getPluginReleaseRow(db, row.releaseId);
+  try {
+    return redactedInstallationDTO(row, getReleaseManifest(release));
+  } catch (error) {
+    console.error(
+      `Withholding settings for installation ${row.id}: invalid manifest`,
+      error
+    );
+    return withheldInstallationDTO(row);
+  }
 }
 
 export async function setPluginInstallationEnabled(
@@ -556,10 +738,10 @@ export async function setPluginInstallationEnabled(
     throw new CommerceError("conflict", "Plugin installation was removed");
   }
   if (enabled && row.status === "active") {
-    return toPluginInstallationDTO(row);
+    return await getPluginInstallation(db, storeId, installId);
   }
   if (!enabled && row.status === "disabled") {
-    return toPluginInstallationDTO(row);
+    return await getPluginInstallation(db, storeId, installId);
   }
   if (!["active", "disabled"].includes(row.status)) {
     throw new CommerceError(
@@ -604,14 +786,19 @@ export async function updatePluginInstallationSettings(
     installId
   );
   const release = await getPluginReleaseRow(db, installation.releaseId);
-  const manifest = parsePluginManifest(release.manifest);
+  const manifest = getReleaseManifest(release);
   // The manifest's settings schema is the server-side contract; the admin UI
   // validates too, but API clients must not be able to store arbitrary
   // settings that a plugin later reads as config.
   let normalized: Record<string, unknown>;
   try {
     const schema = parseAdminConfig(manifest.admin).settings;
-    normalized = validateSettingsValues(schema, settings);
+    // Secrets are write-only: an omitted secret, or the redaction sentinel
+    // echoed by the admin form, preserves the stored value.
+    normalized = validateSettingsValues(
+      schema,
+      mergeSecretSettingUpdates(schema, settings, installation.settings)
+    );
   } catch (error) {
     if (error instanceof PluginBlockError) {
       throw new CommerceError("invalid_data", error.message);
@@ -645,13 +832,18 @@ export async function uninstallPlugin(
   actorId?: string
 ): Promise<PluginInstallationDTO> {
   const row = await getPluginInstallationRow(db, storeId, installId);
+  const release = await getPluginReleaseRow(db, row.releaseId);
+  const removedRow: PluginInstallationRow = {
+    ...row,
+    status: "removed",
+    deletedAt: new Date(),
+    disabledAt: new Date(),
+  };
+  // Hard delete frees the unique (store, plugin) slot for reinstallation and
+  // cascades KV/delivery/consent rows. Invocation and audit history are not
+  // foreign-keyed to the installation and remain queryable.
   await db
-    .update(pluginInstallation)
-    .set({
-      status: "removed",
-      deletedAt: new Date(),
-      disabledAt: new Date(),
-    })
+    .delete(pluginInstallation)
     .where(
       and(
         eq(pluginInstallation.id, row.id),
@@ -665,12 +857,11 @@ export async function uninstallPlugin(
     action: "plugin.uninstall",
     detail: { plugin_id: row.pluginId, version: row.version },
   });
-  return toPluginInstallationDTO({
-    ...row,
-    status: "removed",
-    deletedAt: new Date(),
-    disabledAt: new Date(),
-  });
+  try {
+    return redactedInstallationDTO(removedRow, getReleaseManifest(release));
+  } catch {
+    return withheldInstallationDTO(removedRow);
+  }
 }
 
 export async function markPluginInstallationError(
@@ -720,7 +911,7 @@ export async function getActivePluginInstallationsForHook(
   for (const row of rows) {
     let manifest: PluginManifest;
     try {
-      manifest = parsePluginManifest(row.release.manifest);
+      manifest = getReleaseManifest(row.release);
     } catch (error) {
       await markPluginInstallationError(
         db,
@@ -781,7 +972,7 @@ export async function getActivePluginInstallationsForStore(
   for (const row of rows) {
     let manifest: PluginManifest;
     try {
-      manifest = parsePluginManifest(row.release.manifest);
+      manifest = getReleaseManifest(row.release);
     } catch (error) {
       console.error(
         `Skipping plugin installation ${row.installation.id} with an invalid manifest`,

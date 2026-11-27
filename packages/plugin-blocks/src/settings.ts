@@ -1,4 +1,8 @@
-import { PluginBlockError, isSafeBlockUrl } from "./blocks";
+import {
+  PluginBlockError,
+  isSafeBlockUrl,
+  jsonByteLength,
+} from "./blocks";
 
 export const MAX_SETTING_FIELDS = 50;
 export const MAX_SETTINGS_BYTES = 32 * 1024;
@@ -176,6 +180,121 @@ export function parseSettingsSchema(input: unknown): SettingField[] {
 }
 
 /**
+ * Sentinel returned in place of a stored secret. The admin UI treats it as
+ * "configured but not shown", and an update that sends it back keeps the
+ * stored value instead of overwriting it.
+ */
+export const REDACTED_SETTING_VALUE = "••••••••";
+
+const SECRET_LIKE_SETTING = /(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential)/i;
+
+function secretSettingNames(schema: SettingField[]): Set<string> {
+  if (schema.length === 0) {
+    // Schema-less settings predate settings schemas. Their values cannot be
+    // classified, so fall back to a conservative name heuristic.
+    return new Set();
+  }
+  return new Set(
+    schema
+      .filter((field) => field.type === "secret")
+      .map((field) => field.name)
+  );
+}
+
+function isSecretSetting(
+  name: string,
+  secretNames: Set<string>,
+  schema: SettingField[]
+): boolean {
+  return schema.length === 0
+    ? SECRET_LIKE_SETTING.test(name)
+    : secretNames.has(name);
+}
+
+/**
+ * Returns settings safe to hand to an API response or render in the admin.
+ * Secret values are replaced by {@link REDACTED_SETTING_VALUE}; callers must
+ * never echo the returned object back into storage without merging it first.
+ */
+export function redactSettingsValues(
+  schema: SettingField[],
+  settings: unknown
+): SettingsValues {
+  if (!isRecord(settings)) return {};
+  const secretNames = secretSettingNames(schema);
+  const redacted: SettingsValues = { ...settings };
+  for (const key of Object.keys(redacted)) {
+    if (isSecretSetting(key, secretNames, schema)) {
+      redacted[key] = REDACTED_SETTING_VALUE;
+    }
+  }
+  return redacted;
+}
+
+/**
+ * Settings as seen by plugin code. Secret values are host-side only: they are
+ * never serialized into an invocation, because a plugin that can observe a
+ * secret can also leak it through public hook output or its own storage.
+ * Host-side egress injection is the supported way to use them.
+ */
+export function settingsForPlugin(
+  schema: SettingField[],
+  settings: unknown
+): SettingsValues {
+  if (!isRecord(settings)) return {};
+  const secretNames = secretSettingNames(schema);
+  const visible: SettingsValues = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (!isSecretSetting(key, secretNames, schema)) {
+      visible[key] = value;
+    }
+  }
+  return visible;
+}
+
+/**
+ * Applies write-only secret semantics to a submitted settings object.
+ *
+ * - A secret omitted from the payload keeps its stored value.
+ * - The redaction sentinel keeps the stored value, so a round-tripped admin
+ *   form cannot overwrite a secret with bullets.
+ * - Any other value replaces the stored secret; an empty string clears it.
+ */
+export function mergeSecretSettingUpdates(
+  schema: SettingField[],
+  incoming: unknown,
+  existing: unknown
+): unknown {
+  if (!isRecord(incoming)) return incoming;
+  const current = isRecord(existing) ? existing : {};
+  const secretNames = secretSettingNames(schema);
+  const merged: SettingsValues = { ...incoming };
+
+  if (schema.length === 0) {
+    for (const [key, value] of Object.entries(merged)) {
+      if (value === REDACTED_SETTING_VALUE && key in current) {
+        merged[key] = current[key];
+      }
+    }
+    return merged;
+  }
+
+  for (const name of secretNames) {
+    if (
+      !(name in merged) ||
+      merged[name] === REDACTED_SETTING_VALUE
+    ) {
+      if (name in current) {
+        merged[name] = current[name];
+      } else {
+        delete merged[name];
+      }
+    }
+  }
+  return merged;
+}
+
+/**
  * Validates submitted settings against the manifest schema. With no schema,
  * any JSON object within the size limit is accepted for backward
  * compatibility with plugins that predate settings schemas.
@@ -186,7 +305,7 @@ export function validateSettingsValues(
 ): SettingsValues {
   if (!isRecord(input)) fail("settings", "must be an object");
   const serialized = JSON.stringify(input);
-  if (serialized.length > MAX_SETTINGS_BYTES) {
+  if (jsonByteLength(serialized) > MAX_SETTINGS_BYTES) {
     fail("settings", `must be at most ${MAX_SETTINGS_BYTES} bytes`);
   }
   if (schema.length === 0) {

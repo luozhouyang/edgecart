@@ -3,8 +3,16 @@ import {
     applyCartAdjustments,
     isCommerceError,
     type CartDTO,
+    type CommerceDatabase,
     type HostCartAdjustment,
+    type MerchantRuleSetDTO,
 } from "@edgecart/commerce";
+import {
+    evaluateMerchantRules,
+    getActiveMerchantRuleSet,
+    parseMerchantRuleList,
+    type MerchantRuleEvaluation,
+} from "@edgecart/merchant-rules";
 
 interface PluginHookValue {
     adjustments?: unknown;
@@ -65,29 +73,128 @@ function valueOf(result: unknown): PluginHookValue {
 }
 
 /**
+ * Applies the active merchant rule set to a cart for display.
+ *
+ * Merchant rules run before plugin hooks so plugins see the merchant-adjusted
+ * cart and their own cumulative bound includes merchant discounts. A checkout
+ * block is intentionally ignored here: cart display still shows discounts and
+ * only `validateMerchantCheckout` enforces the block.
+ *
+ * A missing rule set is a no-op. Corrupted storage is logged and skipped so a
+ * cart read never fails because of merchant configuration; checkout fails
+ * closed separately in `validateMerchantCheckout`.
+ */
+export async function applyMerchantCartHooks(
+    db: CommerceDatabase,
+    input: { storeId: string; cart: CartDTO }
+): Promise<CartDTO> {
+    try {
+        const active = await getActiveMerchantRuleSet(db, input.storeId);
+        if (!active) {
+            return input.cart;
+        }
+        const rules = parseMerchantRuleList({ rules: active.rules });
+        const evaluation = evaluateMerchantRules(rules, input.cart);
+        return applyCartAdjustments(input.cart, evaluation.adjustments);
+    } catch (error) {
+        console.error(
+            "Skipping merchant rules on cart read",
+            input.storeId,
+            error
+        );
+        return input.cart;
+    }
+}
+
+/**
+ * Fail-closed merchant policy for checkout. Missing rules allow checkout.
+ * Corrupted rules, an evaluation that cannot be applied, or a matching
+ * `block_checkout` rule all reject the checkout with a conflict before any
+ * order, reservation or payment side effect is written.
+ */
+export async function validateMerchantCheckout(
+    db: CommerceDatabase,
+    input: { storeId: string; cart: CartDTO }
+): Promise<void> {
+    let active: MerchantRuleSetDTO | null;
+    try {
+        active = await getActiveMerchantRuleSet(db, input.storeId);
+    } catch (error) {
+        console.error(
+            "Could not load merchant rules for checkout",
+            input.storeId,
+            error
+        );
+        throw new CommerceError(
+            "conflict",
+            "Merchant rules could not be loaded",
+            "merchant_rules_invalid"
+        );
+    }
+    if (!active) {
+        return;
+    }
+
+    let evaluation: MerchantRuleEvaluation;
+    try {
+        const rules = parseMerchantRuleList({ rules: active.rules });
+        evaluation = evaluateMerchantRules(rules, input.cart);
+        // Run the same cumulative validator the cart overlay uses, so a rule
+        // set that cannot be applied never reaches order creation.
+        applyCartAdjustments(input.cart, evaluation.adjustments);
+    } catch (error) {
+        console.error(
+            "Could not evaluate merchant rules for checkout",
+            input.storeId,
+            error
+        );
+        throw new CommerceError(
+            "conflict",
+            "Merchant rules could not be evaluated",
+            "merchant_rules_invalid"
+        );
+    }
+
+    if (evaluation.block) {
+        throw new CommerceError(
+            "conflict",
+            evaluation.block.reason,
+            "merchant_checkout_blocked"
+        );
+    }
+}
+
+/**
  * Runs `cart:calculate` and applies the returned adjustments through the
- * host's final validator. With no kernel bound the cart is returned as-is,
- * so local and test environments work without the plugin Worker.
+ * host's final validator. Merchant rules apply first, then plugin
+ * adjustments see the resulting cart. With no kernel bound the merchant
+ * overlay is still returned, so local and test environments work without the
+ * plugin Worker.
  */
 export async function applyPluginCartHooks(
     env: CloudflareEnv,
     input: {
+        db: CommerceDatabase;
         storeId: string;
         requestId?: string;
         actor?: { type: "admin" | "customer" | "system"; id?: string };
         cart: CartDTO;
     }
 ): Promise<CartDTO> {
+    const cart = await applyMerchantCartHooks(input.db, {
+        storeId: input.storeId,
+        cart: input.cart,
+    });
     if (!env.PLUGIN_KERNEL) {
-        return input.cart;
+        return cart;
     }
     const result = await env.PLUGIN_KERNEL.invokeHook({
         storeId: input.storeId,
         hook: "cart:calculate",
-        payload: cartHookPayload(input.cart),
+        payload: cartHookPayload(cart),
         context: {
             requestId: input.requestId ?? crypto.randomUUID(),
-            currency: input.cart.currency_code,
+            currency: cart.currency_code,
             ...(input.actor ? { actor: input.actor } : {}),
         },
     });
@@ -101,7 +208,7 @@ export async function applyPluginCartHooks(
     }
     try {
         return applyCartAdjustments(
-            input.cart,
+            cart,
             value.adjustments as HostCartAdjustment[]
         );
     } catch (error) {

@@ -4,6 +4,7 @@ import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import {
     applyPluginCartHooks,
+    validateMerchantCheckout,
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -32,7 +33,7 @@ import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
 
-/** Applies the plugin pricing overlay to every cart response. */
+/** Applies the merchant + plugin pricing overlay to every cart response. */
 async function cartResponse(
     c: Context<HonoRuntimeContext>,
     cart: CartDTO,
@@ -41,6 +42,7 @@ async function cartResponse(
     const customerId = c.get("customerId");
     const apiKeyId = c.get("apiKeyId");
     const adjusted = await applyPluginCartHooks(c.env, {
+        db: c.get("db"),
         storeId: c.get("storeId")!,
         requestId: c.get("requestId"),
         actor: customerId
@@ -212,18 +214,26 @@ router.post("/store/carts/:id/complete", async (c) => {
             actorId: c.get("apiKeyId"),
             prepareCart: (cart) =>
                 applyPluginCartHooks(c.env, {
+                    db: c.get("db"),
                     storeId,
                     requestId: c.get("requestId"),
                     actor,
                     cart,
                 }),
-            validateCheckout: ({ cart }) =>
-                validatePluginCheckout(c.env, {
+            validateCheckout: async ({ cart }) => {
+                // Merchant policy runs before plugin policy and both are
+                // fail-closed; a block stops the checkout before any write.
+                await validateMerchantCheckout(c.get("db"), {
+                    storeId,
+                    cart,
+                });
+                await validatePluginCheckout(c.env, {
                     storeId,
                     requestId: c.get("requestId"),
                     actor,
                     cart,
-                }),
+                });
+            },
             resolveProvider: (providerId: string) =>
                 resolvePaymentProvider(providerId, c.env),
         }

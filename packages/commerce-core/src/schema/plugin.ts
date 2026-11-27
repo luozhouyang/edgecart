@@ -48,6 +48,74 @@ export const PLUGIN_INVOCATION_STATUSES = [
 export type PluginInvocationStatus =
   (typeof PLUGIN_INVOCATION_STATUSES)[number];
 
+export const PLUGIN_PUBLISHER_STATUSES = ["active", "suspended"] as const;
+export type PluginPublisherStatus =
+  (typeof PLUGIN_PUBLISHER_STATUSES)[number];
+
+export const PLUGIN_REVIEW_STATUSES = [
+  "pending",
+  "approved",
+  "rejected",
+] as const;
+export type PluginReviewStatus = (typeof PLUGIN_REVIEW_STATUSES)[number];
+
+export const MERCHANT_RULE_STATUSES = [
+  "draft",
+  "active",
+  "archived",
+] as const;
+export type MerchantRuleStatus = (typeof MERCHANT_RULE_STATUSES)[number];
+
+/** A plugin publisher identity and its Ed25519 signing key (SPKI base64). */
+export const pluginPublisher = sqliteTable(
+  "plugin_publisher",
+  {
+    id: text("id").primaryKey().notNull(),
+    name: text("name").notNull(),
+    email: text("email"),
+    homepage: text("homepage"),
+    publicKey: text("public_key").notNull(),
+    status: text("status")
+      .$type<PluginPublisherStatus>()
+      .default("active")
+      .notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_plugin_publisher_name").on(table.name),
+    index("ix_plugin_publisher_status").on(table.status),
+  ]
+);
+
+/** Hashed publishing API keys; the raw key is shown once at creation. */
+export const pluginPublisherKey = sqliteTable(
+  "plugin_publisher_key",
+  {
+    id: text("id").primaryKey().notNull(),
+    publisherId: text("publisher_id")
+      .notNull()
+      .references(() => pluginPublisher.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    keyHash: text("key_hash").notNull(),
+    prefix: text("prefix").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    uniqueIndex("uq_plugin_publisher_key_hash").on(table.keyHash),
+    index("ix_plugin_publisher_key_publisher").on(table.publisherId),
+  ]
+);
+
 export const pluginRelease = sqliteTable(
   "plugin_release",
   {
@@ -61,6 +129,13 @@ export const pluginRelease = sqliteTable(
     bundleKey: text("bundle_key").notNull(),
     bundleHash: text("bundle_hash").notNull(),
     signature: text("signature"),
+    publisherId: text("publisher_id").references(() => pluginPublisher.id, {
+      onDelete: "set null",
+    }),
+    reviewStatus: text("review_status")
+      .$type<PluginReviewStatus>()
+      .default("approved")
+      .notNull(),
     publishedAt: integer("published_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
       .notNull(),
@@ -73,6 +148,29 @@ export const pluginRelease = sqliteTable(
     ),
     index("ix_plugin_release_plugin").on(table.pluginId),
     index("ix_plugin_release_trust").on(table.trustHash),
+    index("ix_plugin_release_review").on(table.reviewStatus),
+    index("ix_plugin_release_publisher").on(table.publisherId),
+  ]
+);
+
+/** Review trail for registry releases. One row per review round. */
+export const pluginReview = sqliteTable(
+  "plugin_review",
+  {
+    id: text("id").primaryKey().notNull(),
+    releaseId: text("release_id")
+      .notNull()
+      .references(() => pluginRelease.id, { onDelete: "cascade" }),
+    status: text("status").$type<PluginReviewStatus>().notNull(),
+    reviewerId: text("reviewer_id"),
+    note: text("note"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+  },
+  (table) => [
+    index("ix_plugin_review_release").on(table.releaseId),
+    index("ix_plugin_review_status").on(table.status),
   ]
 );
 
@@ -353,3 +451,68 @@ export const pluginAuditLog = sqliteTable(
     ),
   ]
 );
+
+/**
+ * Versioned merchant rule sets (P5). Only one row per store may be active;
+ * activation is a transaction that archives the previous active row.
+ */
+export const merchantRuleSet = sqliteTable(
+  "merchant_rule_set",
+  {
+    id: text("id").primaryKey().notNull(),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    status: text("status")
+      .$type<MerchantRuleStatus>()
+      .default("draft")
+      .notNull(),
+    rules: text("rules", { mode: "json" })
+      .$type<unknown[]>()
+      .notNull(),
+    createdBy: text("created_by"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_merchant_rule_set_store_version").on(
+      table.storeId,
+      table.version
+    ),
+    index("ix_merchant_rule_set_store_status").on(
+      table.storeId,
+      table.status
+    ),
+  ]
+);
+
+/** Monthly invocation counters for quotas and future metering. */
+export const pluginUsage = sqliteTable(
+  "plugin_usage",
+  {
+    installId: text("install_id")
+      .notNull()
+      .references(() => pluginInstallation.id, { onDelete: "cascade" }),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    period: text("period").notNull(),
+    invocations: integer("invocations").default(0).notNull(),
+    errors: integer("errors").default(0).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(unixepoch() * 1000)`)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.installId, table.period] }),
+    index("ix_plugin_usage_store_period").on(table.storeId, table.period),
+  ]
+);
+

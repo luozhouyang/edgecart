@@ -62,6 +62,7 @@ export const PLUGIN_HOOK_DEFINITIONS = {
   "plugin:uninstall": { kind: "lifecycle", failure: "closed" },
   "plugin:upgrade": { kind: "lifecycle", failure: "closed" },
   "storefront:slot": { kind: "ui", failure: "omit" },
+  "storefront:action": { kind: "filter", budgetMs: 50, failure: "closed" },
   "admin:page": { kind: "ui", failure: "omit" },
   "admin:order-panel": { kind: "ui", failure: "omit" },
 } as const;
@@ -95,6 +96,7 @@ export const PLUGIN_HOOK_CAPABILITY: Partial<
   "inventory:low": "inventory:read",
   "cart:abandoned": "cart:read",
   "storefront:slot": "storefront:ui",
+  "storefront:action": "storefront:ui",
   "admin:page": "admin:ui",
   "admin:order-panel": "admin:ui",
 };

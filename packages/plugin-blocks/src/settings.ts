@@ -1,0 +1,246 @@
+import { PluginBlockError, isSafeBlockUrl } from "./blocks";
+
+export const MAX_SETTING_FIELDS = 50;
+export const MAX_SETTINGS_BYTES = 32 * 1024;
+
+export type SettingFieldType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "select"
+  | "secret";
+
+export interface SettingField {
+  name: string;
+  label: string;
+  type: SettingFieldType;
+  required?: boolean;
+  description?: string;
+  placeholder?: string;
+  default?: string | number | boolean;
+  options?: { label: string; value: string }[];
+  min?: number;
+  max?: number;
+}
+
+export type SettingsValues = Record<string, unknown>;
+
+function fail(path: string, message: string): never {
+  throw new PluginBlockError(`${path}: ${message}`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringField(
+  value: unknown,
+  path: string,
+  maxLength: number,
+  required = false
+): string | undefined {
+  if (value === undefined) {
+    if (required) fail(path, "is required");
+    return undefined;
+  }
+  if (typeof value !== "string") fail(path, "must be a string");
+  if (value.length > maxLength) {
+    fail(path, `must be at most ${maxLength} characters`);
+  }
+  return value;
+}
+
+/** Parses the `admin.settings` array from a plugin manifest. */
+export function parseSettingsSchema(input: unknown): SettingField[] {
+  if (!Array.isArray(input)) fail("settings", "must be an array");
+  if (input.length > MAX_SETTING_FIELDS) {
+    fail("settings", `must have at most ${MAX_SETTING_FIELDS} fields`);
+  }
+  const fields = input.map((raw, index) => {
+    const path = `settings[${index}]`;
+    if (!isRecord(raw)) fail(path, "must be an object");
+    for (const key of Object.keys(raw)) {
+      if (
+        ![
+          "name",
+          "label",
+          "type",
+          "required",
+          "description",
+          "placeholder",
+          "default",
+          "options",
+          "min",
+          "max",
+        ].includes(key)
+      ) {
+        fail(`${path}.${key}`, "unknown field");
+      }
+    }
+    const name = stringField(raw.name, `${path}.name`, 64, true)!;
+    if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+      fail(`${path}.name`, "must be snake_case");
+    }
+    const label = stringField(raw.label, `${path}.label`, 200, true)!;
+    const type = raw.type;
+    if (
+      type !== "string" &&
+      type !== "number" &&
+      type !== "boolean" &&
+      type !== "select" &&
+      type !== "secret"
+    ) {
+      fail(`${path}.type`, "is not a supported setting type");
+    }
+    const field: SettingField = { name, label, type };
+    if (raw.required !== undefined) {
+      if (typeof raw.required !== "boolean") {
+        fail(`${path}.required`, "must be a boolean");
+      }
+      field.required = raw.required;
+    }
+    for (const [key, max] of [
+      ["description", 1_000],
+      ["placeholder", 200],
+    ] as const) {
+      const value = stringField(raw[key], `${path}.${key}`, max);
+      if (value !== undefined) field[key] = value;
+    }
+
+    if (type === "select") {
+      if (!Array.isArray(raw.options) || raw.options.length === 0) {
+        fail(`${path}.options`, "select settings need at least one option");
+      }
+      field.options = raw.options.map((option, optionIndex) => {
+        const optionPath = `${path}.options[${optionIndex}]`;
+        if (!isRecord(option)) fail(optionPath, "must be an object");
+        return {
+          label: stringField(
+            option.label,
+            `${optionPath}.label`,
+            100,
+            true
+          )!,
+          value: stringField(
+            option.value,
+            `${optionPath}.value`,
+            100,
+            true
+          )!,
+        };
+      });
+    } else if (raw.options !== undefined) {
+      fail(`${path}.options`, "only select settings may declare options");
+    }
+
+    if (type === "number") {
+      for (const key of ["min", "max"] as const) {
+        if (raw[key] === undefined) continue;
+        if (typeof raw[key] !== "number" || !Number.isFinite(raw[key])) {
+          fail(`${path}.${key}`, "must be a finite number");
+        }
+        field[key] = raw[key] as number;
+      }
+      if (
+        field.min !== undefined &&
+        field.max !== undefined &&
+        field.min > field.max
+      ) {
+        fail(path, "min must not exceed max");
+      }
+    } else if (raw.min !== undefined || raw.max !== undefined) {
+      fail(path, "min/max are only valid for number settings");
+    }
+
+    if (raw.default !== undefined) {
+      if (type === "boolean") {
+        if (typeof raw.default !== "boolean") {
+          fail(`${path}.default`, "must be a boolean");
+        }
+      } else if (type === "number") {
+        if (typeof raw.default !== "number" || !Number.isFinite(raw.default)) {
+          fail(`${path}.default`, "must be a finite number");
+        }
+      } else if (typeof raw.default !== "string") {
+        fail(`${path}.default`, "must be a string");
+      }
+      field.default = raw.default as string | number | boolean;
+    }
+    return field;
+  });
+
+  if (new Set(fields.map((field) => field.name)).size !== fields.length) {
+    fail("settings", "names must be unique");
+  }
+  return fields;
+}
+
+/**
+ * Validates submitted settings against the manifest schema. With no schema,
+ * any JSON object within the size limit is accepted for backward
+ * compatibility with plugins that predate settings schemas.
+ */
+export function validateSettingsValues(
+  schema: SettingField[],
+  input: unknown
+): SettingsValues {
+  if (!isRecord(input)) fail("settings", "must be an object");
+  const serialized = JSON.stringify(input);
+  if (serialized.length > MAX_SETTINGS_BYTES) {
+    fail("settings", `must be at most ${MAX_SETTINGS_BYTES} bytes`);
+  }
+  if (schema.length === 0) {
+    return input;
+  }
+
+  const byName = new Map(schema.map((field) => [field.name, field]));
+  for (const key of Object.keys(input)) {
+    if (!byName.has(key)) fail(`settings.${key}`, "is not a declared setting");
+  }
+
+  const values: SettingsValues = {};
+  for (const field of schema) {
+    const raw = input[field.name] ?? field.default;
+    if (raw === undefined) {
+      if (field.required) fail(`settings.${field.name}`, "is required");
+      continue;
+    }
+    if (field.type === "boolean") {
+      if (typeof raw !== "boolean") {
+        fail(`settings.${field.name}`, "must be a boolean");
+      }
+      values[field.name] = raw;
+    } else if (field.type === "number") {
+      if (typeof raw !== "number" || !Number.isFinite(raw)) {
+        fail(`settings.${field.name}`, "must be a finite number");
+      }
+      if (field.min !== undefined && raw < field.min) {
+        fail(`settings.${field.name}`, `must be at least ${field.min}`);
+      }
+      if (field.max !== undefined && raw > field.max) {
+        fail(`settings.${field.name}`, `must be at most ${field.max}`);
+      }
+      values[field.name] = raw;
+    } else {
+      if (typeof raw !== "string") {
+        fail(`settings.${field.name}`, "must be a string");
+      }
+      if (raw.length > 4_000) {
+        fail(`settings.${field.name}`, "must be at most 4000 characters");
+      }
+      if (field.type === "select") {
+        const allowed = (field.options ?? []).some(
+          (option) => option.value === raw
+        );
+        if (!allowed) {
+          fail(`settings.${field.name}`, "is not an allowed option");
+        }
+      }
+      values[field.name] = raw;
+    }
+  }
+  return values;
+}
+
+/** Links in admin blocks may be relative or HTTPS; re-exported for renderers. */
+export { isSafeBlockUrl };

@@ -1,6 +1,7 @@
 packages:
   - apps/edgecart
   - apps/edgecart-plugins
+  - apps/edgecart-plugin-assets
   - packages/**
 
 onlyBuiltDependencies:

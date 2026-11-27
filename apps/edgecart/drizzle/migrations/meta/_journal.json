@@ -197,6 +197,13 @@
       "when": 1795761208294,
       "tag": "0027_panoramic_speed_demon",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1795770182768,
+      "tag": "0028_careless_arclight",
+      "breakpoints": true
     }
   ]
 }

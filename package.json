@@ -10,7 +10,7 @@
     "build": "pnpm --filter edgecart build",
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
-    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
+    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" --filter \"./packages/merchant-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter @edgecart/plugin-assets typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
     "test": "vitest run --config vitest.unit.config.mts",
     "test:integration": "vitest run --config vitest.workers.config.mts",
     "test:all": "pnpm test && pnpm test:integration",
@@ -20,7 +20,9 @@
     "db:migrate:local": "pnpm --filter edgecart db:migrate:local",
     "db:migrate:remote": "pnpm --filter edgecart db:migrate:remote",
     "plugin:dev": "pnpm --filter @edgecart/plugin-kernel dev",
-    "plugin:dry-run": "pnpm --filter @edgecart/plugin-kernel dry-run"
+    "plugin:dry-run": "pnpm --filter @edgecart/plugin-kernel dry-run",
+    "plugin-assets:dev": "pnpm --filter @edgecart/plugin-assets dev",
+    "plugin-assets:dry-run": "pnpm --filter @edgecart/plugin-assets dry-run"
   },
   "keywords": [],
   "author": "",

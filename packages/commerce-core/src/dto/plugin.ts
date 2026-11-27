@@ -1,9 +1,14 @@
 import type { InferSelectModel } from "drizzle-orm";
 import type {
+  merchantRuleSet,
   pluginDelivery,
   pluginInstallation,
   pluginInvocation,
+  pluginPublisher,
+  pluginPublisherKey,
   pluginRelease,
+  pluginReview,
+  pluginUsage,
 } from "../schema/plugin";
 
 export type PluginReleaseRow = InferSelectModel<typeof pluginRelease>;
@@ -12,6 +17,13 @@ export type PluginInstallationRow = InferSelectModel<
 >;
 export type PluginInvocationRow = InferSelectModel<typeof pluginInvocation>;
 export type PluginDeliveryRow = InferSelectModel<typeof pluginDelivery>;
+export type PluginPublisherRow = InferSelectModel<typeof pluginPublisher>;
+export type PluginPublisherKeyRow = InferSelectModel<
+  typeof pluginPublisherKey
+>;
+export type PluginReviewRow = InferSelectModel<typeof pluginReview>;
+export type MerchantRuleSetRow = InferSelectModel<typeof merchantRuleSet>;
+export type PluginUsageRow = InferSelectModel<typeof pluginUsage>;
 
 export interface PluginReleaseDTO {
   id: string;
@@ -19,6 +31,11 @@ export interface PluginReleaseDTO {
   version: string;
   manifest: Record<string, unknown>;
   trust_hash: string;
+  bundle_key: string;
+  bundle_hash: string;
+  signature: string | null;
+  publisher_id: string | null;
+  review_status: string;
   published_at: string;
   yanked_at: string | null;
 }
@@ -81,6 +98,11 @@ export function toPluginReleaseDTO(
     version: row.version,
     manifest: row.manifest,
     trust_hash: row.trustHash,
+    bundle_key: row.bundleKey,
+    bundle_hash: row.bundleHash,
+    signature: row.signature ?? null,
+    publisher_id: row.publisherId ?? null,
+    review_status: row.reviewStatus,
     published_at: row.publishedAt.toISOString(),
     yanked_at: row.yankedAt ? row.yankedAt.toISOString() : null,
   };
@@ -147,6 +169,122 @@ export function toPluginDeliveryDTO(
       : null,
     error: row.error ?? null,
     created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export interface PluginPublisherDTO {
+  id: string;
+  name: string;
+  email: string | null;
+  homepage: string | null;
+  public_key: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PluginPublisherKeyDTO {
+  id: string;
+  publisher_id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface PluginReviewDTO {
+  id: string;
+  release_id: string;
+  status: string;
+  reviewer_id: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface MerchantRuleSetDTO {
+  id: string;
+  store_id: string;
+  version: number;
+  status: string;
+  rules: unknown[];
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PluginUsageDTO {
+  install_id: string;
+  store_id: string;
+  period: string;
+  invocations: number;
+  errors: number;
+  updated_at: string;
+}
+
+export function toPluginPublisherDTO(
+  row: PluginPublisherRow
+): PluginPublisherDTO {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email ?? null,
+    homepage: row.homepage ?? null,
+    public_key: row.publicKey,
+    status: row.status,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export function toPluginPublisherKeyDTO(
+  row: PluginPublisherKeyRow
+): PluginPublisherKeyDTO {
+  return {
+    id: row.id,
+    publisher_id: row.publisherId,
+    name: row.name,
+    prefix: row.prefix,
+    created_at: row.createdAt.toISOString(),
+    last_used_at: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+    revoked_at: row.revokedAt ? row.revokedAt.toISOString() : null,
+  };
+}
+
+export function toPluginReviewDTO(row: PluginReviewRow): PluginReviewDTO {
+  return {
+    id: row.id,
+    release_id: row.releaseId,
+    status: row.status,
+    reviewer_id: row.reviewerId ?? null,
+    note: row.note ?? null,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+export function toMerchantRuleSetDTO(
+  row: MerchantRuleSetRow
+): MerchantRuleSetDTO {
+  return {
+    id: row.id,
+    store_id: row.storeId,
+    version: row.version,
+    status: row.status,
+    rules: row.rules,
+    created_by: row.createdBy ?? null,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+export function toPluginUsageDTO(row: PluginUsageRow): PluginUsageDTO {
+  return {
+    install_id: row.installId,
+    store_id: row.storeId,
+    period: row.period,
+    invocations: row.invocations,
+    errors: row.errors,
     updated_at: row.updatedAt.toISOString(),
   };
 }

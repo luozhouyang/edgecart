@@ -87,6 +87,8 @@ export interface HookInvocation<Payload = unknown> {
   pluginId: string;
   pluginVersion: string;
   payload: Payload;
+  /** The installation's merchant-configured settings. */
+  config: Record<string, unknown>;
   context: InvocationContext;
   token: string;
 }
@@ -195,7 +197,7 @@ function createPluginContext<Config>(
     storeId: invocation.storeId,
     installId: invocation.installId,
     pluginId: invocation.pluginId,
-    config: {} as Config,
+    config: invocation.config as Config,
     storage: {
       get: (key) => requireHost().storageGet(token, "kv", key),
       put: (key, value) =>

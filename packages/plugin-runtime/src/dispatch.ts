@@ -335,6 +335,7 @@ async function invokeOne(
     pluginId: installation.installation.pluginId,
     pluginVersion: installation.installation.version,
     payload: options.payload,
+    config: installation.installation.settings,
     context: {
       requestId: options.context.requestId,
       now: now.toISOString(),

@@ -278,6 +278,9 @@ describe("plugin hook dispatch", () => {
       grantedCapabilities: pluginManifest.capabilities,
       trustHash: release.trust_hash,
     });
+    await updatePluginInstallationSettings(db, storeId, installed.id, {
+      percent: 5,
+    });
 
     const runner: PluginRunner = {
       async run(input) {
@@ -289,6 +292,7 @@ describe("plugin hook dispatch", () => {
         expect(claims.installId).toBe(installed.id);
         expect(claims.pluginId).toBe("acme.loyalty");
         expect(claims.capabilities).toEqual(["discounts:propose"]);
+        expect(input.invocation.config).toEqual({ percent: 5 });
         return {
           ok: true,
           value: {

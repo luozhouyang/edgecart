@@ -3,6 +3,37 @@ import type { PluginReleaseRow } from "@edgecart/commerce-core";
 import type { PluginRunner, PluginRunnerInput } from "./dispatch";
 
 const DEFAULT_COMPATIBILITY_DATE = "2026-11-24";
+const MAX_RESPONSE_BYTES = 512 * 1024;
+
+async function readCappedJson(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    throw new Error("Plugin response is too large");
+  }
+  if (!response.body) {
+    return await response.json();
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error("Plugin response is too large");
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(merged));
+}
 
 export interface DynamicWorkerRunnerOptions {
   loader: WorkerLoader;
@@ -97,7 +128,7 @@ export class DynamicWorkerRunner implements PluginRunner {
     }
 
     try {
-      return parseHookResponse(await response.json());
+      return parseHookResponse(await readCappedJson(response));
     } catch {
       return {
         ok: false,

@@ -1,5 +1,6 @@
 import {
   and,
+  count,
   desc,
   eq,
   isNull,
@@ -36,6 +37,7 @@ import {
 } from "@edgecart/plugin-blocks";
 
 const BUNDLE_HASH_PATTERN = /^[a-f0-9]{64}$/;
+export const MAX_PLUGIN_INSTALLATIONS_PER_STORE = 25;
 
 export interface PublishPluginReleaseInput {
   db: CommerceDatabase;
@@ -262,6 +264,22 @@ export async function installPluginRelease(
     throw new CommerceError(
       "conflict",
       `Plugin ${manifest.id} is already installed for this store`
+    );
+  }
+
+  const [{ value: installationCount }] = await input.db
+    .select({ value: count() })
+    .from(pluginInstallation)
+    .where(
+      and(
+        eq(pluginInstallation.storeId, input.storeId),
+        isNull(pluginInstallation.deletedAt)
+      )
+    );
+  if (Number(installationCount) >= MAX_PLUGIN_INSTALLATIONS_PER_STORE) {
+    throw new CommerceError(
+      "conflict",
+      `A store can have at most ${MAX_PLUGIN_INSTALLATIONS_PER_STORE} plugins; uninstall a plugin before installing another`
     );
   }
 

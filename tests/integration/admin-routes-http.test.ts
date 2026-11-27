@@ -366,3 +366,24 @@ describe("admin idempotency", () => {
     expect(second.status).toBe(400);
   });
 });
+
+describe("admin mutation origin policy", () => {
+  test("rejects a cookie-authenticated mutation from another origin", async () => {
+    const response = await app.request(
+      "http://localhost/api/plugins/installs",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: cookie,
+          Origin: "https://evil.example",
+          "x-store-id": storeId,
+        },
+        body: JSON.stringify({}),
+      }
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { code: string };
+    expect(body.code).toBe("csrf_origin_rejected");
+  });
+});

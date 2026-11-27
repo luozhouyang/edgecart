@@ -180,7 +180,7 @@ describe("outbox plugin action delivery", () => {
     expect(await db.select().from(pluginInvocation)).toHaveLength(0);
   });
 
-  test("keeps a failed action delivery pending for retry", async () => {
+  test("keeps a plugin failure pending for retry", async () => {
     const { db } = await seedPricedVariant();
     await seedOrderPlugin(db);
     await insertOrderCreatedEvent(env.DB);
@@ -199,5 +199,29 @@ describe("outbox plugin action delivery", () => {
     expect(
       logs.find((entry) => entry.event === "plugin.deliver")
     ).toMatchObject({ attempted: 1, delivered: 0, failed: 1 });
+  });
+
+  test("does not burn attempts when the kernel is unavailable", async () => {
+    const { db } = await seedPricedVariant();
+    await seedOrderPlugin(db);
+    await insertOrderCreatedEvent(env.DB);
+
+    const workerEnv: OutboxWorkerEnv = {
+      ...(env as unknown as OutboxWorkerEnv),
+      PLUGIN_KERNEL: {
+        async invokeHook() {
+          throw new Error("kernel unavailable");
+        },
+      },
+    };
+    await runTick(workerEnv);
+
+    const [delivery] = await db.select().from(pluginDelivery);
+    expect(delivery.status).toBe("pending");
+    expect(delivery.attempts).toBe(0);
+    expect(delivery.error).toContain("kernel unavailable");
+    expect(delivery.nextAttemptAt.getTime()).toBeGreaterThan(
+      Date.now() + 4 * 60_000
+    );
   });
 });

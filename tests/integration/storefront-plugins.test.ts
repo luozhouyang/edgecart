@@ -148,7 +148,7 @@ describe("GET /api/store/plugins/ui", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe(
-      "public, max-age=60"
+      "private, max-age=30"
     );
     expect(response.headers.get("Vary")).toBe("x-publishable-api-key");
 

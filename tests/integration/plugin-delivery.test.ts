@@ -17,7 +17,7 @@ import {
   installPluginRelease,
   publishPluginRelease,
   purgePluginDeliveries,
-  uninstallPlugin,
+  setPluginInstallationEnabled,
 } from "../../packages/plugin-runtime/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -204,7 +204,12 @@ describe("plugin action delivery", () => {
       ).attempted
     ).toBe(0);
 
-    await uninstallPlugin(db, storeId, installation.id);
+    await setPluginInstallationEnabled(
+      db,
+      storeId,
+      installation.id,
+      false
+    );
     const skipped = await deliverPendingPluginDeliveries(db, {
       now: new Date(startOfTomorrow(afterFailure.nextAttemptAt)),
       invoke: async () => ({

@@ -7,12 +7,16 @@ import {
   MAX_SETTINGS_BYTES,
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWS,
+  REDACTED_SETTING_VALUE,
   PluginBlockError,
   isSafeBlockUrl,
+  mergeSecretSettingUpdates,
   parseAdminConfig,
   parseBlocks,
   parseSettingsSchema,
   parseStorefrontConfig,
+  redactSettingsValues,
+  settingsForPlugin,
   validateSettingsValues,
 } from "../../packages/plugin-blocks/src/index.ts";
 
@@ -545,5 +549,66 @@ describe("validateSettingsValues", () => {
     // With no schema, any small JSON object round-trips unchanged.
     const value = { custom: { nested: ["ok", 1, true] } };
     expect(validateSettingsValues([], value)).toEqual(value);
+  });
+});
+
+describe("write-only secret settings", () => {
+  const schema = parseSettingsSchema([
+    { name: "api_key", label: "API key", type: "secret", required: true },
+    { name: "mode", label: "Mode", type: "string" },
+  ]);
+
+  test("redacts secrets in responses and strips them from plugin config", () => {
+    const stored = { api_key: "sk_live_secret", mode: "live" };
+    expect(redactSettingsValues(schema, stored)).toEqual({
+      api_key: REDACTED_SETTING_VALUE,
+      mode: "live",
+    });
+    expect(settingsForPlugin(schema, stored)).toEqual({ mode: "live" });
+  });
+
+  test("keeps omitted or sentinel secrets and replaces explicit values", () => {
+    const stored = { api_key: "sk_live_secret", mode: "live" };
+
+    expect(
+      mergeSecretSettingUpdates(schema, { mode: "test" }, stored)
+    ).toEqual({ mode: "test", api_key: "sk_live_secret" });
+
+    expect(
+      mergeSecretSettingUpdates(
+        schema,
+        { api_key: REDACTED_SETTING_VALUE, mode: "live" },
+        stored
+      )
+    ).toEqual(stored);
+
+    expect(
+      mergeSecretSettingUpdates(
+        schema,
+        { api_key: "sk_live_rotated", mode: "live" },
+        stored
+      )
+    ).toEqual({ api_key: "sk_live_rotated", mode: "live" });
+
+    expect(
+      mergeSecretSettingUpdates(schema, { api_key: "", mode: "live" }, stored)
+    ).toEqual({ api_key: "", mode: "live" });
+  });
+
+  test("uses a name heuristic when the manifest has no schema", () => {
+    const stored = { api_key: "abc", token: "def", region: "eu" };
+    expect(redactSettingsValues([], stored)).toEqual({
+      api_key: REDACTED_SETTING_VALUE,
+      token: REDACTED_SETTING_VALUE,
+      region: "eu",
+    });
+    expect(settingsForPlugin([], stored)).toEqual({ region: "eu" });
+    expect(
+      mergeSecretSettingUpdates(
+        [],
+        { api_key: REDACTED_SETTING_VALUE, token: "new", region: "us" },
+        stored
+      )
+    ).toEqual({ api_key: "abc", token: "new", region: "us" });
   });
 });

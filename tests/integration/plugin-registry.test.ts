@@ -330,6 +330,57 @@ describe("release review and visibility", () => {
     });
   });
 
+  test("binds a plugin id to its first publisher", async () => {
+    await publishSigned(manifest({ version: "1.0.0" }));
+
+    const otherKeys = await generateReleaseSigningKeyPair();
+    const other = await createPluginPublisher(db, {
+      name: "Other",
+      email: "dev@other.example",
+      homepage: null,
+      publicKey: otherKeys.publicKey,
+    });
+    const takeover = manifest({ version: "2.0.0" });
+    const trustHash = await computePluginTrustHash(takeover);
+    const bundleHash = await sha256Hex("takeover-bundle");
+    const signature = await signReleasePayload(
+      otherKeys.privateKey,
+      releaseSignaturePayload(
+        takeover.id,
+        takeover.version,
+        trustHash,
+        bundleHash
+      )
+    );
+    await expect(
+      publishRegistryRelease({
+        db,
+        manifest: takeover,
+        bundleKey: `bundles/${takeover.id}/${takeover.version}/${bundleHash}.js`,
+        bundleHash,
+        publisherId: other.id,
+        signature,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: expect.stringContaining("owned by another publisher"),
+    });
+  });
+
+  test("rejects a manifest publisher that impersonates another publisher", async () => {
+    await expect(
+      publishSigned(
+        manifest({
+          version: "1.0.1",
+          publisher: { id: "acme", name: "Someone Else" },
+        })
+      )
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("authenticated publisher"),
+    });
+  });
+
   test("filters and paginates the registry listing", async () => {
     await publishSigned(manifest({ version: "1.0.0" }));
     await publishSigned(manifest({ version: "1.1.0" }));

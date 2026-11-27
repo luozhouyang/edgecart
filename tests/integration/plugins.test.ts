@@ -12,6 +12,7 @@ import {
   parsePluginManifest,
   type PluginManifest,
 } from "../../packages/plugin-sdk/src/index.ts";
+import { REDACTED_SETTING_VALUE } from "../../packages/plugin-blocks/src/index.ts";
 import {
   getActivePluginInstallationsForHook,
   getPluginInstallation,
@@ -167,6 +168,19 @@ describe("plugin releases and installations", () => {
     expect(
       audits.find((row) => row.action === "plugin.settings.update")?.detail
     ).toEqual({ keys: ["pointsPerUnit"] });
+
+    // Uninstall frees the unique store/plugin slot, so the same plugin can be
+    // installed again with a fresh consent row.
+    const reinstalled = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+      actorId: "user_1",
+    });
+    expect(reinstalled.status).toBe("active");
+    expect(reinstalled.id).not.toBe(installed.id);
   });
 
   test("requires the release trust hash and a full capability grant", async () => {
@@ -259,8 +273,156 @@ describe("plugin releases and installations", () => {
     expect(updated.settings).toEqual({ percent: 5 });
   });
 
+  test("keeps secret settings write-only and out of plugin config", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose", "settings"],
+      storage: undefined,
+      admin: {
+        settings: [
+          {
+            name: "api_key",
+            label: "API key",
+            type: "secret",
+            required: true,
+          },
+          {
+            name: "mode",
+            label: "Mode",
+            type: "select",
+            required: true,
+            options: [
+              { label: "Live", value: "live" },
+              { label: "Test", value: "test" },
+            ],
+          },
+        ],
+      },
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    const updated = await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installed.id,
+      { api_key: "sk_live_secret", mode: "live" }
+    );
+    expect(updated.settings).toEqual({
+      api_key: REDACTED_SETTING_VALUE,
+      mode: "live",
+    });
+    expect(
+      (await getPluginInstallation(db, storeId, installed.id)).settings
+    ).toEqual(updated.settings);
+    expect(
+      (await listPluginInstallations(db, storeId))[0].settings
+    ).toEqual(updated.settings);
+
+    let config: unknown;
+    await invokePluginHook({
+      db,
+      storeId,
+      hook: "cart:calculate",
+      payload: {},
+      context: { requestId: "req_secret", currency: "usd" },
+      runner: {
+        async run(input) {
+          config = input.invocation.config;
+          return { ok: true, value: { adjustments: [] } };
+        },
+      },
+      tokenSecret: TOKEN_SECRET,
+    });
+    expect(config).toEqual({ mode: "live" });
+
+    // An omitted secret keeps the stored value.
+    await updatePluginInstallationSettings(db, storeId, installed.id, {
+      mode: "test",
+    });
+    // The redacted sentinel cannot overwrite the stored secret either.
+    await updatePluginInstallationSettings(db, storeId, installed.id, {
+      api_key: REDACTED_SETTING_VALUE,
+      mode: "test",
+    });
+    const [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installed.id));
+    expect(stored.settings).toEqual({
+      api_key: "sk_live_secret",
+      mode: "test",
+    });
+
+    // An explicit new value rotates the secret.
+    await updatePluginInstallationSettings(db, storeId, installed.id, {
+      api_key: "sk_live_rotated",
+      mode: "test",
+    });
+    const [rotated] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installed.id));
+    expect(rotated.settings).toEqual({
+      api_key: "sk_live_rotated",
+      mode: "test",
+    });
+  });
+
+  test("requires UI capabilities for manifest-declared UI", async () => {
+    const withoutUi = manifest({
+      hooks: [],
+      capabilities: [],
+      storage: undefined,
+      admin: {
+        blocks: [{ type: "text", text: "Hello" }],
+      },
+    });
+    const release = await publish(withoutUi);
+    await expect(
+      installPluginRelease({
+        db,
+        storeId,
+        releaseId: release.id,
+        grantedCapabilities: [],
+        trustHash: release.trust_hash,
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("admin:ui"),
+    });
+
+    const withUi = manifest({
+      id: "acme.adminui",
+      hooks: [],
+      capabilities: ["admin:ui"],
+      storage: undefined,
+      admin: {
+        blocks: [{ type: "text", text: "Hello" }],
+      },
+    });
+    const uiRelease = await publish(withUi);
+    const installation = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: uiRelease.id,
+      grantedCapabilities: withUi.capabilities,
+      trustHash: uiRelease.trust_hash,
+    });
+    expect(installation.granted_capabilities).toEqual(["admin:ui"]);
+  });
+
   test("caps installations per store", async () => {
-    const firstManifest = manifest();
+    const firstManifest = manifest({
+      hooks: [],
+      capabilities: [],
+      storage: undefined,
+    });
     const firstRelease = await publish(firstManifest);
     const now = new Date();
     for (let index = 0; index < 25; index += 1) {
@@ -279,7 +441,12 @@ describe("plugin releases and installations", () => {
       });
     }
 
-    const extraManifest = manifest({ id: "acme.extra" });
+    const extraManifest = manifest({
+      id: "acme.extra",
+      hooks: [],
+      capabilities: [],
+      storage: undefined,
+    });
     const extraRelease = await publish(extraManifest);
     await expect(
       installPluginRelease({
@@ -345,6 +512,35 @@ describe("plugin releases and installations", () => {
     expect(rows.some((row) => row.errorCode === "INVALID_RESPONSE")).toBe(
       true
     );
+
+    // A zero adjustment is not a harmless no-op: the host's cart adjustment
+    // contract requires a positive amount, so the kernel must fail the hook
+    // instead of handing the host a value it will reject.
+    await expect(
+      invokePluginHook({
+        db,
+        storeId,
+        hook: "cart:calculate",
+        payload: {},
+        context: { requestId: "req_zero", currency: "usd" },
+        runner: {
+          async run() {
+            return {
+              ok: true,
+              value: {
+                adjustments: [
+                  {
+                    kind: "order_discount",
+                    amount: { currency: "usd", minorUnits: 0 },
+                  },
+                ],
+              },
+            };
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
   });
 });
 
@@ -377,6 +573,12 @@ describe("plugin hook dispatch", () => {
         expect(claims.pluginId).toBe("acme.loyalty");
         expect(claims.capabilities).toEqual(["discounts:propose"]);
         expect(input.invocation.config).toEqual({ percent: 5 });
+        // A discounts-only plugin does not consent to customer ids or
+        // merchant line metadata.
+        expect(input.invocation.payload).toEqual({
+          cart_id: "cart_test",
+          items: [{ id: "line_1" }],
+        });
         return {
           ok: true,
           value: {
@@ -396,7 +598,11 @@ describe("plugin hook dispatch", () => {
       db,
       storeId,
       hook: "cart:calculate",
-      payload: { cart_id: "cart_test" },
+      payload: {
+        cart_id: "cart_test",
+        customer_id: "cus_private",
+        items: [{ id: "line_1", metadata: { note: "private" } }],
+      },
       context: { requestId: "req_ok", currency: "usd" },
       runner,
       tokenSecret: TOKEN_SECRET,

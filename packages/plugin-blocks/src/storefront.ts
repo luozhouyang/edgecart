@@ -97,7 +97,9 @@ export function parseAdminConfig(input: unknown): AdminConfig {
       input.blocks === undefined
         ? []
         : parseBlocks(input.blocks, "admin.blocks", {
-            allowForms: true,
+            // The admin has no plugin form endpoint, and third-party frames
+            // belong in storefront slots only.
+            allowForms: false,
             allowIframes: false,
           }),
     orderPanel:

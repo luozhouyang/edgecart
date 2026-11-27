@@ -105,8 +105,9 @@ export type Block =
   | IframeBlock;
 
 export interface BlockParseOptions {
-  /** Storefront forms need an action endpoint; admin blocks usually don't. */
+  /** Only storefront slots allow forms: they own the action endpoint. */
   allowForms?: boolean;
+  /** Only storefront slots allow iframes; admin UI is fully declarative. */
   allowIframes?: boolean;
 }
 

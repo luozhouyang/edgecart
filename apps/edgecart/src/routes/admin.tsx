@@ -7,7 +7,13 @@ import {
   createFileRoute,
   redirect,
 } from "@tanstack/react-router";
-import { LayoutDashboard, ShoppingBag, Store, ReceiptText } from "lucide-react";
+import {
+  LayoutDashboard,
+  Puzzle,
+  ShoppingBag,
+  Store,
+  ReceiptText,
+} from "lucide-react";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [{ title: "Admin — EdgeCart" }] }),
@@ -49,6 +55,14 @@ function AdminLayout() {
           >
             <ReceiptText className="h-4 w-4" />
             Orders
+          </Link>
+          <Link
+            to="/admin/plugins"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Puzzle className="h-4 w-4" />
+            Plugins
           </Link>
           <Link
             to="/admin/stores"

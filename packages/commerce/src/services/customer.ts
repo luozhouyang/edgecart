@@ -11,26 +11,30 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
 import {
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toCustomerAddressDTO,
   toCustomerDTO,
-  type CustomerAddressDTO,
-  type CustomerAddressRow,
-  type CustomerDTO,
-} from "../dto/customer";
-import { customer, customerAddress } from "../schema/customer";
+  customer,
+  customerAddress,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  CustomerAddressDTO,
+  CustomerAddressRow,
+  CustomerDTO,
+} from "@edgecart/commerce-core";
 
 export interface CustomerListResult {
   customers: CustomerDTO[];

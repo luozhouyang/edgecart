@@ -10,25 +10,27 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { CommerceError } from "../common/errors";
-import type { ListParams } from "../common/pagination";
-import type { CommerceDatabase } from "../db";
 import {
+  CommerceError,
   toProductCategoryDTO,
   toProductCollectionDTO,
-  type ProductCategoryDTO,
-  type ProductCollectionDTO,
-  type ProductDTO,
-} from "../dto/product";
-import type { RegionDTO } from "../dto/region";
-import {
   product,
   productCategory,
   productCategoryProduct,
   productCollection,
   productSalesChannel,
-} from "../schema/catalog";
-import { storeCurrency } from "../schema/store";
+  storeCurrency,
+  assertCurrencyExists,
+} from "@edgecart/commerce-core";
+import type {
+  ListParams,
+  CommerceDatabase,
+  ProductCategoryDTO,
+  ProductCollectionDTO,
+  ProductDTO,
+  RegionDTO,
+} from "@edgecart/commerce-core";
+
 import {
   getProductById,
   isProductVisibleInSalesChannels,
@@ -37,7 +39,7 @@ import {
   type ProductListFilters,
   type ProductPricingContext,
 } from "./catalog";
-import { assertCurrencyExists } from "./currency";
+
 import { getCustomerGroupIdsForCustomer } from "./customer-group";
 import { getRegionById, listRegionsForStore } from "./region";
 import {

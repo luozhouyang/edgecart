@@ -9,28 +9,33 @@ import {
   isNull,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import type { ListParams } from "../common/pagination";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { getIso3166Country, type Iso3166Country } from "../common/iso-3166";
-import { mergeMetadata, type Metadata } from "../common/metadata";
 import {
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
+  getIso3166Country,
+  mergeMetadata,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
   optionalStringArray,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toRegionDTO,
-  type RegionCountryRow,
-  type RegionDTO,
-} from "../dto/region";
-import { region, regionCountry } from "../schema/region";
-import { assertCurrencyExists } from "./currency";
+  region,
+  regionCountry,
+  assertCurrencyExists,
+} from "@edgecart/commerce-core";
+import type {
+  ListParams,
+  Iso3166Country,
+  Metadata,
+  CommerceDatabase,
+  RegionCountryRow,
+  RegionDTO,
+} from "@edgecart/commerce-core";
 
 export interface RegionListResult {
   regions: RegionDTO[];

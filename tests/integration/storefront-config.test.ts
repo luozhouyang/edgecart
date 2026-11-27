@@ -140,7 +140,7 @@ describe("resolveStorefrontConfig", () => {
   test("binds a provisioned key to an enabled sales channel", async () => {
     const { db, storeId } = await seedStorefront();
     const { salesChannel } = await import(
-      "../../packages/commerce/src/schema/sales-channel.ts"
+      "../../packages/commerce-core/src/index.ts"
     );
     await db.insert(salesChannel).values([
       {

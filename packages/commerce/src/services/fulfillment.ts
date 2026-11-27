@@ -9,11 +9,12 @@ import {
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import type { ListParams } from "../common/pagination";
 import {
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
   expectObject,
   optionalBoolean,
   optionalEnum,
@@ -21,25 +22,12 @@ import {
   optionalNumber,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toFulfillmentDTO,
   toFulfillmentSetDTO,
   toServiceZoneDTO,
   toShippingOptionDTO,
   toShippingOptionTypeDTO,
   toShippingProfileDTO,
-  type CalculatedShippingPriceDTO,
-  type FulfillmentDTO,
-  type FulfillmentSetDTO,
-  type ServiceZoneDTO,
-  type ShippingOptionDTO,
-  type ShippingOptionPriceRow,
-  type ShippingOptionTypeDTO,
-  type ShippingProfileDTO,
-} from "../dto/fulfillment";
-import {
   fulfillment,
   fulfillmentAddress,
   fulfillmentItem,
@@ -50,22 +38,31 @@ import {
   shippingOptionPrice,
   shippingOptionType,
   shippingProfile,
-} from "../schema/fulfillment";
-import { productVariant } from "../schema/catalog";
-import {
+  productVariant,
   inventoryItem,
   inventoryLevel,
   productVariantInventoryItem,
   reservationItem,
   stockLocation,
-} from "../schema/inventory";
-import {
   order,
   orderAddress,
   orderItem,
   orderLineItem,
-  type OrderFulfillmentStatus,
-} from "../schema/order";
+} from "@edgecart/commerce-core";
+import type {
+  ListParams,
+  CommerceDatabase,
+  CalculatedShippingPriceDTO,
+  FulfillmentDTO,
+  FulfillmentSetDTO,
+  ServiceZoneDTO,
+  ShippingOptionDTO,
+  ShippingOptionPriceRow,
+  ShippingOptionTypeDTO,
+  ShippingProfileDTO,
+  OrderFulfillmentStatus,
+} from "@edgecart/commerce-core";
+
 import { getCartForStore } from "./cart";
 import { buildOutboxEventStatement } from "./observability";
 

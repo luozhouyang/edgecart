@@ -1,9 +1,9 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-import { computeAmountTotals } from "../../packages/commerce/src/common/totals.ts";
+import { computeAmountTotals } from "../../packages/commerce-core/src/index.ts";
+import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
 import { calculateCartTaxLinesForStore } from "../../packages/commerce/src/services/tax.ts";
-import type { CommerceDatabase } from "../../packages/commerce/src/db.ts";
 
 test("original totals are computed before discounts", () => {
   const result = computeAmountTotals({

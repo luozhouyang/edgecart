@@ -1,8 +1,8 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-import { inChunks } from "../../packages/commerce/src/common/chunks.ts";
-import { CommerceError } from "../../packages/commerce/src/common/errors.ts";
+import { inChunks, CommerceError } from "../../packages/commerce-core/src/index.ts";
+
 import {
   SUPPORTED_RULE_ATTRIBUTES,
   choosePrice,

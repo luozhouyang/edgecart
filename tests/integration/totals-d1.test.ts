@@ -4,8 +4,9 @@ import { env } from "cloudflare:workers";
 import {
   computeAggregateTotals,
   computeAmountTotals,
-} from "../../packages/commerce/src/common/totals.ts";
-import { toMinor } from "../../packages/commerce/src/common/money.ts";
+  toMinor,
+} from "../../packages/commerce-core/src/index.ts";
+
 import { resetDatabase } from "./helpers";
 
 /**

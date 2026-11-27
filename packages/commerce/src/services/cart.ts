@@ -1,51 +1,47 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { CommerceError } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
 import {
+  CommerceError,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
   computeAggregateTotals,
   computeAmountTotals,
-} from "../common/totals";
-import {
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toCartDTO,
   toCartLineItemDTO,
   toCartShippingMethodDTO,
-  type CartAddressRow,
-  type CartDTO,
-  type CartLineItemRow,
-  type CartRow,
-  type CartTaxLineDTO,
-} from "../dto/cart";
-import {
   product,
   productCollection,
   productOptionValue,
   productType,
   productVariant,
   productVariantOption,
-} from "../schema/catalog";
-import {
   cart,
   cartAddress,
   cartLineItem,
   cartShippingMethod,
-} from "../schema/cart";
-import { storeCurrency } from "../schema/store";
-import { region } from "../schema/region";
-import {
+  storeCurrency,
+  region,
   shippingOption,
   shippingOptionPrice,
-} from "../schema/fulfillment";
-import { inventoryItem, productVariantInventoryItem } from "../schema/inventory";
-import { assertCurrencyExists } from "./currency";
+  inventoryItem,
+  productVariantInventoryItem,
+  assertCurrencyExists,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  CommerceDatabase,
+  CartAddressRow,
+  CartDTO,
+  CartLineItemRow,
+  CartRow,
+  CartTaxLineDTO,
+} from "@edgecart/commerce-core";
+
 import { getCustomerById } from "./customer";
 import { getCustomerGroupIdsForCustomer } from "./customer-group";
 import { isProductVisibleInSalesChannels } from "./catalog";

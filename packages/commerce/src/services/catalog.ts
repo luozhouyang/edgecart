@@ -12,13 +12,15 @@ import {
   sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { chunk, inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
-import { slugify } from "../common/slug";
 import {
+  chunk,
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
+  slugify,
   expectObject,
   optionalBoolean,
   optionalEnum,
@@ -26,22 +28,9 @@ import {
   optionalNumber,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import type { ProductVariantInventoryItemDTO } from "../dto/inventory";
-import type { PriceDTO } from "../dto/pricing";
-import {
   toProductDTO,
   toProductOptionValueDTO,
   toProductVariantDTO,
-  type CalculatedPriceDTO,
-  type ProductDTO,
-  type ProductRelations,
-  type ProductRow,
-  type ProductVariantDTO,
-  type ProductVariantRow,
-} from "../dto/product";
-import {
   PRODUCT_STATUSES,
   product,
   productCategory,
@@ -56,9 +45,23 @@ import {
   productType,
   productVariant,
   productVariantOption,
-  type ProductStatus,
-} from "../schema/catalog";
-import { salesChannel } from "../schema/sales-channel";
+  salesChannel,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  ProductVariantInventoryItemDTO,
+  PriceDTO,
+  CalculatedPriceDTO,
+  ProductDTO,
+  ProductRelations,
+  ProductRow,
+  ProductVariantDTO,
+  ProductVariantRow,
+  ProductStatus,
+} from "@edgecart/commerce-core";
+
 import { loadVariantInventoryItems } from "./inventory";
 import {
   loadPricesForVariantIds,

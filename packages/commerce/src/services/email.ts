@@ -1,17 +1,20 @@
 import { and, asc, eq, inArray, isNull, lt, lte } from "drizzle-orm";
-import { appliedRowCount } from "../common/rows";
-import { ID_PREFIX, newId } from "../common/id";
-import type { CommerceDatabase } from "../db";
 import {
+  appliedRowCount,
+  ID_PREFIX,
+  newId,
   toEmailDeliveryDTO,
-  type EmailDeliveryDTO,
-  type EmailDeliveryOutcome,
-  type EmailDeliveryRow,
-} from "../dto/email";
-import type { OutboxEventDTO } from "../dto/observability";
-import { emailDelivery } from "../schema/email";
-import type { EmailTemplate } from "../schema/email";
-import { order } from "../schema/order";
+  emailDelivery,
+  order,
+} from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  EmailDeliveryDTO,
+  EmailDeliveryOutcome,
+  EmailDeliveryRow,
+  OutboxEventDTO,
+  EmailTemplate,
+} from "@edgecart/commerce-core";
 
 export const EMAIL_MAX_ATTEMPTS = 5;
 export const EMAIL_BACKOFF_MS = 30_000;

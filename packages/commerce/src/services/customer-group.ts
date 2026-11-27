@@ -1,22 +1,25 @@
 import { and, asc, count, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import { CommerceError } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
 import {
+  inChunks,
+  CommerceError,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
   expectObject,
   optionalMetadata,
   optionalString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toCustomerGroupDTO,
-  type CustomerGroupDTO,
-  type CustomerGroupRow,
-} from "../dto/customer";
-import { customer, customerGroup, customerGroupCustomer } from "../schema/customer";
+  customer,
+  customerGroup,
+  customerGroupCustomer,
+} from "@edgecart/commerce-core";
+import type {
+  ListParams,
+  CommerceDatabase,
+  CustomerGroupDTO,
+  CustomerGroupRow,
+} from "@edgecart/commerce-core";
 
 export interface CustomerGroupListResult {
   customerGroups: CustomerGroupDTO[];

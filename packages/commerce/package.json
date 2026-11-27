@@ -10,15 +10,16 @@
       "default": "./src/index.ts"
     },
     "./schema": {
-      "types": "./src/schema/index.ts",
-      "default": "./src/schema/index.ts"
+      "types": "./src/schema.ts",
+      "default": "./src/schema.ts"
     },
     "./currency": {
-      "types": "./src/common/currency.ts",
-      "default": "./src/common/currency.ts"
+      "types": "./src/currency.ts",
+      "default": "./src/currency.ts"
     }
   },
   "dependencies": {
+    "@edgecart/commerce-core": "workspace:*",
     "decimal.js": "^10.4.3",
     "drizzle-orm": "^0.45.4",
     "ulid": "^2.3.0"

@@ -1,27 +1,24 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { chunk } from "../common/chunks";
-import { CommerceError } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
 import {
+  chunk,
+  CommerceError,
+  ID_PREFIX,
+  newId,
   expectObject,
   optionalEnum,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
+  toTranslationDTO,
+  TRANSLATION_ENTITY_TYPES,
+  translation,
+} from "@edgecart/commerce-core";
 import type {
+  CommerceDatabase,
   ProductCategoryDTO,
   ProductCollectionDTO,
   ProductDTO,
-} from "../dto/product";
-import {
-  toTranslationDTO,
-  type TranslationDTO,
-} from "../dto/translation";
-import {
-  TRANSLATION_ENTITY_TYPES,
-  translation,
-  type TranslationEntityType,
-} from "../schema/translation";
+  TranslationDTO,
+  TranslationEntityType,
+} from "@edgecart/commerce-core";
 
 const ALLOWED_FIELDS: Record<TranslationEntityType, string[]> = {
   product: ["title", "subtitle", "description", "handle"],

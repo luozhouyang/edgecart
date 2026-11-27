@@ -1,22 +1,25 @@
 import { and, asc, count, desc, eq, isNull, like, ne, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
-import { slugify } from "../common/slug";
 import {
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
+  slugify,
   expectObject,
   optionalMetadata,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toProductCollectionDTO,
-  type ProductCollectionDTO,
-} from "../dto/product";
-import { productCollection } from "../schema/catalog";
+  productCollection,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  ProductCollectionDTO,
+} from "@edgecart/commerce-core";
 
 export interface CollectionListResult {
   collections: ProductCollectionDTO[];

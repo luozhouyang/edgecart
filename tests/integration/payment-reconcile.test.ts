@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
-import type { PaymentCollectionRow } from "../../packages/commerce/src/dto/payment.ts";
+import type { PaymentCollectionRow } from "../../packages/commerce-core/src/index.ts";
 import {
   cancelActivePaymentSessionsForAmountChange,
   manualPaymentProvider,

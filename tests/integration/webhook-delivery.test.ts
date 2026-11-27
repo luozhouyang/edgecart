@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 import { createHmac } from "node:crypto";
 
-import type { OutboxEventDTO } from "../../packages/commerce/src/dto/observability.ts";
+import type { OutboxEventDTO } from "../../packages/commerce-core/src/index.ts";
 import {
   createWebhookEndpointForStore,
   deliverPendingWebhookDeliveries,

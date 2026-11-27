@@ -10,25 +10,28 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
-import { slugify } from "../common/slug";
 import {
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
+  slugify,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalNumber,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toProductCategoryDTO,
-  type ProductCategoryDTO,
-} from "../dto/product";
-import { productCategory } from "../schema/catalog";
+  productCategory,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  ProductCategoryDTO,
+} from "@edgecart/commerce-core";
 
 export interface CategoryListResult {
   categories: ProductCategoryDTO[];

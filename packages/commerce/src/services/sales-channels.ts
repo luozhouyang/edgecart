@@ -1,25 +1,27 @@
 import { and, asc, count, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import type { Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
 import {
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toSalesChannelDTO,
-  type SalesChannelDTO,
-  type SalesChannelRow,
-} from "../dto/sales-channel";
-import { salesChannel } from "../schema/sales-channel";
-import { store } from "../schema/store";
+  salesChannel,
+  store,
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  SalesChannelDTO,
+  SalesChannelRow,
+} from "@edgecart/commerce-core";
 
 export interface SalesChannelListResult {
   salesChannels: SalesChannelDTO[];

@@ -10,46 +10,45 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { chunk, inChunks } from "../common/chunks";
 import {
+  chunk,
+  inChunks,
   CommerceError,
   errorMatchesConstraint,
   isUniqueViolation,
-} from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
-import { mergeMetadata, type Metadata } from "../common/metadata";
-import type { ListParams } from "../common/pagination";
-import {
+  ID_PREFIX,
+  newId,
+  mergeMetadata,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalNumber,
   optionalString,
   requiredString,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toInventoryItemDTO,
   toInventoryLevelDTO,
   toReservationItemDTO,
   toStockLocationDTO,
-  type InventoryItemDTO,
-  type InventoryLevelDTO,
-  type InventoryLevelRow,
-  type ProductVariantInventoryItemDTO,
-  type ReservationItemDTO,
-  type StockLocationAddressRow,
-  type StockLocationDTO,
-} from "../dto/inventory";
-import { productVariant } from "../schema/catalog";
-import {
+  productVariant,
   inventoryItem,
   inventoryLevel,
   productVariantInventoryItem,
   reservationItem,
   stockLocation,
   stockLocationAddress,
-} from "../schema/inventory";
+} from "@edgecart/commerce-core";
+import type {
+  Metadata,
+  ListParams,
+  CommerceDatabase,
+  InventoryItemDTO,
+  InventoryLevelDTO,
+  InventoryLevelRow,
+  ProductVariantInventoryItemDTO,
+  ReservationItemDTO,
+  StockLocationAddressRow,
+  StockLocationDTO,
+} from "@edgecart/commerce-core";
 
 export interface StockLocationListResult {
   stockLocations: StockLocationDTO[];
@@ -1219,7 +1218,6 @@ async function assertInventoryItem(
     throw new CommerceError("invalid_data", "Unknown inventory item");
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // parsers

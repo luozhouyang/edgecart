@@ -4,24 +4,19 @@ import assert from "node:assert/strict";
 import {
   computeAggregateTotals,
   computeAmountTotals,
-  type LineTotals,
-} from "../../packages/commerce/src/common/totals.ts";
-import {
   mergeMetadata,
   normalizeMetadata,
-} from "../../packages/commerce/src/common/metadata.ts";
-import {
   fromMinor,
   toMinor,
-} from "../../packages/commerce/src/common/money.ts";
-import { slugify } from "../../packages/commerce/src/common/slug.ts";
-import { newId, ID_PREFIX } from "../../packages/commerce/src/common/id.ts";
-import {
+  slugify,
+  newId,
+  ID_PREFIX,
   ERROR_STATUS,
   errorBody,
   isUniqueViolation,
-} from "../../packages/commerce/src/common/errors.ts";
-import { parseListParams } from "../../packages/commerce/src/common/pagination.ts";
+  parseListParams,
+} from "../../packages/commerce-core/src/index.ts";
+import type { LineTotals } from "../../packages/commerce-core/src/index.ts";
 
 test("money converts minor units without float drift", () => {
   assert.equal(toMinor("20.50", 2), 2050);

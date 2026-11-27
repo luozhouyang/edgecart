@@ -2122,7 +2122,7 @@ describe("stuck payment sessions", () => {
     // Simulate a crash between the provider creating the intent and the D1
     // write that stores its client secret.
     const { paymentSession: sessionTable } = await import(
-      "../../packages/commerce/src/schema/payment.ts"
+      "../../packages/commerce-core/src/index.ts"
     );
     await db.insert(sessionTable).values({
       id: "pses_stuck",

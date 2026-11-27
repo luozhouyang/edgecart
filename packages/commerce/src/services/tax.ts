@@ -1,33 +1,33 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
-import { ID_PREFIX, newId } from "../common/id";
 import {
+  inChunks,
+  CommerceError,
+  isUniqueViolation,
+  ID_PREFIX,
+  newId,
   expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
   requiredString,
   optionalEnum,
-} from "../common/validation";
-import type { CommerceDatabase } from "../db";
-import {
   toTaxRateDTO,
   toTaxRateRuleDTO,
   toTaxRegionDTO,
-  type TaxRateDTO,
-  type TaxRateRuleDTO,
-  type TaxRegionDTO,
-  type TaxRateRow,
-  type TaxRateRuleRow,
-} from "../dto/tax";
-import {
   TAX_RATE_RULE_REFERENCES,
   taxRate,
   taxRateRule,
   taxRegion,
-  type TaxRateRuleReference,
-} from "../schema/tax";
+} from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  TaxRateDTO,
+  TaxRateRuleDTO,
+  TaxRegionDTO,
+  TaxRateRow,
+  TaxRateRuleRow,
+  TaxRateRuleReference,
+} from "@edgecart/commerce-core";
 
 export interface ComputedTaxLine {
   id: string;

@@ -5,8 +5,9 @@ import {
   MAX_IN_ARRAY_SIZE,
   chunk,
   inChunks,
-} from "../../packages/commerce/src/common/chunks.ts";
-import type { RefundStatus } from "../../packages/commerce/src/schema/payment.ts";
+} from "../../packages/commerce-core/src/index.ts";
+import type { RefundStatus } from "../../packages/commerce-core/src/index.ts";
+
 import { resetDatabase } from "./helpers";
 
 /**

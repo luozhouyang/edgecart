@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import {
   ISO_3166_COUNTRIES,
   getIso3166Country,
-} from "../../packages/commerce/src/common/iso-3166.ts";
-import { CommerceError } from "../../packages/commerce/src/common/errors.ts";
-import type { CommerceDatabase } from "../../packages/commerce/src/db.ts";
+  CommerceError,
+} from "../../packages/commerce-core/src/index.ts";
+import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+
 import { createRegionForStore } from "../../packages/commerce/src/services/region.ts";
 
 test("ISO 3166-1 dictionary covers the officially assigned alpha-2 codes", () => {

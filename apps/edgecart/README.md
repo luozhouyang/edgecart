@@ -570,13 +570,25 @@ rows pending, so configuring email later does not lose earlier orders.
 ### Plugins
 
 The plugin platform runs untrusted plugin code outside the app isolate. The
-control plane (releases, per-store installations, consent, settings, KV,
-invocations, async deliveries, audit) lives in the app's D1 schema, while
-`apps/edgecart-plugins` is a separate Worker that owns the Dynamic Workers
-`LOADER` and R2 bundle bucket. The app and the outbox worker reach it through
-the `PLUGIN_KERNEL` service binding.
+control plane (releases, publishers, per-store installations, consent,
+settings, KV, invocations, async deliveries, audit) lives in the app's D1
+schema, while `apps/edgecart-plugins` is a separate Worker that owns the
+Dynamic Workers `LOADER` and R2 bundle bucket. The app and the outbox worker
+reach it through the `PLUGIN_KERNEL` service binding. Static iframe assets are
+served by `apps/edgecart-plugin-assets` from a separate R2 bucket and origin.
 
-Admin API (store admin session and `x-store-id` required):
+Admin pages:
+
+- `/admin/plugins` — install with a full-capability consent dialog, enable or
+  disable, edit schema-driven settings, uninstall, view invocation logs, and
+  render plugin admin/order blocks.
+- `/admin/plugin-registry` — publishers and one-time API keys, release review
+  (approve/reject), yank/reinstate, usage counters.
+- `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
+  history and a cart simulator.
+
+Admin API (store admin session and `x-store-id` required; registry routes use
+the same self-hosted operator model):
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -587,15 +599,37 @@ Admin API (store admin session and `x-store-id` required):
 | `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB) |
 | `DELETE` | `/api/plugins/installs/:id` | Uninstall (soft delete) |
 | `GET` | `/api/plugins/installs/:id/invocations?limit=50` | Recent invocation audit |
+| `GET`/`POST` | `/api/plugin-registry/publishers` | List/create publishers |
+| `POST`/`DELETE` | `/api/plugin-registry/publishers/:id/keys` | Create a one-time API key / revoke |
+| `GET` | `/api/plugin-registry/releases` | Review queue and release listing |
+| `POST` | `/api/plugin-registry/releases/:id/approve` / `reject` | Review decision |
+| `POST` | `/api/plugin-registry/releases/:id/yank` / `reinstate` | Kill switch |
+| `POST` | `/api/plugin-registry/installs/:installId/upgrade` | Consented upgrade or rollback |
+| `GET`/`POST` | `/api/merchant-rules` | List rule-set versions / create a draft |
+| `POST` | `/api/merchant-rules/:id/activate` | Activate one rule set |
+| `POST` | `/api/merchant-rules/simulate` | Evaluate rules against a cart |
+
+Storefront routes (publishable key required):
+
+- `GET /api/store/plugins/ui?slot=…` returns manifest-declared blocks for
+  host slots (`product.detail.below`, `product.detail.sidebar`, `cart.footer`,
+  `cart.empty`, `checkout.beforeSubmit`, `storefront.footer`,
+  `storefront.chat`). Blocks are bounded data rendered as text; iframes use a
+  sandbox without `allow-same-origin`.
+- `POST /api/store/plugins/forms/:installId/:formId` validates the submitted
+  values against the manifest and invokes the `storefront:action` hook in the
+  sandboxed plugin. The host never echoes raw plugin errors.
 
 Hooks wired today:
 
 - `cart:calculate` runs on every cart response and again inside checkout, then
   the host validates targets, currency, discountable lines and amount bounds
-  and recomputes all totals from line values. Plugins never supply a total.
-- `checkout:validate` is fail-closed and runs after pricing but before
-  payment readiness, reservations or order writes, so a blocked checkout
-  leaves no side effects.
+  and recomputes all totals from line values. Merchant rule discounts apply
+  before plugin adjustments; plugins never supply a total.
+- `checkout:validate` and merchant `block_checkout` rules are fail-closed and
+  run after pricing but before payment readiness, reservations or order
+  writes, so a blocked checkout leaves no side effects.
+- `storefront:action` handles declarative form submissions.
 - Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
   `order:cancelled`, `refund:created`, `customer:created`, `inventory:low`,
   `cart:abandoned`) reuse the transactional outbox. `plugin_delivery` rows are
@@ -603,20 +637,47 @@ Hooks wired today:
   retried with exponential backoff, and purged after 30 days. Delivery is
   at-least-once, so plugins must deduplicate by `event_id`.
 
+Registry publishing:
+
+- Publishers register an Ed25519 public key (base64 SPKI) and receive a
+  `ec_sk_…` API key once. The key is stored as a SHA-256 hash and can be
+  revoked. Releases are signed over
+  `pluginId@version + trustHash + bundleHash`; the kernel verifies the
+  signature, stores the bundle, and creates a `pending` review release.
+- `packages/plugin-cli` provides `keygen`, `validate`, and `publish`; run it
+  with Node's type stripping, e.g.
+  `node --experimental-strip-types packages/plugin-cli/bin/edgecart-plugin.mjs keygen`.
+- Yanking a release is the kill switch: new installs/upgrades are rejected and
+  active installations stop receiving hooks.
+
+Merchant customization:
+
+- `packages/merchant-rules` validates and evaluates a strict, deterministic
+  DSL (conditions on currency/subtotal/item count/product/variant; actions
+  `order_discount_percent`, `order_discount_amount`,
+  `line_discount_percent`, `block_checkout`). Rule sets are versioned, one is
+  active per store, and the host applies the same cumulative discount
+  validation as plugins. Malformed storage fails checkout closed and is
+  skipped on cart reads.
+
 Local development: copy
 `apps/edgecart-plugins/.dev.vars.example` to `.dev.vars` and set
-`TOKEN_SECRET`, then run `pnpm plugin:dev` in one terminal and `pnpm dev`
-(and `pnpm --filter edgecart outbox:dev` for action hooks) in others. With no
-kernel bound or running, carts, checkout and the outbox continue to work; a
-bound kernel that cannot answer fails `cart:calculate`/`checkout:validate`
-closed, as their hook contracts require.
+`TOKEN_SECRET`, then run `pnpm plugin:dev`, `pnpm plugin-assets:dev`, and
+`pnpm dev` (plus `pnpm --filter edgecart outbox:dev` for action hooks) in
+separate terminals. Set `PLUGIN_ASSETS_ORIGIN` in the app's environment to the
+assets Worker origin when testing iframe blocks. With no kernel bound or
+running, carts, checkout and the outbox continue to work; a bound kernel that
+cannot answer fails `cart:calculate`/`checkout:validate` closed, as their hook
+contracts require.
 
-Remote deployment needs the Workers Paid plan for Dynamic Workers, an R2
-bucket named `edgecart-plugin-bundles`, the `TOKEN_SECRET` secret on the
-kernel, and the remote D1 migration before deploying `edgecart-plugins` and
-then the app/outbox. Publishing a release verifies the R2 object's size and
-SHA-256 before it becomes installable. Registry UI, publisher signatures,
-storefront slots and admin blocks are not part of this MVP.
+Remote deployment needs the Workers Paid plan for Dynamic Workers, R2 buckets
+`edgecart-plugin-bundles` and `edgecart-plugin-assets`, the `TOKEN_SECRET`
+secret on the kernel, `PLUGIN_ASSETS_ORIGIN` on the app, `STOREFRONT_ORIGINS`
+on the assets Worker, and the remote D1 migration before deploying
+`edgecart-plugins` and `edgecart-plugin-assets`, then the app/outbox.
+Publishing a release verifies the R2 object's size and SHA-256 before it
+becomes installable. See `docs/plans/plugin-platform-operations.md` for the
+runbook and security invariants.
 
 ## Known limitations
 
@@ -664,6 +725,18 @@ storefront slots and admin blocks are not part of this MVP.
   fulfillment (create → ship with a tracking number → deliver, plus cancel
   before shipping). Partial and repeated fulfillments are supported; the UI
   offers "fulfill all open items".
+- Plugin registry operations are intentionally self-hosted/single-operator:
+  store admins act as registry operators. A public marketplace, per-publisher
+  billing, percentage canaries and a separate platform-admin role are not
+  implemented. Upgrades and rollbacks are consented full-release transitions;
+  the kill switch is release yank.
+- Merchant customization is the deterministic rule DSL. Arbitrary merchant
+  JavaScript, Durable Object facets, and hard monthly invocation quotas are
+  not implemented; `plugin_usage` records monthly counters for future
+  metering.
+- Plugin action delivery is at-least-once; plugins must deduplicate by event
+  id. Remote load/pen tests and a public-launch security review are still
+  required.
 
 ## Development
 

@@ -30,6 +30,10 @@ build/
 .next/
 out/
 .wrangler/
+.tanstack/
+
+# Local agent worktrees / caches
+.claude/worktrees/
 
 # Debug
 npm-debug.log*

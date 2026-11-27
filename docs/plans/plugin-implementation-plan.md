@@ -18,7 +18,7 @@
 > - 直接复用现有 `store` / `store_member` / `requireStore` 权限、outbox / webhook / email 投递、`apps/edgecart/src/server/payment-providers` 支付适配器。
 > - 当前仓库差异和新路线见 [`commerce-plugin-mechanism-plan.md`](commerce-plugin-mechanism-plan.md)。
 
-> **2026-11-27 实施进度（P0/P1 子集）**：已落地 manifest v1 + trust hash、控制面表与迁移 `0027`、consent/启停/设置/卸载与审计、HMAC invocation token、capability bridge（catalog/cart/storage/egress）、Dynamic Workers runner + R2 bundle 校验、kernel RPC、admin 插件 API、`cart:calculate` 宿主金额复算、`checkout:validate`、outbox + `plugin_delivery` 的 action hook 投递（CAS 租约/退避/30 天清理），以及对应集成测试。未做：实例缓存、熔断、独立 plugin queue、Admin Block / Storefront slot / registry / 商家 DSL。详见 `apps/edgecart/README.md` 的 Plugins 一节。
+> **2026-11-27 实施进度**：P0/P1 基础之外，P2–P5 的代码已落地：Admin 插件页/Block/订单面板/设置与调用日志，Storefront slot/表单/iframe/独立 assets Worker，私有 registry（Publisher、哈希 API key、Ed25519 签名、审核、yank、升级/回滚、CLI），商家规则 DSL + 版本/激活/模拟器 + 宿主校验，`plugin_usage` 月度计数。仍明确不在本次范围：公开插件市场、publisher 结算、平台管理员角色、百分比灰度、商家任意 JS/DO facet、硬配额/计费。运营与安全不变量见 [`plugin-platform-operations.md`](plugin-platform-operations.md)，接口与本地运行见 `apps/edgecart/README.md` 的 Plugins 一节。
 
 
 ## 0. 一页纸总览

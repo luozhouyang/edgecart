@@ -2,6 +2,10 @@ import { readJson } from "@/server/http";
 import { resolveCustomer } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { resolvePaymentProvider } from "@/server/payment-providers";
+import {
+    applyPluginCartHooks,
+    validatePluginCheckout,
+} from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
@@ -21,10 +25,31 @@ import {
     setCartCustomer,
     updateCartForStore,
     updateCartLineItem,
+    type CartDTO,
 } from "@edgecart/commerce";
+import type { Context } from "hono";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+/** Applies the plugin pricing overlay to every cart response. */
+async function cartResponse(
+    c: Context<HonoRuntimeContext>,
+    cart: CartDTO,
+    status: 200 | 201 = 200
+) {
+    const customerId = c.get("customerId");
+    const apiKeyId = c.get("apiKeyId");
+    const adjusted = await applyPluginCartHooks(c.env, {
+        storeId: c.get("storeId")!,
+        requestId: c.get("requestId"),
+        actor: customerId
+            ? { type: "customer", id: customerId }
+            : { type: "system", ...(apiKeyId ? { id: apiKeyId } : {}) },
+        cart,
+    });
+    return c.json(entityResponse("cart", adjusted), status);
+}
 
 router.use("/store/carts/*", requirePublishableKey);
 router.use("/store/carts", requirePublishableKey);
@@ -38,7 +63,7 @@ router.post("/store/carts", async (c) => {
         c.get("salesChannelIds")!,
         body
     );
-    return c.json(entityResponse("cart", cart), 201);
+    return cartResponse(c, cart, 201);
 });
 
 router.get("/store/carts/:id", async (c) => {
@@ -47,7 +72,7 @@ router.get("/store/carts/:id", async (c) => {
         c.get("storeId")!,
         c.req.param("id")
     );
-    return c.json(entityResponse("cart", cart));
+    return cartResponse(c, cart);
 });
 
 router.post("/store/carts/:id", async (c) => {
@@ -58,7 +83,7 @@ router.post("/store/carts/:id", async (c) => {
         c.req.param("id"),
         body
     );
-    return c.json(entityResponse("cart", cart));
+    return cartResponse(c, cart);
 });
 
 router.post("/store/carts/:id/line-items", async (c) => {
@@ -70,7 +95,7 @@ router.post("/store/carts/:id/line-items", async (c) => {
         body,
         { salesChannelIds: c.get("salesChannelIds") ?? [] }
     );
-    return c.json(entityResponse("cart", cart), 201);
+    return cartResponse(c, cart, 201);
 });
 
 router.post("/store/carts/:id/line-items/:lineId", async (c) => {
@@ -82,7 +107,7 @@ router.post("/store/carts/:id/line-items/:lineId", async (c) => {
         c.req.param("lineId"),
         body
     );
-    return c.json(entityResponse("cart", cart));
+    return cartResponse(c, cart);
 });
 
 router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
@@ -103,7 +128,7 @@ router.post("/store/carts/:id/shipping-methods", async (c) => {
         c.req.param("id"),
         body
     );
-    return c.json(entityResponse("cart", cart), 201);
+    return cartResponse(c, cart, 201);
 });
 
 router.delete(
@@ -127,7 +152,7 @@ router.post("/store/carts/:id/promotions", async (c) => {
         c.req.param("id"),
         body
     );
-    return c.json(entityResponse("cart", cart), 201);
+    return cartResponse(c, cart, 201);
 });
 
 router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
@@ -137,7 +162,7 @@ router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
         c.req.param("id"),
         c.req.param("promotionId")
     );
-    return c.json(entityResponse("cart", cart));
+    return cartResponse(c, cart);
 });
 
 router.post(
@@ -159,20 +184,46 @@ router.post(
             c.req.param("id"),
             { customer_id: customerId }
         );
-        return c.json(entityResponse("cart", cart));
+        return cartResponse(c, cart);
     }
 );
 
 router.post("/store/carts/:id/complete", async (c) => {
+    const storeId = c.get("storeId")!;
+    const actor = (() => {
+        const customerId = c.get("customerId");
+        if (customerId) {
+            return { type: "customer" as const, id: customerId };
+        }
+        const apiKeyId = c.get("apiKeyId");
+        return {
+            type: "system" as const,
+            ...(apiKeyId ? { id: apiKeyId } : {}),
+        };
+    })();
     const order = await completeCartForStore(
         c.get("db"),
-        c.get("storeId")!,
+        storeId,
         c.req.param("id"),
         {
             idempotencyKey: c.req.header("Idempotency-Key"),
             requestPath: c.req.path,
             requestMethod: "POST",
             actorId: c.get("apiKeyId"),
+            prepareCart: (cart) =>
+                applyPluginCartHooks(c.env, {
+                    storeId,
+                    requestId: c.get("requestId"),
+                    actor,
+                    cart,
+                }),
+            validateCheckout: ({ cart }) =>
+                validatePluginCheckout(c.env, {
+                    storeId,
+                    requestId: c.get("requestId"),
+                    actor,
+                    cart,
+                }),
             resolveProvider: (providerId: string) =>
                 resolvePaymentProvider(providerId, c.env),
         }

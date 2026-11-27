@@ -28,6 +28,16 @@
       }
     ]
   },
+  // Plugin control plane and Dynamic Worker execution live in a separate
+  // Worker so plugin code never shares the app's isolate. The binding is
+  // local until both Workers are deployed; plugin routes then report a
+  // configuration error when the kernel is unreachable.
+  "services": [
+    {
+      "binding": "PLUGIN_KERNEL",
+      "service": "edgecart-plugins"
+    }
+  ],
   "ratelimits": [
     {
       "name": "EDGECART_ADMIN_BASIC_RATELIMITER",

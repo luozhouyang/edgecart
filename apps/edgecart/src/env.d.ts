@@ -13,6 +13,79 @@ interface OutboxQueueMessage {
   payload: Record<string, unknown>;
 }
 
+/**
+ * RPC surface of the `edgecart-plugins` kernel Worker. The binding is
+ * optional so the app keeps running when the kernel is not deployed (plugin
+ * admin routes then return a configuration error).
+ */
+interface PluginKernelBinding {
+  listReleases(
+    pluginId?: string
+  ): Promise<import("@edgecart/commerce").PluginReleaseDTO[]>;
+  getRelease(
+    releaseId: string
+  ): Promise<import("@edgecart/commerce").PluginReleaseDTO>;
+  publishRelease(input: {
+    manifest: unknown;
+    bundleKey: string;
+    bundleHash: string;
+    signature?: string | null;
+  }): Promise<import("@edgecart/commerce").PluginReleaseDTO>;
+  listInstalls(
+    storeId: string
+  ): Promise<import("@edgecart/commerce").PluginInstallationDTO[]>;
+  getInstall(
+    storeId: string,
+    installId: string
+  ): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  install(input: {
+    storeId: string;
+    releaseId: string;
+    grantedCapabilities: string[];
+    trustHash: string;
+    actorId?: string;
+  }): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  setEnabled(
+    storeId: string,
+    installId: string,
+    enabled: boolean,
+    actorId?: string
+  ): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  updateSettings(
+    storeId: string,
+    installId: string,
+    settings: unknown,
+    actorId?: string
+  ): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  uninstall(
+    storeId: string,
+    installId: string,
+    actorId?: string
+  ): Promise<import("@edgecart/commerce").PluginInstallationDTO>;
+  listInvocations(
+    storeId: string,
+    installId: string,
+    limit?: number
+  ): Promise<import("@edgecart/commerce").PluginInvocationDTO[]>;
+  invokeHook(input: {
+    storeId: string;
+    hook: string;
+    payload: unknown;
+    installId?: string;
+    context: {
+      requestId: string;
+      locale?: string;
+      currency?: string;
+      actor?: { type: "admin" | "customer" | "system"; id?: string };
+    };
+    subject?: {
+      customerId?: string;
+      cartId?: string;
+      orderId?: string;
+    };
+  }): Promise<unknown>;
+}
+
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
@@ -44,6 +117,8 @@ declare namespace Cloudflare {
     STRIPE_PUBLISHABLE_KEY?: string;
     // Queue producer used by the manual outbox drain endpoint.
     OUTBOX_QUEUE?: Queue<OutboxQueueMessage>;
+    /** RPC service binding to apps/edgecart-plugins. */
+    PLUGIN_KERNEL?: PluginKernelBinding;
     EDGECART_ADMIN_BASIC_RATELIMITER: RateLimit;
     EDGECART_ADMIN_STRICT_RATELIMITER: RateLimit;
   }

@@ -40,6 +40,15 @@
   // `wrangler email sending enable <domain>` plus EMAIL_FROM — or SMTP_*
   // secrets instead. See the README's email section.
   "send_email": [{ "name": "EMAIL" }],
+  // Async action hooks are dispatched through the plugin kernel. When the
+  // kernel is not deployed the binding is unreachable and deliveries stay
+  // pending; local dev uses wrangler's cross-worker dev registry.
+  "services": [
+    {
+      "binding": "PLUGIN_KERNEL",
+      "service": "edgecart-plugins"
+    }
+  ],
   "triggers": {
     "crons": ["* * * * *"]
   }

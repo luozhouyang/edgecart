@@ -28,6 +28,16 @@ import {
   type OutboxEventDTO,
   type StoreDTO,
 } from "@edgecart/commerce";
+import {
+  deliverPendingPluginDeliveries,
+  fanOutPluginDeliveriesForEvent,
+  PLUGIN_DELIVERY_BATCH,
+  PLUGIN_DELIVERY_PURGE_MAX_ROWS,
+  PLUGIN_DELIVERY_RETENTION_DAYS,
+  purgePluginDeliveries,
+  type PluginDeliveryInvocation,
+  type PluginDeliveryOutcome,
+} from "@edgecart/plugin-runtime";
 import { renderOrderConfirmationEmail } from "../../../src/lib/emails/order-confirmation";
 import {
   createEmailTransportFromEnv,
@@ -56,9 +66,31 @@ interface OutboxProducer {
   send(body: unknown, options?: { contentType?: "json" }): Promise<unknown>;
 }
 
+/** RPC surface of the plugin kernel used for async action hooks. */
+interface PluginKernelInvoker {
+  invokeHook(input: {
+    storeId: string;
+    hook: string;
+    payload: unknown;
+    installId?: string;
+    context: {
+      requestId: string;
+      actor?: { type: "admin" | "customer" | "system"; id?: string };
+    };
+  }): Promise<{
+    results?: Array<{
+      installId: string;
+      ok: boolean;
+      error?: { code: string; message?: string };
+    }>;
+  }>;
+}
+
 export interface OutboxWorkerEnv extends EmailTransportEnv {
   DB: D1Database;
   OUTBOX_QUEUE: OutboxProducer;
+  /** Optional: async plugin action hooks are skipped when unbound. */
+  PLUGIN_KERNEL?: PluginKernelInvoker;
   /**
    * Public storefront origin used to build order links in email. Falls back
    * to the store's `domain` when unset.
@@ -134,6 +166,7 @@ export default {
     const db = drizzle(env.DB) as unknown as CommerceDatabase;
     let webhookDeliveries = 0;
     let emailDeliveries = 0;
+    let pluginDeliveries = 0;
 
     const result = await drainAllPendingOutbox(db, {
       storeLimit: 20,
@@ -150,6 +183,9 @@ export default {
         // The order-confirmation email is fanned out the same way; the unique
         // (store_id, order_id, template) index makes repeated fan-out a no-op.
         emailDeliveries += await fanOutEmailDeliveriesForEvent(db, event);
+        // Action hooks are queued per active installation; the unique
+        // (installation_id, event_id) index makes repeated fan-out a no-op.
+        pluginDeliveries += await fanOutPluginDeliveriesForEvent(db, event);
         // A successful send marks the row processed; a failed send is retried
         // by the outbox with exponential backoff.
         await env.OUTBOX_QUEUE.send(event);
@@ -167,6 +203,7 @@ export default {
         drained: result.drained,
         webhook_deliveries: webhookDeliveries,
         email_deliveries: emailDeliveries,
+        plugin_deliveries: pluginDeliveries,
         error_count: result.errorCount,
         failed_store_ids: failedStoreIds,
       })
@@ -233,6 +270,43 @@ export default {
         console.error(
           JSON.stringify({
             event: "email.deliver.error",
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+      }
+    }
+
+    if (!env.PLUGIN_KERNEL) {
+      // Like email without a transport: queued rows stay pending, so binding
+      // the kernel later delivers them instead of dropping them.
+      console.log(
+        JSON.stringify({
+          event: "plugin.deliver.skipped",
+          reason: "plugin kernel is not configured",
+        })
+      );
+    } else {
+      const pluginKernel = env.PLUGIN_KERNEL;
+      try {
+        const deliveries = await deliverPendingPluginDeliveries(db, {
+          limit: PLUGIN_DELIVERY_BATCH,
+          invoke: (invocation) =>
+            invokePluginDelivery(pluginKernel, invocation),
+        });
+        console.log(
+          JSON.stringify({
+            event: "plugin.deliver",
+            attempted: deliveries.attempted,
+            delivered: deliveries.delivered,
+            failed: deliveries.failed,
+            skipped: deliveries.skipped,
+          })
+        );
+      } catch (error) {
+        // Pending rows remain durable; a failed sweep is retried next tick.
+        console.error(
+          JSON.stringify({
+            event: "plugin.deliver.error",
             error: error instanceof Error ? error.message : String(error),
           })
         );
@@ -308,6 +382,29 @@ export default {
         })
       );
     }
+
+    try {
+      const purge = await purgePluginDeliveries(db, {
+        olderThanDays: PLUGIN_DELIVERY_RETENTION_DAYS,
+        limit: PLUGIN_DELIVERY_PURGE_MAX_ROWS,
+      });
+
+      console.log(
+        JSON.stringify({
+          event: "plugin.purge",
+          deleted: purge.deleted,
+          batches: purge.batches,
+          older_than_days: PLUGIN_DELIVERY_RETENTION_DAYS,
+        })
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "plugin.purge.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
   },
 
   /**
@@ -362,6 +459,44 @@ export default {
     }
   },
 };
+
+/**
+ * Runs one action hook for one installation through the plugin kernel. A
+ * missing result means the installation was disabled or uninstalled after
+ * fan-out: that is permanent, so the row is skipped instead of retried.
+ */
+async function invokePluginDelivery(
+  kernel: PluginKernelInvoker,
+  invocation: PluginDeliveryInvocation
+): Promise<PluginDeliveryOutcome> {
+  const result = await kernel.invokeHook({
+    storeId: invocation.storeId,
+    installId: invocation.installId,
+    hook: invocation.hook,
+    payload: invocation.payload,
+    context: {
+      requestId: `plugin-delivery:${invocation.deliveryId}`,
+      actor: { type: "system" },
+    },
+  });
+  const entry = (result.results ?? []).find(
+    (candidate) => candidate.installId === invocation.installId
+  );
+  if (!entry) {
+    return {
+      ok: false,
+      permanent: true,
+      error: "Plugin installation is not active",
+    };
+  }
+  if (entry.ok) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    error: entry.error?.message ?? entry.error?.code ?? "PLUGIN_ERROR",
+  };
+}
 
 /**
  * Composes and sends one queued email, reporting the transport outcome back

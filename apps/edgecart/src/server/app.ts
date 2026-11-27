@@ -28,6 +28,7 @@ import { router as observabilityRouter } from "./observability";
 import { router as orderChangeRouter } from "./order-changes";
 import { router as orderRouter } from "./orders";
 import { router as paymentRouter } from "./payments";
+import { router as pluginRouter } from "./plugins";
 import { router as pricingRouter } from "./pricing";
 import { router as promotionRouter } from "./promotions";
 import { router as productRouter } from "./products";
@@ -92,6 +93,7 @@ app.route("/", orderChangeRouter);
 app.route("/", observabilityRouter);
 app.route("/", webhookRouter);
 app.route("/", paymentRouter);
+app.route("/", pluginRouter);
 app.route("/", storeCatalogRouter);
 app.route("/", storefrontConfigRouter);
 

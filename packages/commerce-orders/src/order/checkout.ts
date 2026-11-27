@@ -28,6 +28,7 @@ import {
 import type {
   PaymentProviderOptions,
   CommerceDatabase,
+  CartDTO,
   OrderDTO,
   OrderTotalsDTO,
 } from "@edgecart/commerce-core";
@@ -53,6 +54,14 @@ export interface CompleteCartOptions extends PaymentProviderOptions {
   requestPath: string;
   requestMethod: string;
   actorId?: string;
+  /**
+   * Host pricing overlay (plugins). Runs on the computed cart before payment
+   * readiness and order creation, so the charged amount always reflects the
+   * host-validated totals.
+   */
+  prepareCart?: (cart: CartDTO) => Promise<CartDTO>;
+  /** Fail-closed checkout policy, run after pricing and before any write. */
+  validateCheckout?: (input: { cart: CartDTO }) => Promise<void>;
 }
 
 export async function completeCartForStore(
@@ -167,7 +176,7 @@ async function performCheckout(
   cartId: string,
   options: CompleteCartOptions
 ): Promise<OrderDTO> {
-  const cart = await getCartForStore(db, storeId, cartId);
+  let cart = await getCartForStore(db, storeId, cartId);
 
   if (cart.completed_at) {
     const existing = await getOrderByCartId(db, storeId, cartId);
@@ -187,6 +196,7 @@ async function performCheckout(
       "Cart email is required before checkout"
     );
   }
+  const email = cart.email;
 
   const requiresShipping = cart.items.some((item) => item.requires_shipping);
   if (requiresShipping && !cart.shipping_address) {
@@ -194,6 +204,16 @@ async function performCheckout(
       "invalid_data",
       "Cart shipping address is required before checkout"
     );
+  }
+
+  // Pricing overlay and policy run after structural validation but before
+  // payment readiness and every write, so a rejected checkout leaves no
+  // reservation, payment-session or order side effects behind.
+  if (options.prepareCart) {
+    cart = await options.prepareCart(cart);
+  }
+  if (options.validateCheckout) {
+    await options.validateCheckout({ cart });
   }
 
   const [existingCollection] = await db
@@ -319,7 +339,7 @@ async function performCheckout(
       status: "pending",
       paymentStatus: initialPaymentStatus,
       isDraftOrder: false,
-      email: cart.email.toLowerCase(),
+      email: email.toLowerCase(),
       currencyCode: cart.currency_code,
       locale: cart.locale,
       noNotification: null,

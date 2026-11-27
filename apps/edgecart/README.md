@@ -567,6 +567,57 @@ rows pending, so configuring email later does not lose earlier orders.
 `domain` is used, and emails omit the link when neither exists. Auth mail
 (Better Auth verification/reset) still uses the main app's SMTP settings.
 
+### Plugins
+
+The plugin platform runs untrusted plugin code outside the app isolate. The
+control plane (releases, per-store installations, consent, settings, KV,
+invocations, async deliveries, audit) lives in the app's D1 schema, while
+`apps/edgecart-plugins` is a separate Worker that owns the Dynamic Workers
+`LOADER` and R2 bundle bucket. The app and the outbox worker reach it through
+the `PLUGIN_KERNEL` service binding.
+
+Admin API (store admin session and `x-store-id` required):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/plugins` | List releases and store installations |
+| `POST` | `/api/plugins/installs` | Install `{release_id, trust_hash, granted_capabilities}` |
+| `GET` | `/api/plugins/installs/:id` | Installation detail |
+| `POST` | `/api/plugins/installs/:id/enable` / `disable` | Toggle hooks |
+| `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB) |
+| `DELETE` | `/api/plugins/installs/:id` | Uninstall (soft delete) |
+| `GET` | `/api/plugins/installs/:id/invocations?limit=50` | Recent invocation audit |
+
+Hooks wired today:
+
+- `cart:calculate` runs on every cart response and again inside checkout, then
+  the host validates targets, currency, discountable lines and amount bounds
+  and recomputes all totals from line values. Plugins never supply a total.
+- `checkout:validate` is fail-closed and runs after pricing but before
+  payment readiness, reservations or order writes, so a blocked checkout
+  leaves no side effects.
+- Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
+  `order:cancelled`, `refund:created`, `customer:created`, `inventory:low`,
+  `cart:abandoned`) reuse the transactional outbox. `plugin_delivery` rows are
+  fanned out per active installation (unique per event), claimed with a lease,
+  retried with exponential backoff, and purged after 30 days. Delivery is
+  at-least-once, so plugins must deduplicate by `event_id`.
+
+Local development: copy
+`apps/edgecart-plugins/.dev.vars.example` to `.dev.vars` and set
+`TOKEN_SECRET`, then run `pnpm plugin:dev` in one terminal and `pnpm dev`
+(and `pnpm --filter edgecart outbox:dev` for action hooks) in others. With no
+kernel bound or running, carts, checkout and the outbox continue to work; a
+bound kernel that cannot answer fails `cart:calculate`/`checkout:validate`
+closed, as their hook contracts require.
+
+Remote deployment needs the Workers Paid plan for Dynamic Workers, an R2
+bucket named `edgecart-plugin-bundles`, the `TOKEN_SECRET` secret on the
+kernel, and the remote D1 migration before deploying `edgecart-plugins` and
+then the app/outbox. Publishing a release verifies the R2 object's size and
+SHA-256 before it becomes installable. Registry UI, publisher signatures,
+storefront slots and admin blocks are not part of this MVP.
+
 ## Known limitations
 
 - Stripe supports one capture per PaymentIntent; partial capture releases the
@@ -598,12 +649,12 @@ rows pending, so configuring email later does not lose earlier orders.
   Medusa).
 - The outbox queue is configured for local emulation only. Remote deployment
   requires creating `edgecart-outbox` and `edgecart-outbox-dlq`, then deploying
-  `workers/outbox`. Its queue consumer logs events; external webhook
-  subscribers and the order-confirmation email are the supported downstream
-  integrations, and additional queue handlers should be added when other
-  integrations need them. The outbox worker also needs its own email
-  configuration (see "Order confirmation email"): the main app's `SMTP_*`
-  secrets are not shared with it automatically.
+  `workers/outbox`. Its queue consumer logs events; plugin action hooks,
+  external webhook subscribers and the order-confirmation email are the
+  supported downstream integrations, and additional queue handlers should be
+  added when other integrations need them. The outbox worker also needs its
+  own email configuration (see "Order confirmation email"): the main app's
+  `SMTP_*` secrets are not shared with it automatically.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
 - The storefront checkout requires a Stripe publishable key
   (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as

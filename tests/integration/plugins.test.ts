@@ -211,6 +211,53 @@ describe("plugin releases and installations", () => {
     ).rejects.toMatchObject({ type: "conflict" });
   });
 
+  test("validates settings against the manifest schema", async () => {
+    const pluginManifest = manifest({
+      hooks: [],
+      capabilities: ["settings"],
+      storage: undefined,
+      admin: {
+        settings: [
+          {
+            name: "percent",
+            label: "Discount percent",
+            type: "number",
+            required: true,
+            min: 1,
+            max: 10,
+          },
+        ],
+      },
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    await expect(
+      updatePluginInstallationSettings(db, storeId, installed.id, {
+        percent: 50,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+    await expect(
+      updatePluginInstallationSettings(db, storeId, installed.id, {
+        unknown: true,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    const updated = await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installed.id,
+      { percent: 5 }
+    );
+    expect(updated.settings).toEqual({ percent: 5 });
+  });
+
   test("rejects malformed adjustments from a plugin", async () => {
     const pluginManifest = manifest({
       capabilities: ["discounts:propose"],

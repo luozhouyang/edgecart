@@ -14,6 +14,7 @@
     "@edgecart/commerce-cart": "workspace:*",
     "@edgecart/commerce-catalog": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/plugin-blocks": "workspace:*",
     "@edgecart/plugin-sdk": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },

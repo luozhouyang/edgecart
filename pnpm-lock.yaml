@@ -492,6 +492,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/plugin-blocks':
+        specifier: workspace:*
+        version: link:../plugin-blocks
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk

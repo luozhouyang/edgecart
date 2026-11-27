@@ -29,8 +29,12 @@ import {
   type PluginHook,
   type PluginManifest,
 } from "@edgecart/plugin-sdk";
+import {
+  PluginBlockError,
+  parseAdminConfig,
+  validateSettingsValues,
+} from "@edgecart/plugin-blocks";
 
-const MAX_SETTINGS_BYTES = 32 * 1024;
 const BUNDLE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 
 export interface PublishPluginReleaseInput {
@@ -140,24 +144,6 @@ function validateGrantedCapabilities(
   }
 
   return [...grantedSet] as PluginCapability[];
-}
-
-function validateSettings(settings: unknown): Record<string, unknown> {
-  if (
-    typeof settings !== "object" ||
-    settings === null ||
-    Array.isArray(settings)
-  ) {
-    throw new CommerceError("invalid_data", "settings must be an object");
-  }
-  const serialized = JSON.stringify(settings);
-  if (serialized.length > MAX_SETTINGS_BYTES) {
-    throw new CommerceError(
-      "invalid_data",
-      `settings must be at most ${MAX_SETTINGS_BYTES} bytes`
-    );
-  }
-  return settings as Record<string, unknown>;
 }
 
 export async function publishPluginRelease(
@@ -594,8 +580,26 @@ export async function updatePluginInstallationSettings(
   settings: unknown,
   actorId?: string
 ): Promise<PluginInstallationDTO> {
-  await getPluginInstallationRow(db, storeId, installId);
-  const normalized = validateSettings(settings);
+  const installation = await getPluginInstallationRow(
+    db,
+    storeId,
+    installId
+  );
+  const release = await getPluginReleaseRow(db, installation.releaseId);
+  const manifest = parsePluginManifest(release.manifest);
+  // The manifest's settings schema is the server-side contract; the admin UI
+  // validates too, but API clients must not be able to store arbitrary
+  // settings that a plugin later reads as config.
+  let normalized: Record<string, unknown>;
+  try {
+    const schema = parseAdminConfig(manifest.admin).settings;
+    normalized = validateSettingsValues(schema, settings);
+  } catch (error) {
+    if (error instanceof PluginBlockError) {
+      throw new CommerceError("invalid_data", error.message);
+    }
+    throw error;
+  }
   await db
     .update(pluginInstallation)
     .set({ settings: normalized })

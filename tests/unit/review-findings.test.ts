@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { computeAmountTotals } from "../../packages/commerce-core/src/index.ts";
 import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
-import { calculateCartTaxLinesForStore } from "../../packages/commerce/src/services/tax.ts";
+import { calculateCartTaxLinesForStore } from "../../packages/commerce-sales/src/index.ts";
 
 test("original totals are computed before discounts", () => {
   const result = computeAmountTotals({

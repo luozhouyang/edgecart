@@ -8,7 +8,7 @@ import {
   computeDiscounts,
   validateBuyGetApplicationMethod,
   type BuyGetLineInput,
-} from "../../packages/commerce/src/services/promotion.ts";
+} from "../../packages/commerce-sales/src/index.ts";
 
 function line(
   id: string,

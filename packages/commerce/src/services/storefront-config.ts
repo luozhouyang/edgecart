@@ -8,7 +8,7 @@ import {
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, RegionDTO } from "@edgecart/commerce-core";
 
-import { createApiKeyForStore } from "./api-keys";
+import { createApiKeyForStore } from "@edgecart/commerce-sales";
 import { listStorefrontRegions } from "./storefront";
 
 export interface StorefrontConfig {

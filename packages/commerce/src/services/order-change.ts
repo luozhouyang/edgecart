@@ -66,12 +66,14 @@ import type {
   PaymentProviderOptions,
 } from "@edgecart/commerce-core";
 
-import { getCustomerGroupIdsForCustomer } from "./customer-group";
+import {
+  getCustomerGroupIdsForCustomer,
+  calculateCartTaxLinesForStore,
+} from "@edgecart/commerce-sales";
 import { buildOutboxEventStatement } from "./observability";
 import { refundPaymentForStore } from "./payment";
 
 import { resolvePriceForVariant } from "./pricing";
-import { calculateCartTaxLinesForStore } from "./tax";
 
 interface ChangeItemInput {
   id: string;

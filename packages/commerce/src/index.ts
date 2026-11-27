@@ -1,12 +1,10 @@
 export * from "@edgecart/commerce-core";
+export * from "@edgecart/commerce-sales";
 
-export * from "./services/api-keys";
 export * from "./services/cart";
 export * from "./services/catalog";
 export * from "./services/categories";
 export * from "./services/collections";
-export * from "./services/customer";
-export * from "./services/customer-group";
 export * from "./services/email";
 export * from "./services/fulfillment";
 export * from "./services/inventory";
@@ -15,12 +13,7 @@ export * from "./services/order";
 export * from "./services/order-change";
 export * from "./services/payment";
 export * from "./services/pricing";
-export * from "./services/promotion";
-export * from "./services/region";
-export * from "./services/sales-channels";
-export * from "./services/store";
 export * from "./services/storefront";
 export * from "./services/storefront-config";
-export * from "./services/tax";
 export * from "./services/translation";
 export * from "./services/webhook";

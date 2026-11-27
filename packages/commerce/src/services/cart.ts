@@ -42,17 +42,18 @@ import type {
   CartTaxLineDTO,
 } from "@edgecart/commerce-core";
 
-import { getCustomerById } from "./customer";
-import { getCustomerGroupIdsForCustomer } from "./customer-group";
-import { isProductVisibleInSalesChannels } from "./catalog";
-import { resolvePriceForVariant } from "./pricing";
 import {
+  getCustomerById,
+  getCustomerGroupIdsForCustomer,
   addPromotionToCartForStore,
   calculateCartPromotionsForStore,
   removePromotionFromCartForStore,
-} from "./promotion";
-import { calculateCartTaxLinesForStore } from "./tax";
-import { assertSalesChannelsForStore } from "./sales-channels";
+  calculateCartTaxLinesForStore,
+  assertSalesChannelsForStore,
+} from "@edgecart/commerce-sales";
+
+import { isProductVisibleInSalesChannels } from "./catalog";
+import { resolvePriceForVariant } from "./pricing";
 
 /**
  * Upper bound for a single cart line's quantity. Promotions and totals are

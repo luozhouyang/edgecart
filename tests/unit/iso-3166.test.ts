@@ -8,7 +8,7 @@ import {
 } from "../../packages/commerce-core/src/index.ts";
 import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
 
-import { createRegionForStore } from "../../packages/commerce/src/services/region.ts";
+import { createRegionForStore } from "../../packages/commerce-sales/src/index.ts";
 
 test("ISO 3166-1 dictionary covers the officially assigned alpha-2 codes", () => {
   const entries = Object.values(ISO_3166_COUNTRIES);

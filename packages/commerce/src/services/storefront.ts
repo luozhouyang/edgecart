@@ -40,8 +40,12 @@ import {
   type ProductPricingContext,
 } from "./catalog";
 
-import { getCustomerGroupIdsForCustomer } from "./customer-group";
-import { getRegionById, listRegionsForStore } from "./region";
+import {
+  getCustomerGroupIdsForCustomer,
+  getRegionById,
+  listRegionsForStore,
+} from "@edgecart/commerce-sales";
+
 import {
   applyCategoryTranslationsForStore,
   applyCollectionTranslationsForStore,

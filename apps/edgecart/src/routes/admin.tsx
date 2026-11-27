@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Puzzle,
   ShoppingBag,
+  SlidersHorizontal,
   Store,
   ReceiptText,
 } from "lucide-react";
@@ -63,6 +64,14 @@ function AdminLayout() {
           >
             <Puzzle className="h-4 w-4" />
             Plugins
+          </Link>
+          <Link
+            to="/admin/merchant-rules"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Merchant rules
           </Link>
           <Link
             to="/admin/stores"

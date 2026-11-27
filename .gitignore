@@ -55,3 +55,6 @@ apps/edgecart/.next-removed/
 apps/edgecart/old-drizzle-sandboxed/
 apps/edgecart/.sandbox-unlinked/
 apps/edgecart-store-removed/
+
+# Local planning/research docs are intentionally not tracked
+docs/

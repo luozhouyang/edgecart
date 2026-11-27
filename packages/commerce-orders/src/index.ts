@@ -1,2 +1,2 @@
 export * from "./fulfillment";
-export * from "./order";
+export * from "./order/index";

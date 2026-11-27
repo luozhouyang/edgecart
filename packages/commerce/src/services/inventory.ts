@@ -11,7 +11,11 @@ import {
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { chunk, inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
+import {
+  CommerceError,
+  errorMatchesConstraint,
+  isUniqueViolation,
+} from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import { mergeMetadata, type Metadata } from "../common/metadata";
 import type { ListParams } from "../common/pagination";
@@ -865,7 +869,7 @@ export async function createReservationForStore(
       metadata: input.metadata ?? null,
     });
   } catch (error) {
-    if (isInsufficientStock(error)) {
+    if (errorMatchesConstraint(error, "insufficient_stock")) {
       throw new CommerceError("conflict", "Insufficient stock");
     }
     throw error;
@@ -1216,14 +1220,6 @@ async function assertInventoryItem(
   }
 }
 
-function isInsufficientStock(error: unknown): boolean {
-  const message = String(
-    (error as { message?: string; cause?: { message?: string } })?.message ??
-      (error as { cause?: { message?: string } })?.cause?.message ??
-      ""
-  );
-  return /insufficient_stock/i.test(message);
-}
 
 // ---------------------------------------------------------------------------
 // parsers

@@ -26,6 +26,7 @@ interface IdempotencyRow {
     key: string;
     request_path: string;
     request_method: string;
+    request_hash: string | null;
     response_code: number | null;
     response_body: string | null;
     locked_at: number | null;
@@ -39,6 +40,7 @@ interface CompletedResponse {
 type ClaimOutcome =
     | { kind: "claimed"; rowId: string; lockedAt: Date }
     | { kind: "replay"; response: CompletedResponse }
+    | { kind: "mismatch" }
     | { kind: "in_flight" }
     | { kind: "unavailable" };
 
@@ -91,7 +93,7 @@ async function findIdempotencyRow(
     return db
         .prepare(
             `SELECT id, store_id, key, request_path, request_method,
-                    response_code, response_body, locked_at
+                    request_hash, response_code, response_body, locked_at
              FROM idempotency_key
              WHERE store_id = ? AND key = ? AND request_path = ?
              LIMIT 1`
@@ -107,6 +109,8 @@ async function claimIdempotencyKey(
         key: string;
         method: string;
         path: string;
+        /** SHA-256 of the raw body, when the body could be read. */
+        requestHash: string | null;
     }
 ): Promise<ClaimOutcome> {
     for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
@@ -124,6 +128,17 @@ async function claimIdempotencyKey(
         }
 
         if (existing) {
+            // An idempotency key identifies one operation. Reusing it with a
+            // different body is a client bug; replaying the stored response
+            // would silently apply the wrong operation.
+            if (
+                existing.request_hash &&
+                scope.requestHash &&
+                existing.request_hash !== scope.requestHash
+            ) {
+                return { kind: "mismatch" };
+            }
+
             const completed = completedResponse(existing);
             if (completed) {
                 return { kind: "replay", response: completed };
@@ -188,8 +203,8 @@ async function claimIdempotencyKey(
                 .prepare(
                     `INSERT INTO idempotency_key
                         (id, store_id, key, request_path, request_method,
-                         locked_at, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+                         request_hash, locked_at, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
                 )
                 .bind(
                     id,
@@ -197,6 +212,7 @@ async function claimIdempotencyKey(
                     scope.key,
                     scope.path,
                     scope.method,
+                    scope.requestHash,
                     claimedAt.getTime(),
                     claimedAt.getTime(),
                     claimedAt.getTime()
@@ -298,6 +314,29 @@ function replayResponse(
     });
 }
 
+async function hashRequestBody(
+    c: Context<HonoRuntimeContext>
+): Promise<string | null> {
+    try {
+        const raw = await c.req.raw.clone().text();
+        if (!raw) {
+            return null;
+        }
+        const digest = await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(raw)
+        );
+        return Array.from(new Uint8Array(digest))
+            .map((byte) => byte.toString(16).padStart(2, "0"))
+            .join("");
+    } catch (error) {
+        // Hashing is a safety check, not a gate: an unreadable body still
+        // gets normal idempotency behavior.
+        console.error("Failed to hash idempotent request body", error);
+        return null;
+    }
+}
+
 /**
  * Generic Idempotency-Key handling for admin mutations. Checkout
  * (`/store/*`) already implements its own key handling and is left alone.
@@ -338,16 +377,29 @@ export const idempotentAdminMutations = createMiddleware<HonoRuntimeContext>(
         }
 
         const db = env.DB;
+        const requestHash = await hashRequestBody(c);
         const outcome = await claimIdempotencyKey(db, {
             storeId,
             // Method is part of the unique scope without a schema change.
             key: `${method}:${rawKey}`,
             method,
             path: c.req.path,
+            requestHash,
         });
 
         if (outcome.kind === "replay") {
             return replayResponse(c, outcome.response);
+        }
+
+        if (outcome.kind === "mismatch") {
+            return c.json(
+                errorBody(
+                    "invalid_data",
+                    "Idempotency-Key was reused with a different request body",
+                    "idempotency_key_reuse"
+                ),
+                422
+            );
         }
 
         if (outcome.kind === "in_flight") {

@@ -18,6 +18,8 @@ declare namespace Cloudflare {
     DB: D1Database;
     BETTER_AUTH_SECRET: string;
     BETTER_AUTH_URL: string;
+    /** Comma-separated browser origins allowed to call the API (CORS + Better Auth). */
+    TRUSTED_ORIGINS?: string;
     GITHUB_CLIENT_ID: string;
     GITHUB_CLIENT_SECRET: string;
     GOOGLE_CLIENT_ID?: string;
@@ -27,6 +29,15 @@ declare namespace Cloudflare {
     SMTP_USER: string;
     SMTP_PASS: string;
     SMTP_SECURE: string;
+    /**
+     * Cloudflare Email Service binding. The outbox worker uses it to send
+     * order confirmation emails; the main app keeps SMTP for auth mail.
+     */
+    EMAIL?: SendEmail;
+    /** From address for transactional email (required for the EMAIL binding). */
+    EMAIL_FROM?: string;
+    /** Public storefront origin used in email links; falls back to store.domain. */
+    STOREFRONT_URL?: string;
     PAYMENT_WEBHOOK_SECRET?: string;
     STRIPE_SECRET_KEY?: string;
     STRIPE_WEBHOOK_SECRET?: string;

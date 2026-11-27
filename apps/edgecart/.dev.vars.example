@@ -3,6 +3,9 @@
 
 BETTER_AUTH_SECRET=replace-with-openssl-rand-base64-32
 BETTER_AUTH_URL=http://localhost:3000
+# Comma-separated browser origins allowed to call the API (CORS + Better
+# Auth). Defaults to http://localhost:3000 and the upstream demo origin.
+TRUSTED_ORIGINS=http://localhost:3000
 
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
@@ -16,6 +19,15 @@ SMTP_PORT=465
 SMTP_USER=
 SMTP_PASS=
 SMTP_SECURE=false
+
+# Order confirmation email (sent by workers/outbox, not the main app).
+# Locally the `send_email` binding is emulated: sent mail appears in the Local
+# Explorer. Set EMAIL_FROM to enable it, e.g. orders@yourdomain.com.
+EMAIL_FROM=
+# Optional origin for order links in email; falls back to the store domain.
+STOREFRONT_URL=
+# The outbox worker reads its own copy of the SMTP_* secrets when deployed;
+# locally `wrangler dev` uses this file for both workers.
 
 # Required for POST /api/payments/webhooks/:provider (manual provider)
 PAYMENT_WEBHOOK_SECRET=

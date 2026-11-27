@@ -241,6 +241,48 @@ describe("admin fulfillment routes", () => {
   });
 });
 
+describe("admin outbox drain", () => {
+  test("fans out webhook and email rows for drained events", async () => {
+    const now = Date.now();
+    await env.DB.prepare(
+      `insert into outbox_event
+         (id, store_id, event_type, aggregate_type, aggregate_id, payload,
+          status, attempts, available_at, created_at, updated_at)
+       values (?, ?, 'order.created', 'order', ?, ?, 'pending', 0, ?, ?, ?)`
+    )
+      .bind(
+        "obx_manual_drain",
+        storeId,
+        "ord_admin_http",
+        JSON.stringify({ order_id: "ord_admin_http" }),
+        now - 1_000,
+        now - 1_000,
+        now - 1_000
+      )
+      .run();
+
+    const res = await adminRequest("/outbox-events/drain?limit=10", {
+      method: "POST",
+    });
+    expect(res.status).toBe(200);
+
+    const delivery = await env.DB.prepare(
+      `select recipient, status, template from email_delivery
+       where order_id = 'ord_admin_http'`
+    ).first<{ recipient: string; status: string; template: string }>();
+    expect(delivery).toMatchObject({
+      recipient: OWNER_EMAIL,
+      status: "pending",
+      template: "order_confirmation",
+    });
+
+    const event = await env.DB.prepare(
+      "select status from outbox_event where id = 'obx_manual_drain'"
+    ).first<{ status: string }>();
+    expect(event?.status).toBe("processed");
+  });
+});
+
 describe("admin idempotency", () => {
   test("replays a mutation with the same Idempotency-Key", async () => {
     const key = "idem-fulfill-1";
@@ -269,6 +311,37 @@ describe("admin idempotency", () => {
     const list = await adminRequest("/orders/ord_admin_http/fulfillments");
     const listBody = (await list.json()) as { fulfillments: unknown[] };
     expect(listBody.fulfillments).toHaveLength(1);
+  });
+
+  test("rejects reusing a key with a different request body", async () => {
+    const key = "idem-body-mismatch";
+    const first = await adminRequest(
+      "/orders/ord_admin_http/fulfillments",
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({
+          items: [{ id: lineId, quantity: 1 }],
+          requires_shipping: false,
+        }),
+      }
+    );
+    expect(first.status).toBe(201);
+
+    const mismatch = await adminRequest(
+      "/orders/ord_admin_http/fulfillments",
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({
+          items: [{ id: lineId, quantity: 2 }],
+          requires_shipping: false,
+        }),
+      }
+    );
+    expect(mismatch.status).toBe(422);
+    const body = (await mismatch.json()) as { code: string };
+    expect(body.code).toBe("idempotency_key_reuse");
   });
 
   test("a different key performs a second mutation", async () => {

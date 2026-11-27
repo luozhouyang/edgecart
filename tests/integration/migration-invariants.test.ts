@@ -373,3 +373,41 @@ test("order guards reject double cancel and captured-money cancel", async () => 
   await seedRefund("r4", "p3", 100);
   await run(`update "order" set status = 'canceled' where id = 'ord_3'`);
 });
+
+test("a reservation can only be split once", async () => {
+  await env.DB.batch([
+    env.DB.prepare(
+      "insert into stock_location (id, store_id, name) values ('loc_split', ?, 'Split')"
+    ).bind(STORE_ID),
+    env.DB.prepare(
+      "insert into inventory_item (id, store_id, sku) values ('item_split', ?, 'SKU-SPLIT')"
+    ).bind(STORE_ID),
+    env.DB.prepare(
+      `insert into inventory_level
+         (id, store_id, inventory_item_id, location_id, stocked_quantity, reserved_quantity)
+       values ('lev_split', ?, 'item_split', 'loc_split', 10, 2)`
+    ).bind(STORE_ID),
+    env.DB.prepare(
+      `insert into reservation_item
+         (id, store_id, inventory_item_id, location_id, quantity)
+       values ('res_split', ?, 'item_split', 'loc_split', 2)`
+    ).bind(STORE_ID),
+    env.DB.prepare(
+      `insert into reservation_item
+         (id, store_id, inventory_item_id, location_id, quantity, split_from)
+       values ('res_child_1', ?, 'item_split', 'loc_split', 1, 'res_split')`
+    ).bind(STORE_ID),
+  ]);
+
+  // Concurrent fulfillments that both consumed the same unresolved
+  // reservation must not both create a remainder row: the second split
+  // aborts, so reserved_quantity cannot be inflated.
+  await expect(
+    run(
+      `insert into reservation_item
+         (id, store_id, inventory_item_id, location_id, quantity, split_from)
+       values ('res_child_2', ?, 'item_split', 'loc_split', 1, 'res_split')`,
+      STORE_ID
+    )
+  ).rejects.toThrow(/UNIQUE constraint/);
+});

@@ -1,5 +1,5 @@
 {
-  "name": "edgecart",
+  "name": "edgecart-monorepo",
   "version": "0.1.0",
   "private": true,
   "description": "EdgeCart — commerce admin + storefront on Cloudflare",

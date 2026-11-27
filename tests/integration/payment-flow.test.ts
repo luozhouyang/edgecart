@@ -1222,6 +1222,96 @@ describe("stripe webhook reconciliation", () => {
     expect(lateEvent.processedAt).not.toBeNull();
   });
 
+  test("retries a refund that arrives before its capture instead of dropping it", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection();
+    const fake = createFakeExternalProvider();
+    const options = {
+      resolveProvider: (providerId: string) =>
+        providerId === "fake" ? fake.provider : undefined,
+    };
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      { provider_id: "fake" },
+      options
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id,
+      options
+    );
+    const paymentId = authorized.payments[0].id;
+
+    // The payment is authorized but the capture has not been recorded yet.
+    const object = {
+      id: "re_early",
+      object: "refund",
+      status: "succeeded",
+      amount: 2_500,
+      payment_intent: "pi_authorized",
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_early",
+        idempotency_key: "early:1",
+      },
+    };
+    const event: PaymentWebhookEvent = {
+      id: "evt_refund_early",
+      type: "refund.updated",
+      data: { object },
+      raw: {
+        id: "evt_refund_early",
+        type: "refund.updated",
+        data: { object },
+      },
+    };
+
+    // Stripe does not guarantee ordering: the refund arrived first. The
+    // handler must reject so the provider retries, not acknowledge and lose
+    // the refund permanently.
+    await expect(
+      handlePaymentWebhookEvent(db, "stripe", event)
+    ).rejects.toThrow(/not recorded yet/i);
+
+    const [unprocessed] = await db
+      .select()
+      .from(paymentWebhookEvent)
+      .where(eq(paymentWebhookEvent.eventId, "evt_refund_early"));
+    expect(unprocessed.processedAt).toBeNull();
+    expect(
+      (await getPaymentCollectionForStore(db, storeId, collectionId))
+        .refunded_amount
+    ).toBe(0);
+
+    // The capture is recorded, then the provider retries the same event id.
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      { amount: 10_000 },
+      options
+    );
+    const retried = await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      event
+    );
+    expect(retried.processed).toBe(true);
+    expect(retried.duplicate).toBe(false);
+
+    const collection = await getPaymentCollectionForStore(
+      db,
+      storeId,
+      collectionId
+    );
+    expect(collection.refunded_amount).toBe(2_500);
+    expect(collection.payments[0].refunds).toHaveLength(1);
+  });
+
   test("resolves a dashboard refund from the provider intent id", async () => {
     const { db, storeId, collectionId } = await seedPaymentCollection();
     const fake = createFakeExternalProvider();

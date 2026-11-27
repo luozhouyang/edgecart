@@ -184,6 +184,13 @@ export const reservationItem = sqliteTable(
     externalId: text("external_id"),
     description: text("description"),
     createdBy: text("created_by"),
+    /**
+     * Set when this row is the remainder of a partially consumed
+     * reservation. The unique index below makes concurrent fulfillments of
+     * the same line conflict instead of both splitting the same reservation
+     * (which would overstate `reserved_quantity`).
+     */
+    splitFrom: text("split_from"),
     metadata: text("metadata", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
@@ -204,6 +211,9 @@ export const reservationItem = sqliteTable(
     ),
     index("ix_reservation_item_line_item_id").on(table.lineItemId),
     index("ix_reservation_item_deleted_at").on(table.deletedAt),
+    uniqueIndex("uq_reservation_item_split")
+      .on(table.splitFrom)
+      .where(sql`split_from is not null`),
   ]
 );
 

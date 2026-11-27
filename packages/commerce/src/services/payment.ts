@@ -11,7 +11,11 @@ import {
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { inChunks } from "../common/chunks";
-import { CommerceError, isUniqueViolation } from "../common/errors";
+import {
+  CommerceError,
+  errorMatchesConstraint,
+  isUniqueViolation,
+} from "../common/errors";
 import { ID_PREFIX, newId } from "../common/id";
 import type { ListParams } from "../common/pagination";
 import {
@@ -1796,6 +1800,52 @@ async function processStripeRefundEvent(
     return;
   }
 
+  // Stripe does not guarantee webhook ordering: a refund can arrive before
+  // the capture it refunds (for example a dashboard capture followed
+  // immediately by a dashboard refund). The database trigger rejects an
+  // over-refund, but retrying is the right response when the capture is
+  // simply not recorded yet; dropping the event would lose the refund
+  // permanently.
+  if (status === "succeeded") {
+    const [captureRows, succeededRefundRows] = await Promise.all([
+      db
+        .select({ amount: capture.amount })
+        .from(capture)
+        .where(eq(capture.paymentId, paymentId)),
+      db
+        .select({ id: refund.id, amount: refund.amount })
+        .from(refund)
+        .where(
+          and(
+            eq(refund.paymentId, paymentId),
+            eq(refund.status, "succeeded")
+          )
+        ),
+    ]);
+    const capturedTotal = captureRows.reduce(
+      (sum, row) => sum + row.amount,
+      0
+    );
+    const otherRefunded = succeededRefundRows
+      .filter((row) => row.id !== existing?.id)
+      .reduce((sum, row) => sum + row.amount, 0);
+
+    if (otherRefunded + amount > capturedTotal) {
+      if (amount > capturedTotal) {
+        throw new CommerceError(
+          "conflict",
+          "Captured payment is not recorded yet; retrying refund bookkeeping"
+        );
+      }
+      // Another succeeded refund already consumed the balance; recording
+      // this one would corrupt the invariant.
+      console.error(
+        `Ignoring refund ${providerRefundId}: it exceeds the remaining captured amount`
+      );
+      return;
+    }
+  }
+
   const collection = await getCollectionRow(
     db,
     storeId,
@@ -1907,7 +1957,7 @@ async function processStripeRefundEvent(
       // consumed the balance, so recording this one would corrupt the
       // invariant; ack the event and leave an audit line instead. Throwing
       // would make the provider retry an event that can never succeed.
-      if (isCaptureAmountExceeded(error)) {
+      if (errorMatchesConstraint(error, "payment_amount_exceeded")) {
         console.error(
           `Ignoring refund ${providerRefundId} status update: it exceeds the captured amount`
         );
@@ -1916,23 +1966,6 @@ async function processStripeRefundEvent(
       throw error;
     }
   }
-}
-
-function isCaptureAmountExceeded(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5; depth += 1) {
-    if (typeof current !== "object" || current === null) {
-      return false;
-    }
-    const message = String(
-      (current as { message?: unknown }).message ?? ""
-    );
-    if (message.includes("payment_amount_exceeded")) {
-      return true;
-    }
-    current = (current as { cause?: unknown }).cause;
-  }
-  return false;
 }
 
 /**

@@ -879,6 +879,9 @@ export async function createFulfillmentForStore(
           externalId: reservation.externalId,
           description: reservation.description,
           createdBy: reservation.createdBy,
+          // Unique per source reservation: a concurrent fulfillment that
+          // read the same unresolved row aborts instead of double-splitting.
+          splitFrom: reservation.id,
           metadata: {
             ...(reservation.metadata ?? {}),
             split_from: reservation.id,

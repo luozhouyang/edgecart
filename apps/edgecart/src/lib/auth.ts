@@ -4,6 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "@/db/schemas";
 import { emails } from "./smtp";
+import { trustedOrigins } from "./trusted-origins";
 
 export const authServer = async () => {
     const db = drizzle(env.DB, { schema });
@@ -12,7 +13,7 @@ export const authServer = async () => {
         appName: "edgecart",
         baseURL: env.BETTER_AUTH_URL,
         secret: env.BETTER_AUTH_SECRET,
-        trustedOrigins: ["http://localhost:3000", "https://edgecart.uagents.app"],
+        trustedOrigins: trustedOrigins(),
         //...
         database: drizzleAdapter(db, {
             provider: "sqlite"

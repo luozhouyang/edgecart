@@ -1,55 +1,33 @@
 import { toPlainText } from '@react-email/render';
 import { User } from "better-auth";
-import nodemailer from "nodemailer";
+import { createEmailTransportFromEnv } from "@/lib/emails/transport";
 
-// Create reusable transporter object using SMTP transport
-const createTransporter = (env: CloudflareEnv) => {
-    const config = {
-        host: env.SMTP_HOST,
-        port: parseInt(env.SMTP_PORT || '465'),
-        secure: env.SMTP_SECURE === 'true',
-        auth: {
-            user: env.SMTP_USER,
-            pass: env.SMTP_PASS,
-        },
-        defaults: {
-            from: env.SMTP_USER,
-        }
-    }
-    console.log(`SMTP: ${config.host}:${config.port} secure=${config.secure}`)
-    return nodemailer.createTransport(config)
-}
-
+/**
+ * Better Auth mail (verification, password reset).
+ *
+ * Order confirmations are sent by the outbox worker; both paths share the
+ * transport factory in `lib/emails/transport.ts`, so the `send_email` binding
+ * and SMTP configuration are interpreted identically. Local development
+ * without a configured transport logs and skips instead of failing sign-up.
+ */
 async function sendEmail({ to, subject, html, text }: {
     to: string,
     subject: string,
     html: string,
     text: string,
 }, env: CloudflareEnv) {
-    // Local development without SMTP: don't fail auth flows, just log the link.
-    if (!env.SMTP_HOST || !env.SMTP_USER) {
-        console.warn(`[email skipped] no SMTP configured; to=${to} subject=${subject}`)
+    const transport = createEmailTransportFromEnv(env);
+
+    if (!transport) {
+        console.warn(`[email skipped] no email transport configured; to=${to} subject=${subject}`)
         return { success: true as const, skipped: true as const }
     }
 
     try {
-        const transporter = createTransporter(env)
+        const result = await transport.send({ to, subject, html, text });
+        console.log('Email sent successfully:', result.messageId)
 
-        // Verify SMTP connection configuration
-        await transporter.verify()
-
-        const mailOptions = {
-            from: env.SMTP_USER,
-            to,
-            subject,
-            html: html, // HTML content
-            text: text, // Plain text fallback (strip HTML tags)
-        }
-
-        const info = await transporter.sendMail(mailOptions)
-        console.log('Email sent successfully:', info.messageId)
-
-        return { success: true, messageId: info.messageId }
+        return { success: true, messageId: result.messageId }
     } catch (error) {
         console.error('Error sending email:', error)
         throw new Error(`Failed to send email: ${error instanceof Error ? error.message : 'Unknown error'}`)

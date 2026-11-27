@@ -4,6 +4,7 @@ import {
     isCommerceError,
 } from "@edgecart/commerce";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
+import { trustedOrigins } from "@/lib/trusted-origins";
 import { fieldSelection } from "@/server/middlewares/fields";
 import { idempotentAdminMutations } from "@/server/middlewares/idempotency";
 import {
@@ -44,7 +45,9 @@ const app = new Hono<HonoRuntimeContext>().basePath("/api");
 app.use(
     "*",
     cors({
-        origin: ["http://localhost:3000", "https://edgecart.uagents.app"],
+        // Self-hosted deployments set TRUSTED_ORIGINS; unknown origins get no
+        // CORS headers, so a browser cannot read credentialed responses.
+        origin: (origin) => (trustedOrigins().includes(origin) ? origin : null),
         allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowHeaders: [
             "Content-Type",

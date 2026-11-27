@@ -32,6 +32,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check commerce package boundaries
+        run: node scripts/check-commerce-boundaries.mjs
+
+      - name: Check commerce facade exports
+        run: node packages/commerce/scripts/check-exports.mjs --check
+
       - name: Typecheck
         run: pnpm typecheck
 

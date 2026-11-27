@@ -6,7 +6,7 @@
   "description": "Applies a merchant-configured order discount. Example plugin for the EdgeCart sandboxed runtime.",
   "license": "MIT",
   "runtime": "sandboxed",
-  "capabilities": ["discounts:propose"],
+  "capabilities": ["discounts:propose", "settings", "admin:ui"],
   "hooks": ["cart:calculate"],
   "admin": {
     "settings": [

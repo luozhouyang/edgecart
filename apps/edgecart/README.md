@@ -596,8 +596,8 @@ the same self-hosted operator model):
 | `POST` | `/api/plugins/installs` | Install `{release_id, trust_hash, granted_capabilities}` |
 | `GET` | `/api/plugins/installs/:id` | Installation detail |
 | `POST` | `/api/plugins/installs/:id/enable` / `disable` | Toggle hooks |
-| `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB) |
-| `DELETE` | `/api/plugins/installs/:id` | Uninstall (soft delete) |
+| `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB); `secret` fields are write-only |
+| `DELETE` | `/api/plugins/installs/:id` | Uninstall (hard delete; frees the store/plugin slot) |
 | `GET` | `/api/plugins/installs/:id/invocations?limit=50` | Recent invocation audit |
 | `GET`/`POST` | `/api/plugin-registry/publishers` | List/create publishers |
 | `POST`/`DELETE` | `/api/plugin-registry/publishers/:id/keys` | Create a one-time API key / revoke |
@@ -618,7 +618,9 @@ Storefront routes (publishable key required):
   sandbox without `allow-same-origin`.
 - `POST /api/store/plugins/forms/:installId/:formId` validates the submitted
   values against the manifest and invokes the `storefront:action` hook in the
-  sandboxed plugin. The host never echoes raw plugin errors.
+  sandboxed plugin. The host never echoes raw plugin errors. Request bodies
+  are capped while streaming, and the per-store UI response is `private` so a
+  shared cache cannot mix stores.
 
 Hooks wired today:
 
@@ -631,8 +633,8 @@ Hooks wired today:
   writes, so a blocked checkout leaves no side effects.
 - `storefront:action` handles declarative form submissions.
 - Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
-  `order:cancelled`, `refund:created`, `customer:created`, `inventory:low`,
-  `cart:abandoned`) reuse the transactional outbox. `plugin_delivery` rows are
+  `order:cancelled`, `refund:created`) reuse the transactional outbox.
+  `plugin_delivery` rows are
   fanned out per active installation (unique per event), claimed with a lease,
   retried with exponential backoff, and purged after 30 days. Delivery is
   at-least-once, so plugins must deduplicate by `event_id`.
@@ -647,8 +649,16 @@ Registry publishing:
 - `packages/plugin-cli` provides `keygen`, `validate`, and `publish`; run it
   with Node's type stripping, e.g.
   `node --experimental-strip-types packages/plugin-cli/bin/edgecart-plugin.mjs keygen`.
-- Yanking a release is the kill switch: new installs/upgrades are rejected and
-  active installations stop receiving hooks.
+- A plugin id is bound to the first publisher that released it; a manifest
+  `publisher.name` must match the authenticated publisher, so one publisher
+  cannot impersonate another or take over an existing install base. Bundle
+  keys are content-addressed and an upload is only deleted when the request
+  created it, so a retried publish never removes a bundle stores still run.
+- Yanking a release is the kill switch: new installs/upgrades are rejected,
+  active installations stop receiving hooks, and host calls made with a token
+  signed before the yank are rejected too. Only approved, non-yanked releases
+  can be installed or upgraded, and the kernel re-checks that the R2 bundle
+  exists before install/upgrade.
 
 Merchant customization:
 
@@ -726,10 +736,21 @@ runbook and security invariants.
   before shipping). Partial and repeated fulfillments are supported; the UI
   offers "fulfill all open items".
 - Plugin registry operations are intentionally self-hosted/single-operator:
-  store admins act as registry operators. A public marketplace, per-publisher
-  billing, percentage canaries and a separate platform-admin role are not
-  implemented. Upgrades and rollbacks are consented full-release transitions;
-  the kill switch is release yank.
+  store admins act as registry operators, so in a multi-store deployment any
+  store admin can review/yank releases used by all stores. A public
+  marketplace, per-publisher billing, percentage canaries and a separate
+  platform-admin role are not implemented. Upgrades and rollbacks are
+  consented full-release transitions; the kill switch is release yank.
+- Plugin `secret` settings are stored in the app D1 (at-rest encryption is not
+  implemented yet), but they are write-only in the admin API and are never
+  serialized into a plugin invocation. Host-side egress injection for plugin
+  secrets is future work; until then plugins cannot read secret settings.
+- Plugin `httpFetch` rejects private, loopback, link-local, metadata, unique-
+  local and IPv4-mapped destinations by URL literal. DNS rebinding cannot be
+  detected inside Workers, so `allowedHosts` must still name hosts you trust.
+- The kernel `/v1` publisher API has no rate-limit binding of its own; expose
+  it behind a WAF/rate-limit rule in public deployments. Request bodies and
+  plugin responses are streamed with hard byte caps.
 - Merchant customization is the deterministic rule DSL. Arbitrary merchant
   JavaScript, Durable Object facets, and hard monthly invocation quotas are
   not implemented; `plugin_usage` records monthly counters for future

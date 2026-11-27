@@ -19,6 +19,8 @@
 > - 当前仓库差异和新路线见 [`commerce-plugin-mechanism-plan.md`](commerce-plugin-mechanism-plan.md)。
 
 > **2026-11-27 实施进度**：P0/P1 基础之外，P2–P5 的代码已落地：Admin 插件页/Block/订单面板/设置与调用日志，Storefront slot/表单/iframe/独立 assets Worker，私有 registry（Publisher、哈希 API key、Ed25519 签名、审核、yank、升级/回滚、CLI），商家规则 DSL + 版本/激活/模拟器 + 宿主校验，`plugin_usage` 月度计数。仍明确不在本次范围：公开插件市场、publisher 结算、平台管理员角色、百分比灰度、商家任意 JS/DO facet、硬配额/计费。运营与安全不变量见 [`plugin-platform-operations.md`](plugin-platform-operations.md)，接口与本地运行见 `apps/edgecart/README.md` 的 Plugins 一节。
+>
+> **2026-11-27 审查收尾**：已完成一轮严格的业务逻辑、安全边界、性能/并发与测试覆盖审查，修复项与保留风险见 [`docs/reviews/plugin-platform-review-2026-11.md`](../reviews/plugin-platform-review-2026-11.md)。
 
 
 ## 0. 一页纸总览

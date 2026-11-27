@@ -29,9 +29,19 @@ export interface PluginLogger {
  * The narrow RPC surface a sandboxed plugin receives. Every method takes the
  * short-lived invocation token; the kernel verifies it before touching data.
  */
+export interface PluginSettingsView {
+  settings: Record<string, unknown>;
+  secret_configured: Record<string, boolean>;
+}
+
 export interface PluginHostBinding {
   catalogGetProduct(token: string, id: string): Promise<unknown>;
   cartGet(token: string): Promise<unknown>;
+  settingsGet(token: string): Promise<PluginSettingsView>;
+  settingsSet(
+    token: string,
+    settings: Record<string, unknown>
+  ): Promise<PluginSettingsView>;
   storageGet(
     token: string,
     collection: string,
@@ -108,6 +118,10 @@ export interface PluginContext<Config = Record<string, unknown>> {
   };
   cart: {
     get(): Promise<unknown>;
+  };
+  settings: {
+    get(): Promise<PluginSettingsView>;
+    set(settings: Record<string, unknown>): Promise<PluginSettingsView>;
   };
   http: {
     fetch(
@@ -210,6 +224,10 @@ function createPluginContext<Config>(
     },
     cart: {
       get: () => requireHost().cartGet(token),
+    },
+    settings: {
+      get: () => requireHost().settingsGet(token),
+      set: (settings) => requireHost().settingsSet(token, settings),
     },
     http: {
       fetch: (url, init) =>

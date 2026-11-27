@@ -36,12 +36,15 @@ import { MAX_SYNC_PLUGINS_PER_HOOK } from "./limits";
 import { getReleaseManifest } from "./manifest-cache";
 import {
   PluginBlockError,
-  mergeSecretSettingUpdates,
   parseAdminConfig,
   redactSettingsValues,
-  validateSettingsValues,
   type SettingField,
 } from "@edgecart/plugin-blocks";
+import {
+  changedSettingKeys,
+  normalizePluginSettingsUpdate,
+  settingsSchemaForManifest,
+} from "./settings";
 
 const BUNDLE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 export const MAX_PLUGIN_INSTALLATIONS_PER_STORE = 25;
@@ -146,7 +149,8 @@ function withheldInstallationDTO(
 function validateGrantedCapabilities(
   manifest: PluginManifest,
   granted: string[]
-): PluginCapability[] {  const grantedSet = new Set(granted);
+): PluginCapability[] {
+  const grantedSet = new Set(granted);
   for (const capability of grantedSet) {
     if (!manifest.capabilities.includes(capability as PluginCapability)) {
       throw new CommerceError(
@@ -188,6 +192,30 @@ function validateGrantedCapabilities(
   // time so the consent screen lists everything the plugin can render or
   // configure.
   const admin = isRecord(manifest.admin) ? manifest.admin : undefined;
+  const adminPages = (() => {
+    try {
+      return parseAdminConfig(manifest.admin).pages;
+    } catch (error) {
+      if (error instanceof PluginBlockError) {
+        throw new CommerceError("invalid_data", error.message);
+      }
+      throw error;
+    }
+  })();
+  if (adminPages.length > 0) {
+    if (!grantedSet.has("admin:ui")) {
+      throw new CommerceError(
+        "invalid_data",
+        "Admin console pages require the admin:ui capability"
+      );
+    }
+    if (!manifest.hooks.includes("admin:interaction")) {
+      throw new CommerceError(
+        "invalid_data",
+        "Admin console pages require the admin:interaction hook"
+      );
+    }
+  }
   if (
     admin &&
     (Array.isArray(admin.settings) && admin.settings.length > 0) &&
@@ -790,21 +818,12 @@ export async function updatePluginInstallationSettings(
   // The manifest's settings schema is the server-side contract; the admin UI
   // validates too, but API clients must not be able to store arbitrary
   // settings that a plugin later reads as config.
-  let normalized: Record<string, unknown>;
-  try {
-    const schema = parseAdminConfig(manifest.admin).settings;
-    // Secrets are write-only: an omitted secret, or the redaction sentinel
-    // echoed by the admin form, preserves the stored value.
-    normalized = validateSettingsValues(
-      schema,
-      mergeSecretSettingUpdates(schema, settings, installation.settings)
-    );
-  } catch (error) {
-    if (error instanceof PluginBlockError) {
-      throw new CommerceError("invalid_data", error.message);
-    }
-    throw error;
-  }
+  const schema = settingsSchemaForManifest(manifest);
+  const normalized = normalizePluginSettingsUpdate(
+    schema,
+    settings,
+    installation.settings
+  );
   await db
     .update(pluginInstallation)
     .set({ settings: normalized })
@@ -820,7 +839,9 @@ export async function updatePluginInstallationSettings(
     actorId,
     action: "plugin.settings.update",
     // Values may hold secrets; only the changed keys are recorded.
-    detail: { keys: Object.keys(normalized).sort() },
+    detail: {
+      keys: changedSettingKeys(installation.settings, normalized),
+    },
   });
   return await getPluginInstallation(db, storeId, installId);
 }

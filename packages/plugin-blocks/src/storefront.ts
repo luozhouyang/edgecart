@@ -8,6 +8,10 @@ import {
   parseSettingsSchema,
   type SettingField,
 } from "./settings";
+import {
+  parseAdminPages,
+  type AdminPageDefinition,
+} from "./admin";
 
 /**
  * Storefront slot contract. Slot names are host-owned; a plugin may only
@@ -30,6 +34,7 @@ export interface StorefrontConfig {
 }
 
 export interface AdminConfig {
+  pages: AdminPageDefinition[];
   settings: SettingField[];
   blocks: Block[];
   orderPanel: Block[];
@@ -80,15 +85,21 @@ export function parseStorefrontConfig(input: unknown): StorefrontConfig {
 /** Parses the `admin` manifest section. */
 export function parseAdminConfig(input: unknown): AdminConfig {
   if (input === undefined || input === null) {
-    return { settings: [], blocks: [], orderPanel: [] };
+    return { pages: [], settings: [], blocks: [], orderPanel: [] };
   }
   if (!isRecord(input)) fail("admin", "must be an object");
   for (const key of Object.keys(input)) {
-    if (key !== "settings" && key !== "blocks" && key !== "orderPanel") {
+    if (
+      key !== "pages" &&
+      key !== "settings" &&
+      key !== "blocks" &&
+      key !== "orderPanel"
+    ) {
       fail(`admin.${key}`, "unknown field");
     }
   }
   return {
+    pages: parseAdminPages(input.pages),
     settings:
       input.settings === undefined
         ? []

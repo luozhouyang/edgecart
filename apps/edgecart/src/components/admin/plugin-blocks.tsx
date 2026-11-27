@@ -10,7 +10,6 @@ import {
   type FormBlock,
   type FormField,
   type HeadingBlock,
-  type IframeBlock,
   type LinkBlock,
   type TableBlock,
 } from "@edgecart/plugin-blocks";
@@ -18,9 +17,9 @@ import { useId } from "react";
 
 /**
  * Renders declarative plugin UI. Every plugin-provided value becomes a React
- * text node or an attribute; nothing is interpreted as HTML. Forms are
- * read-only because the admin has no plugin form endpoint, and iframes are
- * sandboxed without same-origin access.
+ * text node or an attribute; nothing is interpreted as HTML. Admin blocks are
+ * read-only: forms and iframes are rejected by the parser, and interactive
+ * consoles use the host-rendered Block Kit renderer instead.
  */
 export function PluginBlocks({ blocks }: { blocks: Block[] }) {
   if (blocks.length === 0) {
@@ -67,8 +66,6 @@ function PluginBlock({ block }: { block: Block }) {
       return <LinkView block={block} />;
     case "form":
       return <FormView block={block} />;
-    case "iframe":
-      return <IframeView block={block} />;
     default:
       return null;
   }
@@ -339,27 +336,6 @@ function FormView({ block }: { block: FormBlock }) {
         This form is read-only in the admin.
       </p>
     </div>
-  );
-}
-
-function IframeView({ block }: { block: IframeBlock }) {
-  if (!isSafeBlockUrl(block.src)) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        This embedded view uses an unsupported URL.
-      </p>
-    );
-  }
-  return (
-    <iframe
-      src={block.src}
-      title={block.title}
-      height={block.height ?? 480}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      sandbox="allow-scripts allow-forms"
-      className="w-full rounded-lg border bg-background"
-    />
   );
 }
 

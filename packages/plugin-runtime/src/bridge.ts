@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import {
   CommerceError,
+  appliedRowCount,
   pluginInstallation,
   pluginRelease,
   type CommerceDatabase,
@@ -16,6 +17,14 @@ import {
   type PluginManifest,
 } from "@edgecart/plugin-sdk";
 import { getReleaseManifest } from "./manifest-cache";
+import { recordPluginAudit } from "./installations";
+import {
+  assertPluginSettingsSchema,
+  changedSettingKeys,
+  normalizePluginSettingsUpdate,
+  pluginSettingsView,
+  settingsSchemaForManifest,
+} from "./settings";
 import {
   PluginTokenError,
   verifyInvocationToken,
@@ -271,6 +280,66 @@ export class PluginHost extends WorkerEntrypoint<
       context.claims.storeId,
       key
     );
+  }
+
+  /**
+   * Reads the installation's own settings. Secret fields are returned as the
+   * redaction sentinel plus a `secret_configured` flag; the plugin never
+   * receives a stored secret it did not write in this request.
+   */
+  async settingsGet(token: string): Promise<{
+    settings: Record<string, unknown>;
+    secret_configured: Record<string, boolean>;
+  }> {
+    const context = await this.#authorize(token, "settings");
+    const schema = settingsSchemaForManifest(context.manifest);
+    assertPluginSettingsSchema(schema);
+    return pluginSettingsView(schema, context.installation.settings);
+  }
+
+  /**
+   * Writes settings with the same schema and write-only secret rules as the
+   * admin API. Omitting a secret (or echoing the sentinel) preserves the
+   * stored value; an explicit new value rotates it.
+   */
+  async settingsSet(
+    token: string,
+    settings: unknown
+  ): Promise<{
+    settings: Record<string, unknown>;
+    secret_configured: Record<string, boolean>;
+  }> {
+    const context = await this.#authorize(token, "settings");
+    const schema = settingsSchemaForManifest(context.manifest);
+    assertPluginSettingsSchema(schema);
+    const normalized = normalizePluginSettingsUpdate(
+      schema,
+      settings,
+      context.installation.settings
+    );
+    const result = await this.#db()
+      .update(pluginInstallation)
+      .set({ settings: normalized, updatedAt: new Date() })
+      .where(
+        and(
+          eq(pluginInstallation.id, context.claims.installId),
+          eq(pluginInstallation.storeId, context.claims.storeId),
+          eq(pluginInstallation.status, "active")
+        )
+      )
+      .run();
+    if (appliedRowCount(result) !== 1) {
+      throw new Error("INSTALL_INACTIVE");
+    }
+    await recordPluginAudit(this.#db(), {
+      storeId: context.claims.storeId,
+      installId: context.claims.installId,
+      action: "plugin.settings.plugin_update",
+      detail: {
+        keys: changedSettingKeys(context.installation.settings, normalized),
+      },
+    });
+    return pluginSettingsView(schema, normalized);
   }
 
   async httpFetch(

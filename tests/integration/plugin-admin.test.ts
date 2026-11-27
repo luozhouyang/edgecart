@@ -1,0 +1,576 @@
+import { beforeEach, describe, expect, test } from "vitest";
+import { eq } from "drizzle-orm";
+
+import {
+  pluginAuditLog,
+  pluginInstallation,
+  pluginInvocation,
+  pluginRelease,
+  type CommerceDatabase,
+} from "../../packages/commerce-core/src/index.ts";
+import {
+  parsePluginManifest,
+  type PluginManifest,
+} from "../../packages/plugin-sdk/src/index.ts";
+import { REDACTED_SETTING_VALUE } from "../../packages/plugin-blocks/src/index.ts";
+import {
+  getPluginInstallation,
+  installPluginRelease,
+  invokeAdminInteraction,
+  publishPluginRelease,
+  setPluginInstallationEnabled,
+  updatePluginInstallationSettings,
+  type PluginRunner,
+} from "../../packages/plugin-runtime/src/index.ts";
+import {
+  assertPluginSettingsSchema,
+  changedSettingKeys,
+  normalizePluginSettingsUpdate,
+  pluginSettingsView,
+  settingsSchemaForManifest,
+} from "../../packages/plugin-runtime/src/settings.ts";
+import { resetDatabase, seedPricedVariant } from "./helpers";
+
+const TOKEN_SECRET = "{{SECRET_admin_token}}";
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value)
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function manifest(
+  overrides: Partial<PluginManifest> = {}
+): PluginManifest {
+  return parsePluginManifest({
+    schemaVersion: 1,
+    id: "acme.console",
+    name: "Acme Console",
+    version: "1.0.0",
+    runtime: "sandboxed",
+    capabilities: ["admin:ui", "settings"],
+    hooks: ["admin:interaction"],
+    admin: {
+      pages: [
+        { path: "overview", label: "Overview" },
+        { path: "settings", label: "Settings" },
+      ],
+      settings: [
+        { name: "mode", label: "Mode", type: "select", options: [
+          { label: "Live", value: "live" },
+          { label: "Test", value: "test" },
+        ] },
+        { name: "api_key", label: "API key", type: "secret" },
+      ],
+    },
+    ...overrides,
+  });
+}
+
+let db: CommerceDatabase;
+let storeId = "";
+
+beforeEach(async () => {
+  await resetDatabase();
+  const seeded = await seedPricedVariant();
+  db = seeded.db;
+  storeId = seeded.storeId;
+});
+
+async function publish(pluginManifest: PluginManifest) {
+  return await publishPluginRelease({
+    db,
+    manifest: pluginManifest,
+    bundleKey: `bundles/${pluginManifest.id}/${pluginManifest.version}.js`,
+    bundleHash: await sha256Hex("bundle"),
+  });
+}
+
+async function install(pluginManifest: PluginManifest) {
+  const release = await publish(pluginManifest);
+  const installation = await installPluginRelease({
+    db,
+    storeId,
+    releaseId: release.id,
+    grantedCapabilities: pluginManifest.capabilities,
+    trustHash: release.trust_hash,
+    actorId: "user_1",
+  });
+  return { release, installation };
+}
+
+describe("admin console interactions", () => {
+  test("loads a page in the sandbox and audits it without values", async () => {
+    const pluginManifest = manifest();
+    const { installation } = await install(pluginManifest);
+    await updatePluginInstallationSettings(db, storeId, installation.id, {
+      mode: "live",
+      api_key: "{{SECRET_plugin_key}}",
+    });
+
+    let captured: Parameters<PluginRunner["run"]>[0] | null = null;
+    const runner: PluginRunner = {
+      async run(input) {
+        captured = input;
+        return {
+          ok: true,
+          value: {
+            blocks: [
+              { type: "header", text: "Overview" },
+              {
+                type: "table",
+                columns: [
+                  { key: "id", label: "Job" },
+                  { key: "status", label: "Status", format: "badge" },
+                ],
+                rows: [{ id: "job_1", status: "ok" }],
+              },
+            ],
+            toast: { type: "info", message: "Loaded" },
+          },
+        };
+      },
+    };
+
+    const response = await invokeAdminInteraction({
+      db,
+      storeId,
+      installId: installation.id,
+      actorId: "user_1",
+      requestId: "req_admin_page",
+      interaction: { type: "page_load", page: "overview" },
+      runner,
+      tokenSecret: TOKEN_SECRET,
+    });
+
+    expect(response.blocks[0]).toMatchObject({ type: "header", text: "Overview" });
+    expect(response.toast).toEqual({ type: "info", message: "Loaded" });
+
+    expect(captured).not.toBeNull();
+    expect(captured!.invocation.hook).toBe("admin:interaction");
+    expect(captured!.invocation.context.actor).toEqual({
+      type: "admin",
+      id: "user_1",
+    });
+    // Secret settings never enter the invocation config.
+    expect(captured!.invocation.config).toEqual({ mode: "live" });
+
+    const invocations = await db
+      .select()
+      .from(pluginInvocation)
+      .where(eq(pluginInvocation.installId, installation.id));
+    expect(invocations).toHaveLength(1);
+    expect(invocations[0]).toMatchObject({
+      hook: "admin:interaction",
+      status: "ok",
+    });
+
+    const audits = await db
+      .select()
+      .from(pluginAuditLog)
+      .where(eq(pluginAuditLog.storeId, storeId));
+    const pageAudit = audits.find((row) => row.action === "plugin.admin.page");
+    expect(pageAudit).toMatchObject({
+      installId: installation.id,
+      actorId: "user_1",
+    });
+    expect(pageAudit?.detail).toMatchObject({ page: "overview" });
+    expect(JSON.stringify(pageAudit?.detail)).not.toContain("{{SECRET");
+  });
+
+  test("dispatches form submissions and only records identifiers", async () => {
+    const pluginManifest = manifest();
+    const { installation } = await install(pluginManifest);
+
+    const runner: PluginRunner = {
+      async run(input) {
+        expect(input.invocation.payload).toMatchObject({
+          type: "form_submit",
+          page: "settings",
+          action_id: "save_settings",
+          values: { mode: "test" },
+        });
+        return {
+          ok: true,
+          value: {
+            blocks: [{ type: "section", text: "Saved" }],
+            toast: { type: "success", message: "Saved" },
+            refresh: true,
+          },
+        };
+      },
+    };
+
+    const response = await invokeAdminInteraction({
+      db,
+      storeId,
+      installId: installation.id,
+      actorId: "user_1",
+      requestId: "req_admin_action",
+      interaction: {
+        type: "form_submit",
+        page: "settings",
+        action_id: "save_settings",
+        block_id: "settings",
+        values: { mode: "test", api_key: "{{SECRET_new_key}}" },
+      },
+      runner,
+      tokenSecret: TOKEN_SECRET,
+    });
+    expect(response.refresh).toBe(true);
+
+    const audits = await db
+      .select()
+      .from(pluginAuditLog)
+      .where(eq(pluginAuditLog.storeId, storeId));
+    const actionAudit = audits.find((row) => row.action === "plugin.admin.action");
+    expect(actionAudit?.detail).toMatchObject({
+      page: "settings",
+      action_id: "save_settings",
+      block_id: "settings",
+    });
+    expect(JSON.stringify(actionAudit?.detail)).not.toContain("{{SECRET");
+  });
+
+  test("rejects undeclared pages and unavailable installations", async () => {
+    const pluginManifest = manifest();
+    const { release, installation } = await install(pluginManifest);
+
+    const runner: PluginRunner = {
+      async run() {
+        throw new Error("must not run");
+      },
+    };
+
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_missing_page",
+        interaction: { type: "page_load", page: "missing" },
+        runner,
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    await setPluginInstallationEnabled(db, storeId, installation.id, false);
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_disabled",
+        interaction: { type: "page_load", page: "overview" },
+        runner,
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_admin_unavailable",
+    });
+
+    await setPluginInstallationEnabled(db, storeId, installation.id, true);
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, release.id));
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_yanked",
+        interaction: { type: "page_load", page: "overview" },
+        runner,
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_admin_unavailable",
+    });
+  });
+
+  test("turns plugin failures and invalid responses into safe errors", async () => {
+    const pluginManifest = manifest();
+    const { installation } = await install(pluginManifest);
+
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_fail",
+        interaction: { type: "page_load", page: "overview" },
+        runner: {
+          async run() {
+            return {
+              ok: false,
+              error: { code: "PLUGIN_ERROR", message: "secret stack" },
+            };
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_admin_failed",
+      message: expect.not.stringContaining("secret stack"),
+    });
+
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_invalid",
+        interaction: { type: "page_load", page: "overview" },
+        runner: {
+          async run() {
+            return {
+              ok: true,
+              value: { blocks: [{ type: "script", src: "evil.js" }] },
+            };
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_admin_invalid_response",
+    });
+  });
+});
+
+describe("admin console installation requirements", () => {
+  test("requires admin:ui and the admin:interaction hook for pages", async () => {
+    const missingCapability = manifest({
+      id: "acme.nocap",
+      capabilities: ["settings"],
+    });
+    const capabilityRelease = await publish(missingCapability);
+    await expect(
+      installPluginRelease({
+        db,
+        storeId,
+        releaseId: capabilityRelease.id,
+        grantedCapabilities: missingCapability.capabilities,
+        trustHash: capabilityRelease.trust_hash,
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("admin:ui"),
+    });
+
+    const missingHook = manifest({
+      id: "acme.nohook",
+      hooks: [],
+    });
+    const hookRelease = await publish(missingHook);
+    await expect(
+      installPluginRelease({
+        db,
+        storeId,
+        releaseId: hookRelease.id,
+        grantedCapabilities: missingHook.capabilities,
+        trustHash: hookRelease.trust_hash,
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("admin:interaction"),
+    });
+  });
+});
+
+describe("plugin settings bridge helpers", () => {
+  test("returns secret markers instead of stored values", () => {
+    const pluginManifest = manifest();
+    const schema = settingsSchemaForManifest(pluginManifest);
+    const view = pluginSettingsView(schema, {
+      mode: "live",
+      api_key: "{{SECRET_plugin_key}}",
+    });
+    expect(view.settings).toEqual({
+      mode: "live",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(view.secret_configured).toEqual({ api_key: true });
+
+    const legacy = pluginSettingsView(schema, {
+      mode: "live",
+      api_key: "{{SECRET_plugin_key}}",
+      legacy_secret: "{{SECRET_legacy}}",
+    });
+    expect(legacy.settings).toEqual({
+      mode: "live",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(JSON.stringify(legacy)).not.toContain("{{SECRET_legacy}}");
+  });
+
+  test("preserves omitted and sentinel secrets and reports changed keys", () => {
+    const pluginManifest = manifest();
+    const schema = settingsSchemaForManifest(pluginManifest);
+    const existing = {
+      mode: "live",
+      api_key: "{{SECRET_plugin_key}}",
+    };
+    expect(
+      normalizePluginSettingsUpdate(schema, { mode: "test" }, existing)
+    ).toEqual({ mode: "test", api_key: "{{SECRET_plugin_key}}" });
+    expect(
+      normalizePluginSettingsUpdate(
+        schema,
+        { mode: "test", api_key: REDACTED_SETTING_VALUE },
+        existing
+      )
+    ).toEqual({ mode: "test", api_key: "{{SECRET_plugin_key}}" });
+    const rotated = normalizePluginSettingsUpdate(
+      schema,
+      { mode: "test", api_key: "{{SECRET_rotated}}" },
+      existing
+    );
+    expect(rotated).toEqual({
+      mode: "test",
+      api_key: "{{SECRET_rotated}}",
+    });
+    expect(changedSettingKeys(existing, rotated)).toEqual(["api_key", "mode"]);
+  });
+
+  test("rejects settings writes without a schema", async () => {
+    const pluginManifest = manifest({
+      id: "acme.nosettings",
+      capabilities: ["admin:ui"],
+      hooks: ["admin:interaction"],
+      admin: {
+        pages: [{ path: "overview", label: "Overview" }],
+      },
+    });
+    const { installation } = await install(pluginManifest);
+    const fetched = await getPluginInstallation(db, storeId, installation.id);
+    expect(fetched.granted_capabilities).toEqual(["admin:ui"]);
+    const schema = settingsSchemaForManifest(pluginManifest);
+    expect(schema).toEqual([]);
+    expect(() => assertPluginSettingsSchema(schema)).toThrow(
+      /settings schema/
+    );
+  });
+});
+
+describe("PluginHost settings bridge", () => {
+  test("rejects settings access when the manifest has no schema", async () => {
+    const { env } = await import("cloudflare:workers");
+    const { PluginHost, signInvocationToken } = await import(
+      "../../packages/plugin-runtime/src/index.ts"
+    );
+    const pluginManifest = manifest({
+      id: "acme.bridge-nosettings",
+      capabilities: ["admin:ui", "settings"],
+      admin: { pages: [{ path: "overview", label: "Overview" }] },
+    });
+    const { installation } = await install(pluginManifest);
+    const token = await signInvocationToken(TOKEN_SECRET, {
+      v: 1,
+      installId: installation.id,
+      storeId,
+      pluginId: pluginManifest.id,
+      capabilities: pluginManifest.capabilities,
+      requestId: "req_bridge_missing_schema",
+      exp: Date.now() + 60_000,
+    });
+    const host = new PluginHost(
+      { props: { pluginId: pluginManifest.id } } as never,
+      { DB: env.DB, TOKEN_SECRET } as never
+    );
+    await expect(host.settingsGet(token)).rejects.toThrow(/settings schema/);
+    await expect(
+      host.settingsSet(token, { mode: "test" })
+    ).rejects.toThrow(/settings schema/);
+  });
+
+  test("reads secret markers and writes with write-only semantics", async () => {
+    const { env } = await import("cloudflare:workers");
+    const { PluginHost, signInvocationToken } = await import(
+      "../../packages/plugin-runtime/src/index.ts"
+    );
+    const pluginManifest = manifest();
+    const { installation } = await install(pluginManifest);
+    await updatePluginInstallationSettings(db, storeId, installation.id, {
+      mode: "live",
+      api_key: "{{SECRET_plugin_key}}",
+    });
+    const token = await signInvocationToken(TOKEN_SECRET, {
+      v: 1,
+      installId: installation.id,
+      storeId,
+      pluginId: pluginManifest.id,
+      capabilities: pluginManifest.capabilities,
+      requestId: "req_bridge",
+      exp: Date.now() + 60_000,
+    });
+    const host = new PluginHost(
+      { props: { pluginId: pluginManifest.id } } as never,
+      { DB: env.DB, TOKEN_SECRET } as never
+    );
+
+    const read = await host.settingsGet(token);
+    expect(read.settings).toEqual({
+      mode: "live",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(read.secret_configured).toEqual({ api_key: true });
+
+    const unchanged = await host.settingsSet(token, {
+      mode: "test",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(unchanged.settings).toEqual({
+      mode: "test",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(unchanged.secret_configured).toEqual({ api_key: true });
+    let [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installation.id));
+    expect(stored.settings).toEqual({
+      mode: "test",
+      api_key: "{{SECRET_plugin_key}}",
+    });
+
+    await host.settingsSet(token, {
+      mode: "test",
+      api_key: "{{SECRET_rotated}}",
+    });
+    [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installation.id));
+    expect(stored.settings).toEqual({
+      mode: "test",
+      api_key: "{{SECRET_rotated}}",
+    });
+
+    const audits = await db
+      .select()
+      .from(pluginAuditLog)
+      .where(eq(pluginAuditLog.storeId, storeId));
+    const pluginUpdates = audits.filter(
+      (row) => row.action === "plugin.settings.plugin_update"
+    );
+    expect(pluginUpdates.map((row) => row.detail)).toEqual([
+      { keys: ["mode"] },
+      { keys: ["api_key"] },
+    ]);
+    expect(JSON.stringify(pluginUpdates)).not.toContain("{{SECRET");
+  });
+});

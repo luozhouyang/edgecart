@@ -60,7 +60,7 @@ export const PLUGIN_HOOK_DEFINITIONS = {
   "plugin:upgrade": { kind: "lifecycle", failure: "closed" },
   "storefront:slot": { kind: "ui", failure: "omit" },
   "storefront:action": { kind: "filter", budgetMs: 50, failure: "closed" },
-  "admin:page": { kind: "ui", failure: "omit" },
+  "admin:interaction": { kind: "admin", budgetMs: 500, failure: "open" },
   "admin:order-panel": { kind: "ui", failure: "omit" },
 } as const;
 
@@ -91,7 +91,7 @@ export const PLUGIN_HOOK_CAPABILITY: Partial<
   "refund:created": "payments:read",
   "storefront:slot": "storefront:ui",
   "storefront:action": "storefront:ui",
-  "admin:page": "admin:ui",
+  "admin:interaction": "admin:ui",
   "admin:order-panel": "admin:ui",
 };
 
@@ -105,6 +105,24 @@ export interface PluginPublisher {
 export interface PluginStorageDefinition {
   indexes?: string[][];
   uniqueIndexes?: string[][];
+}
+
+export interface PluginAdminPage {
+  path: string;
+  label: string;
+  icon?: string;
+}
+
+/**
+ * Raw admin manifest section. `@edgecart/plugin-blocks` validates the pages,
+ * settings schema and declarative blocks; keeping this shape structural lets
+ * the SDK stay independent of the renderer package.
+ */
+export interface PluginAdminManifest {
+  pages?: PluginAdminPage[];
+  settings?: unknown[];
+  blocks?: unknown[];
+  orderPanel?: unknown[];
 }
 
 export interface PluginManifest {
@@ -121,7 +139,7 @@ export interface PluginManifest {
   allowedHosts?: string[];
   storage?: Record<string, PluginStorageDefinition>;
   hooks: PluginHook[];
-  admin?: Record<string, unknown>;
+  admin?: PluginAdminManifest;
   storefront?: Record<string, unknown>;
   routes?: Record<string, { permission?: string; public?: boolean }>;
   limits?: { cpuMs?: number; subRequests?: number; wallMs?: number };
@@ -382,7 +400,9 @@ export function parsePluginManifest(input: unknown): PluginManifest {
       ? { storage: validateStorage(input.storage)! }
       : {}),
     hooks: hooks as PluginHook[],
-    ...(input.admin !== undefined ? { admin: input.admin as Record<string, unknown> } : {}),
+    ...(input.admin !== undefined
+      ? { admin: input.admin as PluginAdminManifest }
+      : {}),
     ...(input.storefront !== undefined
       ? { storefront: input.storefront as Record<string, unknown> }
       : {}),

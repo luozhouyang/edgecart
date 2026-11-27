@@ -574,14 +574,23 @@ control plane (releases, publishers, per-store installations, consent,
 settings, KV, invocations, async deliveries, audit) lives in the app's D1
 schema, while `apps/edgecart-plugins` is a separate Worker that owns the
 Dynamic Workers `LOADER` and R2 bundle bucket. The app and the outbox worker
-reach it through the `PLUGIN_KERNEL` service binding. Static iframe assets are
-served by `apps/edgecart-plugin-assets` from a separate R2 bucket and origin.
+reach it through the `PLUGIN_KERNEL` service binding. Static storefront
+iframe assets are served by `apps/edgecart-plugin-assets` from a separate R2
+bucket and origin.
+
+Admin console pages are declared in the manifest (`admin.pages`) and rendered
+by the host from a bounded Block Kit JSON response. Sandboxed plugins never
+send JavaScript, CSS or HTML to the admin and no admin iframe, postMessage
+token, CORS surface or asset origin is required.
 
 Admin pages:
 
 - `/admin/plugins` — install with a full-capability consent dialog, enable or
   disable, edit schema-driven settings, uninstall, view invocation logs, and
-  render plugin admin/order blocks.
+  open a plugin's console.
+- `/admin/plugins/<installId>/<page>` — host-rendered plugin console. Pages,
+  tables, forms, stats, charts and actions are declarative data; interactions
+  are executed by the plugin in the sandbox via `admin:interaction`.
 - `/admin/plugin-registry` — publishers and one-time API keys, release review
   (approve/reject), yank/reinstate, usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
@@ -599,6 +608,8 @@ the same self-hosted operator model):
 | `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB); `secret` fields are write-only |
 | `DELETE` | `/api/plugins/installs/:id` | Uninstall (hard delete; frees the store/plugin slot) |
 | `GET` | `/api/plugins/installs/:id/invocations?limit=50` | Recent invocation audit |
+| `POST` | `/api/plugins/installs/:id/admin/page` | Load a declared console page (≤64 KiB, no-store) |
+| `POST` | `/api/plugins/installs/:id/admin/action` | Dispatch a block action or form submission |
 | `GET`/`POST` | `/api/plugin-registry/publishers` | List/create publishers |
 | `POST`/`DELETE` | `/api/plugin-registry/publishers/:id/keys` | Create a one-time API key / revoke |
 | `GET` | `/api/plugin-registry/releases` | Review queue and release listing |
@@ -632,6 +643,11 @@ Hooks wired today:
   run after pricing but before payment readiness, reservations or order
   writes, so a blocked checkout leaves no side effects.
 - `storefront:action` handles declarative form submissions.
+- `admin:interaction` runs one installation's console page/action inside the
+  sandbox with an admin actor context. Responses are capped at 256 KiB, 20
+  levels, 2,000 nodes and 1,000 array items; the host validates every block
+  before rendering. Console requests re-check installation status, release
+  approval/yank, `admin:ui` consent and the declared page on every call.
 - Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
   `order:cancelled`, `refund:created`) reuse the transactional outbox.
   `plugin_delivery` rows are
@@ -742,9 +758,12 @@ runbook and security invariants.
   platform-admin role are not implemented. Upgrades and rollbacks are
   consented full-release transitions; the kill switch is release yank.
 - Plugin `secret` settings are stored in the app D1 (at-rest encryption is not
-  implemented yet), but they are write-only in the admin API and are never
-  serialized into a plugin invocation. Host-side egress injection for plugin
-  secrets is future work; until then plugins cannot read secret settings.
+  implemented yet). They are write-only in the admin API and are never
+  serialized into an invocation. A plugin console can read its non-secret
+  settings through the `settings` bridge; secrets come back as a redaction
+  sentinel plus `secret_configured`, and an omitted/sentinel value preserves
+  the stored secret. Host-side egress injection for secret settings is future
+  work, so plugins never receive the stored secret value.
 - Plugin `httpFetch` rejects private, loopback, link-local, metadata, unique-
   local and IPv4-mapped destinations by URL literal. DNS rebinding cannot be
   detected inside Workers, so `allowedHosts` must still name hosts you trust.

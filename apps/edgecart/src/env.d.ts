@@ -93,6 +93,13 @@ interface PluginKernelBinding {
       orderId?: string;
     };
   }): Promise<unknown>;
+  invokeAdminInteraction(input: {
+    storeId: string;
+    installId: string;
+    actorId: string;
+    requestId: string;
+    interaction: import("@edgecart/plugin-blocks").AdminInteraction;
+  }): Promise<import("@edgecart/plugin-blocks").AdminBlockResponse>;
 }
 
 declare namespace Cloudflare {

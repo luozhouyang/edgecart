@@ -256,8 +256,16 @@ function InstalledPluginCard({
   const active = installation.status === "active";
   const showAdminUi =
     installation.granted_capabilities.includes("admin:ui");
+  const consolePages = admin.config?.pages ?? [];
+  const releaseUsable =
+    release !== null &&
+    release.review_status === "approved" &&
+    !release.yanked_at;
+  const showConsole =
+    active && showAdminUi && releaseUsable && consolePages.length > 0;
   const settingsSchema = admin.config?.settings ?? [];
   const showSettings =
+    consolePages.length === 0 &&
     settingsSchema.length > 0 &&
     installation.granted_capabilities.includes("settings");
   const { setEnabled, isToggling } = useSetPluginEnabled();
@@ -313,6 +321,19 @@ function InstalledPluginCard({
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {showConsole && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  window.location.assign(
+                    `/admin/plugins/${encodeURIComponent(installation.id)}/${encodeURIComponent(consolePages[0].path)}`
+                  );
+                }}
+              >
+                Open console
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -440,6 +461,10 @@ function InstalledPluginCard({
                 />
               </div>
             </details>
+          ) : consolePages.length > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Settings are managed from the plugin console.
+            </p>
           ) : (
             <p className="text-xs text-muted-foreground">
               This plugin does not declare editable settings.

@@ -24,6 +24,7 @@ import {
 import {
   DynamicWorkerRunner,
   installPluginRelease,
+  invokeAdminInteraction,
   invokePluginHook,
   listPluginInstallations,
   listPluginReleases,
@@ -67,6 +68,14 @@ interface UpgradeInstallInput {
   trustHash: string;
   grantedCapabilities: string[];
   actorId?: string;
+}
+
+interface AdminInteractionInput {
+  storeId: string;
+  installId: string;
+  actorId: string;
+  requestId: string;
+  interaction: Parameters<typeof invokeAdminInteraction>[0]["interaction"];
 }
 
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
@@ -527,7 +536,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     return rows.map(toPluginInvocationDTO);
   }
 
-  async invokeHook(input: HookInvocationInput): Promise<unknown> {
+  private runner(): DynamicWorkerRunner {
     const exports = this.ctx.exports as unknown as {
       PluginHost?: (options: {
         props: { pluginId: string };
@@ -540,14 +549,16 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       );
     }
 
-    const runner = new DynamicWorkerRunner({
+    return new DynamicWorkerRunner({
       loader: this.env.LOADER,
       bundles: this.env.PLUGIN_BUNDLES,
       compatibilityDate: this.env.PLUGIN_COMPATIBILITY_DATE,
       hostFor: (pluginId) =>
         exports.PluginHost!({ props: { pluginId } }),
     });
+  }
 
+  async invokeHook(input: HookInvocationInput): Promise<unknown> {
     return await invokePluginHook({
       db: db(this.env),
       storeId: input.storeId,
@@ -556,7 +567,22 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       context: input.context,
       subject: input.subject,
       installId: input.installId,
-      runner,
+      runner: this.runner(),
+      tokenSecret: this.env.TOKEN_SECRET,
+    });
+  }
+
+  async invokeAdminInteraction(
+    input: AdminInteractionInput
+  ): Promise<Awaited<ReturnType<typeof invokeAdminInteraction>>> {
+    return await invokeAdminInteraction({
+      db: db(this.env),
+      storeId: input.storeId,
+      installId: input.installId,
+      actorId: input.actorId,
+      requestId: input.requestId,
+      interaction: input.interaction,
+      runner: this.runner(),
       tokenSecret: this.env.TOKEN_SECRET,
     });
   }

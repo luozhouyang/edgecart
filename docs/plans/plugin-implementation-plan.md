@@ -10,6 +10,14 @@
 
 > **⚠️ 栈变更说明（2026-11-24）**：本文档编写于架构迁移之前。现行实现已改为**单个 `apps/edgecart` Worker（TanStack Start + Hono `/api/*`）+ Cloudflare D1 + Better Auth CLI 生成 schema + shadcn/ui(Base UI) + Tailwind 4**。文中出现的 `edgecart-admin`、`edgecart-store`、Next.js/OpenNext 等历史技术栈已被替换；涉及这些内容的代码片段不要直接照抄。
 
+> **2026-11-27 仓库对齐注记**：`packages/commerce` 已拆成 9 个工作区包，门面 `@edgecart/commerce` 保留。落地本文时按以下映射：
+>
+> - `packages/core` → 复用 `@edgecart/commerce-core` / `-sales` / `-catalog` / `-orders` / `-payments` / `-order-changes` 等，**不再新建 `packages/core`**。
+> - `apps/edgecart-admin` / `apps/edgecart-store` → 合并为 `apps/edgecart`；Kernel 仍是独立的 `apps/edgecart-plugins`。
+> - 插件控制面迁移只加到 `apps/edgecart/drizzle/migrations`，**只保留一套迁移历史**；Kernel 共享同一个 D1 `DB` binding，不建第二套迁移。
+> - 直接复用现有 `store` / `store_member` / `requireStore` 权限、outbox / webhook / email 投递、`apps/edgecart/src/server/payment-providers` 支付适配器。
+> - 当前仓库差异和新路线见 [`commerce-plugin-mechanism-plan.md`](commerce-plugin-mechanism-plan.md)。
+
 
 ## 0. 一页纸总览
 

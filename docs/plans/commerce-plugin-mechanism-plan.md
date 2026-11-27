@@ -1,528 +1,201 @@
-# EdgeCart 插件机制方案（v1，待审核）
+# EdgeCart 插件机制方案 v2（对齐 Dynamic Workers 调研）
 
 > 日期：2026-11-27
 > 状态：方案待审核，未实施
-> 目标：在 Cloudflare Workers + D1 的约束下，为支付、物流、税费、折扣和事件通知提供受控的扩展机制
-> 前置：`packages/commerce` 已完成 9 包拆分，`@edgecart/commerce` 门面保持兼容
+> 关系：本文替代上一版 `commerce-plugin-mechanism-plan.md` 草稿。完整架构与 P0–P5
+> 以 [`docs/research/plugin-system-with-dynamic-workers.md`](../research/plugin-system-with-dynamic-workers.md)
+> 和 [`docs/plans/plugin-implementation-plan.md`](plugin-implementation-plan.md) 为准；
+> 本文只记录差异、当前仓库增量和近期落地路线。
+> 结论：采用「独立 `edgecart-plugins` Kernel Worker + Dynamic Workers 沙箱 +
+> capability bridge」作为目标架构；上一版的静态插件/事件订阅只是 L0 native +
+> action hook 的子集，不是完整的第三方插件机制。
 
-## 0. 结论
+## 0. 直接回答：上一版没有考虑这份调研
 
-推荐分两阶段落地：
+没有。上一版是基于当前代码库和 outbox/webhook 模式直接推出来的，漏掉了 2026-11-24
+的 Dynamic Workers 调研和 P0–P5 实施方案。主要错误有五个：
 
-1. **v1（先做）**：静态注册、按 store 启用、异步事件订阅、支付 provider 插件。
-   - 插件代码在部署时打进 Worker bundle，由部署者（而不是商店管理员）安装；
-   - 商店管理员只在后台启用/配置已安装插件；
-   - 异步副作用走现有 outbox，不进入 HTTP 请求事务；
-   - 支付 provider 复用现有 `PaymentProvider` 契约，风险最低、价值最高。
-2. **v2（稳定后）**：通过 Cloudflare Service Binding 运行隔离插件，再开放运费、税费、
-   折扣等同步计算 hook。
+1. **把 Service Binding 当成第三方隔离方案**。Service Binding 是部署期固定的
+   Worker，不能“安装即用”；调研结论是用 **Dynamic Workers `LOADER.get()`** 做
+   第三方沙箱，Service Binding 只适合内部/受邀插件或 P0 fallback。
+2. **没有 manifest / capability / consent / trustHash**。第三方插件不能只靠
+   “静态 registry + 可信代码”，需要安装前的能力声明、逐项授权、权限变更重新
+   consent，以及不可变 release + bundle hash + 签名。
+3. **没有独立 Kernel Worker**。调研明确建议独立 `edgecart-plugins` Worker 持有
+   `LOADER`、bridge、egress、配额、审计；admin/store 通过 service binding 调用。
+4. **支付插件定位错误**。调研 ADR-007 明确支付能力只给 native / 最高审核级别；
+   第三方沙箱插件不能直接接触卡数据，`payments:charge` 也只能由宿主代调用。
+5. **工作量和数据模型严重低估**。上一版 3 周只够做 L0 + 一个异步子集；完整
+   P0–P5 在 2 FTE 下约 28–30 周，数据面包含控制面、consent、插件存储、调用审计、
+   计量等。
 
-三条硬规则：
+## 1. 两套方案的差异
 
-- **不动态加载任意代码**。Workers 是静态 bundle，运行时从网络/数据库加载插件代码
-  既不可移植也不安全；动态隔离只能走 Service Binding / Workers for Platforms。
-- **不在 D1 batch / 事务内调用插件**。支付、订单、库存的原子性不能被外部调用打断；
-  同步 provider 调用沿用现有“先外部、后本地 batch”的边界，异步事件走 outbox。
-- **第三方同步 hook 不跑在进程内**。同 isolate 的 JS 无法可靠超时，一个死循环会拖垮
-  请求；第三方计算型扩展必须走 Service Binding。
-
-MVP 预计 3 周左右；完整路线（含运费/税费 hook 与隔离插件）约 5–6 周。
-
-## 1. 目标与非目标
-
-### 1.1 目标
-
-1. 部署者可以安装插件，扩展支付、物流、税费、折扣和通知能力。
-2. 每个 store 可以独立启用/禁用插件并保存非敏感配置。
-3. 插件失败不破坏核心交易；异步投递可重试、可观测、幂等。
-4. 插件不能绕过 store 隔离、权限和 D1 事务边界。
-5. 插件作者有稳定的类型契约、示例和测试夹具。
-
-### 1.2 非目标（本次不做）
-
-- 插件市场、计费、签名分发、运行时上传；
-- 任意代码在 D1 事务内执行；
-- 插件直接访问数据库或任意 Worker 绑定；
-- 管理后台/Storefront 的 UI 插槽（先做后端能力）；
-- 跨 store 的全局插件配置；
-- 远程 HTTP 同步插件（异步通知已由 webhook + 事件订阅覆盖）。
-
-## 2. 运行时约束
-
-| 约束 | 影响 |
-|---|---|
-| Worker 代码静态打包 | 插件必须在部署时进入 bundle，或作为独立 Worker 通过 Service Binding 调用 |
-| D1 单库、batch 原子 | 插件不能参与核心 batch；事件在事务提交后通过 outbox 投递 |
-| Workers 无可靠同步超时 | 第三方同步扩展必须隔离到独立 Worker；进程内插件视为可信代码 |
-| 请求有 CPU/子请求限制 | 同步 hook 必须轻量；外部网络只允许在 provider/service 层 |
-| 多 store 共享一个部署 | 插件配置、启用状态、投递记录都按 `store_id` 隔离 |
-| 自托管、部署者自配密钥 | 密钥只放 env/binding，不写入 D1 配置 |
-
-## 3. 插件形态与信任模型
-
-| 形态 | 代码位置 | 隔离 | 适用 |
+| 维度 | 上一版草稿 | Dynamic Workers 调研 | 结论 |
 |---|---|---|---|
-| **静态插件（v1）** | 打进 app/outbox Worker | 无（可信代码） | 部署者自己编写/审核的插件、第一方插件 |
-| **Service 插件（v2）** | 独立 Worker + Service Binding | 进程/权限隔离 | 第三方插件、需要同步计算的扩展 |
-| **Webhook 订阅** | 外部 HTTP 服务 | 网络隔离 | 纯异步通知；已有能力，不算插件 |
-
-v1 的信任边界：
-
-- 只有部署者能改 `apps/edgecart/src/plugins/registry.ts` 并重新部署；
-- store 管理员只能启用/配置已安装插件，不能上传代码；
-- 静态插件与核心代码同等可信，但仍不允许直接写核心表；契约只暴露 DTO、provider
-  接口和受限上下文；
-- 进程内插件不做“伪沙箱”；需要隔离的第三方代码放到 v2 的 Service 插件。
-
-## 4. 能力路线图
-
-| 能力 | 接入点 | 阶段 | 风险 |
-|---|---|---|---|
-| 异步事件订阅 | outbox worker + `plugin_delivery` | MVP | 低（复用 webhook/email 模式） |
-| 支付 provider | `PaymentProvider` + 支付路由 | MVP | 中（钱、webhook 验签） |
-| 通知渠道（Slack/SMS 等） | 事件订阅即可实现 | MVP 之后 | 低 |
-| 运费 provider | `listStoreShippingOptionsForStore` | v2 | 中（结账同步） |
-| 税费 provider | `calculateCartTaxLinesForStore` | v2 | 高（合规、同步） |
-| 折扣/价格 hook | `calculateCartPromotionsForStore` / 定价 | v2 | 高（金额一致性） |
-| 管理 UI 插件页 | 后台路由 | 最后 | 低 |
-
-顺序理由：事件订阅先验证注册、配置、投递、重试；支付 provider 复用已有契约；
-计算型 hook 涉及金额和同步失败策略，最后做，且只允许隔离插件。
-
-## 5. 核心契约
-
-### 5.1 Plugin 定义（SDK）
-
-```ts
-// @edgecart/plugin-sdk
-export interface PluginManifest {
-  /** 全局唯一，建议 npm 风格：@acme/edgecart-slack */
-  id: string;
-  name: string;
-  version: string;
-  /** 宿主 API 大版本；不兼容时拒绝加载 */
-  apiVersion: 1;
-  description?: string;
-  /** 需要在部署 env 中存在的密钥名，只检查存在性，不读取值 */
-  requiresEnv?: readonly string[];
-  /** 订阅的事件类型；显式列出，不允许隐式 "*" */
-  events?: readonly CommerceEventType[];
-}
-
-export interface PluginContext<Config = Record<string, unknown>> {
-  storeId: string;
-  pluginId: string;
-  config: Config;
-  /** 只暴露 manifest.requiresEnv 声明的键 */
-  env: Readonly<Record<string, string | undefined>>;
-  logger: PluginLogger;
-  now(): Date;
-}
-
-export interface CommercePlugin<Config = Record<string, unknown>> {
-  manifest: PluginManifest;
-  /** 启用/加载时校验并规范化存储的 JSON；抛错则拒绝启用 */
-  parseConfig?(input: unknown): Config;
-  /** 支付 provider 工厂，按 store 构造 */
-  paymentProviders?(
-    context: PluginContext<Config>
-  ): readonly PaymentProviderRegistration[];
-  /** 异步事件处理器；outbox 至少一次投递 */
-  onEvent?(
-    event: CommerceEventEnvelope,
-    context: PluginContext<Config>
-  ): Promise<void>;
-}
-
-export function definePlugin<Config>(
-  plugin: CommercePlugin<Config>
-): CommercePlugin<Config>;
-```
-
-### 5.2 支付 provider 注册
-
-```ts
-export interface PaymentProviderRegistration {
-  /** 插件内唯一，最终对外 id 为 `${pluginId}:${providerId}` */
-  id: string;
-  create(context: PluginContext): PaymentProvider;
-}
-```
-
-- 复用 `@edgecart/commerce-core` 的 `PaymentProvider`，不新增第二套支付契约；
-- provider 的 `id` 在数据库中存为 `pluginId:providerId`（如
-  `@acme/adyen:card`），避免与内置 `stripe`/`manual` 冲突；
-- provider 必须遵守 `PaymentProvider` 的幂等键语义；
-- 内置 Stripe 保持现状，不强制迁移；后续可用同一个契约抽成参考插件。
-
-### 5.3 事件信封
-
-```ts
-export interface CommerceEventEnvelope {
-  /** outbox_event.id，投递幂等键 */
-  id: string;
-  type: CommerceEventType;
-  /** 事件 schema 版本，从 1 开始 */
-  version: 1;
-  storeId: string;
-  aggregateType: string;
-  aggregateId: string;
-  occurredAt: string;
-  data: Record<string, unknown>;
-}
-```
-
-- 事件类型沿用现有 outbox：`order.created`、`order.canceled`、`payment.captured`、
-  `fulfillment.created`、`return.received` 等；
-- 至少一次投递，不保证跨事件顺序；需要顺序的插件用 `aggregateId` + 版本号自行处理；
-- 插件必须按 `event.id` 幂等，外部副作用使用幂等键或去重表。
-
-### 5.4 同步计算 hook（v2，仅 Service 插件）
-
-```ts
-interface ShippingRateProvider {
-  id: string;
-  calculate(
-    input: ShippingRateInput,
-    signal: AbortSignal
-  ): Promise<ShippingRate[]>;
-}
-
-interface TaxProvider {
-  id: string;
-  calculate(
-    input: TaxCalculationInput,
-    signal: AbortSignal
-  ): Promise<TaxLine[]>;
-}
-```
-
-- 仅通过 Service Binding 调用，宿主设置超时（建议 2–3s，可配置）；
-- 失败策略按能力固定：
-  - 运费：fail open（回退内置运费选项），插件可声明 `required` 改为 fail closed；
-  - 税费：fail closed（结账失败），避免少收税；
-  - 折扣：fail open（跳过该插件），并记录日志；
-- 结果由核心做最终校验、取整和落库；插件不直接写表。
-
-## 6. 数据模型
-
-新增 `packages/commerce-core/src/schema/plugin.ts`（schema 仍只有一份）：
-
-```sql
-create table plugin_installation (
-  id text primary key,
-  store_id text not null references store(id) on delete cascade,
-  plugin_id text not null,
-  enabled integer not null default 0,
-  config text not null default '{}',       -- JSON，非敏感
-  plugin_version text not null,
-  api_version integer not null,
-  installed_by text,
-  last_error text,
-  created_at integer not null,
-  updated_at integer not null
-);
-create unique index uq_plugin_installation_store_plugin
-  on plugin_installation(store_id, plugin_id);
-
-create table plugin_delivery (
-  id text primary key,
-  store_id text not null references store(id) on delete cascade,
-  installation_id text not null references plugin_installation(id) on delete cascade,
-  event_id text not null,
-  event_type text not null,
-  event text not null,                    -- JSON 信封快照
-  status text not null default 'pending', -- pending/delivered/failed/skipped
-  attempts integer not null default 0,
-  next_attempt_at integer not null,
-  last_attempt_at integer,
-  delivered_at integer,
-  error text,
-  created_at integer not null,
-  updated_at integer not null
-);
-create unique index uq_plugin_delivery_installation_event
-  on plugin_delivery(installation_id, event_id);
-create index ix_plugin_delivery_status_next
-  on plugin_delivery(status, next_attempt_at);
-create index ix_plugin_delivery_store_status_created
-  on plugin_delivery(store_id, status, created_at);
-```
-
-规则：
-
-- `config` 只存非敏感配置；密钥来自 env/binding，配置里可以存“env 键名”，由宿主
-  校验后解析；
-- `plugin_delivery.event` 保存事件快照，outbox 保留期清理后仍可排查；
-- 禁用插件时把 pending 投递标记 `skipped`，避免重新启用后执行历史副作用；
-- 卸载插件删除 installation（cascade 删除 delivery），审计日志保留；
-- 单个 store 默认最多 20 个插件、配置 32KB、投递保留 30 天。
-
-## 7. 运行时设计
-
-### 7.1 静态注册
-
-```ts
-// apps/edgecart/src/plugins/registry.ts
-import { slackPlugin } from "@acme/edgecart-plugin-slack";
-import { adyenPlugin } from "@acme/edgecart-plugin-adyen";
-
-export const pluginRegistry = [slackPlugin, adyenPlugin];
-```
-
-- app 与 outbox worker 都 import 同一份 registry；
-- `definePlugin` 在模块加载时校验 id 唯一、apiVersion、manifest 合法性；冲突直接
-  在构建/启动时失败；
-- 空 registry 时零行为变化；插件不安装就没有任何请求路径变化。
-
-### 7.2 PluginHost
-
-```ts
-interface PluginHost {
-  /** 已启用并按 store 解析好的插件 */
-  enabled(): EnabledPlugin[];
-  /** 支付 provider：先查内置，再查插件 */
-  paymentProvider(providerId: string): PaymentProvider | undefined;
-  /** outbox 扇出 */
-  fanOut(event: OutboxEventDTO): Promise<number>;
-  /** 投递一批事件 */
-  deliver(limit: number): Promise<PluginDeliveryResult>;
-}
-
-createPluginHost({ db, registry, env, storeId? })
-```
-
-- registry 通过参数注入，测试可传 fixture registry，不依赖生产模块；
-- Host 只向插件暴露 `PluginContext`，不传 `db`、`D1Database`、原始 env；
-- 加载失败（配置非法、缺少 env、apiVersion 不兼容）记录 `last_error`，跳过该插件，
-  不影响其他插件和核心交易。
-
-### 7.3 启用与配置
-
-```
-POST   /api/plugins/:pluginId/enable   { config }
-POST   /api/plugins/:pluginId/disable
-PATCH  /api/plugins/:pluginId          { config }
-GET    /api/plugins                    # registry + installations
-GET    /api/plugins/:pluginId/deliveries
-DELETE /api/plugins/:pluginId          # uninstall
-```
-
-- 路由使用 `requireSession` + `requireStore("header", "admin")`；
-- 涉及资金能力的插件（payment）建议要求 `owner`；
-- enable/config 时执行 `parseConfig`、检查 `requiresEnv`、记录版本；
-- 所有写操作被现有 `auditMutations` 记录到 `audit_log`（resource = plugin）；
-- 配置校验失败返回 `invalid_data`，不落库。
-
-### 7.4 支付 provider 解析
-
-现有调用点在 `apps/edgecart/src/server/payment-providers/index.ts`：
-
-```ts
-resolvePaymentProvider(providerId, env)
-```
-
-改为：
-
-```ts
-resolvePaymentProvider(providerId, { env, storeId, db })
-```
-
-解析顺序：
-
-1. 内置 `manual`（服务内）；
-2. 内置 `stripe`（保持现状）；
-3. `PluginHost.paymentProvider(providerId)`（插件 id 形如 `pluginId:providerId`）。
-
-Webhook 路由 `/api/payments/webhooks/:provider` 已存在，改为通用：
-
-- 按 providerId 找到插件 provider；
-- provider 自己实现 `verifyWebhook`；
-- 事件里的 store 归属由 provider 的签名载荷确定；
-- 插件 provider 的 webhook 密钥放 env，不依赖 store 配置，避免“验签前读配置”的鸡生蛋问题；
-- 如果确实需要 per-store 密钥，则 webhook URL 显式带 store 段
-  （`/api/payments/webhooks/:provider/:storeId`），storeId 只用于选密钥，仍必须验签。
-
-### 7.5 事件扇出与投递
-
-复用现有 outbox worker 的 drain 流程
-（`apps/edgecart/workers/outbox/src/index.ts`）：
-
-```text
-cron
- └─ drainAllPendingOutbox
-     └─ deliver(event)
-         ├─ fanOutWebhookDeliveriesForEvent
-         ├─ fanOutEmailDeliveriesForEvent
-         ├─ fanOutPluginDeliveriesForEvent   ← 新增
-         │    ├─ 查该 store 已启用且订阅该事件的 installation
-         │    └─ 插入 plugin_delivery（唯一索引幂等）
-         └─ OUTBOX_QUEUE.send(event)
- └─ deliverPendingPluginDeliveries
-     ├─ CAS 认领 pending 行
-     ├─ 进程内 handler 或 Service Binding 调用
-     ├─ 成功 delivered / 失败退避重试
-     └─ 超过次数 failed
-```
-
-- 扇出发生在 outbox 标记 processed 之前：D1 失败会让事件保持 pending，下次重试；
-- 唯一索引 `(installation_id, event_id)` 保证重复 drain 不重复入队；
-- 投递是至少一次；宿主传 `event.id`，插件负责外部副作用幂等；
-- 重试：最多 5 次、30s 起步指数退避、每次 batch 20 条、保留 30 天；
-- 空 registry 或 store 无启用插件时，跳过扇出查询（按 store 缓存解析结果）。
-
-### 7.6 Service 插件（v2）
-
-```ts
-// 独立的 plugin Worker
-export default {
-  async fetch(request, env) {
-    // 宿主调用，路由到 payment/event/shipping/tax 方法
-  }
-};
-```
-
-- 宿主通过 Service Binding 调用，超时 + 请求体大小限制；
-- 绑定在部署者的 `wrangler.jsonc` 中声明，store 配置只决定“是否启用”；
-- 插件 Worker 不持有 D1 绑定；返回值由宿主校验后写库；
-- 同步计算 hook 只允许这种形态；
-- 未来如需“商店管理员上传插件”，才评估 Workers for Platforms；本期不做。
-
-## 8. 与现有代码的接入点
-
-| 文件 | 改动 |
-|---|---|
-| `packages/commerce-core/src/services/payment-provider.ts` | 契约不变；SDK 重新导出类型 |
-| `apps/edgecart/src/server/payment-providers/index.ts` | 解析顺序加入 PluginHost |
-| `apps/edgecart/src/server/payments.ts` | webhook 路由从 Stripe 特判改为通用 provider |
-| `apps/edgecart/workers/outbox/src/index.ts` | drain callback 增加插件扇出；drain 后投递 |
-| `packages/commerce-observability/src/webhook.ts` | 复用其 CAS/退避/清理模式，不改行为 |
-| `packages/commerce-orders/src/order/checkout.ts` | 无改动；`order.created` 已写 outbox |
-| `packages/commerce-sales/src/tax.ts` | v2 税费 hook 的接入点 |
-| `packages/commerce-sales/src/promotion/calculation.ts` | v2 折扣 hook 的接入点 |
-| `packages/commerce-orders/src/fulfillment/shipping-options.ts` | v2 运费 hook 的接入点 |
-| `apps/edgecart/src/server/app.ts` | 挂载 `/api/plugins` 路由 |
-| `scripts/check-commerce-boundaries.mjs` | 扩展检查 `plugin-*` 包依赖图 |
-
-## 9. 包与目录规划
-
-```text
-packages/plugin-sdk/          # @edgecart/plugin-sdk
-  src/index.ts                # definePlugin、manifest、事件信封、PaymentProvider re-export
-packages/plugin-runtime/      # @edgecart/plugin-runtime
-  src/host.ts                 # PluginHost、provider 解析、事件调度
-  src/installations.ts        # 安装/启用/配置 CRUD
-  src/deliveries.ts           # 扇出、投递、重试、清理
-  src/registry.ts             # 校验注册表、id 冲突
-apps/edgecart/src/plugins/
-  registry.ts                 # 部署者的插件清单
-apps/edgecart/src/server/
-  plugins.ts                  # 管理 API
-  payment-providers/index.ts  # 接入 PluginHost
-tests/fixtures/
-  plugin.ts                   # 测试用 fixture 插件
-```
-
-依赖方向：
-
-```text
-plugin-sdk    -> commerce-core（仅类型/DTO）
-plugin-runtime-> plugin-sdk, commerce-core, drizzle-orm
-plugin 包     -> plugin-sdk
-app/outbox    -> plugin-runtime, plugin-sdk, registry
-```
-
-- 插件包只依赖 SDK，不直接依赖 commerce 内部包；
-- schema 仍在 core，迁移仍由 app 生成；
-- `plugin-runtime` 不 import app；registry 由调用方注入，便于测试和 outbox worker 复用。
-
-## 10. 安全、限额与可观测性
-
-### 10.1 安全
-
-- 静态插件是可信代码；仅部署者可安装，store 管理员不能上传代码；
-- 插件上下文不包含 `db`/`D1Database`/完整 env；密钥只暴露声明过的键；
-- 管理 API 全部走 session + store 成员校验；配置写操作进审计日志；
-- 插件错误日志包含 `plugin_id`/`event_id`，不打印配置值和密钥；
-- 第三方同步扩展只允许 Service Binding，避免同 isolate 无法超时的问题；
-- 供应链：插件包走 lockfile、代码审查；未来市场需要独立签名/沙箱，本期不做。
-
-### 10.2 限额
-
-| 项 | 默认值 |
-|---|---|
-| 每 store 插件数 | 20 |
-| 单插件配置大小 | 32KB |
-| 单插件订阅事件数 | 50 |
-| 投递 batch | 20 |
-| 最大投递次数 | 5 |
-| 退避起点 | 30s |
-| 投递保留 | 30 天 |
-| Service 插件超时 | 2–3s（按能力配置） |
-| 同步 hook 返回体 | 256KB |
-
-### 10.3 日志/指标
-
-- `plugin.load`（成功/失败、版本、耗时）
-- `plugin.fanout`（事件类型、订阅数）
-- `plugin.deliver`（plugin_id、event_type、attempts、耗时、结果）
-- `plugin.deliver.error`（错误摘要，不含密钥）
-- 管理端可查看每个插件的最近投递与错误（`GET /deliveries`）
-
-## 11. 测试策略
-
-- **契约测试**：manifest 校验、id 冲突、apiVersion、config parse、env 声明；
-- **fixture 插件**：测试注入 registry，覆盖事件成功/失败/重试/重复投递；
-- **集成测试**：启用插件 → 产生 outbox 事件 → drain → 断言 `plugin_delivery` 与
-  handler 调用；禁用插件不产生投递；重复 drain 不重复执行；
-- **支付 provider**：fixture provider 走 session/authorize/capture/refund/webhook，
-  复用现有 payment-flow 测试结构；
-- **配置/权限**：非法配置、缺失 env、viewer 不能启用、跨 store 不可见；
-- **失败隔离**：一个插件抛错不影响其他插件和核心订单；
-- **边界检查**：插件包只能 import SDK；runtime 不能 import app；
-- **性能**：空 registry 不增加结账查询；插件扇出按 store 批量化；记录 bundle 大小。
-
-## 12. 兼容与迁移
-
-- 新表通过 `@edgecart/commerce-core` 的 schema + app 的 drizzle 迁移新增，不改现有表；
-- 空 registry、无安装记录时行为与现在完全一致；
-- Stripe 保持内置；后续可在不改 provider id `stripe` 的前提下迁移成第一方插件；
-- 新增管理 API 与后台页面，不动现有 storefront/admin 契约；
-- 插件版本升级：installation 记录 `plugin_version`；配置不兼容时宿主跳过并写
-  `last_error`，管理员重新配置后恢复；
-- API 大版本不兼容时拒绝加载，不影响其他插件。
-
-## 13. 里程碑与工作量
-
-| 阶段 | 内容 | 预计 |
+| 第三方运行 | 静态 registry 打进 bundle | Dynamic Worker `LOADER.get()` | 采用 Dynamic Workers；静态只做 L0 |
+| 安装方式 | 改代码 + 重新部署 | 不可变 release + R2 bundle + 运行时安装 | 采用调研方案 |
+| 隔离 | 进程内可信 / Service Binding | isolate + capability + `globalOutbound: null` | 采用调研方案 |
+| 信任契约 | 无 | manifest + capabilities + allowedHosts + storage + trustHash + consent | 必须补齐 |
+| 执行协议 | 直接函数调用 | Kernel RPC → invocation token → `PluginHost` bridge | 采用调研方案 |
+| 同步 hook | 后置、Service Binding | 固定 phase/顺序/预算；每请求最多 4 个 DW、32 次 invocation | 采用调研方案 |
+| 金额安全 | 插件直接返回金额 | 插件只返回 adjustment，宿主校验/落账 | 采用调研方案 |
+| 数据模型 | `plugin_installation` + `plugin_delivery` | 控制面 + release/consent + 插件存储 + invocation/audit | 采用调研方案，保留 delivery 表 |
+| 支付 | 通用 provider 插件 | native / 最高审核；沙箱只做宿主代调用 | 支付先 native |
+| UI | 不做 | Admin Block、Storefront slot、iframe | 后置，但纳入目标架构 |
+| 时间 | 3 周 | P0 2 周 + P1 5 周；完整 28–30 周（2 FTE） | 按调研估算 |
+
+## 2. 采纳的目标架构
+
+不再重复调研报告的细节，只固定结论：
+
+- **独立 Kernel Worker** `edgecart-plugins`，持有 `LOADER`、bundle 存储、bridge、
+  egress、配额、审计；`apps/edgecart` 通过 service binding 调它。
+- **两档插件**：
+  - L0 native：仓库内 `packages/plugin-*`，与平台一起构建，可信，可进热路径；
+    支付、税费、核心定价只允许这一档。
+  - L1 sandboxed：第三方 bundle，Dynamic Worker 隔离，capability-gated bridge，
+    安装即用，不能直接访问 D1/env/公网。
+- **安装契约**：manifest v1 + capabilities + allowedHosts + storage + hooks +
+  trustHash；release 不可变，安装/升级/降权/卸载都有 consent 和审计。
+- **执行语义**：Kernel 签发短期 invocation token；插件通过 `PluginHost` 的窄接口
+  访问宿主能力；`globalOutbound: null`，出网走 `HOST.httpFetch`。
+- **同步 hook**：平台定义 phase/order/预算；每请求最多 4 个不同 DW 并发、32 次
+  invocation；金额只由宿主最终计算和落账。
+- **异步 action**：at-least-once + 幂等键；可以复用现有 outbox，也可以后续拆独立
+  queue；不进入 HTTP 事务。
+- **UI**：Admin 声明式 Block、Storefront slot + 沙箱 iframe；第三方 JS 不进入
+  宿主 origin。UI 放在 P2/P3，不阻塞 P0/P1。
+
+## 3. 当前仓库对齐（旧计划 → 新仓库）
+
+调研与 P0–P5 计划写在架构迁移前，部分路径已过时。落地时按下表映射：
+
+| 旧计划 | 当前仓库 | 处理 |
 |---|---|---|
-| 0 | SDK 契约、definePlugin、registry 校验、fixture 插件、包骨架 | 2–3 天 |
-| 1 | `plugin_installation`、CRUD/管理 API、配置校验、审计、测试 | 4–6 天 |
-| 2 | 异步事件订阅：`plugin_delivery`、outbox 扇出/投递/重试/清理 | 5–7 天 |
-| 3 | 支付 provider 插件：host 解析、通用 webhook、per-store 配置 | 4–6 天 |
-| 4 | Service Binding 插件适配器（支付 + 事件） | 5–7 天 |
-| 5 | 运费 provider（隔离插件）；税费/折扣 hook 评估 | 5–7 天 |
-| 6 | 管理 UI、示例插件、文档、性能/包体检查 | 3–5 天 |
+| `packages/core` | `@edgecart/commerce-core` + `-sales/-catalog/-orders/-payments/-order-changes` 等 | 不再新建 `packages/core`；Kernel 复用这些包 |
+| `apps/edgecart-admin` / `apps/edgecart-store` | 单个 `apps/edgecart`（TanStack Start + Hono `/api/*`） | admin/store 调用方合并；Kernel 仍独立 |
+| `packages/core/drizzle` 迁移 | `apps/edgecart/drizzle/migrations` | **只保留一套迁移历史**；插件控制面表加到 app 的迁移里，Kernel 共享同一个 D1 |
+| 新建 `stores` / `store_members` | 已有 `store`、`store_member`、`requireStore` | 直接复用，不重复建表 |
+| 新建 `packages/plugin-host` | 可以新建 `packages/plugin-runtime`；Kernel app 只放 bindings/glue | 保持可测试、可复用 |
+| 新 `edgecart-plugin-events` queue | 已有 `edgecart-outbox` + `plugin_delivery` 模式 | MVP 复用 outbox；需要隔离/背压时再拆独立 queue |
+| `packages/plugin-sdk` / `plugin-test` / `plugin-cli` | 同名新包 | 按调研计划建设 |
+| Storefront/Admin UI | 同一 `apps/edgecart` 的 React 路由 | Block/slot/iframe 在 P2/P3 实现 |
 
-MVP（0–3）约 3 周；完整路线约 5–6 周。
+其他仓库事实：
 
-## 14. 请审核的决策点
+- commerce 已拆成 9 个包，`@edgecart/commerce` 是兼容门面；Kernel 应依赖具体包
+  （如 `@edgecart/commerce-orders`、`@edgecart/commerce-core`），不要反向依赖 app。
+- 现有 outbox 事件（`order.created`、`payment.captured`、`return.received` 等）
+  可以作为 action hook 的来源；插件投递新增 `plugin_delivery` 表，沿用 webhook/
+  email 的 CAS + 退避 + 清理模式。
+- 现有支付适配器 `apps/edgecart/src/server/payment-providers/` 是 L0 native；
+  Stripe 保持内置。沙箱插件以后只能通过 `payments:charge` 由宿主代调用。
+- `scripts/check-commerce-boundaries.mjs` 需要扩展 `plugin-*` 包依赖图
+  （plugin-sdk → core；plugin-runtime → sdk/core；插件包 → sdk；app/kernel → runtime）。
+- Cloudflare Paid、R2、KV、Queues、DO 等资源尚未创建；P0 只做本地/测试验证，
+  不创建生产资源。
 
-1. MVP 是否按“事件订阅 + 支付 provider”推进（推荐），运费/税费/折扣后置？
-2. 是否接受“v1 静态插件 = 可信代码，第三方同步扩展必须等 v2 的 Service Binding”？
-3. Stripe 是否继续保持内置（推荐），而不是本期就迁成插件？
-4. 插件/ provider id 是否采用命名空间
-   （`@acme/plugin`、`@acme/adyen:card`，推荐），避免与内置 id 冲突？
-5. 启用支付类插件是否要求 store `owner`（推荐），普通插件的配置允许 `admin`？
-6. 配置界面先做 JSON 编辑器 + 校验（推荐），schema 驱动表单后置？
-7. 事件信封是否从 v1 就带 `version: 1`（推荐），为后续事件 schema 演进留余地？
+## 4. 建议的近期路线
 
-## 15. 明确不做
+### 4.1 P0：技术验证（约 2 周，go/no-go）
 
-- 不做运行时上传/动态加载插件代码；
-- 不做插件市场、计费、签名分发；
-- 不让插件直接访问 D1 或任意 binding；
-- 不在 D1 batch/事务内调用插件；
-- 不做管理后台/Storefront UI 插槽（后续单独计划）；
-- 不支持远程 HTTP 同步插件；异步需求用事件订阅或 webhook；
-- 不做 Workers for Platforms 多租户插件托管（需要单独的安全/配额设计）。
+目标：在**当前单 app 架构**上验证 Dynamic Workers 的可行性，再决定是否进入 P1。
+
+范围：
+
+- 新增 `apps/edgecart-plugins` 骨架（`worker_loaders` binding，先本地 Miniflare）；
+- `apps/edgecart` 增加 `PLUGIN_KERNEL` service binding 的本地配置；
+- 一个 sample bundle 从 R2/Miniflare 读取，`LOADER.get(id, cb)` 加载；
+- manifest v0（id/version/capabilities/hooks/limits）；
+- Kernel 签发短期 HMAC token；`PluginHost` 只实现 2–3 个能力
+  （`catalogGetProduct`、`cartGet`、`storageGet`）；
+- 一个 `cart:calculate` adjustment hook：返回折扣建议，宿主校验币种/非负整数/
+  不超小计；
+- 安全用例：无 token、错 capability、错 store、token 过期、跨店读取全部拒绝；
+- 记录冷启动、warm p50/p95、CPU、distinct DW 数、4 并发 DW / 32 invocation 行为。
+
+Gate G0（与旧计划一致）：
+
+1. 本地能加载并执行 sample plugin；
+2. `cart:calculate` 返回合法 adjustment，非法结果被宿主拒绝；
+3. capability/store/token 隔离用例全部通过；
+4. 延迟/成本数据可接受；
+5. go/no-go 备忘录签字。不通过则保持契约不变，切换 runner（Service Binding
+   Worker / Workers for Platforms），不要重写数据模型和 UI 计划。
+
+### 4.2 P1：Kernel MVP（约 5 周）
+
+- 控制面表：publishers/packages/releases/installations/consents；
+- 安装状态机、trustHash、权限 diff/consent、启用/禁用/卸载；
+- manifest v1 校验、token、bridge、hook dispatcher、审计/计量；
+- 2 个内部插件（建议 loyalty、gift-wrap）走通“安装 → 启用 → hook → 审计”；
+- 管理员 API 最小集；暂不做 Storefront UI；
+- action hook 复用现有 outbox + `plugin_delivery`（这是相对旧计划的简化，
+  需要确认）；
+- 金额最终校验、失败策略、超时、熔断、跨店拒绝全部有自动化测试。
+
+### 4.3 P2 以后
+
+按旧计划执行：Admin Block（P2）、Storefront slot/iframe（P3）、私有 registry/
+签名/审核（P4）、商家 DSL/受限 JS/DO facet（P5）、GA 硬化。不要把这些能力塞进
+P0/P1。
+
+## 5. 数据与契约映射
+
+- **控制面**：采用调研的 `plugin_packages` / `plugin_releases` /
+  `plugin_installations` / `plugin_consents`；`plugin_installations` 存 status、
+  granted_capabilities、trust_hash、settings_encrypted、installed_by。
+- **插件存储**：`plugin_kv` / `plugin_documents` / `plugin_document_index`；
+  MVP 全部在现有 D1，事务/条件写由宿主 API 封装；DO facet 只在 P5 评估。
+- **异步投递**：新增 `plugin_delivery`（installation_id, event_id 唯一），
+  由 outbox drain 扇出，CAS 认领、退避、5 次上限、30 天保留。对应旧计划的
+  action hook；如果后续事件量/隔离要求上升，再拆 `edgecart-plugin-events` queue。
+- **审计/计量**：`plugin_invocations` + 复用 `audit_log`；记录 invocationId、
+  pluginId、hook、cost、status，不记录 payload 中的 PII/密钥。
+- **迁移**：全部加到 `apps/edgecart/drizzle/migrations`；Kernel 共享 `DB` binding；
+  不建第二套迁移历史。
+- **密钥**：平台密钥（token/加密/支付）只放 Kernel/Secrets Store；插件 secret
+  加密存 installation，默认不返回给沙箱；出网优先由 egress gateway 注入。
+
+Hook 接入点（当前代码）：
+
+| Hook | 当前实现位置 | 备注 |
+|---|---|---|
+| `cart:calculate` | `packages/commerce-cart/src/cart.ts` 的 `getCartForStore` 计算后 | 插件只返回 adjustment，宿主重新计算 |
+| `checkout:validate` | `packages/commerce-orders/src/order/checkout.ts` 的 `performCheckout` 前 | policy，fail-closed |
+| `order:created` | `checkout.ts` 已写 `outbox_event` | action，复用 outbox |
+| `payment.*` | `packages/commerce-payments/src/payment/*` | 支付只 native/最高审核 |
+| `shipping:rates` | `packages/commerce-orders/src/fulfillment/shipping-options.ts` | P2+ |
+| `tax` / `discount` | `packages/commerce-sales/src/tax.ts` / `promotion/calculation.ts` | P2+，宿主最终校验 |
+
+## 6. 风险
+
+| 风险 | 缓解 |
+|---|---|
+| Dynamic Workers 仅 Paid 计划，4 并发 DW/32 invocation 限制 | P0 先在目标账户验证；G0 不通过切 fallback runner |
+| 计费按 distinct DW/天 + 请求 + CPU | 低风险插件共享 `pluginId@version:codeHash`；高风险/商家代码 per-store；热路径用 `get()` |
+| Kernel 与 app 的 D1/迁移/领域逻辑重复 | 复用 `@edgecart/commerce-*`；只保留一套迁移历史；Kernel 不复制业务逻辑 |
+| 同步 hook 拖慢结账 | phase/优先级/预算/同步插件数上限；金额只由宿主落账；失败策略明确 |
+| 第三方插件供应链/跨店残留 | 不可变 release + hash + 签名 + consent；高风险插件不共享 ID；默认断网 |
+| 范围过大（28–30 周） | 先 P0（2 周）go/no-go，再 P1；UI/registry/merchant 分阶段 |
+| 旧计划路径过时 | 按 §3 映射；落地前以当前仓库为准 |
+
+## 7. 请审核的决策点
+
+1. 是否接受“先 P0 技术验证，再决定是否投 P1/P2–P5”的路线？
+2. 是否确认目标架构采用 Dynamic Workers Kernel，而不是静态插件/Service Binding？
+3. 支付类能力是否只做 L0 native（Stripe 保持内置），沙箱支付后置？
+4. P1 的 action hook 是否复用现有 outbox + `plugin_delivery`，暂不新建独立
+   plugin queue？
+5. Kernel 的领域数据是否直接复用 `@edgecart/commerce-*` + 共享 D1（MVP），
+   还是先抽内部 `CommerceService` RPC？
+6. P0 是否允许在本地/测试环境验证（不创建生产 R2/KV/Queues/DO）？
+7. Storefront/Admin UI 是否按旧计划放到 P2/P3，不进入 P0/P1？
+
+## 8. 文档状态
+
+- 上一版 `commerce-plugin-mechanism-plan.md` 草稿已被本文替代；
+- 详细 P0–P5 仍以 `docs/plans/plugin-implementation-plan.md` 为准；
+- 该旧计划顶部的“栈变更说明”已补充本次 commerce 拆包与单 app 对齐注记；
+- 本文不包含代码改动；审核通过后从 P0 spike 开始。

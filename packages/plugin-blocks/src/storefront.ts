@@ -53,8 +53,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export interface StorefrontParseOptions {
+  /** Hosts the manifest may frame or navigate to. */
+  allowedHosts?: readonly string[];
+  unlimitedHosts?: boolean;
+  /** Literal loopback/private destination policy. */
+  isHostDenied?: (hostname: string) => boolean;
+}
+
 /** Parses the `storefront` manifest section. */
-export function parseStorefrontConfig(input: unknown): StorefrontConfig {
+export function parseStorefrontConfig(
+  input: unknown,
+  options?: StorefrontParseOptions
+): StorefrontConfig {
+  // Secure by default: external iframes need an explicit manifest host (or
+  // unrestricted network) even when a caller forgets to pass a policy.
+  const hostPolicy: StorefrontParseOptions = options ?? {
+    allowedHosts: [],
+  };
   if (input === undefined || input === null) {
     return { slots: {} };
   }
@@ -76,7 +92,11 @@ export function parseStorefrontConfig(input: unknown): StorefrontConfig {
     slots[slot as PluginStorefrontSlot] = parseBlocks(
       blocks,
       `storefront.slots.${slot}`,
-      { allowForms: true, allowIframes: true }
+      {
+        allowForms: true,
+        allowIframes: true,
+        iframeHostPolicy: hostPolicy,
+      }
     );
   }
   return { slots };
@@ -128,13 +148,16 @@ export function parseAdminConfig(input: unknown): AdminConfig {
  * persisting a release or returning UI to a browser; invalid blocks fail the
  * whole manifest rather than silently disappearing.
  */
-export function parsePluginUi(manifest: {
-  admin?: unknown;
-  storefront?: unknown;
-}): PluginUiConfig {
+export function parsePluginUi(
+  manifest: {
+    admin?: unknown;
+    storefront?: unknown;
+  },
+  options?: StorefrontParseOptions
+): PluginUiConfig {
   return {
     admin: parseAdminConfig(manifest.admin),
-    storefront: parseStorefrontConfig(manifest.storefront),
+    storefront: parseStorefrontConfig(manifest.storefront, options),
   };
 }
 

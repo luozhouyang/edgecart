@@ -5,3 +5,11 @@
 # PluginHost entrypoint verifies with this same value, so any long random hex
 # string works. Generate one with `openssl rand -hex 32`.
 TOKEN_SECRET=
+# Optional dedicated AES key for secret plugin settings. When omitted the
+# kernel derives a separate key from TOKEN_SECRET with HKDF. Set this in
+# production to rotate settings encryption independently of invocation tokens.
+PLUGIN_ENCRYPTION_KEY=
+# Comma-separated previous settings keys, used only during rotation. Set the
+# old key here, deploy the new PLUGIN_ENCRYPTION_KEY, then let settings writes
+# or an admin catalog read re-encrypt stored values. Remove it after migration.
+PLUGIN_ENCRYPTION_KEY_PREVIOUS=

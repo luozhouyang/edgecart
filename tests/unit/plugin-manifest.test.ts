@@ -110,6 +110,21 @@ describe("plugin manifest", () => {
     });
   });
 
+  test("trust hash binds declared resource limits", async () => {
+    const limited = parsePluginManifest(
+      base({ limits: { cpuMs: 20, wallMs: 100 } })
+    );
+    const raised = parsePluginManifest(
+      base({ limits: { cpuMs: 20, wallMs: 5_000 } })
+    );
+    expect(await computePluginTrustHash(limited)).not.toBe(
+      await computePluginTrustHash(raised)
+    );
+    expect(pluginTrustContract(limited)).toMatchObject({
+      limits: { cpuMs: 20, wallMs: 100 },
+    });
+  });
+
   test("rejects out-of-range limits", () => {
     expect(() =>
       parsePluginManifest(base({ limits: { cpuMs: 101 } }))

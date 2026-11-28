@@ -546,6 +546,7 @@
     "PluginPublisherKeyRow",
     "PluginPublisherRow",
     "PluginPublisherStatus",
+    "pluginRateLimit",
     "pluginRelease",
     "PluginReleaseDTO",
     "PluginReleaseRow",
@@ -553,6 +554,7 @@
     "PluginReviewDTO",
     "PluginReviewRow",
     "PluginReviewStatus",
+    "pluginStoreLock",
     "pluginUsage",
     "PluginUsageDTO",
     "PluginUsageRow",
@@ -892,6 +894,7 @@
     "webhookEndpoint",
     "WebhookEndpointDTO",
     "WebhookEndpointListResult",
-    "WebhookEndpointRow"
+    "WebhookEndpointRow",
+    "withPluginStoreLock"
   ]
 }

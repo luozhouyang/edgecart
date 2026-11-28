@@ -363,6 +363,7 @@ export const pluginInvocation = sqliteTable(
       table.createdAt
     ),
     index("ix_plugin_invocation_hook").on(table.hook),
+    index("ix_plugin_invocation_created").on(table.createdAt),
   ]
 );
 
@@ -453,6 +454,7 @@ export const pluginAuditLog = sqliteTable(
       table.installId,
       table.createdAt
     ),
+    index("ix_plugin_audit_created").on(table.createdAt),
   ]
 );
 
@@ -496,13 +498,17 @@ export const merchantRuleSet = sqliteTable(
   ]
 );
 
-/** Monthly invocation counters for quotas and future metering. */
+/**
+ * Monthly invocation counters for quotas and future metering.
+ *
+ * `install_id` is deliberately not a foreign key: usage is historical
+ * accounting and must survive an uninstall (which hard-deletes the
+ * installation so the same plugin can be installed again).
+ */
 export const pluginUsage = sqliteTable(
   "plugin_usage",
   {
-    installId: text("install_id")
-      .notNull()
-      .references(() => pluginInstallation.id, { onDelete: "cascade" }),
+    installId: text("install_id").notNull(),
     storeId: text("store_id")
       .notNull()
       .references(() => store.id, { onDelete: "cascade" }),
@@ -518,5 +524,40 @@ export const pluginUsage = sqliteTable(
     primaryKey({ columns: [table.installId, table.period] }),
     index("ix_plugin_usage_store_period").on(table.storeId, table.period),
   ]
+);
+
+/**
+ * Short-lived control-plane lock per store. Install/upgrade/enable/reinstate
+ * take this lease before reading capacity, making the "count active plugins,
+ * then write" sequence serializable without holding a D1 transaction open.
+ * Expired leases are reclaimable so a crashed request cannot deadlock the
+ * store.
+ */
+export const pluginStoreLock = sqliteTable(
+  "plugin_store_lock",
+  {
+    storeId: text("store_id")
+      .primaryKey()
+      .notNull()
+      .references(() => store.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ix_plugin_store_lock_expires").on(table.expiresAt)]
+);
+
+/**
+ * Fixed-window rate-limit buckets for the public publisher API (`/v1`).
+ * Buckets are keyed by a hash of the client identity and route, never the raw
+ * IP or API key. Expired rows are purged by the scheduled maintenance job.
+ */
+export const pluginRateLimit = sqliteTable(
+  "plugin_rate_limit",
+  {
+    bucket: text("bucket").primaryKey().notNull(),
+    windowStart: integer("window_start").notNull(),
+    count: integer("count").default(0).notNull(),
+  },
+  (table) => [index("ix_plugin_rate_limit_window").on(table.windowStart)]
 );
 

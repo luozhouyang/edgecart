@@ -114,7 +114,7 @@ describe("admin console interactions", () => {
     await updatePluginInstallationSettings(db, storeId, installation.id, {
       mode: "live",
       api_key: "{{SECRET_plugin_key}}",
-    });
+    }, undefined, TOKEN_SECRET);
 
     let captured: Parameters<PluginRunner["run"]>[0] | null = null;
     const runner: PluginRunner = {
@@ -360,7 +360,7 @@ describe("admin console interactions", () => {
     await updatePluginInstallationSettings(db, storeId, installation.id, {
       mode: "live",
       api_key: "{{SECRET_upgrade_secret}}",
-    });
+    }, undefined, TOKEN_SECRET);
 
     const v2 = manifest({
       version: "2.0.0",
@@ -585,9 +585,227 @@ describe("PluginHost settings bridge", () => {
     ).rejects.toThrow(/settings schema/);
   });
 
-  test("reads secret markers and writes with write-only semantics", async () => {
+  test("injects a secret into an outbound header without exposing it to the plugin", async () => {
     const { env } = await import("cloudflare:workers");
     const { PluginHost, signInvocationToken } = await import(
+      "../../packages/plugin-runtime/src/index.ts"
+    );
+    const pluginManifest = manifest({
+      id: "acme.egress",
+      capabilities: ["admin:ui", "settings", "network:request"],
+      allowedHosts: ["api.example.com", "other.example.com"],
+      hooks: ["admin:interaction"],
+      admin: {
+        pages: [
+          { path: "overview", label: "Overview" },
+          { path: "settings", label: "Settings" },
+        ],
+        settings: [
+          {
+            name: "mode",
+            label: "Mode",
+            type: "select",
+            options: [{ label: "Live", value: "live" }],
+          },
+          {
+            name: "api_key",
+            label: "API key",
+            type: "secret",
+            egressHosts: ["api.example.com"],
+          },
+        ],
+      },
+    });
+    const { installation } = await install(pluginManifest);
+    await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installation.id,
+      { mode: "live", api_key: "{{SECRET_egress_key}}" },
+      "user_1",
+      TOKEN_SECRET
+    );
+    const token = await signInvocationToken(TOKEN_SECRET, {
+      v: 1,
+      installId: installation.id,
+      storeId,
+      pluginId: pluginManifest.id,
+      capabilities: pluginManifest.capabilities,
+      requestId: "req_egress",
+      exp: Date.now() + 60_000,
+    });
+    const host = new PluginHost(
+      { props: { pluginId: pluginManifest.id } } as never,
+      { DB: env.DB, TOKEN_SECRET } as never
+    );
+
+    const originalFetch = globalThis.fetch;
+    let targetAuthorization: string | null = null;
+    (globalThis as { fetch: typeof fetch }).fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      const requestUrl =
+        input instanceof Request ? input.url : input.toString();
+      const url = new URL(requestUrl);
+      if (url.hostname === "cloudflare-dns.com") {
+        return Response.json({
+          Status: 0,
+          Answer: [{ type: 1, data: "93.184.216.34" }],
+        });
+      }
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined)
+      );
+      targetAuthorization = headers.get("authorization");
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+
+    try {
+      const response = await host.httpFetch(token, {
+        url: "https://api.example.com/resource",
+        secret_headers: {
+          Authorization: { setting: "api_key", prefix: "Bearer " },
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(targetAuthorization).toBe("Bearer {{SECRET_egress_key}}");
+
+      await expect(
+        host.httpFetch(token, {
+          url: "http://api.example.com/resource",
+          secret_headers: {
+            Authorization: { setting: "api_key" },
+          },
+        })
+      ).rejects.toThrow("INVALID_SECRET_HEADER");
+      await expect(
+        host.httpFetch(token, {
+          url: "https://other.example.com/resource",
+          secret_headers: {
+            Authorization: { setting: "api_key" },
+          },
+        })
+      ).rejects.toThrow("SECRET_HOST_DENIED");
+      await expect(
+        host.httpFetch(token, {
+          url: "https://api.example.com/resource",
+          secret_headers: {
+            "X-Mode": { setting: "mode" },
+          },
+        })
+      ).rejects.toThrow("SECRET_DENIED");
+      await expect(
+        host.httpFetch(token, {
+          url: "https://api.example.com/resource",
+          secret_headers: {
+            Authorization: { setting: "api_key", prefix: "Bearer\r\nX-Evil:" },
+          },
+        })
+      ).rejects.toThrow("INVALID_SECRET_HEADER");
+    } finally {
+      (globalThis as { fetch: typeof fetch }).fetch = originalFetch;
+    }
+
+    const view = await host.settingsGet(token);
+    expect(JSON.stringify(view)).not.toContain("{{SECRET_egress_key}}");
+  });
+
+  test("tolerates one DNS family failing and rejects private answers", async () => {
+    const { env } = await import("cloudflare:workers");
+    const { PluginHost, signInvocationToken } = await import(
+      "../../packages/plugin-runtime/src/index.ts"
+    );
+    const hosts = [
+      "aaaa-only.example.com",
+      "private.example.com",
+      "resolver-failure.example.com",
+      "partial.example.com",
+    ];
+    const pluginManifest = manifest({
+      id: "acme.dns",
+      capabilities: ["network:request"],
+      allowedHosts: hosts,
+      hooks: [],
+      admin: undefined,
+    });
+    const { installation } = await install(pluginManifest);
+    const token = await signInvocationToken(TOKEN_SECRET, {
+      v: 1,
+      installId: installation.id,
+      storeId,
+      pluginId: pluginManifest.id,
+      capabilities: pluginManifest.capabilities,
+      requestId: "req_dns",
+      exp: Date.now() + 60_000,
+    });
+    const host = new PluginHost(
+      { props: { pluginId: pluginManifest.id } } as never,
+      { DB: env.DB, TOKEN_SECRET } as never
+    );
+
+    const originalFetch = globalThis.fetch;
+    (globalThis as { fetch: typeof fetch }).fetch = (async (
+      input: RequestInfo | URL
+    ) => {
+      const requestUrl =
+        input instanceof Request ? input.url : input.toString();
+      const url = new URL(requestUrl);
+      if (url.hostname !== "cloudflare-dns.com") {
+        return Response.json({ ok: true });
+      }
+      const name = url.searchParams.get("name") ?? "";
+      const type = url.searchParams.get("type");
+      if (name === "aaaa-only.example.com") {
+        return type === "AAAA"
+          ? Response.json({
+              Status: 0,
+              Answer: [{ type: 28, data: "2606:4700:4700::1111" }],
+            })
+          : Response.json({ Status: 0 });
+      }
+      if (name === "private.example.com") {
+        return type === "A"
+          ? Response.json({
+              Status: 0,
+              Answer: [{ type: 1, data: "10.0.0.1" }],
+            })
+          : Response.json({ Status: 2 });
+      }
+      if (name === "partial.example.com") {
+        return type === "AAAA"
+          ? Response.json({
+              Status: 0,
+              Answer: [{ type: 28, data: "2606:4700:4700::1111" }],
+            })
+          : new Response("resolver failed", { status: 503 });
+      }
+      return new Response("resolver failed", { status: 503 });
+    }) as typeof fetch;
+
+    try {
+      await expect(
+        host.httpFetch(token, { url: "https://aaaa-only.example.com/x" })
+      ).resolves.toMatchObject({ status: 200 });
+      await expect(
+        host.httpFetch(token, { url: "https://partial.example.com/x" })
+      ).resolves.toMatchObject({ status: 200 });
+      await expect(
+        host.httpFetch(token, { url: "https://private.example.com/x" })
+      ).rejects.toThrow("HOST_DENIED");
+      await expect(
+        host.httpFetch(token, {
+          url: "https://resolver-failure.example.com/x",
+        })
+      ).rejects.toThrow("DNS_CHECK_FAILED");
+    } finally {
+      (globalThis as { fetch: typeof fetch }).fetch = originalFetch;
+    }
+  });
+
+  test("reads secret markers and writes with write-only semantics", async () => {
+    const { env } = await import("cloudflare:workers");
+    const { PluginHost, decryptSecret, signInvocationToken } = await import(
       "../../packages/plugin-runtime/src/index.ts"
     );
     const pluginManifest = manifest();
@@ -595,7 +813,7 @@ describe("PluginHost settings bridge", () => {
     await updatePluginInstallationSettings(db, storeId, installation.id, {
       mode: "live",
       api_key: "{{SECRET_plugin_key}}",
-    });
+    }, undefined, TOKEN_SECRET);
     const token = await signInvocationToken(TOKEN_SECRET, {
       v: 1,
       installId: installation.id,
@@ -630,10 +848,11 @@ describe("PluginHost settings bridge", () => {
       .select()
       .from(pluginInstallation)
       .where(eq(pluginInstallation.id, installation.id));
-    expect(stored.settings).toEqual({
-      mode: "test",
-      api_key: "{{SECRET_plugin_key}}",
-    });
+    expect(stored.settings.mode).toBe("test");
+    expect(stored.settings.api_key).toMatch(/^enc:v2:/);
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe("{{SECRET_plugin_key}}");
 
     await host.settingsSet(token, {
       mode: "test",
@@ -643,10 +862,12 @@ describe("PluginHost settings bridge", () => {
       .select()
       .from(pluginInstallation)
       .where(eq(pluginInstallation.id, installation.id));
-    expect(stored.settings).toEqual({
-      mode: "test",
-      api_key: "{{SECRET_rotated}}",
-    });
+    expect(stored.settings.mode).toBe("test");
+    expect(stored.settings.api_key).toMatch(/^enc:v2:/);
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe("{{SECRET_rotated}}");
+    expect(stored.settings.api_key).not.toBe("{{SECRET_rotated}}");
 
     const audits = await db
       .select()

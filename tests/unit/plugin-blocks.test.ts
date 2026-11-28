@@ -301,11 +301,14 @@ describe("admin and storefront config slots", () => {
   });
 
   test("storefront slots allow forms and iframes", () => {
-    const config = parseStorefrontConfig({
-      slots: {
-        "cart.footer": [formBlock, iframeBlock],
+    const config = parseStorefrontConfig(
+      {
+        slots: {
+          "cart.footer": [formBlock, iframeBlock],
+        },
       },
-    });
+      { allowedHosts: ["plugins.example.com"] }
+    );
 
     expect(config.slots["cart.footer"]).toHaveLength(2);
     expect(config.slots["cart.footer"]?.[0]?.type).toBe("form");

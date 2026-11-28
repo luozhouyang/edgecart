@@ -21,6 +21,7 @@ import {
 } from "@edgecart/plugin-registry";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
+import { requirePlatformAdmin } from "@/server/middlewares/platform-admin";
 import { readTextLimited } from "@/server/http";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { and, eq, isNull } from "drizzle-orm";
@@ -28,11 +29,10 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 /**
- * Registry operations are platform-level, but a self-hosted EdgeCart
- * deployment intentionally treats store admins as registry operators. Every
- * route is therefore session-gated and scoped to an admin membership in the
- * current store. A future public, multi-publisher registry needs a separate
- * platform role; that is explicitly out of scope for this private registry.
+ * Registry administration (publishers, review, yank/reinstate) is
+ * platform-level and gated by `PLATFORM_ADMIN_EMAILS`. Store-scoped actions
+ * (install, upgrade, settings, usage) stay with the store's own admin, matching
+ * the `/plugins` routes; the platform allow-list is not a second store role.
  */
 
 const router = new Hono<HonoRuntimeContext>();
@@ -210,7 +210,7 @@ function currentPeriod(): string {
 router.get(
     "/plugin-registry/publishers",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const db = c.get("db");
         const publishers = await listPluginPublishers(db);
@@ -259,7 +259,7 @@ router.get(
 router.post(
     "/plugin-registry/publishers",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const body = await readBody(c, [
             "name",
@@ -280,7 +280,7 @@ router.post(
 router.post(
     "/plugin-registry/publishers/:id/keys",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const body = await readBody(c, ["name"]);
         const created = await createPluginPublisherKey(
@@ -301,7 +301,7 @@ router.post(
 router.delete(
     "/plugin-registry/publishers/:id",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const publisher = await suspendPluginPublisher(
             c.get("db"),
@@ -314,7 +314,7 @@ router.delete(
 router.delete(
     "/plugin-registry/publishers/:id/keys/:keyId",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const publisherKey = await revokePluginPublisherKey(
             c.get("db"),
@@ -328,7 +328,7 @@ router.delete(
 router.get(
     "/plugin-registry/releases",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const page = await listRegistryReleases(c.get("db"), {
             reviewStatus: c.req.query("review_status"),
@@ -343,7 +343,7 @@ router.get(
 router.post(
     "/plugin-registry/releases/:id/approve",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const body = await readBody(c, ["note"]);
         const decision = await approvePluginRelease(
@@ -361,7 +361,7 @@ router.post(
 router.post(
     "/plugin-registry/releases/:id/reject",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const body = await readBody(c, ["note"]);
         const decision = await rejectPluginRelease(
@@ -379,7 +379,7 @@ router.post(
 router.post(
     "/plugin-registry/releases/:id/yank",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const release = await yankPluginRelease(
             c.get("db"),
@@ -392,7 +392,7 @@ router.post(
 router.post(
     "/plugin-registry/releases/:id/reinstate",
     requireSession,
-    requireStore("header", "admin"),
+    requirePlatformAdmin,
     async (c) => {
         const release = await reinstatePluginRelease(
             c.get("db"),

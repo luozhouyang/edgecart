@@ -109,6 +109,16 @@ export interface BlockParseOptions {
   allowForms?: boolean;
   /** Only storefront slots allow iframes; admin UI is fully declarative. */
   allowIframes?: boolean;
+  /**
+   * Optional destination policy for absolute iframe URLs. When omitted (for
+   * legacy callers/tests), absolute HTTPS frames remain accepted; the
+   * install and storefront paths always provide it.
+   */
+  iframeHostPolicy?: {
+    allowedHosts?: readonly string[];
+    unlimitedHosts?: boolean;
+    isHostDenied?: (hostname: string) => boolean;
+  };
 }
 
 export class PluginBlockError extends Error {
@@ -169,6 +179,19 @@ export function isSafeBlockUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function hostAllowed(
+  hostname: string,
+  allowedHosts: readonly string[]
+): boolean {
+  return allowedHosts.some((allowed) => {
+    const normalized = allowed.toLowerCase();
+    if (normalized.startsWith("*.")) {
+      return hostname.toLowerCase().endsWith(normalized.slice(1));
+    }
+    return hostname.toLowerCase() === normalized;
+  });
 }
 
 function parseField(
@@ -487,6 +510,19 @@ function parseBlock(
       const src = boundedString(value.src, `${path}.src`, 2_000, true)!;
       if (!isSafeBlockUrl(src)) {
         fail(`${path}.src`, "must be a relative path or an HTTPS URL");
+      }
+      if (!src.startsWith("/") && options.iframeHostPolicy) {
+        const policy = options.iframeHostPolicy;
+        const url = new URL(src);
+        if (policy.isHostDenied?.(url.hostname)) {
+          fail(`${path}.src`, "host is not allowed");
+        }
+        if (
+          !policy.unlimitedHosts &&
+          !hostAllowed(url.hostname, policy.allowedHosts ?? [])
+        ) {
+          fail(`${path}.src`, "host is not allowed by the manifest");
+        }
       }
       const height = value.height ?? 480;
       if (

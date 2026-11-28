@@ -69,6 +69,13 @@ export type PluginHookKind =
   (typeof PLUGIN_HOOK_DEFINITIONS)[PluginHook]["kind"];
 
 /**
+ * Fan-out budget for synchronous hooks. Shared by the dispatcher and by all
+ * control-plane paths that can add an active installation (install, upgrade,
+ * enable, release reinstate).
+ */
+export const MAX_SYNC_PLUGINS_PER_HOOK = 3;
+
+/**
  * Capability a plugin must hold to subscribe to a hook. Hooks without an
  * entry (lifecycle hooks) need no data capability.
  */
@@ -456,6 +463,11 @@ export function pluginTrustContract(
     routes: manifest.routes ?? {},
     admin: manifest.admin ?? null,
     storefront: manifest.storefront ?? null,
+    // Resource limits change the effective execution contract; bind them to
+    // the hash so raising them requires a fresh consent. Omitting the key when
+    // no limits are declared keeps hashes (and older publisher signatures)
+    // compatible with releases created before limits existed.
+    ...(manifest.limits ? { limits: manifest.limits } : {}),
   };
 }
 

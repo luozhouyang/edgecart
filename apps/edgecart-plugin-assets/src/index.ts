@@ -25,6 +25,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+const REVALIDATE_CACHE = "public, max-age=0, must-revalidate";
 
 export interface PluginAssetRef {
   pluginId: string;
@@ -121,14 +122,21 @@ function htmlCsp(storefrontOrigins: string | undefined): string {
 
 function securityHeaders(
   ref: PluginAssetRef,
-  env: PluginAssetsEnv
+  env: PluginAssetsEnv,
+  versioned: boolean
 ): Headers {
   const headers = new Headers();
   headers.set("Content-Type", ref.contentType);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("Cross-Origin-Resource-Policy", "cross-origin");
-  headers.set("Cache-Control", IMMUTABLE_CACHE);
+  // Only a versioned URL may be cached forever. Unversioned assets still get
+  // a short cache but must revalidate, so replacing an R2 object cannot pin a
+  // stale bundle in browsers.
+  headers.set(
+    "Cache-Control",
+    versioned ? IMMUTABLE_CACHE : REVALIDATE_CACHE
+  );
   if (ref.contentType.startsWith("text/html")) {
     headers.set("Content-Security-Policy", htmlCsp(env.STOREFRONT_ORIGINS));
   }
@@ -158,6 +166,17 @@ function methodNotAllowed(): Response {
 }
 
 /**
+ * A URL is immutable only when `?v=` matches the object's current ETag. The
+ * query value alone cannot pin a stale R2 object under a year-long cache; an
+ * arbitrary or mistyped version falls back to ETag revalidation.
+ */
+function isVersionedRequest(url: URL, etag: string | undefined): boolean {
+  if (!etag) return false;
+  const tag = etag.replace(/^W\//, "").replace(/^"|"$/g, "");
+  return url.searchParams.get("v") === tag;
+}
+
+/**
  * Serves immutable plugin assets from R2 under a dedicated origin, isolated
  * from the storefront and admin app.
  */
@@ -169,22 +188,43 @@ export async function handlePluginAssetRequest(
     return methodNotAllowed();
   }
 
-  const ref = parsePluginAssetPath(new URL(request.url).pathname);
+  const url = new URL(request.url);
+  const ref = parsePluginAssetPath(url.pathname);
   if (!ref) return notFound();
 
   const key = `plugins/${ref.pluginId}/${ref.assetPath}`;
-  const headers = securityHeaders(ref, env);
+  const ifNoneMatch = request.headers.get("if-none-match");
 
   if (request.method === "HEAD") {
     const object = await env.ASSETS.head(key);
     if (!object) return notFound();
+    const headers = securityHeaders(
+      ref,
+      env,
+      isVersionedRequest(url, object.httpEtag)
+    );
     headers.set("Content-Length", String(object.size));
+    if (object.httpEtag) headers.set("ETag", object.httpEtag);
+    if (object.httpEtag && ifNoneMatch === object.httpEtag) {
+      headers.delete("Content-Length");
+      return new Response(null, { status: 304, headers });
+    }
     return new Response(null, { status: 200, headers });
   }
 
   const object = await env.ASSETS.get(key);
   if (!object) return notFound();
+  const headers = securityHeaders(
+    ref,
+    env,
+    isVersionedRequest(url, object.httpEtag)
+  );
   headers.set("Content-Length", String(object.size));
+  if (object.httpEtag) headers.set("ETag", object.httpEtag);
+  if (object.httpEtag && ifNoneMatch === object.httpEtag) {
+    headers.delete("Content-Length");
+    return new Response(null, { status: 304, headers });
+  }
   return new Response(object.body, { status: 200, headers });
 }
 

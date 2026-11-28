@@ -406,12 +406,25 @@ async function invokeOne(
 ): Promise<PluginCallResult> {
   const { manifest } = installation;
   const definition = PLUGIN_HOOK_DEFINITIONS[options.hook];
+  const hookBudget =
+    "budgetMs" in definition ? definition.budgetMs : undefined;
+  const wallMs =
+    hookBudget !== undefined
+      ? Math.min(manifest.limits?.wallMs ?? hookBudget, hookBudget)
+      : manifest.limits?.wallMs ?? DEFAULT_WALL_MS;
   const invocationId = newId(ID_PREFIX.pluginInvocation);
   const limits = {
-    cpuMs: manifest.limits?.cpuMs ?? DEFAULT_CPU_MS,
+    // A publisher can lower its own limits but cannot use them to exceed the
+    // hook's declared latency budget.
+    cpuMs:
+      hookBudget !== undefined
+        ? Math.min(
+            manifest.limits?.cpuMs ?? Math.min(DEFAULT_CPU_MS, hookBudget),
+            hookBudget
+          )
+        : manifest.limits?.cpuMs ?? DEFAULT_CPU_MS,
     subRequests: manifest.limits?.subRequests ?? DEFAULT_SUBREQUESTS,
   };
-  const wallMs = manifest.limits?.wallMs ?? DEFAULT_WALL_MS;
   const capabilities = installation.installation.grantedCapabilities;
   const subject = tokenSubjectForInstallation(options.subject, capabilities);
   const token = await signInvocationToken(options.tokenSecret, {

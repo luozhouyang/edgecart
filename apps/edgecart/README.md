@@ -596,8 +596,8 @@ Admin pages:
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
   history and a cart simulator.
 
-Admin API (store admin session and `x-store-id` required; registry routes use
-the same self-hosted operator model):
+Admin API (store admin session and `x-store-id` required; registry administration
+requires `PLATFORM_ADMIN_EMAILS`):
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -674,7 +674,48 @@ Registry publishing:
   active installations stop receiving hooks, and host calls made with a token
   signed before the yank are rejected too. Only approved, non-yanked releases
   can be installed or upgraded, and the kernel re-checks that the R2 bundle
-  exists before install/upgrade.
+  exists before install/upgrade. Reinstating a release re-checks the final
+  per-hook fan-out under the store's control-plane lock.
+- Registry operations (publishers, review, yank/reinstate) are platform-level:
+  set `PLATFORM_ADMIN_EMAILS` on the app to a comma-separated allow-list of
+  operator emails. Store admin membership alone is not enough, an unset
+  allow-list fails closed, and a signed-in non-operator receives `403`.
+  Store-scoped routes (install, settings, upgrade, usage) stay with the store
+  admin, matching `/api/plugins`.
+- Secret settings are encrypted at rest (AES-256-GCM, HKDF-derived key) when the
+  settings write goes through the kernel. Every value carries a key id
+  (`enc:v2:<id>:…`); `PLUGIN_ENCRYPTION_KEY` is optional and falls back to a
+  separate HKDF key derived from `TOKEN_SECRET`. To rotate, set the new key as
+  `PLUGIN_ENCRYPTION_KEY` and the old one as `PLUGIN_ENCRYPTION_KEY_PREVIOUS`
+  (comma-separated); reads decrypt with the ring, and the next settings write or
+  admin catalog read re-encrypts the value under the new key. Plugins never
+  receive secrets: a `secret` setting declares `egressHosts`, and
+  `ctx.http.fetch` accepts `secret_headers` mappings; the host injects the
+  decrypted value only into an outbound header for one of those hosts. Core
+  settings writes without a key fail rather than storing a secret as plaintext.
+- Control-plane lock/tombstone rows serialize install/upgrade/enable/
+  uninstall/reinstate per store. The lease is renewed while a slow operation
+  (such as reinstating a release across many stores) is running, so it cannot
+  silently expire mid-check. `plugin_usage` is not foreign-keyed to the
+  installation so uninstalling keeps historical usage. Invocation/audit
+  history and rate-limit buckets are purged by the outbox scheduled job, with
+  `created_at` indexes for the purge scans.
+- Plugin iframes with an absolute HTTPS URL must be in the manifest
+  `allowedHosts` (or the plugin has `network:request:unrestricted`); literal
+  loopback/private hosts are rejected. The asset Worker only marks a URL
+  immutable when `?v=` matches the object's current ETag; any other query value
+  revalidates, so a stale pin cannot be cached for a year. Unversioned assets
+  revalidate with ETag too.
+- Plugin `httpFetch` performs a DNS-over-HTTPS preflight against the
+  Cloudflare resolver before connecting and rejects answers in reserved
+  ranges. A and AAAA are resolved independently: one family failing does not
+  reject a host whose other family returned public addresses, and the answer
+  cache is bounded. A determined DNS-rebinding attacker can still race the
+  subsequent connection; the literal-address policy and host allow-list remain
+  the primary controls.
+- The public `/v1` publisher API authenticates the API key before charging a
+  per-publisher fixed-window rate-limit bucket, so anonymous traffic from a
+  shared NAT cannot consume a publisher's quota.
 
 Merchant customization:
 
@@ -698,9 +739,13 @@ contracts require.
 
 Remote deployment needs the Workers Paid plan for Dynamic Workers, R2 buckets
 `edgecart-plugin-bundles` and `edgecart-plugin-assets`, the `TOKEN_SECRET`
-secret on the kernel, `PLUGIN_ASSETS_ORIGIN` on the app, `STOREFRONT_ORIGINS`
-on the assets Worker, and the remote D1 migration before deploying
-`edgecart-plugins` and `edgecart-plugin-assets`, then the app/outbox.
+secret on the kernel, `PLUGIN_ASSETS_ORIGIN` and `PLATFORM_ADMIN_EMAILS` on the
+app, `STOREFRONT_ORIGINS` on the assets Worker, and the remote D1 migration
+before deploying `edgecart-plugins` and `edgecart-plugin-assets`, then the
+app/outbox. Optionally set `PLUGIN_ENCRYPTION_KEY` on the kernel to decouple
+settings encryption from the token secret; during a rotation also set
+`PLUGIN_ENCRYPTION_KEY_PREVIOUS` to the old key(s) until stored settings are
+re-encrypted.
 Publishing a release verifies the R2 object's size and SHA-256 before it
 becomes installable. See `docs/plans/plugin-platform-operations.md` for the
 runbook and security invariants.

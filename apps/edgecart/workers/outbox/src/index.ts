@@ -35,6 +35,7 @@ import {
   PLUGIN_DELIVERY_PURGE_MAX_ROWS,
   PLUGIN_DELIVERY_RETENTION_DAYS,
   purgePluginDeliveries,
+  purgePluginHistory,
   PluginDeliveryTransportError,
   type PluginDeliveryInvocation,
   type PluginDeliveryOutcome,
@@ -402,6 +403,25 @@ export default {
       console.error(
         JSON.stringify({
           event: "plugin.purge.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+    }
+
+    try {
+      const history = await purgePluginHistory(db);
+      console.log(
+        JSON.stringify({
+          event: "plugin.history.purge",
+          invocations: history.invocations,
+          audit: history.audit,
+          rate_limits: history.rate_limits,
+        })
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "plugin.history.purge.error",
           error: error instanceof Error ? error.message : String(error),
         })
       );

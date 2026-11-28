@@ -7,6 +7,7 @@ export * from "./common/iso-3166";
 export * from "./common/metadata";
 export * from "./common/money";
 export * from "./common/pagination";
+export * from "./common/plugin-lock";
 export * from "./common/rows";
 export * from "./common/slug";
 export * from "./common/totals";

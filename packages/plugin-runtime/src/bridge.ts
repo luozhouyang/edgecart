@@ -32,6 +32,10 @@ import {
 } from "./token";
 import { isDeniedHostname } from "./url-policy";
 import {
+  decryptSecret,
+  reencryptSettingsSecrets,
+} from "./secret-cipher";
+import {
   deletePluginKv,
   getPluginKv,
   putPluginKv,
@@ -40,6 +44,13 @@ import {
 export interface PluginBridgeEnv {
   DB: D1Database;
   TOKEN_SECRET: string;
+  /** Optional dedicated key; falls back to TOKEN_SECRET with HKDF separation. */
+  PLUGIN_ENCRYPTION_KEY?: string;
+  /**
+   * Comma-separated previous encryption keys. During rotation the current key
+   * decrypts old envelopes, and the next settings write re-encrypts them.
+   */
+  PLUGIN_ENCRYPTION_KEY_PREVIOUS?: string;
 }
 
 export interface PluginHostProps {
@@ -57,6 +68,105 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const MAX_RESPONSE_HEADERS = 50;
 const MAX_RESPONSE_HEADER_BYTES = 8 * 1024;
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+const DNS_CACHE_TTL_MS = 60_000;
+const DNS_CACHE_MAX = 1_024;
+const dnsCache = new Map<string, number>();
+
+function cacheDnsAnswer(hostname: string): void {
+  const key = hostname.toLowerCase();
+  dnsCache.delete(key);
+  dnsCache.set(key, Date.now() + DNS_CACHE_TTL_MS);
+  while (dnsCache.size > DNS_CACHE_MAX) {
+    const oldest = dnsCache.keys().next().value;
+    if (oldest === undefined) break;
+    dnsCache.delete(oldest);
+  }
+}
+
+function isIpLiteral(hostname: string): boolean {
+  return (
+    hostname.startsWith("[") ||
+    hostname.includes(":") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)
+  );
+}
+
+async function queryDns(
+  hostname: string,
+  type: "A" | "AAAA"
+): Promise<string[]> {
+  const response = await fetch(
+    `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(
+      hostname
+    )}&type=${type}`,
+    {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(2_000),
+    }
+  );
+  if (!response.ok) {
+    throw new Error("DNS_CHECK_FAILED");
+  }
+  const body = (await response.json()) as {
+    Status?: number;
+    Answer?: { type?: unknown; data?: unknown }[];
+  };
+  if (body.Status !== 0) {
+    throw new Error("DNS_CHECK_FAILED");
+  }
+  // Only A (1) / AAAA (28) records are addresses. A CNAME-only answer does
+  // not prove where the subsequent fetch will connect.
+  return (Array.isArray(body.Answer) ? body.Answer : [])
+    .filter((answer) => answer.type === 1 || answer.type === 28)
+    .map((answer) => answer.data)
+    .filter((data): data is string => typeof data === "string");
+}
+
+/**
+ * Rejects hostnames whose DNS answers point at loopback/private addresses.
+ * Workers' fetch cannot be pinned to a pre-resolved address, so this is a
+ * preflight reduction rather than a complete fix for DNS rebinding; the
+ * literal policy in `url-policy.ts` remains the primary defense.
+ *
+ * The two address families are resolved independently: one family failing
+ * (for example a resolver SERVFAIL for AAAA) must not reject a host whose
+ * other family returned public addresses. A family that succeeds with no
+ * address records contributes nothing.
+ */
+async function assertPublicDns(hostname: string): Promise<void> {
+  if (isIpLiteral(hostname)) return;
+  const key = hostname.toLowerCase();
+  if ((dnsCache.get(key) ?? 0) > Date.now()) return;
+
+  const settled = await Promise.allSettled([
+    queryDns(key, "A"),
+    queryDns(key, "AAAA"),
+  ]);
+  const answers = settled
+    .filter(
+      (entry): entry is PromiseFulfilledResult<string[]> =>
+        entry.status === "fulfilled"
+    )
+    .flatMap((entry) => entry.value);
+  if (answers.length === 0) {
+    // Every family failed, or every successful answer was empty (NODATA).
+    throw new Error("DNS_CHECK_FAILED");
+  }
+  if (
+    answers.some((answer) =>
+      isDeniedHostname(
+        !answer.startsWith("[") && answer.includes(":")
+          ? `[${answer}]`
+          : answer
+      )
+    )
+  ) {
+    throw new Error("HOST_DENIED");
+  }
+  cacheDnsAnswer(key);
+}
 
 function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
   return allowedHosts.some((allowed) => {
@@ -170,6 +280,17 @@ export class PluginHost extends WorkerEntrypoint<
 > {
   #db(): CommerceDatabase {
     return drizzle(this.env.DB) as unknown as CommerceDatabase;
+  }
+
+  #settingsSecret(): string {
+    return this.env.PLUGIN_ENCRYPTION_KEY || this.env.TOKEN_SECRET;
+  }
+
+  #previousSettingsSecrets(): string[] {
+    return (this.env.PLUGIN_ENCRYPTION_KEY_PREVIOUS ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
   }
 
   async #authorize(
@@ -360,9 +481,15 @@ export class PluginHost extends WorkerEntrypoint<
       settings,
       context.installation.settings
     );
+    const stored = await reencryptSettingsSecrets(
+      schema,
+      normalized,
+      this.#settingsSecret(),
+      this.#previousSettingsSecrets()
+    );
     const result = await this.#db()
       .update(pluginInstallation)
-      .set({ settings: normalized, updatedAt: new Date() })
+      .set({ settings: stored, updatedAt: new Date() })
       .where(
         and(
           eq(pluginInstallation.id, context.claims.installId),
@@ -395,6 +522,14 @@ export class PluginHost extends WorkerEntrypoint<
       method?: string;
       headers?: Record<string, string>;
       body?: string;
+      /**
+       * Host-side secret injection. Maps a request header to a declared
+       * secret setting; the sandbox never receives the plaintext.
+       */
+      secret_headers?: Record<
+        string,
+        { setting: string; prefix?: string }
+      >;
     }
   ): Promise<{
     status: number;
@@ -428,10 +563,77 @@ export class PluginHost extends WorkerEntrypoint<
     ) {
       throw new Error("HOST_DENIED");
     }
+    await assertPublicDns(url.hostname);
+
+    const requestHeaders: Record<string, string> = {
+      ...(input.headers ?? {}),
+    };
+    const secretHeaders = input.secret_headers;
+    if (secretHeaders !== undefined) {
+      if (url.protocol !== "https:") {
+        throw new Error("INVALID_SECRET_HEADER");
+      }
+      if (!isRecord(secretHeaders)) {
+        throw new Error("INVALID_SECRET_HEADER");
+      }
+      if (Object.keys(secretHeaders).length > 10) {
+        throw new Error("INVALID_SECRET_HEADER");
+      }
+      if (!context.claims.capabilities.includes("settings")) {
+        throw new Error("CAPABILITY_DENIED");
+      }
+      const schema = settingsSchemaForManifest(context.manifest);
+      for (const [headerName, config] of Object.entries(secretHeaders)) {
+        if (
+          !HEADER_NAME_PATTERN.test(headerName) ||
+          headerName.length > 128 ||
+          !isRecord(config) ||
+          typeof config.setting !== "string" ||
+          (config.prefix !== undefined &&
+            (typeof config.prefix !== "string" ||
+              config.prefix.length > 256 ||
+              /[\r\n]/.test(config.prefix)))
+        ) {
+          throw new Error("INVALID_SECRET_HEADER");
+        }
+        const field = schema.find(
+          (entry) =>
+            entry.name === config.setting && entry.type === "secret"
+        );
+        if (!field) {
+          throw new Error("SECRET_DENIED");
+        }
+        if (
+          !field.egressHosts ||
+          field.egressHosts.length === 0 ||
+          !hostAllowed(url.hostname, field.egressHosts)
+        ) {
+          throw new Error("SECRET_HOST_DENIED");
+        }
+        const stored = context.installation.settings[config.setting];
+        if (typeof stored !== "string" || stored.length === 0) {
+          throw new Error("SECRET_NOT_CONFIGURED");
+        }
+        let plaintext: string;
+        try {
+          plaintext = await decryptSecret(
+            this.#settingsSecret(),
+            stored,
+            this.#previousSettingsSecrets()
+          );
+        } catch {
+          throw new Error("SECRET_DECRYPT_FAILED");
+        }
+        if (/[\r\n]/.test(plaintext)) {
+          throw new Error("INVALID_SECRET_HEADER");
+        }
+        requestHeaders[headerName] = `${config.prefix ?? ""}${plaintext}`;
+      }
+    }
 
     const response = await fetch(url, {
       method: input.method ?? "GET",
-      headers: input.headers,
+      headers: requestHeaders,
       body: input.body,
       redirect: "manual",
       // A request started just before the invocation deadline must not outlive

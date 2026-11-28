@@ -141,6 +141,51 @@ describe("storefront slot config", () => {
     ]);
   });
 
+  test("enforces the manifest host policy for external iframes", () => {
+    const config = {
+      slots: {
+        "cart.footer": [
+          {
+            type: "iframe",
+            src: "https://widgets.example.com/app",
+            title: "Widget",
+          },
+        ],
+      },
+    };
+    expect(
+      parseStorefrontConfig(config, {
+        allowedHosts: ["widgets.example.com"],
+        isHostDenied: () => false,
+      }).slots["cart.footer"]
+    ).toHaveLength(1);
+    expect(() =>
+      parseStorefrontConfig(config, {
+        allowedHosts: ["other.example.com"],
+        isHostDenied: () => false,
+      })
+    ).toThrow(/host/);
+    expect(() => parseStorefrontConfig(config)).toThrow(/host/);
+    expect(() =>
+      parseStorefrontConfig(config, {
+        allowedHosts: ["widgets.example.com"],
+        isHostDenied: () => true,
+      })
+    ).toThrow(/host/);
+    expect(
+      parseStorefrontConfig(
+        {
+          slots: {
+            "cart.footer": [
+              { type: "iframe", src: "/plugins/acme/app.html", title: "Local" },
+            ],
+          },
+        },
+        { allowedHosts: [], isHostDenied: () => true }
+      ).slots["cart.footer"]
+    ).toHaveLength(1);
+  });
+
   test("resolves relative iframes only when an origin is configured", () => {
     expect(
       resolvePluginIframeSrc(
@@ -379,13 +424,17 @@ function fakeAssets(objects: Record<string, string>): R2Bucket {
       if (!bytes) return null;
       return {
         size: bytes.byteLength,
+        httpEtag: `"${key}"`,
         body: new Blob([bytes]).stream(),
       } as unknown as R2ObjectBody;
     },
     async head(key: string) {
       const bytes = encoded.get(key);
       if (!bytes) return null;
-      return { size: bytes.byteLength } as unknown as R2Object;
+      return {
+        size: bytes.byteLength,
+        httpEtag: `"${key}"`,
+      } as unknown as R2Object;
     },
   } as unknown as R2Bucket;
 }
@@ -402,7 +451,7 @@ function assetsEnv(origins?: string): PluginAssetsEnv {
 }
 
 describe("plugin asset worker", () => {
-  test("serves an allowed asset as an immutable typed response", async () => {
+  test("serves an unversioned asset with revalidation", async () => {
     const response = await handlePluginAssetRequest(
       new Request("https://assets.example.com/plugins/acme.loyalty/app.js"),
       assetsEnv()
@@ -418,9 +467,47 @@ describe("plugin asset worker", () => {
       "cross-origin"
     );
     expect(response.headers.get("Cache-Control")).toBe(
+      "public, max-age=0, must-revalidate"
+    );
+    expect(response.headers.get("ETag")).toBe('"plugins/acme.loyalty/app.js"');
+    expect(await response.text()).toContain("console.log");
+  });
+
+  test("serves a versioned asset immutably and answers ETag revalidation", async () => {
+    const version = encodeURIComponent("plugins/acme.loyalty/app.js");
+    const versioned = await handlePluginAssetRequest(
+      new Request(
+        `https://assets.example.com/plugins/acme.loyalty/app.js?v=${version}`
+      ),
+      assetsEnv()
+    );
+    expect(versioned.headers.get("Cache-Control")).toBe(
       "public, max-age=31536000, immutable"
     );
-    expect(await response.text()).toContain("console.log");
+
+    const arbitrary = await handlePluginAssetRequest(
+      new Request(
+        "https://assets.example.com/plugins/acme.loyalty/app.js?v=1.2.3"
+      ),
+      assetsEnv()
+    );
+    expect(arbitrary.headers.get("Cache-Control")).toBe(
+      "public, max-age=0, must-revalidate"
+    );
+
+    const revalidated = await handlePluginAssetRequest(
+      new Request(
+        `https://assets.example.com/plugins/acme.loyalty/app.js?v=${version}`,
+        {
+          headers: {
+            "if-none-match": '"plugins/acme.loyalty/app.js"',
+          },
+        }
+      ),
+      assetsEnv()
+    );
+    expect(revalidated.status).toBe(304);
+    expect(await revalidated.text()).toBe("");
   });
 
   test("answers HEAD without a body", async () => {

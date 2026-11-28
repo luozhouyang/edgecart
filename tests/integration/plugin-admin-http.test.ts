@@ -132,10 +132,16 @@ function fakeKernel(): FakeKernel {
   };
 }
 
-function bindings(kernel: FakeKernel): CloudflareEnv {
+function bindings(
+  kernel: FakeKernel,
+  platformAdminEmails?: string
+): CloudflareEnv {
   return {
     ...(env as unknown as CloudflareEnv),
     PLUGIN_KERNEL: kernel as never,
+    ...(platformAdminEmails === undefined
+      ? {}
+      : { PLATFORM_ADMIN_EMAILS: platformAdminEmails }),
   };
 }
 
@@ -334,5 +340,25 @@ describe("plugin admin console HTTP API", () => {
     const body = (await response.json()) as { type: string; message: string };
     expect(body.type).toBe("not_allowed");
     expect(body.message).toBe("Plugin kernel is not configured");
+  });
+
+  test("requires an explicit platform-admin allowlist for registry routes", async () => {
+    const denied = await app.request(
+      "http://localhost/api/plugin-registry/publishers",
+      { headers: { cookie, "x-store-id": storeId } },
+      bindings(fakeKernel())
+    );
+    expect(denied.status).toBe(403);
+    const deniedBody = (await denied.json()) as { code?: string };
+    expect(deniedBody.code).toBe("platform_admin_required");
+
+    const allowed = await app.request(
+      "http://localhost/api/plugin-registry/publishers",
+      { headers: { cookie, "x-store-id": storeId } },
+      bindings(fakeKernel(), OWNER_EMAIL)
+    );
+    expect(allowed.status).toBe(200);
+    const body = (await allowed.json()) as { publishers: unknown[] };
+    expect(body.publishers).toEqual([]);
   });
 });

@@ -25,6 +25,11 @@ export interface SettingField {
   options?: { label: string; value: string }[];
   min?: number;
   max?: number;
+  /**
+   * Destinations a host-side egress injection may send this secret to. Only
+   * valid for `secret` fields; an empty/absent list disables injection.
+   */
+  egressHosts?: string[];
 }
 
 export type SettingsValues = Record<string, unknown>;
@@ -76,6 +81,7 @@ export function parseSettingsSchema(input: unknown): SettingField[] {
           "options",
           "min",
           "max",
+          "egressHosts",
         ].includes(key)
       ) {
         fail(`${path}.${key}`, "unknown field");
@@ -156,6 +162,36 @@ export function parseSettingsSchema(input: unknown): SettingField[] {
       fail(path, "min/max are only valid for number settings");
     }
 
+    if (raw.egressHosts !== undefined) {
+      if (type !== "secret") {
+        fail(`${path}.egressHosts`, "is only valid for secret settings");
+      }
+      if (!Array.isArray(raw.egressHosts) || raw.egressHosts.length === 0) {
+        fail(`${path}.egressHosts`, "must be a non-empty array");
+      }
+      if (raw.egressHosts.length > 10) {
+        fail(`${path}.egressHosts`, "must have at most 10 entries");
+      }
+      const hosts: string[] = [];
+      for (const [hostIndex, host] of raw.egressHosts.entries()) {
+        const hostPath = `${path}.egressHosts[${hostIndex}]`;
+        if (
+          typeof host !== "string" ||
+          host.length === 0 ||
+          host.length > 253 ||
+          !EGRESS_HOST_PATTERN.test(host)
+        ) {
+          fail(hostPath, "must be a DNS hostname");
+        }
+        const normalized = host.toLowerCase();
+        if (hosts.includes(normalized)) {
+          fail(hostPath, "must be unique");
+        }
+        hosts.push(normalized);
+      }
+      field.egressHosts = hosts;
+    }
+
     if (raw.default !== undefined) {
       if (type === "boolean") {
         if (typeof raw.default !== "boolean") {
@@ -187,6 +223,8 @@ export function parseSettingsSchema(input: unknown): SettingField[] {
 export const REDACTED_SETTING_VALUE = "••••••••";
 
 const SECRET_LIKE_SETTING = /(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential)/i;
+const EGRESS_HOST_PATTERN =
+  /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
 
 /** Name-only fallback used for schema-less legacy settings. */
 export function isSecretLikeSettingName(name: string): boolean {

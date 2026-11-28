@@ -76,10 +76,55 @@ export function normalizePluginSettingsUpdate(
   existing: unknown
 ): Record<string, unknown> {
   try {
-    return validateSettingsValues(
+    // Stored secrets are ciphertext. Validating the merged object would apply
+    // the plaintext length/size limits to that ciphertext, so a large secret
+    // would make every later settings save fail. Validate the submitted
+    // plaintext against an empty placeholder, then restore preserved
+    // ciphertext unchanged.
+    const current =
+      typeof existing === "object" &&
+      existing !== null &&
+      !Array.isArray(existing)
+        ? (existing as Record<string, unknown>)
+        : {};
+    const preserved = new Map<string, string>();
+    const scrubbedExisting: Record<string, unknown> = { ...current };
+    const secretNames =
+      schema.length === 0
+        ? Object.keys(current).filter(isSecretLikeSettingName)
+        : schema
+            .filter((field) => field.type === "secret")
+            .map((field) => field.name);
+    for (const name of secretNames) {
+      const value = current[name];
+      if (typeof value === "string" && value.length > 0) {
+        preserved.set(name, value);
+        scrubbedExisting[name] = "";
+      }
+    }
+
+    const validated = validateSettingsValues(
       schema,
-      mergeSecretSettingUpdates(schema, incoming, existing)
+      mergeSecretSettingUpdates(schema, incoming, scrubbedExisting)
     );
+    const submitted =
+      typeof incoming === "object" &&
+      incoming !== null &&
+      !Array.isArray(incoming)
+        ? (incoming as Record<string, unknown>)
+        : {};
+    for (const [name, value] of preserved) {
+      // Schema-less settings are replaced wholesale, so an omitted key means
+      // deletion. Declared secret fields keep their stored value when omitted
+      // or when the redacted sentinel is submitted.
+      if (
+        (schema.length > 0 && !(name in submitted)) ||
+        submitted[name] === REDACTED_SETTING_VALUE
+      ) {
+        validated[name] = value;
+      }
+    }
+    return validated;
   } catch (error) {
     asCommerceError(error);
   }

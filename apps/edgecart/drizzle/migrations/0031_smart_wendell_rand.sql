@@ -1,0 +1,1 @@
+CREATE INDEX `ix_plugin_rate_limit_window` ON `plugin_rate_limit` (`window_start`);

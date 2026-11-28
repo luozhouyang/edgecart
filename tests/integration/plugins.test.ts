@@ -5,6 +5,7 @@ import {
   pluginAuditLog,
   pluginInstallation,
   pluginInvocation,
+  pluginUsage,
   type CommerceDatabase,
 } from "../../packages/commerce-core/src/index.ts";
 import {
@@ -17,12 +18,14 @@ import {
   getActivePluginInstallationsForHook,
   getPluginInstallation,
   getPluginKv,
+  decryptSecret,
   installPluginRelease,
   invokePluginHook,
   listPluginInstallations,
   PluginRunnerError,
   publishPluginRelease,
   putPluginKv,
+  reencryptPluginInstallationSecrets,
   setPluginInstallationEnabled,
   uninstallPlugin,
   updatePluginInstallationSettings,
@@ -238,6 +241,284 @@ describe("plugin releases and installations", () => {
     ).rejects.toMatchObject({ type: "conflict" });
   });
 
+  test("serializes concurrent installs at the sync-hook capacity", async () => {
+    async function releaseFor(id: string) {
+      const definition = manifest({
+        id,
+        name: id,
+        capabilities: ["discounts:propose"],
+        storage: undefined,
+      });
+      return { definition, release: await publish(definition) };
+    }
+
+    const releases = await Promise.all(
+      ["acme.concurrent1", "acme.concurrent2", "acme.concurrent3", "acme.concurrent4"].map(
+        releaseFor
+      )
+    );
+    const results = await Promise.allSettled(
+      releases.map(({ definition, release }) =>
+        installPluginRelease({
+          db,
+          storeId,
+          releaseId: release.id,
+          grantedCapabilities: definition.capabilities,
+          trustHash: release.trust_hash,
+        })
+      )
+    );
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(
+      3
+    );
+    expect(
+      await getActivePluginInstallationsForHook(db, storeId, "cart:calculate")
+    ).toHaveLength(3);
+  });
+
+  test("keeps usage counters after uninstall", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose"],
+      storage: undefined,
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+    await invokePluginHook({
+      db,
+      storeId,
+      hook: "cart:calculate",
+      payload: {},
+      context: { requestId: "req_usage_uninstall", currency: "usd" },
+      runner: {
+        async run() {
+          return { ok: true, value: { adjustments: [] } };
+        },
+      },
+      tokenSecret: TOKEN_SECRET,
+    });
+
+    await uninstallPlugin(db, storeId, installed.id);
+    const usage = await db
+      .select()
+      .from(pluginUsage)
+      .where(eq(pluginUsage.installId, installed.id));
+    expect(usage).toHaveLength(1);
+    expect(usage[0]?.invocations).toBe(1);
+  });
+
+  test("clamps publisher limits to the hook budget", async () => {
+    const pluginManifest = manifest({
+      id: "acme.rendered",
+      name: "Acme Rendered",
+      capabilities: ["catalog:read"],
+      hooks: ["product:beforeRender"],
+      storage: undefined,
+      limits: { cpuMs: 90, wallMs: 5_000 },
+    });
+    const release = await publish(pluginManifest);
+    await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    let limits: unknown;
+    await invokePluginHook({
+      db,
+      storeId,
+      hook: "product:beforeRender",
+      payload: { product_id: "prod_test" },
+      context: { requestId: "req_budget" },
+      runner: {
+        async run(input) {
+          limits = input.limits;
+          return { ok: true, value: {} };
+        },
+      },
+      tokenSecret: TOKEN_SECRET,
+    });
+    expect(limits).toMatchObject({ cpuMs: 20 });
+  });
+
+  test("refuses to store a secret without an encryption key", async () => {
+    const definition = manifest({
+      id: "acme.nokey",
+      name: "Acme No Key",
+      capabilities: ["settings"],
+      hooks: [],
+      storage: undefined,
+      admin: {
+        settings: [
+          { name: "api_key", label: "API key", type: "secret" },
+        ],
+      },
+    });
+    const release = await publish(definition);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: definition.capabilities,
+      trustHash: release.trust_hash,
+    });
+    await expect(
+      updatePluginInstallationSettings(db, storeId, installed.id, {
+        api_key: "{{SECRET_without_key}}",
+      })
+    ).rejects.toMatchObject({ type: "unexpected_state" });
+  });
+
+  test("saves settings when an existing ciphertext exceeds the plaintext cap", async () => {
+    const definition = manifest({
+      id: "acme.longsecret",
+      name: "Acme Long Secret",
+      capabilities: ["settings"],
+      hooks: [],
+      storage: undefined,
+      admin: {
+        settings: [
+          { name: "api_key", label: "API key", type: "secret" },
+          { name: "mode", label: "Mode", type: "string" },
+        ],
+      },
+    });
+    const release = await publish(definition);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: definition.capabilities,
+      trustHash: release.trust_hash,
+    });
+    const longSecret = "x".repeat(3_500);
+    await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installed.id,
+      { api_key: longSecret, mode: "live" },
+      undefined,
+      TOKEN_SECRET
+    );
+
+    const updated = await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installed.id,
+      { mode: "test" },
+      undefined,
+      TOKEN_SECRET
+    );
+    expect(updated.settings.mode).toBe("test");
+    expect(updated.settings.api_key).toBe(REDACTED_SETTING_VALUE);
+
+    const [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installed.id));
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe(longSecret);
+  });
+
+  test("re-encrypts settings under a rotated key", async () => {
+    const definition = manifest({
+      id: "acme.rotatedsecret",
+      name: "Acme Rotated Secret",
+      capabilities: ["settings"],
+      hooks: [],
+      storage: undefined,
+      admin: {
+        settings: [
+          { name: "api_key", label: "API key", type: "secret" },
+        ],
+      },
+    });
+    const release = await publish(definition);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: definition.capabilities,
+      trustHash: release.trust_hash,
+    });
+    await updatePluginInstallationSettings(
+      db,
+      storeId,
+      installed.id,
+      { api_key: "{{SECRET_rotating}}" },
+      undefined,
+      "old-encryption-key"
+    );
+
+    await reencryptPluginInstallationSecrets(
+      db,
+      storeId,
+      installed.id,
+      TOKEN_SECRET,
+      ["old-encryption-key"]
+    );
+    const [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installed.id));
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe("{{SECRET_rotating}}");
+    await expect(
+      decryptSecret("old-encryption-key", stored.settings.api_key as string)
+    ).rejects.toBeDefined();
+  });
+
+  test("lazily encrypts legacy plaintext secrets", async () => {
+    const definition = manifest({
+      id: "acme.legacysecret",
+      name: "Acme Legacy Secret",
+      capabilities: ["settings"],
+      hooks: [],
+      storage: undefined,
+      admin: {
+        settings: [
+          { name: "api_key", label: "API key", type: "secret" },
+        ],
+      },
+    });
+    const release = await publish(definition);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: definition.capabilities,
+      trustHash: release.trust_hash,
+    });
+    await updatePluginInstallationSettings(db, storeId, installed.id, {
+      api_key: "{{SECRET_legacy_plain}}",
+    }, undefined, TOKEN_SECRET);
+
+    await reencryptPluginInstallationSecrets(
+      db,
+      storeId,
+      installed.id,
+      TOKEN_SECRET
+    );
+    const [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installed.id));
+    expect(stored.settings.api_key).toMatch(/^enc:v2:/);
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe("{{SECRET_legacy_plain}}");
+  });
+
   test("requires the release trust hash and a full capability grant", async () => {    const pluginManifest = manifest();
     const release = await publish(pluginManifest);
 
@@ -365,7 +646,9 @@ describe("plugin releases and installations", () => {
       db,
       storeId,
       installed.id,
-      { api_key: "sk_live_secret", mode: "live" }
+      { api_key: "sk_live_secret", mode: "live" },
+      undefined,
+      TOKEN_SECRET
     );
     expect(updated.settings).toEqual({
       api_key: REDACTED_SETTING_VALUE,
@@ -398,34 +681,36 @@ describe("plugin releases and installations", () => {
     // An omitted secret keeps the stored value.
     await updatePluginInstallationSettings(db, storeId, installed.id, {
       mode: "test",
-    });
+    }, undefined, TOKEN_SECRET);
     // The redacted sentinel cannot overwrite the stored secret either.
     await updatePluginInstallationSettings(db, storeId, installed.id, {
       api_key: REDACTED_SETTING_VALUE,
       mode: "test",
-    });
+    }, undefined, TOKEN_SECRET);
     const [stored] = await db
       .select()
       .from(pluginInstallation)
       .where(eq(pluginInstallation.id, installed.id));
-    expect(stored.settings).toEqual({
-      api_key: "sk_live_secret",
-      mode: "test",
-    });
+    expect(stored.settings.mode).toBe("test");
+    expect(stored.settings.api_key).toMatch(/^enc:v2:/);
+    expect(
+      await decryptSecret(TOKEN_SECRET, stored.settings.api_key as string)
+    ).toBe("sk_live_secret");
 
     // An explicit new value rotates the secret.
     await updatePluginInstallationSettings(db, storeId, installed.id, {
       api_key: "sk_live_rotated",
       mode: "test",
-    });
+    }, undefined, TOKEN_SECRET);
     const [rotated] = await db
       .select()
       .from(pluginInstallation)
       .where(eq(pluginInstallation.id, installed.id));
-    expect(rotated.settings).toEqual({
-      api_key: "sk_live_rotated",
-      mode: "test",
-    });
+    expect(rotated.settings.mode).toBe("test");
+    expect(rotated.settings.api_key).toMatch(/^enc:v2:/);
+    expect(
+      await decryptSecret(TOKEN_SECRET, rotated.settings.api_key as string)
+    ).toBe("sk_live_rotated");
   });
 
   test("requires UI capabilities for manifest-declared UI", async () => {

@@ -17,6 +17,7 @@ import {
   pluginRelease,
   toPluginInstallationDTO,
   toPluginReleaseDTO,
+  withPluginStoreLock,
   type CommerceDatabase,
   type PluginInstallationDTO,
   type PluginInstallationRow,
@@ -34,8 +35,10 @@ import {
 } from "@edgecart/plugin-sdk";
 import { MAX_SYNC_PLUGINS_PER_HOOK } from "./limits";
 import { getReleaseManifest } from "./manifest-cache";
+import { isDeniedHostname } from "./url-policy";
 import {
   PluginBlockError,
+  isSecretLikeSettingName,
   parseAdminConfig,
   parseStorefrontConfig,
   redactSettingsValues,
@@ -48,6 +51,7 @@ import {
   settingsForUpgrade,
   settingsSchemaForManifest,
 } from "./settings";
+import { reencryptSettingsSecrets } from "./secret-cipher";
 
 const BUNDLE_HASH_PATTERN = /^[a-f0-9]{64}$/;
 export const MAX_PLUGIN_INSTALLATIONS_PER_STORE = 25;
@@ -119,6 +123,39 @@ function assertReleaseHash(bundleHash: string): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A secret value without an encryption key would be persisted as plaintext.
+ * Only the kernel has the key; direct core callers must supply one whenever
+ * the manifest declares a non-empty secret.
+ */
+function assertSecretKeyAvailable(
+  schema: SettingField[],
+  settings: Record<string, unknown>,
+  secretKey: string | undefined
+): void {
+  if (secretKey) return;
+  const hasSecret =
+    schema.length === 0
+      ? Object.entries(settings).some(
+          ([name, value]) =>
+            isSecretLikeSettingName(name) &&
+            typeof value === "string" &&
+            value.length > 0
+        )
+      : schema.some(
+          (field) =>
+            field.type === "secret" &&
+            typeof settings[field.name] === "string" &&
+            (settings[field.name] as string).length > 0
+        );
+  if (hasSecret) {
+    throw new CommerceError(
+      "unexpected_state",
+      "Plugin settings encryption key is not configured"
+    );
+  }
 }
 
 /**
@@ -260,7 +297,11 @@ function validateGrantedCapabilities(
   // without the hook would render a form whose submissions can never work.
   let storefrontConfig: StorefrontConfig;
   try {
-    storefrontConfig = parseStorefrontConfig(manifest.storefront);
+    storefrontConfig = parseStorefrontConfig(manifest.storefront, {
+      allowedHosts: manifest.allowedHosts ?? [],
+      unlimitedHosts: grantedSet.has("network:request:unrestricted"),
+      isHostDenied: isDeniedHostname,
+    });
   } catch (error) {
     if (error instanceof PluginBlockError) {
       throw new CommerceError("invalid_data", error.message);
@@ -422,6 +463,22 @@ export async function installPluginRelease(
     input.grantedCapabilities
   );
 
+  return await withPluginStoreLock(input.db, input.storeId, async () => {
+  // A concurrent yank can land between the pre-lock read and the insert.
+  // Re-read the release while holding the store lock to reject the common
+  // interleaving. A yank that lands after this check still takes effect at
+  // runtime because the hook query excludes yanked releases.
+  const lockedRelease = await getPluginReleaseRow(input.db, input.releaseId);
+  if (
+    lockedRelease.yankedAt ||
+    lockedRelease.reviewStatus !== "approved" ||
+    lockedRelease.trustHash !== input.trustHash
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is no longer installable"
+    );
+  }
   await assertSyncHookCapacity(
     input.db,
     input.storeId,
@@ -518,6 +575,7 @@ export async function installPluginRelease(
     input.storeId,
     installId
   );
+  });
 }
 
 export interface UpgradePluginInstallationInput {
@@ -530,6 +588,10 @@ export interface UpgradePluginInstallationInput {
   trustHash: string;
   grantedCapabilities: string[];
   actorId?: string;
+  /** Dedicated settings-encryption key supplied by the kernel. */
+  secretKey?: string;
+  /** Previous encryption keys retained during a key rotation. */
+  previousSecretKeys?: readonly string[];
 }
 
 function compareVersions(left: string, right: string): number {
@@ -570,6 +632,7 @@ function compareVersions(left: string, right: string): number {
 export async function upgradePluginInstallation(
   input: UpgradePluginInstallationInput
 ): Promise<PluginInstallationDTO> {
+  return await withPluginStoreLock(input.db, input.storeId, async () => {
   const installation = await getPluginInstallationRow(
     input.db,
     input.storeId,
@@ -639,10 +702,18 @@ export async function upgradePluginInstallation(
       installation.releaseId
     );
     const previousManifest = getReleaseManifest(previousRelease);
-    upgradedSettings = settingsForUpgrade(
+    const targetSchema = parseAdminConfig(manifest.admin).settings;
+    const scrubbed = settingsForUpgrade(
       parseAdminConfig(previousManifest.admin).settings,
-      parseAdminConfig(manifest.admin).settings,
+      targetSchema,
       installation.settings
+    );
+    assertSecretKeyAvailable(targetSchema, scrubbed, input.secretKey);
+    upgradedSettings = await reencryptSettingsSecrets(
+      targetSchema,
+      scrubbed,
+      input.secretKey,
+      input.previousSecretKeys
     );
   } catch (error) {
     console.error(
@@ -652,10 +723,11 @@ export async function upgradePluginInstallation(
     upgradedSettings = {};
   }
 
-  // Compare-and-set on the release the caller read: a concurrent upgrade or
-  // uninstall that already changed the installation loses instead of being
-  // overwritten with a consent record for a stale transition.
-  const updateResult = await input.db
+  // Compare-and-set on the release the caller read. The consent insert is
+  // gated on `changes()` from the update, so a concurrent upgrade that loses
+  // the CAS cannot append a duplicate consent row before reporting conflict.
+  const nowMs = Date.now();
+  const update = input.db
     .update(pluginInstallation)
     .set({
       releaseId: release.id,
@@ -673,23 +745,38 @@ export async function upgradePluginInstallation(
         eq(pluginInstallation.status, installation.status)
       )
     )
-    .run();
-  if (appliedRowCount(updateResult) !== 1) {
+    .toSQL();
+  const client = (
+    input.db as unknown as { $client: D1Database }
+  ).$client;
+  const [updateResult, insertResult] = await client.batch([
+    client.prepare(update.sql).bind(...update.params),
+    client
+      .prepare(
+        `insert into plugin_consent
+          (id, installation_id, release_id, capabilities, trust_hash, accepted_by, accepted_at)
+         select ?, ?, ?, ?, ?, ?, ?
+         where changes() = 1`
+      )
+      .bind(
+        consentId,
+        installation.id,
+        release.id,
+        JSON.stringify(capabilities),
+        release.trustHash,
+        input.actorId ?? "unknown",
+        nowMs
+      ),
+  ]);
+  if (
+    appliedRowCount(updateResult) !== 1 ||
+    appliedRowCount(insertResult) !== 1
+  ) {
     throw new CommerceError(
       "conflict",
       "Plugin installation changed concurrently; retry the upgrade"
     );
   }
-
-  await input.db.insert(pluginConsent).values({
-    id: consentId,
-    installationId: installation.id,
-    releaseId: release.id,
-    capabilities,
-    trustHash: release.trustHash,
-    acceptedBy: input.actorId ?? "unknown",
-    acceptedAt: new Date(),
-  });
 
   const direction =
     compareVersions(release.version, installation.version) < 0
@@ -716,6 +803,7 @@ export async function upgradePluginInstallation(
     input.storeId,
     installation.id
   );
+  });
 }
 
 /**
@@ -811,6 +899,7 @@ export async function setPluginInstallationEnabled(
   enabled: boolean,
   actorId?: string
 ): Promise<PluginInstallationDTO> {
+  return await withPluginStoreLock(db, storeId, async () => {
   const row = await getPluginInstallationRow(db, storeId, installId);
   if (row.status === "removed") {
     throw new CommerceError("conflict", "Plugin installation was removed");
@@ -833,6 +922,12 @@ export async function setPluginInstallationEnabled(
     // Re-check capacity before re-enabling; otherwise the hook fan-out would
     // exceed MAX_SYNC_PLUGINS_PER_HOOK and fail closed for every request.
     const release = await getPluginReleaseRow(db, row.releaseId);
+    if (release.yankedAt || release.reviewStatus !== "approved") {
+      throw new CommerceError(
+        "conflict",
+        "The plugin release is no longer approved and cannot be enabled"
+      );
+    }
     await assertSyncHookCapacity(
       db,
       storeId,
@@ -862,6 +957,52 @@ export async function setPluginInstallationEnabled(
   });
 
   return await getPluginInstallation(db, storeId, installId);
+  });
+}
+
+/**
+ * Lazily encrypts settings written before secret-at-rest encryption existed.
+ * Called on admin reads with the kernel key; encrypted rows are left alone.
+ */
+export async function reencryptPluginInstallationSecrets(
+  db: CommerceDatabase,
+  storeId: string,
+  installId: string,
+  secretKey: string | undefined,
+  previousSecretKeys: readonly string[] = []
+): Promise<void> {
+  if (!secretKey) return;
+  try {
+    const installation = await getPluginInstallationRow(db, storeId, installId);
+    const release = await getPluginReleaseRow(db, installation.releaseId);
+    const schema = settingsSchemaForManifest(getReleaseManifest(release));
+    const encrypted = await reencryptSettingsSecrets(
+      schema,
+      installation.settings,
+      secretKey,
+      previousSecretKeys
+    );
+    if (JSON.stringify(encrypted) === JSON.stringify(installation.settings)) {
+      return;
+    }
+    await db
+      .update(pluginInstallation)
+      .set({ settings: encrypted, updatedAt: new Date() })
+      .where(
+        and(
+          eq(pluginInstallation.id, installation.id),
+          eq(pluginInstallation.storeId, storeId),
+          eq(pluginInstallation.updatedAt, installation.updatedAt)
+        )
+      );
+  } catch (error) {
+    // A legacy/invalid manifest must not make the admin read fail; the
+    // normal DTO path withholds settings in that case.
+    console.error(
+      `Failed to re-encrypt settings for installation ${installId}`,
+      error
+    );
+  }
 }
 
 export async function updatePluginInstallationSettings(
@@ -869,7 +1010,9 @@ export async function updatePluginInstallationSettings(
   storeId: string,
   installId: string,
   settings: unknown,
-  actorId?: string
+  actorId?: string,
+  secretKey: string | undefined = undefined,
+  previousSecretKeys: readonly string[] = []
 ): Promise<PluginInstallationDTO> {
   const installation = await getPluginInstallationRow(
     db,
@@ -887,9 +1030,16 @@ export async function updatePluginInstallationSettings(
     settings,
     installation.settings
   );
+  assertSecretKeyAvailable(schema, normalized, secretKey);
+  const stored = await reencryptSettingsSecrets(
+    schema,
+    normalized,
+    secretKey,
+    previousSecretKeys
+  );
   const updated = await db
     .update(pluginInstallation)
-    .set({ settings: normalized, updatedAt: new Date() })
+    .set({ settings: stored, updatedAt: new Date() })
     .where(
       and(
         eq(pluginInstallation.id, installId),
@@ -924,6 +1074,7 @@ export async function uninstallPlugin(
   installId: string,
   actorId?: string
 ): Promise<PluginInstallationDTO> {
+  return await withPluginStoreLock(db, storeId, async () => {
   const row = await getPluginInstallationRow(db, storeId, installId);
   const release = await getPluginReleaseRow(db, row.releaseId);
   const removedRow: PluginInstallationRow = {
@@ -955,6 +1106,7 @@ export async function uninstallPlugin(
   } catch {
     return withheldInstallationDTO(removedRow);
   }
+  });
 }
 
 export async function markPluginInstallationError(

@@ -25,6 +25,7 @@ import {
   revokePluginPublisherKey,
   signReleasePayload,
   suspendPluginPublisher,
+  submitPluginReleaseForReview,
   verifyPublisherApiKey,
   yankPluginRelease,
 } from "../../packages/plugin-registry/src/index.ts";
@@ -265,6 +266,51 @@ describe("release review and visibility", () => {
     ).rejects.toMatchObject({ type: "conflict" });
   });
 
+  test("concurrent approvals commit exactly one review row", async () => {
+    const release = await publishSigned(manifest());
+    const results = await Promise.allSettled([
+      approvePluginRelease(db, release.id, { reviewerId: "user_a" }),
+      approvePluginRelease(db, release.id, { reviewerId: "user_b" }),
+    ]);
+    expect(
+      results.filter((result) => result.status === "fulfilled")
+    ).toHaveLength(1);
+    expect(
+      results.filter((result) => result.status === "rejected")
+    ).toHaveLength(1);
+
+    const reviews = await db
+      .select()
+      .from(pluginReview)
+      .where(eq(pluginReview.releaseId, release.id));
+    expect(
+      reviews.filter((review) => review.status === "approved")
+    ).toHaveLength(1);
+  });
+
+  test("concurrent resubmits commit exactly one pending review row", async () => {
+    const release = await publishSigned(manifest({ version: "0.8.0" }));
+    await rejectPluginRelease(db, release.id, { reviewerId: "user_review" });
+    const before = await db
+      .select()
+      .from(pluginReview)
+      .where(eq(pluginReview.releaseId, release.id));
+
+    const results = await Promise.allSettled([
+      submitPluginReleaseForReview(db, release.id),
+      submitPluginReleaseForReview(db, release.id),
+    ]);
+    expect(
+      results.filter((result) => result.status === "fulfilled")
+    ).toHaveLength(1);
+
+    const after = await db
+      .select()
+      .from(pluginReview)
+      .where(eq(pluginReview.releaseId, release.id));
+    expect(after).toHaveLength(before.length + 1);
+  });
+
   test("rejects a release and keeps it uninstallable", async () => {
     const pluginManifest = manifest({ version: "0.9.0" });
     const release = await publishSigned(pluginManifest);
@@ -433,6 +479,29 @@ describe("kill switch and upgrades", () => {
     ).toHaveLength(1);
   });
 
+  test("refuses to reinstate a release past the hook capacity", async () => {
+    const definitions = ["acme.cap1", "acme.cap2", "acme.cap3", "acme.cap4"].map(
+      (id) => manifest({ id, name: id })
+    );
+    const releases: PluginReleaseDTO[] = [];
+    for (const definition of definitions.slice(0, 3)) {
+      const release = await publishApproved(definition);
+      releases.push(release);
+      await install(release, definition);
+    }
+
+    await yankPluginRelease(db, releases[2].id);
+    const fourth = await publishApproved(definitions[3]);
+    await install(fourth, definitions[3]);
+
+    await expect(
+      reinstatePluginRelease(db, releases[2].id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_capacity_exceeded",
+    });
+  });
+
   test("upgrades and rolls back through one consented helper, preserving settings and status", async () => {
     const v1 = manifest({ version: "1.0.0" });
     const v2 = manifest({ version: "2.0.0" });
@@ -541,6 +610,44 @@ describe("kill switch and upgrades", () => {
     });
     expect(upgradedAgain.status).toBe("disabled");
     expect(upgradedAgain.version).toBe("2.0.0");
+  });
+
+  test("concurrent upgrades commit exactly one consent row", async () => {
+    const v1 = manifest({ version: "1.0.0" });
+    const v2 = manifest({ version: "2.0.0" });
+    const r1 = await publishApproved(v1);
+    const r2 = await publishApproved(v2);
+    const installed = await install(r1, v1);
+
+    const results = await Promise.allSettled([
+      upgradePluginInstallation({
+        db,
+        storeId,
+        installId: installed.id,
+        releaseId: r2.id,
+        trustHash: r2.trust_hash,
+        grantedCapabilities: v2.capabilities,
+      }),
+      upgradePluginInstallation({
+        db,
+        storeId,
+        installId: installed.id,
+        releaseId: r2.id,
+        trustHash: r2.trust_hash,
+        grantedCapabilities: v2.capabilities,
+      }),
+    ]);
+    expect(
+      results.filter((result) => result.status === "fulfilled")
+    ).toHaveLength(1);
+
+    const consents = await db
+      .select()
+      .from(pluginConsent)
+      .where(eq(pluginConsent.installationId, installed.id));
+    expect(consents.map((row) => row.releaseId).sort()).toEqual(
+      [r1.id, r2.id].sort()
+    );
   });
 });
 

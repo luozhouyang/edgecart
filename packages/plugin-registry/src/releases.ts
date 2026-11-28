@@ -6,11 +6,13 @@ import {
   isUniqueViolation,
   newId,
   pluginPublisher,
+  pluginInstallation,
   pluginRelease,
   pluginReview,
   toPluginPublisherDTO,
   toPluginReleaseDTO,
   toPluginReviewDTO,
+  withPluginStoreLock,
   type CommerceDatabase,
   type PluginPublisherDTO,
   type PluginReleaseDTO,
@@ -19,10 +21,14 @@ import {
   type PluginReviewStatus,
 } from "@edgecart/commerce-core";
 import {
+  MAX_SYNC_PLUGINS_PER_HOOK,
+  PLUGIN_HOOK_DEFINITIONS,
   computePluginTrustHash,
   parsePluginManifest,
+  type PluginHook,
+  type PluginManifest,
 } from "@edgecart/plugin-sdk";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull } from "drizzle-orm";
 import { getPluginPublisherRow } from "./publishers";
 import { releaseSignaturePayload, verifyReleaseSignature } from "./signatures";
 
@@ -253,19 +259,41 @@ export async function submitPluginReleaseForReview(
   }
 
   const reviewId = newId(ID_PREFIX.pluginReview);
-  await db.batch([
-    db
-      .update(pluginRelease)
-      .set({ reviewStatus: "pending" })
-      .where(eq(pluginRelease.id, releaseId)),
-    db.insert(pluginReview).values({
-      id: reviewId,
-      releaseId,
-      status: "pending",
-      reviewerId: normalizeReviewerId(input.actorId),
-      note: normalizeNote(input.note),
-    }),
-  ] as never);
+  const reviewerId = normalizeReviewerId(input.actorId);
+  const note = normalizeNote(input.note);
+  // The insert is gated on the update having changed a row, so two concurrent
+  // submits cannot both append a review row and then report one as a conflict.
+  const update = db
+    .update(pluginRelease)
+    .set({ reviewStatus: "pending" })
+    .where(
+      and(
+        eq(pluginRelease.id, releaseId),
+        eq(pluginRelease.reviewStatus, release.reviewStatus)
+      )
+    )
+    .toSQL();
+  const client = (db as unknown as { $client: D1Database }).$client;
+  const [updateResult, insertResult] = await client.batch([
+    client.prepare(update.sql).bind(...update.params),
+    client
+      .prepare(
+        `insert into plugin_review
+          (id, release_id, status, reviewer_id, note, created_at)
+         select ?, ?, 'pending', ?, ?, ?
+         where changes() = 1`
+      )
+      .bind(reviewId, releaseId, reviewerId, note, Date.now()),
+  ]);
+  if (
+    appliedRowCount(updateResult) !== 1 ||
+    appliedRowCount(insertResult) !== 1
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Release review was changed concurrently"
+    );
+  }
 
   const [review] = await db
     .select()
@@ -305,10 +333,11 @@ async function decideReview(
   const reviewId = newId(ID_PREFIX.pluginReview);
   const reviewerId = normalizeReviewerId(input.reviewerId);
   const note = normalizeNote(input.note);
-  // Win the conditional transition before writing the decision row; two
-  // concurrent reviewers must not both report success or leave contradictory
-  // audit rows.
-  const updateResult = await db
+  // Win the conditional transition and write the decision row in one D1
+  // batch. `changes()` is scoped to the batch's connection, so a lost CAS
+  // (changes() = 0) inserts nothing; checking row counts after the commit can
+  // tell the caller it lost without leaving a duplicate review row behind.
+  const update = db
     .update(pluginRelease)
     .set({ reviewStatus: status })
     .where(
@@ -317,20 +346,35 @@ async function decideReview(
         eq(pluginRelease.reviewStatus, "pending")
       )
     )
-    .run();
-  if (appliedRowCount(updateResult) !== 1) {
+    .toSQL();
+  const client = (db as unknown as { $client: D1Database }).$client;
+  const [updateResult, insertResult] = await client.batch([
+    client.prepare(update.sql).bind(...update.params),
+    client
+      .prepare(
+        `insert into plugin_review
+          (id, release_id, status, reviewer_id, note, created_at)
+         select ?, ?, ?, ?, ?, ?
+         where changes() = 1`
+      )
+      .bind(
+        reviewId,
+        releaseId,
+        status,
+        reviewerId,
+        note,
+        Date.now()
+      ),
+  ]);
+  if (
+    appliedRowCount(updateResult) !== 1 ||
+    appliedRowCount(insertResult) !== 1
+  ) {
     throw new CommerceError(
       "conflict",
       "Release review was decided concurrently"
     );
   }
-  await db.insert(pluginReview).values({
-    id: reviewId,
-    releaseId,
-    status,
-    reviewerId,
-    note,
-  });
 
   const [review] = await db
     .select()
@@ -375,16 +419,25 @@ export async function listPluginReviews(
  * Kill switch: yanked releases immediately stop running for active
  * installations (the runtime filters them in the hook query) and cannot be
  * installed or upgraded to. Idempotent.
+ *
+ * The update is deliberately immediate and does not wait for store locks: an
+ * install already in flight may commit, but the next runtime query excludes
+ * the yanked release. A kill switch must not block behind control-plane work.
  */
 export async function yankPluginRelease(
   db: CommerceDatabase,
   releaseId: string
 ): Promise<PluginReleaseDTO> {
   const row = await getPluginReleaseRow(db, releaseId);
-  if (row.yankedAt) return toPluginReleaseDTO(row);
+  // Always advance the timestamp, even for an already-yanked release. A
+  // concurrent reinstate uses it as a CAS token; an idempotent no-op here
+  // would let reinstate clear a yank that landed while it was checking stores.
+  // Monotonicity guarantees two yanks in the same millisecond still differ.
+  const previous = row.yankedAt?.getTime() ?? 0;
+  const yankedAt = new Date(Math.max(Date.now(), previous + 1));
   await db
     .update(pluginRelease)
-    .set({ yankedAt: new Date() })
+    .set({ yankedAt })
     .where(eq(pluginRelease.id, releaseId));
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
@@ -395,10 +448,122 @@ export async function reinstatePluginRelease(
 ): Promise<PluginReleaseDTO> {
   const row = await getPluginReleaseRow(db, releaseId);
   if (!row.yankedAt) return toPluginReleaseDTO(row);
-  await db
-    .update(pluginRelease)
-    .set({ yankedAt: null })
-    .where(eq(pluginRelease.id, releaseId));
+  const observedYankedAt = row.yankedAt;
+
+  // Reinstating makes every active installation of this release effective
+  // again. Take each affected store's control lock, then check the final
+  // per-hook fan-out before flipping the kill switch; otherwise a store that
+  // filled the freed slots in the meantime would start failing closed.
+  const storeRows = await db
+    .select({ storeId: pluginInstallation.storeId })
+    .from(pluginInstallation)
+    .where(
+      and(
+        eq(pluginInstallation.releaseId, releaseId),
+        eq(pluginInstallation.status, "active"),
+        isNull(pluginInstallation.deletedAt)
+      )
+    );
+  const stores = [...new Set(storeRows.map((entry) => entry.storeId))].sort();
+
+  const checkStore = async (storeId: string): Promise<void> => {
+    const rows = await db
+      .select({
+        releaseId: pluginRelease.id,
+        yankedAt: pluginRelease.yankedAt,
+        manifest: pluginRelease.manifest,
+      })
+      .from(pluginInstallation)
+      .innerJoin(
+        pluginRelease,
+        eq(pluginInstallation.releaseId, pluginRelease.id)
+      )
+      .where(
+        and(
+          eq(pluginInstallation.storeId, storeId),
+          eq(pluginInstallation.status, "active"),
+          isNull(pluginInstallation.deletedAt)
+        )
+      );
+
+    const counts = new Map<PluginHook, number>();
+    for (const active of rows) {
+      // A different yanked release contributes nothing; this release is about
+      // to become active again.
+      if (active.releaseId !== releaseId && active.yankedAt) continue;
+      let manifest: PluginManifest;
+      try {
+        manifest = parsePluginManifest(active.manifest);
+      } catch {
+        throw new CommerceError(
+          "conflict",
+          "A release used by this store has an invalid manifest; cannot safely reinstate",
+          "plugin_release_invalid_manifest"
+        );
+      }
+      for (const hook of manifest.hooks) {
+        const definition = PLUGIN_HOOK_DEFINITIONS[hook];
+        if (
+          hook === "storefront:action" ||
+          (definition.kind !== "filter" &&
+            definition.kind !== "policy" &&
+            definition.kind !== "provider")
+        ) {
+          continue;
+        }
+        counts.set(hook, (counts.get(hook) ?? 0) + 1);
+      }
+    }
+    for (const [hook, count] of counts) {
+      if (count > MAX_SYNC_PLUGINS_PER_HOOK) {
+        throw new CommerceError(
+          "conflict",
+          `Reinstating this release would exceed ${MAX_SYNC_PLUGINS_PER_HOOK} active plugins for ${hook}`,
+          "plugin_capacity_exceeded"
+        );
+      }
+    }
+  };
+
+  const reinstateUnderLocks = async (index: number): Promise<void> => {
+    if (index < stores.length) {
+      await withPluginStoreLock(db, stores[index], () =>
+        reinstateUnderLocks(index + 1)
+      );
+      return;
+    }
+    await checkStoreAll();
+  };
+
+  const checkStoreAll = async (): Promise<void> => {
+    for (const storeId of stores) {
+      await checkStore(storeId);
+    }
+    const current = await getPluginReleaseRow(db, releaseId);
+    if (!current.yankedAt) return;
+    // CAS on the yank observed before the affected stores were locked. A yank
+    // that lands during the checks advances the timestamp, so this update
+    // matches no row and the fresh yank survives.
+    const result = await db
+      .update(pluginRelease)
+      .set({ yankedAt: null })
+      .where(
+        and(
+          eq(pluginRelease.id, releaseId),
+          eq(pluginRelease.yankedAt, observedYankedAt)
+        )
+      )
+      .run();
+    if (appliedRowCount(result) !== 1) {
+      throw new CommerceError(
+        "conflict",
+        "Plugin release was yanked while it was being reinstated",
+        "plugin_release_yanked_concurrently"
+      );
+    }
+  };
+
+  await reinstateUnderLocks(0);
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
 

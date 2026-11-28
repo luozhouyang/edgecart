@@ -42,3 +42,8 @@ STRIPE_PUBLISHABLE_KEY=
 # their own .dev.vars files; this origin is only used by the app to resolve
 # relative iframe URLs in storefront slots.
 PLUGIN_ASSETS_ORIGIN=
+
+# Plugin registry (platform-level). Only these Better Auth emails may manage
+# publishers, reviews, yanks and reinstates. Unset fails the registry API
+# closed; store admin membership is not sufficient.
+PLATFORM_ADMIN_EMAILS=owner@example.com

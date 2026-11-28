@@ -13,6 +13,7 @@ import {
 } from "@edgecart/commerce-core";
 import {
   decodeBase64,
+  enforcePluginRateLimit,
   publishRegistryRelease,
   verifyPublisherApiKey,
 } from "@edgecart/plugin-registry";
@@ -29,6 +30,7 @@ import {
   listPluginInstallations,
   listPluginReleases,
   publishPluginRelease,
+  reencryptPluginInstallationSecrets,
   setPluginInstallationEnabled,
   uninstallPlugin,
   updatePluginInstallationSettings,
@@ -45,6 +47,10 @@ export interface PluginKernelEnv extends PluginBridgeEnv {
   PLUGIN_BUNDLES: R2Bucket;
   LOADER: WorkerLoader;
   PLUGIN_COMPATIBILITY_DATE?: string;
+  /** Optional dedicated key; falls back to TOKEN_SECRET with HKDF separation. */
+  PLUGIN_ENCRYPTION_KEY?: string;
+  /** Comma-separated prior keys used to decrypt during a rotation. */
+  PLUGIN_ENCRYPTION_KEY_PREVIOUS?: string;
 }
 
 interface HookInvocationInput {
@@ -81,6 +87,35 @@ interface AdminInteractionInput {
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
 // Base64 inflates by 4/3; leave room for the manifest and JSON envelope.
 const MAX_REQUEST_BYTES = Math.ceil((MAX_BUNDLE_BYTES * 4) / 3) + 64 * 1024;
+const V1_RATE_WINDOW_MS = 60_000;
+const V1_PUBLISH_LIMIT = 30;
+const V1_READ_LIMIT = 120;
+
+async function v1RateLimitBucket(
+  route: string,
+  publisherId: string
+): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${route}:${publisherId}`)
+  );
+  return `${route}:${[...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+function rateLimited(retryAfterSeconds: number): Response {
+  return Response.json(
+    { error: { type: "rate_limited", message: "Too many requests" } },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(retryAfterSeconds),
+        "Cache-Control": "no-store",
+      },
+    }
+  );
+}
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -179,16 +214,35 @@ function unauthorized(message: string): Response {
  * reaches this entrypoint.
  *
  * The kernel also exposes `/v1` for external publishers. Those routes use
- * publisher API keys instead of the service binding: a self-hosted deployment
- * treats store admins as registry operators, while a public multi-publisher
- * registry would need a separate platform role (out of scope).
+ * publisher API keys instead of the service binding. Registry administration
+ * (publisher create/revoke, review, yank) is a separate platform-admin surface
+ * on the app Worker gated by `PLATFORM_ADMIN_EMAILS`.
  */
 export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
+  private settingsSecret(): string {
+    return this.env.PLUGIN_ENCRYPTION_KEY || this.env.TOKEN_SECRET;
+  }
+
+  private previousSettingsSecrets(): string[] {
+    return (this.env.PLUGIN_ENCRYPTION_KEY_PREVIOUS ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+
   async fetch(request: Request): Promise<Response> {
     try {
-      return await this.handleFetch(request);
+      const response = await this.handleFetch(request);
+      if (new URL(request.url).pathname.startsWith("/v1/")) {
+        response.headers.set("Cache-Control", "no-store");
+      }
+      return response;
     } catch (error) {
-      return errorResponse(error);
+      const response = errorResponse(error);
+      if (new URL(request.url).pathname.startsWith("/v1/")) {
+        response.headers.set("Cache-Control", "no-store");
+      }
+      return response;
     }
   }
 
@@ -209,7 +263,23 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
           { status: 405, headers: { Allow: "POST" } }
         );
       }
-      return await this.publishExternalRelease(request);
+      // Authenticate before consuming a rate-limit bucket. An unauthenticated
+      // co-tenant on a shared NAT address must not be able to exhaust a
+      // publisher's quota, and anonymous requests must not cause D1 writes.
+      const auth = await this.authenticatePublisher(request);
+      if (!auth.ok) return auth.response;
+      const bucket = await v1RateLimitBucket(
+        url.pathname,
+        auth.publisherId
+      );
+      const limited = await enforcePluginRateLimit(this.env.DB, bucket, {
+        limit: V1_PUBLISH_LIMIT,
+        windowMs: V1_RATE_WINDOW_MS,
+      });
+      if (!limited.allowed) {
+        return rateLimited(limited.retryAfterSeconds);
+      }
+      return await this.publishExternalRelease(request, auth);
     }
 
     if (url.pathname === "/v1/publishers/me") {
@@ -219,7 +289,20 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
           { status: 405, headers: { Allow: "GET" } }
         );
       }
-      return await this.publisherMe(request);
+      const auth = await this.authenticatePublisher(request);
+      if (!auth.ok) return auth.response;
+      const bucket = await v1RateLimitBucket(
+        url.pathname,
+        auth.publisherId
+      );
+      const limited = await enforcePluginRateLimit(this.env.DB, bucket, {
+        limit: V1_READ_LIMIT,
+        windowMs: V1_RATE_WINDOW_MS,
+      });
+      if (!limited.allowed) {
+        return rateLimited(limited.retryAfterSeconds);
+      }
+      return this.publisherMe(auth);
     }
 
     return Response.json(
@@ -266,9 +349,10 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     };
   }
 
-  private async publisherMe(request: Request): Promise<Response> {
-    const auth = await this.authenticatePublisher(request);
-    if (!auth.ok) return auth.response;
+  private publisherMe(auth: {
+    publisherId: string;
+    publisherName: string;
+  }): Response {
     return Response.json({
       publisher: {
         id: auth.publisherId,
@@ -278,10 +362,10 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     });
   }
 
-  private async publishExternalRelease(request: Request): Promise<Response> {
-    const auth = await this.authenticatePublisher(request);
-    if (!auth.ok) return auth.response;
-
+  private async publishExternalRelease(
+    request: Request,
+    auth: { publisherId: string; publisherName: string }
+  ): Promise<Response> {
     const body = await readRequestBody(request);
     const allowed = new Set([
       "manifest",
@@ -418,14 +502,37 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   }
 
   async listInstalls(storeId: string): Promise<PluginInstallationDTO[]> {
-    return await listPluginInstallations(db(this.env), storeId);
+    const installations = await listPluginInstallations(db(this.env), storeId);
+    // Migrate pre-encryption secret rows while the admin is listing them.
+    for (const installation of installations) {
+      await reencryptPluginInstallationSecrets(
+        db(this.env),
+        storeId,
+        installation.id,
+        this.settingsSecret(),
+        this.previousSettingsSecrets()
+      );
+    }
+    return installations;
   }
 
   async getInstall(
     storeId: string,
     installId: string
   ): Promise<PluginInstallationDTO> {
-    return await getPluginInstallation(db(this.env), storeId, installId);
+    const installation = await getPluginInstallation(
+      db(this.env),
+      storeId,
+      installId
+    );
+    await reencryptPluginInstallationSecrets(
+      db(this.env),
+      storeId,
+      installId,
+      this.settingsSecret(),
+      this.previousSettingsSecrets()
+    );
+    return installation;
   }
 
   async install(input: {
@@ -471,6 +578,8 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       trustHash: input.trustHash,
       grantedCapabilities: input.grantedCapabilities,
       actorId: input.actorId,
+      secretKey: this.settingsSecret(),
+      previousSecretKeys: this.previousSettingsSecrets(),
     });
   }
 
@@ -500,7 +609,9 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       storeId,
       installId,
       settings,
-      actorId
+      actorId,
+      this.settingsSecret(),
+      this.previousSettingsSecrets()
     );
   }
 

@@ -65,6 +65,10 @@ export interface PluginHostBinding {
       method?: string;
       headers?: Record<string, string>;
       body?: string;
+      secret_headers?: Record<
+        string,
+        { setting: string; prefix?: string }
+      >;
     }
   ): Promise<{
     status: number;

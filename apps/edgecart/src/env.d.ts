@@ -136,6 +136,11 @@ declare namespace Cloudflare {
     /** RPC service binding to apps/edgecart-plugins. */
     PLUGIN_KERNEL?: PluginKernelBinding;
     /**
+     * Comma-separated Better Auth user emails allowed to operate the private
+     * plugin registry. Unset means the registry API fails closed.
+     */
+    PLATFORM_ADMIN_EMAILS?: string;
+    /**
      * Origin of the isolated plugin asset Worker (for example
      * `https://plugin-assets.example.com`). When set, relative iframe URLs in
      * storefront slots are resolved against it; otherwise they stay relative.

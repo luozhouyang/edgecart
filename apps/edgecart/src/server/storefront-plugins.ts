@@ -7,7 +7,7 @@ import {
     type Block,
     type PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
-import { getActivePluginInstallationsForStore } from "@edgecart/plugin-runtime";
+import { getActivePluginInstallationsForStore, isDeniedHostname } from "@edgecart/plugin-runtime";
 import { readJsonLimited } from "@/server/http";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -78,7 +78,14 @@ router.get(
 
             let config;
             try {
-                config = parseStorefrontConfig(rawStorefront);
+                config = parseStorefrontConfig(rawStorefront, {
+                    allowedHosts: installation.manifest.allowedHosts ?? [],
+                    unlimitedHosts:
+                        installation.installation.grantedCapabilities.includes(
+                            "network:request:unrestricted"
+                        ),
+                    isHostDenied: isDeniedHostname,
+                });
             } catch (error) {
                 // One invalid manifest must not fail the whole storefront.
                 console.error(
@@ -164,7 +171,16 @@ router.post(
         let config;
         try {
             config = parseStorefrontConfig(
-                installation.manifest.storefront
+                installation.manifest.storefront,
+                {
+                    allowedHosts:
+                        installation.manifest.allowedHosts ?? [],
+                    unlimitedHosts:
+                        installation.installation.grantedCapabilities.includes(
+                            "network:request:unrestricted"
+                        ),
+                    isHostDenied: isDeniedHostname,
+                }
             );
         } catch {
             // A malformed manifest is indistinguishable from a missing form

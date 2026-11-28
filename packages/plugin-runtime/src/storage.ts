@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import {
   CommerceError,
   pluginDocument,
@@ -9,6 +9,8 @@ import {
 const MAX_KEY_LENGTH = 255;
 const MAX_VALUE_BYTES = 64 * 1024;
 const MAX_COLLECTION_LENGTH = 64;
+const MAX_KV_KEYS_PER_INSTALL = 10_000;
+const MAX_DOCUMENTS_PER_INSTALL = 10_000;
 
 function validateKey(key: string): void {
   if (!key || key.length > MAX_KEY_LENGTH) {
@@ -80,6 +82,23 @@ export async function putPluginKv(
 ): Promise<void> {
   validateKey(key);
   validateValue(value);
+  const [existing] = await db
+    .select({ key: pluginKv.key })
+    .from(pluginKv)
+    .where(and(eq(pluginKv.installId, installId), eq(pluginKv.key, key)))
+    .limit(1);
+  if (!existing) {
+    const [{ value }] = await db
+      .select({ value: count() })
+      .from(pluginKv)
+      .where(eq(pluginKv.installId, installId));
+    if (Number(value) >= MAX_KV_KEYS_PER_INSTALL) {
+      throw new CommerceError(
+        "invalid_data",
+        `Storage value count must be at most ${MAX_KV_KEYS_PER_INSTALL}`
+      );
+    }
+  }
   await db
     .insert(pluginKv)
     .values({ installId, storeId, key, value })
@@ -145,6 +164,29 @@ export async function putPluginDocument(
   validateCollection(collection);
   validateKey(docId);
   validateValue(data);
+  const [existing] = await db
+    .select({ docId: pluginDocument.docId })
+    .from(pluginDocument)
+    .where(
+      and(
+        eq(pluginDocument.installId, installId),
+        eq(pluginDocument.collection, collection),
+        eq(pluginDocument.docId, docId)
+      )
+    )
+    .limit(1);
+  if (!existing) {
+    const [{ value }] = await db
+      .select({ value: count() })
+      .from(pluginDocument)
+      .where(eq(pluginDocument.installId, installId));
+    if (Number(value) >= MAX_DOCUMENTS_PER_INSTALL) {
+      throw new CommerceError(
+        "invalid_data",
+        `Document count must be at most ${MAX_DOCUMENTS_PER_INSTALL}`
+      );
+    }
+  }
   await db
     .insert(pluginDocument)
     .values({ installId, storeId, collection, docId, data })

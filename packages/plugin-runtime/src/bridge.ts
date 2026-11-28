@@ -69,6 +69,46 @@ function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `cart:read` exposes the cart, not the customer. A plugin without
+ * `customers:read`/`customers:pii` receives a cart with the customer identity,
+ * contact details, addresses and custom metadata removed.
+ */
+function cartForCapabilities(
+  cart: unknown,
+  capabilities: string[]
+): unknown {
+  if (!isRecord(cart)) return cart;
+  const filtered: Record<string, unknown> = { ...cart };
+  if (!capabilities.includes("customers:read")) {
+    filtered.customer_id = null;
+  }
+  if (!capabilities.includes("customers:pii")) {
+    filtered.email = null;
+    filtered.shipping_address = null;
+    filtered.billing_address = null;
+    filtered.shipping_address_id = null;
+    filtered.billing_address_id = null;
+    filtered.metadata = {};
+  }
+  if (
+    !capabilities.includes("catalog:read") &&
+    Array.isArray(filtered.items)
+  ) {
+    filtered.items = filtered.items.map((item) => {
+      if (!isRecord(item)) return item;
+      const copy = { ...item };
+      delete copy.metadata;
+      return copy;
+    });
+  }
+  return filtered;
+}
+
 async function readCappedText(response: Response): Promise<string> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
@@ -213,7 +253,10 @@ export class PluginHost extends WorkerEntrypoint<
     if (!cartId) {
       throw new Error("NO_CART_CONTEXT");
     }
-    return await getCartForStore(this.#db(), claims.storeId, cartId);
+    return cartForCapabilities(
+      await getCartForStore(this.#db(), claims.storeId, cartId),
+      claims.capabilities
+    );
   }
 
   #assertCollection(
@@ -324,12 +367,15 @@ export class PluginHost extends WorkerEntrypoint<
         and(
           eq(pluginInstallation.id, context.claims.installId),
           eq(pluginInstallation.storeId, context.claims.storeId),
-          eq(pluginInstallation.status, "active")
+          eq(pluginInstallation.status, "active"),
+          // Optimistic concurrency: an admin rotation that lands after
+          // `#authorize` must not be overwritten by a stale read-modify-write.
+          eq(pluginInstallation.updatedAt, context.installation.updatedAt)
         )
       )
       .run();
     if (appliedRowCount(result) !== 1) {
-      throw new Error("INSTALL_INACTIVE");
+      throw new Error("SETTINGS_CHANGED");
     }
     await recordPluginAudit(this.#db(), {
       storeId: context.claims.storeId,
@@ -388,7 +434,11 @@ export class PluginHost extends WorkerEntrypoint<
       headers: input.headers,
       body: input.body,
       redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
+      // A request started just before the invocation deadline must not outlive
+      // it by the full 10s transport timeout.
+      signal: AbortSignal.timeout(
+        Math.max(1, Math.min(10_000, context.claims.exp - Date.now()))
+      ),
     });
     const headers = copyResponseHeaders(response);
     const body = await readCappedText(response);

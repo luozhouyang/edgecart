@@ -9,6 +9,7 @@ import {
 } from "@edgecart/plugin-blocks";
 import { invokePluginHook, type PluginRunner } from "./dispatch";
 import { getReleaseManifest } from "./manifest-cache";
+import { isDeniedHostname } from "./url-policy";
 import {
   getPluginInstallationRow,
   getPluginReleaseRow,
@@ -167,6 +168,7 @@ export async function invokeAdminInteraction(
       unlimitedHosts: manifest.capabilities.includes(
         "network:request:unrestricted"
       ),
+      isHostDenied: isDeniedHostname,
     });
   } catch (error) {
     console.error(

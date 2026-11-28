@@ -76,8 +76,31 @@ router.get(
             kernel(c).listReleases(),
             kernel(c).listInstalls(storeId),
         ]);
+        // The catalog is a bounded, recent-releases list. An installation can
+        // point at an older release that is not in that window; fetch those
+        // explicitly so the console and settings forms never lose their
+        // manifest.
+        const known = new Set(releases.map((release) => release.id));
+        const missing = [
+            ...new Set(
+                installations
+                    .map((installation) => installation.release_id)
+                    .filter((releaseId) => !known.has(releaseId))
+            ),
+        ];
+        const fallback: PluginReleaseDTO[] = [];
+        await Promise.all(
+            missing.map(async (releaseId) => {
+                try {
+                    fallback.push(await kernel(c).getRelease(releaseId));
+                } catch {
+                    // A release row that cannot be read is already visible as
+                    // an installation problem; do not fail the whole catalog.
+                }
+            })
+        );
         return c.json({
-            plugin_releases: releases as PluginReleaseDTO[],
+            plugin_releases: [...releases, ...fallback] as PluginReleaseDTO[],
             plugin_installations: installations as PluginInstallationDTO[],
         });
     }

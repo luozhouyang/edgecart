@@ -381,6 +381,12 @@ export interface AdminBlockParseOptions {
   /** Host allow-list for images. */
   allowedHosts?: readonly string[];
   unlimitedHosts?: boolean;
+  /**
+   * Literal destination policy (loopback, private ranges, link-local). The
+   * renderer runs in the merchant browser, so the same policy used by
+   * `httpFetch` must also apply to images and external links.
+   */
+  isHostDenied?: (hostname: string) => boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -513,9 +519,21 @@ function assertPageTarget(
   if (kind === "external") {
     const url = boundedString(target.url, `${path}.url`, 2_000, true)!;
     assertHttpsUrl(url, `${path}.url`);
+    assertHostNotDenied(url, `${path}.url`, options);
     return { kind, url };
   }
   fail(`${path}.kind`, "must be plugin-page or external");
+}
+
+function assertHostNotDenied(
+  value: string,
+  path: string,
+  options: AdminBlockParseOptions
+): void {
+  if (!options.isHostDenied) return;
+  if (options.isHostDenied(new URL(value).hostname)) {
+    fail(path, "host is not allowed");
+  }
 }
 
 function assertHttpsUrl(value: string, path: string): void {
@@ -548,6 +566,7 @@ function assertImageUrl(
 ): void {
   assertHttpsUrl(value, path);
   const url = new URL(value);
+  assertHostNotDenied(value, path, options);
   if (!hostAllowed(url.hostname, options)) {
     fail(path, "host is not allowed by the manifest");
   }

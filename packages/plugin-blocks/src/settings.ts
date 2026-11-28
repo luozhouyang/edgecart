@@ -188,6 +188,11 @@ export const REDACTED_SETTING_VALUE = "••••••••";
 
 const SECRET_LIKE_SETTING = /(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential)/i;
 
+/** Name-only fallback used for schema-less legacy settings. */
+export function isSecretLikeSettingName(name: string): boolean {
+  return SECRET_LIKE_SETTING.test(name);
+}
+
 function secretSettingNames(schema: SettingField[]): Set<string> {
   if (schema.length === 0) {
     // Schema-less settings predate settings schemas. Their values cannot be
@@ -222,11 +227,15 @@ export function redactSettingsValues(
 ): SettingsValues {
   if (!isRecord(settings)) return {};
   const secretNames = secretSettingNames(schema);
-  const redacted: SettingsValues = { ...settings };
-  for (const key of Object.keys(redacted)) {
-    if (isSecretSetting(key, secretNames, schema)) {
-      redacted[key] = REDACTED_SETTING_VALUE;
-    }
+  const names =
+    schema.length === 0
+      ? Object.keys(settings)
+      : schema.map((field) => field.name).filter((name) => name in settings);
+  const redacted: SettingsValues = {};
+  for (const key of names) {
+    redacted[key] = isSecretSetting(key, secretNames, schema)
+      ? REDACTED_SETTING_VALUE
+      : settings[key];
   }
   return redacted;
 }
@@ -243,10 +252,14 @@ export function settingsForPlugin(
 ): SettingsValues {
   if (!isRecord(settings)) return {};
   const secretNames = secretSettingNames(schema);
+  const names =
+    schema.length === 0
+      ? Object.keys(settings)
+      : schema.map((field) => field.name).filter((name) => name in settings);
   const visible: SettingsValues = {};
-  for (const [key, value] of Object.entries(settings)) {
+  for (const key of names) {
     if (!isSecretSetting(key, secretNames, schema)) {
-      visible[key] = value;
+      visible[key] = settings[key];
     }
   }
   return visible;

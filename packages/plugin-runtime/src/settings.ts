@@ -2,6 +2,7 @@ import { CommerceError } from "@edgecart/commerce-core";
 import {
   PluginBlockError,
   REDACTED_SETTING_VALUE,
+  isSecretLikeSettingName,
   mergeSecretSettingUpdates,
   parseAdminConfig,
   validateSettingsValues,
@@ -91,6 +92,52 @@ export function assertPluginSettingsSchema(schema: SettingField[]): void {
       "Plugin does not declare a settings schema"
     );
   }
+}
+
+/**
+ * Reconciles stored settings with the target release's schema during an
+ * upgrade. A field that was secret and is now declared as a normal string is
+ * dropped instead of being exposed as configuration; removed or renamed keys
+ * are dropped too. This is intentionally conservative: a merchant can enter a
+ * newly non-secret value again, but a stored secret must never silently
+ * become readable by the plugin or the admin API.
+ */
+export function settingsForUpgrade(
+  fromSchema: SettingField[],
+  toSchema: SettingField[],
+  settings: unknown
+): Record<string, unknown> {
+  if (
+    typeof settings !== "object" ||
+    settings === null ||
+    Array.isArray(settings)
+  ) {
+    return {};
+  }
+  const source = settings as Record<string, unknown>;
+  if (toSchema.length === 0) {
+    // Removing the schema removes the contract; only preserve settings when
+    // both releases are schema-less legacy releases.
+    return fromSchema.length === 0 ? source : {};
+  }
+
+  const previous = new Map(fromSchema.map((field) => [field.name, field]));
+  const next: Record<string, unknown> = {};
+  for (const field of toSchema) {
+    if (!(field.name in source)) continue;
+    const before = previous.get(field.name);
+    if (fromSchema.length > 0 && !before) continue;
+    if (before?.type === "secret" && field.type !== "secret") continue;
+    if (
+      fromSchema.length === 0 &&
+      field.type !== "secret" &&
+      isSecretLikeSettingName(field.name)
+    ) {
+      continue;
+    }
+    next[field.name] = source[field.name];
+  }
+  return next;
 }
 
 /** Keys whose stored value changed; used for audit rows without values. */

@@ -20,6 +20,7 @@ import {
   installPluginRelease,
   invokePluginHook,
   listPluginInstallations,
+  PluginRunnerError,
   publishPluginRelease,
   putPluginKv,
   setPluginInstallationEnabled,
@@ -183,8 +184,61 @@ describe("plugin releases and installations", () => {
     expect(reinstalled.id).not.toBe(installed.id);
   });
 
-  test("requires the release trust hash and a full capability grant", async () => {
+  test("rejects non-JSON and byte-oversize storage values", async () => {
     const pluginManifest = manifest();
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    await expect(
+      putPluginKv(db, installed.id, storeId, "undefined", undefined)
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    // 30k CJK characters are ~90 KB in UTF-8 but only 30k UTF-16 units; the
+    // cap must be measured in bytes.
+    await expect(
+      putPluginKv(db, installed.id, storeId, "wide", {
+        value: "界".repeat(30_000),
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+  });
+
+  test("re-checks sync-hook capacity when re-enabling a plugin", async () => {
+    async function installCartPlugin(id: string) {
+      const definition = manifest({
+        id,
+        name: id,
+        capabilities: ["discounts:propose"],
+        storage: undefined,
+      });
+      const release = await publish(definition);
+      return await installPluginRelease({
+        db,
+        storeId,
+        releaseId: release.id,
+        grantedCapabilities: definition.capabilities,
+        trustHash: release.trust_hash,
+      });
+    }
+
+    const first = await installCartPlugin("acme.slot1");
+    await installCartPlugin("acme.slot2");
+    await installCartPlugin("acme.slot3");
+
+    await setPluginInstallationEnabled(db, storeId, first.id, false);
+    await installCartPlugin("acme.slot4");
+
+    await expect(
+      setPluginInstallationEnabled(db, storeId, first.id, true)
+    ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("requires the release trust hash and a full capability grant", async () => {    const pluginManifest = manifest();
     const release = await publish(pluginManifest);
 
     await expect(
@@ -417,6 +471,39 @@ describe("plugin releases and installations", () => {
     expect(installation.granted_capabilities).toEqual(["admin:ui"]);
   });
 
+  test("requires storefront:action for a manifest-declared form", async () => {
+    const formManifest = manifest({
+      id: "acme.formnohook",
+      hooks: [],
+      capabilities: ["storefront:ui"],
+      storage: undefined,
+      storefront: {
+        slots: {
+          "cart.footer": [
+            {
+              type: "form",
+              formId: "signup",
+              fields: [{ name: "email", label: "Email", type: "email" }],
+            },
+          ],
+        },
+      },
+    });
+    const release = await publish(formManifest);
+    await expect(
+      installPluginRelease({
+        db,
+        storeId,
+        releaseId: release.id,
+        grantedCapabilities: formManifest.capabilities,
+        trustHash: release.trust_hash,
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("storefront:action"),
+    });
+  });
+
   test("caps installations per store", async () => {
     const firstManifest = manifest({
       hooks: [],
@@ -621,6 +708,127 @@ describe("plugin hook dispatch", () => {
       hook: "cart:calculate",
       status: "ok",
     });
+  });
+
+  test("propagates runner infrastructure failures separately from plugin errors", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose"],
+      storage: undefined,
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    await expect(
+      invokePluginHook({
+        db,
+        storeId,
+        hook: "cart:calculate",
+        payload: {},
+        context: { requestId: "req_runner_error", currency: "usd" },
+        runner: {
+          async run() {
+            throw new PluginRunnerError(
+              "BUNDLE_UNAVAILABLE",
+              "bundle missing from R2"
+            );
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toBeInstanceOf(PluginRunnerError);
+
+    const rows = await db
+      .select()
+      .from(pluginInvocation)
+      .where(eq(pluginInvocation.installId, installed.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: "error",
+      errorCode: "BUNDLE_UNAVAILABLE",
+    });
+  });
+
+  test("rejects malformed plugin error responses as invalid responses", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose"],
+      storage: undefined,
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    await expect(
+      invokePluginHook({
+        db,
+        storeId,
+        hook: "cart:calculate",
+        payload: {},
+        context: { requestId: "req_malformed_error", currency: "usd" },
+        runner: {
+          async run() {
+            return { ok: false } as never;
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const rows = await db
+      .select()
+      .from(pluginInvocation)
+      .where(eq(pluginInvocation.installId, installed.id));
+    expect(rows[0]?.errorCode).toBe("INVALID_RESPONSE");
+  });
+
+  test("caps the invocation sent into the sandbox", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose"],
+      storage: undefined,
+    });
+    const release = await publish(pluginManifest);
+    const installed = await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trust_hash,
+    });
+
+    let called = false;
+    await expect(
+      invokePluginHook({
+        db,
+        storeId,
+        hook: "cart:calculate",
+        payload: { data: "x".repeat(512 * 1024) },
+        context: { requestId: "req_too_large", currency: "usd" },
+        runner: {
+          async run() {
+            called = true;
+            return { ok: true, value: { adjustments: [] } };
+          },
+        },
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+    expect(called).toBe(false);
+
+    const rows = await db
+      .select()
+      .from(pluginInvocation)
+      .where(eq(pluginInvocation.installId, installed.id));
+    expect(rows[0]?.errorCode).toBe("INVOCATION_TOO_LARGE");
   });
 
   test("combines policy decisions and fails closed only when needed", async () => {

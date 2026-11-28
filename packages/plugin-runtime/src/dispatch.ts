@@ -30,12 +30,15 @@ import {
   tokenTtlMs,
   type InvocationSubject,
 } from "./token";
+import { PluginRunnerError } from "./errors";
 
 export interface PluginRunnerInput {
   release: PluginReleaseRow;
   manifest: PluginManifest;
   invocation: HookInvocation;
   limits: { cpuMs: number; subRequests: number };
+  /** Aborted when the per-plugin wall budget expires. */
+  signal?: AbortSignal;
 }
 
 export interface PluginRunner {
@@ -85,6 +88,7 @@ const MAX_ADJUSTMENT_MESSAGE = 500;
 const DEFAULT_CPU_MS = 50;
 const DEFAULT_SUBREQUESTS = 20;
 const DEFAULT_WALL_MS = 2_000;
+const MAX_INVOCATION_BYTES = 512 * 1024;
 
 class PluginTimeoutError extends Error {
   constructor() {
@@ -133,6 +137,46 @@ function payloadForInstallation(
     });
   }
   return filtered;
+}
+
+/**
+ * Removes the customer identity from the invocation context unless the
+ * installation consented to read customer data. Hook payload filtering alone
+ * would still leak the id through `context.actor`.
+ */
+function actorForInstallation(
+  actor: { type: "admin" | "customer" | "system"; id?: string } | undefined,
+  capabilities: string[]
+): { type: "admin" | "customer" | "system"; id?: string } | undefined {
+  if (!actor) return undefined;
+  if (
+    actor.type === "customer" &&
+    "id" in actor &&
+    !capabilities.includes("customers:read")
+  ) {
+    return { type: actor.type };
+  }
+  return actor;
+}
+
+/** The token is readable by the plugin, so it carries the same subject filter. */
+function tokenSubjectForInstallation(
+  subject: InvocationSubject | undefined,
+  capabilities: string[]
+): InvocationSubject | undefined {
+  if (!subject) return undefined;
+  const filtered: InvocationSubject = {
+    ...(subject.cartId ? { cartId: subject.cartId } : {}),
+    ...(subject.orderId ? { orderId: subject.orderId } : {}),
+  };
+  if (subject.customerId && capabilities.includes("customers:read")) {
+    filtered.customerId = subject.customerId;
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
+}
+
+function invocationByteLength(invocation: HookInvocation): number {
+  return new TextEncoder().encode(JSON.stringify(invocation)).byteLength;
 }
 
 /**
@@ -367,22 +411,28 @@ async function invokeOne(
     cpuMs: manifest.limits?.cpuMs ?? DEFAULT_CPU_MS,
     subRequests: manifest.limits?.subRequests ?? DEFAULT_SUBREQUESTS,
   };
+  const wallMs = manifest.limits?.wallMs ?? DEFAULT_WALL_MS;
+  const capabilities = installation.installation.grantedCapabilities;
+  const subject = tokenSubjectForInstallation(options.subject, capabilities);
   const token = await signInvocationToken(options.tokenSecret, {
     v: 1,
     installId: installation.installation.id,
     storeId: options.storeId,
     pluginId: installation.installation.pluginId,
-    capabilities: installation.installation.grantedCapabilities,
+    capabilities,
     requestId: options.context.requestId,
-    ...(options.subject ? { subject: options.subject } : {}),
+    ...(subject ? { subject } : {}),
     exp:
       now.getTime() +
-      tokenTtlMs(
-        definition.kind === "action"
-          ? "action"
-          : definition.kind === "lifecycle"
-            ? "long"
-            : "sync"
+      Math.min(
+        tokenTtlMs(
+          definition.kind === "action"
+            ? "action"
+            : definition.kind === "lifecycle"
+              ? "long"
+              : "sync"
+        ),
+        wallMs + 1_000
       ),
   });
 
@@ -396,7 +446,7 @@ async function invokeOne(
     pluginVersion: installation.installation.version,
     payload: payloadForInstallation(
       options.hook,
-      installation.installation.grantedCapabilities,
+      capabilities,
       options.payload
     ),
     config: invocationSettings(manifest, installation.installation.settings),
@@ -407,12 +457,46 @@ async function invokeOne(
       ...(options.context.currency
         ? { currency: options.context.currency }
         : {}),
-      ...(options.context.actor ? { actor: options.context.actor } : {}),
+      ...(options.context.actor
+        ? { actor: actorForInstallation(options.context.actor, capabilities) }
+        : {}),
     },
     token,
   };
 
+  let invocationBytes: number;
+  try {
+    invocationBytes = invocationByteLength(invocation);
+  } catch {
+    invocationBytes = Number.POSITIVE_INFINITY;
+  }
+  if (invocationBytes > MAX_INVOCATION_BYTES) {
+    await recordInvocation(options.db, {
+      invocationId,
+      requestId: options.context.requestId,
+      storeId: options.storeId,
+      installation,
+      hook: options.hook,
+      status: "rejected",
+      durationMs: 0,
+      errorCode: "INVOCATION_TOO_LARGE",
+    });
+    return {
+      installId: installation.installation.id,
+      pluginId: installation.installation.pluginId,
+      pluginVersion: installation.installation.version,
+      ok: false,
+      error: {
+        code: "INVOCATION_TOO_LARGE",
+        message: `Plugin invocation exceeds ${MAX_INVOCATION_BYTES} bytes`,
+      },
+      durationMs: 0,
+    };
+  }
+
   const startedAt = Date.now();
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), wallMs);
   try {
     const response = await withTimeout(
       options.runner.run({
@@ -420,11 +504,21 @@ async function invokeOne(
         manifest,
         invocation,
         limits,
+        signal: controller.signal,
       }),
-      manifest.limits?.wallMs ?? DEFAULT_WALL_MS
+      wallMs
     );
     const durationMs = Date.now() - startedAt;
     if (!response.ok) {
+      const error =
+        response.error &&
+        typeof response.error.code === "string" &&
+        response.error.code.length > 0
+          ? response.error
+          : {
+              code: "INVALID_RESPONSE",
+              message: "Invalid hook error response",
+            };
       await recordInvocation(options.db, {
         invocationId,
         requestId: options.context.requestId,
@@ -433,14 +527,14 @@ async function invokeOne(
         hook: options.hook,
         status: "error",
         durationMs,
-        errorCode: response.error.code,
+        errorCode: error.code,
       });
       return {
         installId: installation.installation.id,
         pluginId: installation.installation.pluginId,
         pluginVersion: installation.installation.version,
         ok: false,
-        error: response.error,
+        error,
         durationMs,
       };
     }
@@ -491,7 +585,23 @@ async function invokeOne(
     };
   } catch (error) {
     const durationMs = Date.now() - startedAt;
-    const timeout = error instanceof PluginTimeoutError;
+    const timeout =
+      error instanceof PluginTimeoutError || controller.signal.aborted;
+    if (error instanceof PluginRunnerError && !timeout) {
+      await recordInvocation(options.db, {
+        invocationId,
+        requestId: options.context.requestId,
+        storeId: options.storeId,
+        installation,
+        hook: options.hook,
+        status: "error",
+        durationMs,
+        errorCode: error.code,
+      });
+      // Runner/infrastructure failures are not plugin failures. Rethrowing
+      // lets the action outbox retry without consuming a delivery attempt.
+      throw error;
+    }
     await recordInvocation(options.db, {
       invocationId,
       requestId: options.context.requestId,
@@ -513,6 +623,8 @@ async function invokeOne(
       },
       durationMs,
     };
+  } finally {
+    clearTimeout(abortTimer);
   }
 }
 

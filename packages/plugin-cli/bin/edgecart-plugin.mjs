@@ -20,7 +20,7 @@ import {
   generateKeyPairSync,
   sign,
 } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
@@ -116,6 +116,9 @@ async function keygen(flags) {
   const out = flags.out;
   if (typeof out === "string" && out.length > 0) {
     await writeFile(out, `${payload}\n`, { mode: 0o600 });
+    // writeFile's `mode` only applies when the file is created. Tighten an
+    // existing file (or the umask result) explicitly before logging success.
+    await chmod(out, 0o600);
     // The path is safe to log; the key material is not.
     console.log(`Wrote Ed25519 keypair to ${out}`);
     return 0;
@@ -157,11 +160,20 @@ async function publish(positional, flags) {
     /\/+$/,
     ""
   );
+  let parsedEndpoint;
   try {
     // Validate the URL shape without printing it (it is not secret).
-    new URL(endpoint);
+    parsedEndpoint = new URL(endpoint);
   } catch {
     throw new Error("--endpoint must be an absolute URL");
+  }
+  const localDevelopmentHost =
+    parsedEndpoint.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(parsedEndpoint.hostname);
+  if (parsedEndpoint.protocol !== "https:" && !localDevelopmentHost) {
+    throw new Error(
+      "--endpoint must use HTTPS; the publisher API key is sent as a bearer token"
+    );
   }
   const apiKey = requireFlag(flags, "api-key", "publish");
   const privateKeyBase64 = requireFlag(flags, "private-key", "publish");

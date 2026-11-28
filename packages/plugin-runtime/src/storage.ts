@@ -20,13 +20,19 @@ function validateKey(key: string): void {
 }
 
 function validateValue(value: unknown): void {
-  let serialized: string;
+  let serialized: string | undefined;
   try {
     serialized = JSON.stringify(value);
   } catch {
     throw new CommerceError("invalid_data", "Storage value must be JSON");
   }
-  if (serialized.length > MAX_VALUE_BYTES) {
+  if (typeof serialized !== "string") {
+    throw new CommerceError(
+      "invalid_data",
+      "Storage value must be JSON-serializable"
+    );
+  }
+  if (new TextEncoder().encode(serialized).byteLength > MAX_VALUE_BYTES) {
     throw new CommerceError(
       "invalid_data",
       `Storage value must be at most ${MAX_VALUE_BYTES} bytes`

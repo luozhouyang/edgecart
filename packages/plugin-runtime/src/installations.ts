@@ -37,12 +37,15 @@ import { getReleaseManifest } from "./manifest-cache";
 import {
   PluginBlockError,
   parseAdminConfig,
+  parseStorefrontConfig,
   redactSettingsValues,
   type SettingField,
+  type StorefrontConfig,
 } from "@edgecart/plugin-blocks";
 import {
   changedSettingKeys,
   normalizePluginSettingsUpdate,
+  settingsForUpgrade,
   settingsSchemaForManifest,
 } from "./settings";
 
@@ -249,6 +252,28 @@ function validateGrantedCapabilities(
     throw new CommerceError(
       "invalid_data",
       "Storefront UI slots require the storefront:ui capability"
+    );
+  }
+
+  // Validate the declarative storefront section at install time, not on the
+  // first page view. A form is a call to `storefront:action`; accepting it
+  // without the hook would render a form whose submissions can never work.
+  let storefrontConfig: StorefrontConfig;
+  try {
+    storefrontConfig = parseStorefrontConfig(manifest.storefront);
+  } catch (error) {
+    if (error instanceof PluginBlockError) {
+      throw new CommerceError("invalid_data", error.message);
+    }
+    throw error;
+  }
+  const hasForm = Object.values(storefrontConfig.slots).some((blocks) =>
+    (blocks ?? []).some((block) => block.type === "form")
+  );
+  if (hasForm && !manifest.hooks.includes("storefront:action")) {
+    throw new CommerceError(
+      "invalid_data",
+      "Storefront forms require the storefront:action hook"
     );
   }
 
@@ -603,6 +628,30 @@ export async function upgradePluginInstallation(
   );
 
   const consentId = newId(ID_PREFIX.pluginConsent);
+  // Settings are read through the new schema from now on. Scrub values that
+  // were secret under the old schema and are no longer secret (or no longer
+  // declared); otherwise a de-typed/renamed field would leak the old secret
+  // into invocation config and the admin DTO.
+  let upgradedSettings: Record<string, unknown>;
+  try {
+    const previousRelease = await getPluginReleaseRow(
+      input.db,
+      installation.releaseId
+    );
+    const previousManifest = getReleaseManifest(previousRelease);
+    upgradedSettings = settingsForUpgrade(
+      parseAdminConfig(previousManifest.admin).settings,
+      parseAdminConfig(manifest.admin).settings,
+      installation.settings
+    );
+  } catch (error) {
+    console.error(
+      `Withholding settings during upgrade of installation ${installation.id}`,
+      error
+    );
+    upgradedSettings = {};
+  }
+
   // Compare-and-set on the release the caller read: a concurrent upgrade or
   // uninstall that already changed the installation loses instead of being
   // overwritten with a consent record for a stale transition.
@@ -613,6 +662,7 @@ export async function upgradePluginInstallation(
       version: release.version,
       trustHash: release.trustHash,
       grantedCapabilities: capabilities,
+      settings: upgradedSettings,
       lastError: null,
     })
     .where(
@@ -778,6 +828,19 @@ export async function setPluginInstallationEnabled(
     );
   }
 
+  if (enabled) {
+    // Disabling a plugin frees a hook slot, so another install could fill it.
+    // Re-check capacity before re-enabling; otherwise the hook fan-out would
+    // exceed MAX_SYNC_PLUGINS_PER_HOOK and fail closed for every request.
+    const release = await getPluginReleaseRow(db, row.releaseId);
+    await assertSyncHookCapacity(
+      db,
+      storeId,
+      getReleaseManifest(release),
+      row.id
+    );
+  }
+
   await db
     .update(pluginInstallation)
     .set({
@@ -824,15 +887,24 @@ export async function updatePluginInstallationSettings(
     settings,
     installation.settings
   );
-  await db
+  const updated = await db
     .update(pluginInstallation)
-    .set({ settings: normalized })
+    .set({ settings: normalized, updatedAt: new Date() })
     .where(
       and(
         eq(pluginInstallation.id, installId),
-        eq(pluginInstallation.storeId, storeId)
+        eq(pluginInstallation.storeId, storeId),
+        eq(pluginInstallation.updatedAt, installation.updatedAt)
       )
+    )
+    .run();
+  if (appliedRowCount(updated) !== 1) {
+    throw new CommerceError(
+      "conflict",
+      "Plugin settings changed concurrently; reload and retry",
+      "plugin_settings_changed"
     );
+  }
   await recordPluginAudit(db, {
     storeId,
     installId,

@@ -7,7 +7,7 @@ import {
   storeMember,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
-import { pluginRelease } from "../../packages/commerce-core/src/index.ts";
+import { pluginInstallation, pluginRelease } from "../../packages/commerce-core/src/index.ts";
 import {
   computePluginTrustHash,
   parsePluginManifest,
@@ -123,6 +123,34 @@ async function installManifest(
   return { releaseId: release.id, installId: installation.id };
 }
 
+/**
+ * Simulates a legacy row that predates install-time storefront validation.
+ * The storefront endpoint must still skip it instead of failing every slot.
+ */
+async function installLegacyManifest(
+  definition: PluginManifest,
+  installId: string
+): Promise<void> {
+  const bundle = "export default { fetch() { return new Response('ok'); } };";
+  const release = await publishPluginRelease({
+    db,
+    manifest: definition,
+    bundleKey: `bundles/${definition.id}/${definition.version}.js`,
+    bundleHash: await sha256Hex(bundle),
+  });
+  await db.insert(pluginInstallation).values({
+    id: installId,
+    storeId,
+    releaseId: release.id,
+    pluginId: definition.id,
+    version: definition.version,
+    status: "active",
+    grantedCapabilities: definition.capabilities,
+    trustHash: release.trust_hash,
+    settings: {},
+  });
+}
+
 async function getUi(path: string): Promise<Response> {
   return await app.request(`${BASE_URL}${path}`, {
     headers: { [KEY_HEADER]: key },
@@ -223,9 +251,10 @@ describe("GET /api/store/plugins/ui", () => {
 
   test("skips invalid and slot-less manifests without failing the rest", async () => {
     await installManifest(manifest());
-    // The manifest parser accepts an arbitrary storefront object, so this
-    // release installs; the storefront parser rejects the bad iframe URL.
-    await installManifest(
+    // The storefront parser must skip a legacy row whose manifest declares an
+    // unsafe iframe instead of failing the whole slot. New installs of this
+    // manifest are rejected by install-time validation.
+    await installLegacyManifest(
       manifest({
         id: "acme.broken",
         name: "Acme Broken",
@@ -240,7 +269,8 @@ describe("GET /api/store/plugins/ui", () => {
             ],
           },
         },
-      })
+      }),
+      "plinst_legacy_broken"
     );
     await installManifest(
       manifest({

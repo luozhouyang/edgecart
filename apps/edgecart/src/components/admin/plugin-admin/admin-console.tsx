@@ -275,7 +275,13 @@ export function AdminConsole({
               <div className="h-48 animate-pulse rounded-xl bg-muted" />
             </div>
           ) : current ? (
-            <AdminBlocks blocks={current.blocks} context={context} />
+            // Reset local block state (tabs, accordions, form drafts) when the
+            // plugin navigates to another page; block ids are page-local.
+            <AdminBlocks
+              key={page}
+              blocks={current.blocks}
+              context={context}
+            />
           ) : (
             <div className="rounded-lg border border-dashed px-4 py-12 text-center text-sm text-muted-foreground">
               This page did not return any content.

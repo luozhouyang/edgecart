@@ -1,6 +1,7 @@
 import type { HookResponse } from "@edgecart/plugin-sdk";
 import type { PluginReleaseRow } from "@edgecart/commerce-core";
 import type { PluginRunner, PluginRunnerInput } from "./dispatch";
+import { PluginRunnerError } from "./errors";
 
 const DEFAULT_COMPATIBILITY_DATE = "2026-11-24";
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -65,7 +66,29 @@ function parseHookResponse(value: unknown): HookResponse {
       error: { code: "INVALID_RESPONSE", message: "Invalid hook response" },
     };
   }
-  return value as HookResponse;
+  const response = value as {
+    ok: boolean;
+    value?: unknown;
+    error?: { code?: unknown; message?: unknown };
+  };
+  if (response.ok) {
+    return response as HookResponse;
+  }
+  if (
+    typeof response.error !== "object" ||
+    response.error === null ||
+    typeof response.error.code !== "string" ||
+    response.error.code.length === 0 ||
+    response.error.code.length > 128 ||
+    (response.error.message !== undefined &&
+      typeof response.error.message !== "string")
+  ) {
+    return {
+      ok: false,
+      error: { code: "INVALID_RESPONSE", message: "Invalid hook response" },
+    };
+  }
+  return response as HookResponse;
 }
 
 /**
@@ -81,60 +104,77 @@ export class DynamicWorkerRunner implements PluginRunner {
     const { release, invocation, limits } = input;
     const workerId = `plugin:${release.pluginId}@${release.version}:${release.bundleHash}:${invocation.installId}`;
 
-    const stub = this.options.loader.get(workerId, async () => {
-      const bundle = await this.options.bundles.get(release.bundleKey);
-      if (!bundle) {
-        throw new Error(`Plugin bundle not found: ${release.bundleKey}`);
-      }
-      // Hash the stored bytes, exactly as publish verified them. Decoding is
-      // only for the module source.
-      const bytes = await bundle.arrayBuffer();
-      const actualHash = await sha256Hex(bytes);
-      if (actualHash !== release.bundleHash) {
-        throw new Error(
-          `Plugin bundle hash mismatch for ${release.pluginId}@${release.version}`
-        );
-      }
-      const code = new TextDecoder().decode(bytes);
-      return {
-        compatibilityDate:
-          this.options.compatibilityDate ?? DEFAULT_COMPATIBILITY_DATE,
-        mainModule: "backend.js",
-        modules: { "backend.js": code },
-        env: {
-          HOST: this.options.hostFor(release.pluginId),
-        },
-        globalOutbound: null,
-        limits,
-      };
-    });
-
-    const entrypoint = stub.getEntrypoint(undefined, { limits });
-    const response = await entrypoint.fetch(
-      new Request("https://plugin.invoke/", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(invocation),
-      })
-    );
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: {
-          code: "PLUGIN_ERROR",
-          message: `Plugin returned HTTP ${response.status}`,
-        },
-      };
-    }
-
     try {
-      return parseHookResponse(await readCappedJson(response));
-    } catch {
-      return {
-        ok: false,
-        error: { code: "INVALID_RESPONSE", message: "Invalid response body" },
-      };
+      const stub = this.options.loader.get(workerId, async () => {
+        const bundle = await this.options.bundles.get(release.bundleKey);
+        if (!bundle) {
+          throw new PluginRunnerError(
+            "BUNDLE_UNAVAILABLE",
+            `Plugin bundle not found: ${release.bundleKey}`
+          );
+        }
+        // Hash the stored bytes, exactly as publish verified them. Decoding is
+        // only for the module source.
+        const bytes = await bundle.arrayBuffer();
+        const actualHash = await sha256Hex(bytes);
+        if (actualHash !== release.bundleHash) {
+          throw new PluginRunnerError(
+            "BUNDLE_HASH_MISMATCH",
+            `Plugin bundle hash mismatch for ${release.pluginId}@${release.version}`
+          );
+        }
+        const code = new TextDecoder().decode(bytes);
+        return {
+          compatibilityDate:
+            this.options.compatibilityDate ?? DEFAULT_COMPATIBILITY_DATE,
+          mainModule: "backend.js",
+          modules: { "backend.js": code },
+          env: {
+            HOST: this.options.hostFor(release.pluginId),
+          },
+          globalOutbound: null,
+          limits,
+        };
+      });
+
+      const entrypoint = stub.getEntrypoint(undefined, { limits });
+      const response = await entrypoint.fetch(
+        new Request("https://plugin.invoke/", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(invocation),
+          // A plugin must never make the kernel follow an HTTP redirect: the
+          // kernel's outbound request would bypass `globalOutbound: null` and
+          // the manifest host allow-list. Surface the 3xx as a plugin error.
+          redirect: "manual",
+          signal: input.signal,
+        })
+      );
+
+      if (!response.ok) {
+        return {
+          ok: false,
+          error: {
+            code: "PLUGIN_ERROR",
+            message: `Plugin returned HTTP ${response.status}`,
+          },
+        };
+      }
+
+      try {
+        return parseHookResponse(await readCappedJson(response));
+      } catch {
+        return {
+          ok: false,
+          error: { code: "INVALID_RESPONSE", message: "Invalid response body" },
+        };
+      }
+    } catch (error) {
+      if (error instanceof PluginRunnerError) throw error;
+      throw new PluginRunnerError(
+        "RUNNER_FAILED",
+        error instanceof Error ? error.message : String(error)
+      );
     }
   }
 }

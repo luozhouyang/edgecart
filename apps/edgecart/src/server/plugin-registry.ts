@@ -21,9 +21,11 @@ import {
 } from "@edgecart/plugin-registry";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
+import { readTextLimited } from "@/server/http";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { and, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
+import type { Context } from "hono";
 
 /**
  * Registry operations are platform-level, but a self-hosted EdgeCart
@@ -34,6 +36,18 @@ import { Hono } from "hono";
  */
 
 const router = new Hono<HonoRuntimeContext>();
+
+// Publisher records, one-time raw keys and registry state are never cacheable.
+// Scope the middleware to this router's paths; a bare "*" would also run for
+// sibling /api routes mounted after it.
+router.use("/plugin-registry", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+});
+router.use("/plugin-registry/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+});
 
 const MAX_BODY_BYTES = 64 * 1024;
 const NAME_MAX = 100;
@@ -67,22 +81,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * empty body is accepted for note-only review actions.
  */
 async function readBody(
-    c: {
-        req: {
-            header(name: string): string | undefined;
-            text(): Promise<string>;
-        };
-    },
+    c: Context<HonoRuntimeContext>,
     allowed: readonly string[]
 ): Promise<Record<string, unknown>> {
-    const declared = Number(c.req.header("content-length") ?? "0");
-    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-        throw new CommerceError("invalid_data", "Request body is too large");
-    }
-    const text = await c.req.text();
-    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
-        throw new CommerceError("invalid_data", "Request body is too large");
-    }
+    // Streaming cap: a chunked request has no reliable Content-Length.
+    const text = await readTextLimited(c, MAX_BODY_BYTES);
     if (text.trim().length === 0) return {};
 
     let parsed: unknown;

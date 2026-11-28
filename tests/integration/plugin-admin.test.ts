@@ -12,14 +12,18 @@ import {
   parsePluginManifest,
   type PluginManifest,
 } from "../../packages/plugin-sdk/src/index.ts";
-import { REDACTED_SETTING_VALUE } from "../../packages/plugin-blocks/src/index.ts";
 import {
+  REDACTED_SETTING_VALUE,
+  redactSettingsValues,
+  settingsForPlugin,
+} from "../../packages/plugin-blocks/src/index.ts";import {
   getPluginInstallation,
   installPluginRelease,
   invokeAdminInteraction,
   publishPluginRelease,
   setPluginInstallationEnabled,
   updatePluginInstallationSettings,
+  upgradePluginInstallation,
   type PluginRunner,
 } from "../../packages/plugin-runtime/src/index.ts";
 import {
@@ -349,6 +353,76 @@ describe("admin console interactions", () => {
       code: "plugin_admin_invalid_response",
     });
   });
+
+  test("drops a stored secret when the next release de-types the field", async () => {
+    const v1 = manifest();
+    const { installation } = await install(v1);
+    await updatePluginInstallationSettings(db, storeId, installation.id, {
+      mode: "live",
+      api_key: "{{SECRET_upgrade_secret}}",
+    });
+
+    const v2 = manifest({
+      version: "2.0.0",
+      admin: {
+        pages: [
+          { path: "overview", label: "Overview" },
+          { path: "settings", label: "Settings" },
+        ],
+        settings: [
+          {
+            name: "mode",
+            label: "Mode",
+            type: "select",
+            options: [{ label: "Live", value: "live" }],
+          },
+          // v2 accidentally declares the previously secret field as a normal
+          // string. The stored secret must not become readable.
+          { name: "api_key", label: "API key", type: "string" },
+        ],
+      },
+    });
+    const release = await publish(v2);
+    await upgradePluginInstallation({
+      db,
+      storeId,
+      installId: installation.id,
+      releaseId: release.id,
+      trustHash: release.trust_hash,
+      grantedCapabilities: v2.capabilities,
+      actorId: "user_1",
+    });
+
+    const [stored] = await db
+      .select()
+      .from(pluginInstallation)
+      .where(eq(pluginInstallation.id, installation.id));
+    expect(stored.settings).toEqual({ mode: "live" });
+    expect(
+      (await getPluginInstallation(db, storeId, installation.id)).settings
+    ).toEqual({ mode: "live" });
+
+    let config: unknown;
+    await invokeAdminInteraction({
+      db,
+      storeId,
+      installId: installation.id,
+      actorId: "user_1",
+      requestId: "req_after_upgrade",
+      interaction: { type: "page_load", page: "overview" },
+      runner: {
+        async run(input) {
+          config = input.invocation.config;
+          return {
+            ok: true,
+            value: { blocks: [{ type: "header", text: "Overview" }] },
+          };
+        },
+      },
+      tokenSecret: TOKEN_SECRET,
+    });
+    expect(config).toEqual({ mode: "live" });
+  });
 });
 
 describe("admin console installation requirements", () => {
@@ -415,6 +489,20 @@ describe("plugin settings bridge helpers", () => {
       api_key: REDACTED_SETTING_VALUE,
     });
     expect(JSON.stringify(legacy)).not.toContain("{{SECRET_legacy}}");
+  });
+
+  test("schema-scopes admin and plugin views so removed keys cannot leak", () => {
+    const schema = settingsSchemaForManifest(manifest());
+    const stored = {
+      mode: "live",
+      api_key: "{{SECRET_legacy_key}}",
+      removed_secret: "{{SECRET_removed}}",
+    };
+    expect(redactSettingsValues(schema, stored)).toEqual({
+      mode: "live",
+      api_key: REDACTED_SETTING_VALUE,
+    });
+    expect(settingsForPlugin(schema, stored)).toEqual({ mode: "live" });
   });
 
   test("preserves omitted and sentinel secrets and reports changed keys", () => {

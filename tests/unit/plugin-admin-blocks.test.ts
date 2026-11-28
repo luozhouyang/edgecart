@@ -374,6 +374,54 @@ describe("admin blocks", () => {
     ).toHaveLength(1);
   });
 
+  test("applies the destination policy to images and external links", () => {
+    const deniedOptions = {
+      pages,
+      allowedHosts: ["localhost", "cdn.example.com"],
+      isHostDenied: (hostname: string) => hostname === "localhost",
+    };
+    expectBlockError(
+      () =>
+        parseAdminBlockResponse(
+          {
+            blocks: [
+              {
+                type: "image",
+                url: "https://localhost/logo.png",
+                alt: "Logo",
+              },
+            ],
+          },
+          deniedOptions
+        ),
+      /host/
+    );
+    expectBlockError(
+      () =>
+        parseAdminBlockResponse(
+          {
+            blocks: [
+              {
+                type: "actions",
+                elements: [
+                  {
+                    type: "link",
+                    label: "Local",
+                    target: {
+                      kind: "external",
+                      url: "https://localhost:8443/console",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+          deniedOptions
+        ),
+      /host/
+    );
+  });
+
   test("allows any image host with unrestricted network access", () => {
     const parsed = parseAdminBlockResponse(
       {

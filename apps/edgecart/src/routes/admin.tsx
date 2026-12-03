@@ -194,7 +194,7 @@ function AdminBootstrapFailure({
   error,
   onRetry,
 }: {
-  error: unknown;
+  error: Error;
   onRetry: () => void;
 }) {
   const membershipRequired =

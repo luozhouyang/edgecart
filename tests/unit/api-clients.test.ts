@@ -1,3 +1,4 @@
+import type { MetadataValue } from "../../packages/commerce-core/src/index.ts";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -23,7 +24,7 @@ interface FetchCall {
   init?: RequestInit;
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: MetadataValue, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },

@@ -1,3 +1,4 @@
+import type { Metadata, MetadataValue } from "@edgecart/commerce-core";
 import {
   parseSemver,
   signReleasePayload,
@@ -61,11 +62,11 @@ export interface MarketplaceReleaseAttestation {
   pricing: MarketplaceAttestationPricing;
 }
 
-export interface MarketplaceAttestationEnvelope {
+export type MarketplaceAttestationEnvelope = {
   kid: string;
   payload: MarketplaceReleaseAttestation;
   signature: string;
-}
+};
 
 const ATTESTATION_KEYS = new Set([
   "v",
@@ -87,12 +88,12 @@ const ATTESTATION_KEYS = new Set([
   "pricing",
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: MetadataValue | undefined): value is Metadata {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function requiredString(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string,
   maxLength = 200
 ): string {
@@ -111,7 +112,7 @@ function requiredString(
 }
 
 function requiredHash(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string
 ): string {
   const value = requiredString(object, field, 64);
@@ -125,7 +126,7 @@ function requiredHash(
 }
 
 function requiredIsoDate(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string
 ): string {
   const value = requiredString(object, field, 40);
@@ -159,7 +160,7 @@ function parseMarketplaceUrl(value: string): string {
   return parsed.origin;
 }
 
-function parsePublisher(value: unknown): MarketplaceAttestationPublisher {
+function parsePublisher(value: MetadataValue): MarketplaceAttestationPublisher {
   if (!isRecord(value)) {
     contractError("invalid_attestation", "publisher must be an object");
   }
@@ -189,7 +190,7 @@ function parsePublisher(value: unknown): MarketplaceAttestationPublisher {
   };
 }
 
-function parseScan(value: unknown): MarketplaceReleaseAttestation["scan"] {
+function parseScan(value: MetadataValue): MarketplaceReleaseAttestation["scan"] {
   if (!isRecord(value)) {
     contractError("invalid_attestation", "scan must be an object");
   }
@@ -208,7 +209,7 @@ function parseScan(value: unknown): MarketplaceReleaseAttestation["scan"] {
   };
 }
 
-function parsePricing(value: unknown): MarketplaceAttestationPricing {
+function parsePricing(value: MetadataValue): MarketplaceAttestationPricing {
   if (!isRecord(value)) {
     contractError("invalid_attestation", "pricing must be an object");
   }
@@ -241,7 +242,7 @@ function parsePricing(value: unknown): MarketplaceAttestationPricing {
 }
 
 export function parseMarketplaceReleaseAttestation(
-  input: unknown
+  input: MetadataValue
 ): MarketplaceReleaseAttestation {
   if (!isRecord(input)) {
     contractError("invalid_attestation", "attestation must be an object");
@@ -366,7 +367,7 @@ export async function verifyMarketplaceReleaseAttestation(
 }
 
 export function parseMarketplaceAttestationEnvelope(
-  input: unknown
+  input: MetadataValue
 ): MarketplaceAttestationEnvelope {
   if (!isRecord(input)) {
     contractError(
@@ -396,7 +397,7 @@ export function parseMarketplaceAttestationEnvelope(
 
 export async function verifyMarketplaceAttestationEnvelope(
   publicKeyBase64: string,
-  input: unknown
+  input: MetadataValue
 ): Promise<MarketplaceReleaseAttestation | null> {
   try {
     const envelope = parseMarketplaceAttestationEnvelope(input);

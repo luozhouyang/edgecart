@@ -443,6 +443,9 @@ importers:
 
   packages/marketplace-api:
     dependencies:
+      '@edgecart/commerce-core':
+        specifier: workspace:*
+        version: link:../commerce-core
       '@edgecart/marketplace-contract':
         specifier: workspace:*
         version: link:../marketplace-contract
@@ -456,6 +459,9 @@ importers:
 
   packages/marketplace-contract:
     dependencies:
+      '@edgecart/commerce-core':
+        specifier: workspace:*
+        version: link:../commerce-core
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk

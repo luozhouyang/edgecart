@@ -2,10 +2,7 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 import { useStoreStore } from "@/stores/use-store-store";
-import type {
-  AdminBootstrapResponse,
-  StoreRole,
-} from "@/types/store";
+import type { AdminBootstrapResponse } from "@/types/store";
 
 interface ApiErrorBody {
   type?: string;
@@ -57,11 +54,13 @@ export function useAdminBootstrap() {
   const setCurrentRole = useStoreStore((state) => state.setCurrentRole);
   const [ready, setReady] = useState(false);
 
-  const { data, error, isLoading, mutate } = useSWR<AdminBootstrapResponse>(
-    "admin-bootstrap",
-    fetchAdminBootstrap,
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  );
+  const { data, error, isLoading, mutate } = useSWR<
+    AdminBootstrapResponse,
+    Error
+  >("admin-bootstrap", fetchAdminBootstrap, {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
 
   useEffect(() => {
     if (!data) {
@@ -69,7 +68,7 @@ export function useAdminBootstrap() {
     }
     setStores([data.store]);
     setCurrentStore(data.store);
-    setCurrentRole(data.role as StoreRole);
+    setCurrentRole(data.role);
     setReady(true);
   }, [data, setStores, setCurrentStore, setCurrentRole]);
 

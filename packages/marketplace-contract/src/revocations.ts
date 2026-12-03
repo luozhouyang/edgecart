@@ -1,3 +1,4 @@
+import type { Metadata, MetadataValue } from "@edgecart/commerce-core";
 import {
   parseSemver,
   signReleasePayload,
@@ -42,23 +43,29 @@ export interface MarketplaceRevocationBatch {
   key_id: string;
 }
 
-const ACTIONS = new Set<MarketplaceRevocationAction>([
+const ACTIONS: ReadonlySet<string> = new Set<MarketplaceRevocationAction>([
   "yank",
   "reinstate",
   "takedown",
   "publisher_suspend",
   "publisher_reinstate",
 ]);
+
+function isRevocationAction(
+  value: MetadataValue
+): value is MarketplaceRevocationAction {
+  return typeof value === "string" && ACTIONS.has(value);
+}
 const ISO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const KEY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: MetadataValue | undefined): value is Metadata {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function requiredString(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string,
   maxLength = 500
 ): string {
@@ -77,7 +84,7 @@ function requiredString(
 }
 
 function optionalString(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string,
   maxLength = 500
 ): string | undefined {
@@ -98,7 +105,7 @@ function optionalString(
 }
 
 function nonNegativeInteger(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string
 ): number {
   const value = object[field];
@@ -112,7 +119,7 @@ function nonNegativeInteger(
 }
 
 function requiredIsoDate(
-  object: Record<string, unknown>,
+  object: Metadata,
   field: string
 ): string {
   const value = requiredString(object, field, 40);
@@ -125,7 +132,7 @@ function requiredIsoDate(
   return value;
 }
 
-function parseEvent(input: unknown): MarketplaceRevocationEvent {
+function parseEvent(input: MetadataValue): MarketplaceRevocationEvent {
   if (!isRecord(input)) {
     contractError("invalid_revocations", "event must be an object");
   }
@@ -150,7 +157,7 @@ function parseEvent(input: unknown): MarketplaceRevocationEvent {
     contractError("invalid_revocations", "event.seq must be positive");
   }
   const action = input.action;
-  if (typeof action !== "string" || !ACTIONS.has(action as MarketplaceRevocationAction)) {
+  if (!isRevocationAction(action)) {
     contractError("invalid_revocations", "event.action is invalid");
   }
   const version = requiredString(input, "version", 64);
@@ -160,7 +167,7 @@ function parseEvent(input: unknown): MarketplaceRevocationEvent {
   return {
     seq,
     event_id: requiredString(input, "event_id", 128),
-    action: action as MarketplaceRevocationAction,
+    action,
     plugin_id: requiredString(input, "plugin_id", 128),
     version,
     remote_release_id: requiredString(input, "remote_release_id", 128),
@@ -175,7 +182,7 @@ function parseEvent(input: unknown): MarketplaceRevocationEvent {
 }
 
 export function parseMarketplaceRevocationBatch(
-  input: unknown
+  input: MetadataValue
 ): MarketplaceRevocationBatch {
   if (!isRecord(input)) {
     contractError("invalid_revocations", "revocation batch must be an object");

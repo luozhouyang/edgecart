@@ -1,3 +1,4 @@
+import type { MetadataValue } from "@edgecart/commerce-core";
 import {
   MARKETPLACE_CONTRACT_VERSION,
   MARKETPLACE_MAX_BUNDLE_BYTES,
@@ -29,9 +30,14 @@ import {
 export class MarketplaceApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly details: unknown;
+  readonly details: MetadataValue | undefined;
 
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: MetadataValue
+  ) {
     super(message);
     this.name = "MarketplaceApiError";
     this.status = status;
@@ -270,9 +276,9 @@ export class MarketplaceApi {
     return response;
   }
 
-  private async json<T>(
+  private async json<T, TBody = object>(
     path: string,
-    options: RequestOptions & { bodyValue?: unknown } = {}
+    options: RequestOptions & { bodyValue?: TBody } = {}
   ): Promise<T> {
     const response = await this.requestUrl(`${this.apiBaseUrl}${path}`, {
       ...options,

@@ -1,3 +1,5 @@
+import type { MetadataValue } from "@edgecart/commerce-core";
+
 import type { PluginManifest } from "@edgecart/plugin-sdk";
 import type {
   MarketplaceAttestationEnvelope,
@@ -25,7 +27,7 @@ export interface MarketplaceErrorBody {
   error: {
     code: string;
     message: string;
-    details?: unknown;
+    details?: MetadataValue;
   };
 }
 

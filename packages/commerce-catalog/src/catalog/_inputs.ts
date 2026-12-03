@@ -10,7 +10,6 @@ import {
   salesChannel,
   productTag,
   ID_PREFIX,
-  expectObject,
   requiredString,
   optionalString,
   optionalEnum,
@@ -26,6 +25,7 @@ import type {
 } from "@edgecart/commerce-core";
 import { and, eq, isNull, inArray } from "drizzle-orm";
 import { unique } from "./_shared";
+import { assertRequestObject } from "../_request";
 
 export interface ParsedOption {
   title: string;
@@ -59,6 +59,109 @@ export interface ParsedVariant {
 export interface ParsedImage {
   url: string;
   rank: number;
+}
+
+/** API body of `POST /products`. All fields are untrusted and optional. */
+export interface CreateProductRequest {
+  title?: string;
+  handle?: string;
+  subtitle?: string;
+  description?: string;
+  is_giftcard?: boolean;
+  status?: ProductStatus;
+  thumbnail?: string;
+  weight?: number;
+  length?: number;
+  height?: number;
+  width?: number;
+  origin_country?: string;
+  hs_code?: string;
+  mid_code?: string;
+  material?: string;
+  discountable?: boolean;
+  external_id?: string;
+  type_id?: string;
+  collection_id?: string;
+  metadata?: Metadata;
+  options?: ProductOptionRequest[] | null;
+  variants?: VariantRequest[] | null;
+  images?: (string | ProductImageRequest)[] | null;
+  tags?: string[] | null;
+  category_ids?: string[] | null;
+  sales_channel_ids?: string[] | null;
+}
+
+/** API body of `POST /products/:id`. All fields are untrusted and optional. */
+export interface UpdateProductRequest {
+  title?: string;
+  handle?: string;
+  subtitle?: string | null;
+  description?: string | null;
+  is_giftcard?: boolean;
+  status?: ProductStatus;
+  thumbnail?: string | null;
+  weight?: number | null;
+  length?: number | null;
+  height?: number | null;
+  width?: number | null;
+  origin_country?: string | null;
+  hs_code?: string | null;
+  mid_code?: string | null;
+  material?: string | null;
+  discountable?: boolean;
+  external_id?: string | null;
+  type_id?: string | null;
+  collection_id?: string | null;
+  metadata?: Metadata;
+  images?: (string | ProductImageRequest)[] | null;
+  tags?: string[] | null;
+  category_ids?: string[] | null;
+  sales_channel_ids?: string[] | null;
+}
+
+/** One entry of the nested `options` array on product create. */
+export interface ProductOptionRequest {
+  title?: string;
+  is_exclusive?: boolean;
+  values?: string[] | null;
+}
+
+/** One entry of the nested `images` array; a bare string is a URL. */
+export interface ProductImageRequest {
+  url?: string;
+  rank?: number;
+}
+
+/**
+ * API `options` map on a variant: option title -> selected value. Titles are
+ * merchant-defined, so only the value side can be typed; every entry is still
+ * validated as a non-empty string.
+ */
+export interface VariantOptionsRequest {
+  [optionTitle: string]: string;
+}
+
+/** API body of variant create/update and a nested product variant. */
+export interface VariantRequest {
+  title?: string;
+  sku?: string | null;
+  barcode?: string | null;
+  ean?: string | null;
+  upc?: string | null;
+  allow_backorder?: boolean;
+  manage_inventory?: boolean;
+  hs_code?: string | null;
+  origin_country?: string | null;
+  mid_code?: string | null;
+  material?: string | null;
+  weight?: number | null;
+  length?: number | null;
+  height?: number | null;
+  width?: number | null;
+  variant_rank?: number;
+  thumbnail?: string | null;
+  metadata?: Metadata;
+  options?: VariantOptionsRequest | null;
 }
 
 export interface CreateProductInput {
@@ -276,89 +379,81 @@ export async function resolveTagRecords(
   });
 }
 
-export function parseCreateProductInput(input: unknown): CreateProductInput {
-  const body = expectObject(input);
+export function parseCreateProductInput(
+  input: CreateProductRequest
+): CreateProductInput {
+  assertRequestObject(input);
 
-  const title = requiredString(body, "title", { maxLength: 200 });
-  const handle = normalizeHandle(optionalString(body, "handle", { maxLength: 80 }));
-  const status = optionalEnum(body, "status", PRODUCT_STATUSES) ?? "draft";
+  const title = requiredString(input, "title", { maxLength: 200 });
+  const handle = normalizeHandle(
+    optionalString(input, "handle", { maxLength: 80 })
+  );
+  const status = optionalEnum(input, "status", PRODUCT_STATUSES) ?? "draft";
+  const subtitle = optionalString(input, "subtitle", { maxLength: 200 });
+  const description = optionalString(input, "description");
+  const thumbnail = optionalString(input, "thumbnail", { maxLength: 500 });
+  const weight = optionalNumber(input, "weight");
+  const length = optionalNumber(input, "length");
+  const height = optionalNumber(input, "height");
+  const width = optionalNumber(input, "width");
+  const originCountry = optionalString(input, "origin_country", {
+    maxLength: 2,
+  });
+  const hsCode = optionalString(input, "hs_code", { maxLength: 32 });
+  const midCode = optionalString(input, "mid_code", { maxLength: 32 });
+  const material = optionalString(input, "material", { maxLength: 100 });
+  const externalId = optionalString(input, "external_id", { maxLength: 100 });
+  const typeId = optionalString(input, "type_id", { maxLength: 64 });
+  const collectionId = optionalString(input, "collection_id", {
+    maxLength: 64,
+  });
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     title,
     ...(handle !== undefined ? { handle } : {}),
-    ...(optionalString(body, "subtitle", { maxLength: 200 }) !== undefined
-      ? { subtitle: optionalString(body, "subtitle", { maxLength: 200 }) }
-      : {}),
-    ...(optionalString(body, "description") !== undefined
-      ? { description: optionalString(body, "description") }
-      : {}),
-    isGiftcard: optionalBoolean(body, "is_giftcard") ?? false,
+    ...(subtitle !== undefined ? { subtitle } : {}),
+    ...(description !== undefined ? { description } : {}),
+    isGiftcard: optionalBoolean(input, "is_giftcard") ?? false,
     status,
-    ...(optionalString(body, "thumbnail", { maxLength: 500 }) !== undefined
-      ? { thumbnail: optionalString(body, "thumbnail", { maxLength: 500 }) }
-      : {}),
-    ...(optionalNumber(body, "weight") !== undefined
-      ? { weight: optionalNumber(body, "weight") }
-      : {}),
-    ...(optionalNumber(body, "length") !== undefined
-      ? { length: optionalNumber(body, "length") }
-      : {}),
-    ...(optionalNumber(body, "height") !== undefined
-      ? { height: optionalNumber(body, "height") }
-      : {}),
-    ...(optionalNumber(body, "width") !== undefined
-      ? { width: optionalNumber(body, "width") }
-      : {}),
-    ...(optionalString(body, "origin_country", { maxLength: 2 }) !== undefined
-      ? { originCountry: optionalString(body, "origin_country", { maxLength: 2 }) }
-      : {}),
-    ...(optionalString(body, "hs_code", { maxLength: 32 }) !== undefined
-      ? { hsCode: optionalString(body, "hs_code", { maxLength: 32 }) }
-      : {}),
-    ...(optionalString(body, "mid_code", { maxLength: 32 }) !== undefined
-      ? { midCode: optionalString(body, "mid_code", { maxLength: 32 }) }
-      : {}),
-    ...(optionalString(body, "material", { maxLength: 100 }) !== undefined
-      ? { material: optionalString(body, "material", { maxLength: 100 }) }
-      : {}),
-    discountable: optionalBoolean(body, "discountable") ?? true,
-    ...(optionalString(body, "external_id", { maxLength: 100 }) !== undefined
-      ? { externalId: optionalString(body, "external_id", { maxLength: 100 }) }
-      : {}),
-    ...(optionalString(body, "type_id", { maxLength: 64 }) !== undefined
-      ? { typeId: optionalString(body, "type_id", { maxLength: 64 }) }
-      : {}),
-    ...(optionalString(body, "collection_id", { maxLength: 64 }) !== undefined
-      ? {
-          collectionId: optionalString(body, "collection_id", { maxLength: 64 }),
-        }
-      : {}),
-    ...(() => {
-      const metadata = optionalMetadata(body);
-      return metadata !== undefined ? { metadata } : {};
-    })(),
-    options: parseOptions(body.options),
-    variants: parseVariants(body.variants),
-    images: parseImages(body.images),
-    tags: parseStringArray(body.tags, "tags"),
-    categoryIds: parseStringArray(body.category_ids, "category_ids"),
+    ...(thumbnail !== undefined ? { thumbnail } : {}),
+    ...(weight !== undefined ? { weight } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(originCountry !== undefined ? { originCountry } : {}),
+    ...(hsCode !== undefined ? { hsCode } : {}),
+    ...(midCode !== undefined ? { midCode } : {}),
+    ...(material !== undefined ? { material } : {}),
+    discountable: optionalBoolean(input, "discountable") ?? true,
+    ...(externalId !== undefined ? { externalId } : {}),
+    ...(typeId !== undefined ? { typeId } : {}),
+    ...(collectionId !== undefined ? { collectionId } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
+    options: parseOptions(input.options),
+    variants: parseVariants(input.variants),
+    images: parseImages(input.images),
+    tags: parseStringArray(input.tags, "tags"),
+    categoryIds: parseStringArray(input.category_ids, "category_ids"),
     salesChannelIds: parseStringArray(
-      body.sales_channel_ids,
+      input.sales_channel_ids,
       "sales_channel_ids"
     ),
   };
 }
 
-export function parseUpdateProductInput(input: unknown): UpdateProductInput {
-  const body = expectObject(input);
+export function parseUpdateProductInput(
+  input: UpdateProductRequest
+): UpdateProductInput {
+  assertRequestObject(input);
 
-  const title = optionalString(body, "title", { maxLength: 200 });
+  const title = optionalString(input, "title", { maxLength: 200 });
   if (title !== undefined && title === "") {
     throw new CommerceError("invalid_data", "title must be a non-empty string");
   }
 
   const handle = normalizeHandle(
-    optionalString(body, "handle", { maxLength: 80 })
+    optionalString(input, "handle", { maxLength: 80 })
   );
 
   const result: UpdateProductInput = {};
@@ -366,50 +461,55 @@ export function parseUpdateProductInput(input: unknown): UpdateProductInput {
   if (title !== undefined) result.title = title;
   if (handle !== undefined) result.handle = handle;
 
-  assignNullableString(result, "subtitle", body, "subtitle", 200);
-  assignNullableString(result, "description", body, "description");
-  assignNullableString(result, "thumbnail", body, "thumbnail", 500);
-  assignNullableString(result, "originCountry", body, "origin_country", 2);
-  assignNullableString(result, "hsCode", body, "hs_code", 32);
-  assignNullableString(result, "midCode", body, "mid_code", 32);
-  assignNullableString(result, "material", body, "material", 100);
-  assignNullableString(result, "externalId", body, "external_id", 100);
-  assignNullableString(result, "typeId", body, "type_id", 64);
-  assignNullableString(result, "collectionId", body, "collection_id", 64);
+  assignNullableString(result, "subtitle", input.subtitle, "subtitle", 200);
+  assignNullableString(result, "description", input.description, "description");
+  assignNullableString(result, "thumbnail", input.thumbnail, "thumbnail", 500);
+  assignNullableString(
+    result,
+    "originCountry",
+    input.origin_country,
+    "origin_country",
+    2
+  );
+  assignNullableString(result, "hsCode", input.hs_code, "hs_code", 32);
+  assignNullableString(result, "midCode", input.mid_code, "mid_code", 32);
+  assignNullableString(result, "material", input.material, "material", 100);
+  assignNullableString(result, "externalId", input.external_id, "external_id", 100);
+  assignNullableString(result, "typeId", input.type_id, "type_id", 64);
+  assignNullableString(
+    result,
+    "collectionId",
+    input.collection_id,
+    "collection_id",
+    64
+  );
 
-  if (body.is_giftcard !== undefined)
-    result.isGiftcard = optionalBoolean(body, "is_giftcard");
-  if (body.discountable !== undefined)
-    result.discountable = optionalBoolean(body, "discountable");
+  if (input.is_giftcard !== undefined)
+    result.isGiftcard = optionalBoolean(input, "is_giftcard");
+  if (input.discountable !== undefined)
+    result.discountable = optionalBoolean(input, "discountable");
 
-  const status = optionalEnum(body, "status", PRODUCT_STATUSES);
+  const status = optionalEnum(input, "status", PRODUCT_STATUSES);
   if (status !== undefined) result.status = status;
 
-  for (const [field, key] of [
-    ["weight", "weight"],
-    ["length", "length"],
-    ["height", "height"],
-    ["width", "width"],
-  ] as const) {
-    if (body[field] !== undefined) {
-      const value = optionalNumber(body, field);
-      result[key] = value === null ? null : value;
-    }
-  }
+  if (input.weight !== undefined) result.weight = optionalNumber(input, "weight");
+  if (input.length !== undefined) result.length = optionalNumber(input, "length");
+  if (input.height !== undefined) result.height = optionalNumber(input, "height");
+  if (input.width !== undefined) result.width = optionalNumber(input, "width");
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
-  if (body.images !== undefined) result.images = parseImages(body.images);
-  if (body.tags !== undefined)
-    result.tags = parseStringArray(body.tags, "tags");
-  if (body.category_ids !== undefined)
-    result.categoryIds = parseStringArray(body.category_ids, "category_ids");
-  if (body.sales_channel_ids !== undefined)
+  if (input.images !== undefined) result.images = parseImages(input.images);
+  if (input.tags !== undefined)
+    result.tags = parseStringArray(input.tags, "tags");
+  if (input.category_ids !== undefined)
+    result.categoryIds = parseStringArray(input.category_ids, "category_ids");
+  if (input.sales_channel_ids !== undefined)
     result.salesChannelIds = parseStringArray(
-      body.sales_channel_ids,
+      input.sales_channel_ids,
       "sales_channel_ids"
     );
 
@@ -439,26 +539,26 @@ export interface VariantInput {
 }
 
 export function parseVariantInput(
-  input: unknown,
+  input: VariantRequest,
   requireTitle: true
 ): VariantInput & { title: string };
 
 export function parseVariantInput(
-  input: unknown,
+  input: VariantRequest,
   requireTitle: false
 ): VariantInput;
 
 export function parseVariantInput(
-  input: unknown,
+  input: VariantRequest,
   requireTitle: boolean
 ): VariantInput {
-  const body = expectObject(input);
+  assertRequestObject(input);
   const result: VariantInput = {};
 
   if (requireTitle) {
-    result.title = requiredString(body, "title", { maxLength: 200 });
+    result.title = requiredString(input, "title", { maxLength: 200 });
   } else {
-    const title = optionalString(body, "title", { maxLength: 200 });
+    const title = optionalString(input, "title", { maxLength: 200 });
     if (title !== undefined) {
       if (title === "") {
         throw new CommerceError(
@@ -470,53 +570,65 @@ export function parseVariantInput(
     }
   }
 
-  assignNullableString(result, "sku", body, "sku", 100);
-  assignNullableString(result, "barcode", body, "barcode", 100);
-  assignNullableString(result, "ean", body, "ean", 100);
-  assignNullableString(result, "upc", body, "upc", 100);
-  assignNullableString(result, "hsCode", body, "hs_code", 32);
-  assignNullableString(result, "originCountry", body, "origin_country", 2);
-  assignNullableString(result, "midCode", body, "mid_code", 32);
-  assignNullableString(result, "material", body, "material", 100);
-  assignNullableString(result, "thumbnail", body, "thumbnail", 500);
+  assignNullableString(result, "sku", input.sku, "sku", 100);
+  assignNullableString(result, "barcode", input.barcode, "barcode", 100);
+  assignNullableString(result, "ean", input.ean, "ean", 100);
+  assignNullableString(result, "upc", input.upc, "upc", 100);
+  assignNullableString(result, "hsCode", input.hs_code, "hs_code", 32);
+  assignNullableString(
+    result,
+    "originCountry",
+    input.origin_country,
+    "origin_country",
+    2
+  );
+  assignNullableString(result, "midCode", input.mid_code, "mid_code", 32);
+  assignNullableString(result, "material", input.material, "material", 100);
+  assignNullableString(result, "thumbnail", input.thumbnail, "thumbnail", 500);
 
-  if (body.allow_backorder !== undefined)
-    result.allowBackorder = optionalBoolean(body, "allow_backorder");
-  if (body.manage_inventory !== undefined)
-    result.manageInventory = optionalBoolean(body, "manage_inventory");
+  if (input.allow_backorder !== undefined)
+    result.allowBackorder = optionalBoolean(input, "allow_backorder");
+  if (input.manage_inventory !== undefined)
+    result.manageInventory = optionalBoolean(input, "manage_inventory");
 
-  for (const [field, key] of [
-    ["weight", "weight"],
-    ["length", "length"],
-    ["height", "height"],
-    ["width", "width"],
-  ] as const) {
-    if (body[field] !== undefined) {
-      result[key] = optionalNumber(body, field) ?? null;
-    }
+  if (input.weight !== undefined)
+    result.weight = optionalNumber(input, "weight") ?? null;
+  if (input.length !== undefined)
+    result.length = optionalNumber(input, "length") ?? null;
+  if (input.height !== undefined)
+    result.height = optionalNumber(input, "height") ?? null;
+  if (input.width !== undefined)
+    result.width = optionalNumber(input, "width") ?? null;
+
+  if (input.variant_rank !== undefined) {
+    result.variantRank = optionalNumber(input, "variant_rank");
   }
 
-  if (body.variant_rank !== undefined) {
-    result.variantRank = optionalNumber(body, "variant_rank");
-  }
-
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
-  if (body.options !== undefined) {
-    result.options = parseOptionValues(body.options);
+  if (input.options !== undefined) {
+    result.options = parseOptionValues(input.options);
   }
 
   return result;
 }
 
-function parseOptionValues(value: unknown): Record<string, string> {
-  const object = expectObject(value, "options");
+function parseOptionValues(
+  value: VariantOptionsRequest | null | undefined
+): Record<string, string> {
+  if (value === undefined || value === null) {
+    return {};
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new CommerceError("invalid_data", "options must be an object");
+  }
+
   const result: Record<string, string> = {};
 
-  for (const [key, raw] of Object.entries(object)) {
+  for (const [key, raw] of Object.entries(value)) {
     if (typeof raw !== "string" || raw.trim() === "") {
       throw new CommerceError(
         "invalid_data",
@@ -529,7 +641,9 @@ function parseOptionValues(value: unknown): Record<string, string> {
   return result;
 }
 
-function parseOptions(value: unknown): ParsedOption[] {
+function parseOptions(
+  value: ProductOptionRequest[] | null | undefined
+): ParsedOption[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -540,8 +654,8 @@ function parseOptions(value: unknown): ParsedOption[] {
   const seen = new Set<string>();
 
   return value.map((item, index) => {
-    const option = expectObject(item, `options[${index}]`);
-    const title = requiredString(option, "title", { maxLength: 100 });
+    assertRequestObject(item, `options[${index}]`);
+    const title = requiredString(item, "title", { maxLength: 100 });
     const normalized = title.toLowerCase();
 
     if (seen.has(normalized)) {
@@ -552,8 +666,8 @@ function parseOptions(value: unknown): ParsedOption[] {
     }
     seen.add(normalized);
 
-    const values = Array.isArray(option.values)
-      ? option.values.map((entry, valueIndex) => {
+    const values = Array.isArray(item.values)
+      ? item.values.map((entry, valueIndex) => {
           if (typeof entry !== "string" || entry.trim() === "") {
             throw new CommerceError(
               "invalid_data",
@@ -566,13 +680,15 @@ function parseOptions(value: unknown): ParsedOption[] {
 
     return {
       title,
-      isExclusive: optionalBoolean(option, "is_exclusive") ?? false,
+      isExclusive: optionalBoolean(item, "is_exclusive") ?? false,
       values: unique(values),
     };
   });
 }
 
-function parseVariants(value: unknown): ParsedVariant[] {
+function parseVariants(
+  value: VariantRequest[] | null | undefined
+): ParsedVariant[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -629,7 +745,9 @@ function parseVariants(value: unknown): ParsedVariant[] {
   });
 }
 
-function parseImages(value: unknown): ParsedImage[] {
+function parseImages(
+  value: (string | ProductImageRequest)[] | null | undefined
+): ParsedImage[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -649,15 +767,18 @@ function parseImages(value: unknown): ParsedImage[] {
       return { url, rank: index };
     }
 
-    const image = expectObject(item, `images[${index}]`);
+    assertRequestObject(item, `images[${index}]`);
     return {
-      url: requiredString(image, "url", { maxLength: 500 }),
-      rank: optionalNumber(image, "rank") ?? index,
+      url: requiredString(item, "url", { maxLength: 500 }),
+      rank: optionalNumber(item, "rank") ?? index,
     };
   });
 }
 
-function parseStringArray(value: unknown, field: string): string[] {
+function parseStringArray(
+  value: string[] | null | undefined,
+  field: string
+): string[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -667,28 +788,39 @@ function parseStringArray(value: unknown, field: string): string[] {
       `${field} must be an array of strings`
     );
   }
-  return unique(
-    value.map((item) => (item as string).trim()).filter(Boolean)
-  );
+  return unique(value.map((item) => item.trim()).filter(Boolean));
 }
 
-function assignNullableString(
-  target: object,
-  key: string,
-  body: Record<string, unknown>,
+/**
+ * Assigns an optional, nullable string field during an update. `undefined`
+ * keeps the field untouched, `null` and `""` clear it, and any other value is
+ * trimmed and length-checked exactly like `optionalString`.
+ */
+function assignNullableString<K extends string>(
+  target: Partial<Record<K, string | null>>,
+  key: K,
+  value: string | null | undefined,
   field: string,
   maxLength?: number
 ): void {
-  if (body[field] === undefined) {
+  if (value === undefined) {
     return;
   }
-  const value = body[field];
-  const store = target as Record<string, unknown>;
   if (value === null || value === "") {
-    store[key] = null;
+    target[key] = null;
     return;
   }
-  store[key] = optionalString(body, field, { maxLength }) ?? null;
+  if (typeof value !== "string") {
+    throw new CommerceError("invalid_data", `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (maxLength && trimmed.length > maxLength) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must be at most ${maxLength} characters`
+    );
+  }
+  target[key] = trimmed;
 }
 
 function normalizeHandle(value: string | undefined): string | undefined {

@@ -10,6 +10,7 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   CommerceError,
   isUniqueViolation,
@@ -17,7 +18,6 @@ import {
   newId,
   mergeMetadata,
   slugify,
-  expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalNumber,
@@ -32,6 +32,7 @@ import type {
   CommerceDatabase,
   ProductCategoryDTO,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface CategoryListResult {
   categories: ProductCategoryDTO[];
@@ -135,7 +136,7 @@ export async function getCategoryById(
 export async function createCategoryForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateCategoryRequest
 ): Promise<ProductCategoryDTO> {
   const input = parseCreateCategoryInput(body);
   const handle = await resolveCategoryHandle(
@@ -186,7 +187,7 @@ export async function updateCategoryForStore(
   db: CommerceDatabase,
   storeId: string,
   categoryId: string,
-  body: unknown
+  body: UpdateCategoryRequest
 ): Promise<ProductCategoryDTO> {
   const current = await getCategoryById(db, storeId, categoryId);
   const input = parseUpdateCategoryInput(body);
@@ -213,7 +214,7 @@ export async function updateCategoryForStore(
     }
   }
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof productCategory.$inferInsert> = {};
   if (input.name !== undefined) set.name = input.name;
   if (input.handle !== undefined) set.handle = input.handle;
   if (input.description !== undefined) set.description = input.description;
@@ -225,7 +226,7 @@ export async function updateCategoryForStore(
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (input.parentId !== undefined && input.parentId !== current.parent_category_id) {
     const parent = input.parentId
@@ -277,7 +278,7 @@ export async function updateCategoryForStore(
     statements.push(
       db
         .update(productCategory)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(productCategory.id, categoryId),
@@ -289,7 +290,8 @@ export async function updateCategoryForStore(
 
   if (statements.length > 0) {
     try {
-      await db.batch(statements as never);
+      const [firstStatement, ...restStatements] = statements;
+      await db.batch([firstStatement, ...restStatements]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new CommerceError(
@@ -421,6 +423,32 @@ async function resolveCategoryHandle(
   return handle;
 }
 
+/** API body of `POST /categories`. All fields are untrusted and optional. */
+export interface CreateCategoryRequest {
+  name?: string;
+  handle?: string;
+  description?: string;
+  parent_category_id?: string;
+  is_active?: boolean;
+  is_internal?: boolean;
+  rank?: number;
+  external_id?: string;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /categories/:id`. All fields are untrusted and optional. */
+export interface UpdateCategoryRequest {
+  name?: string;
+  handle?: string;
+  description?: string | null;
+  parent_category_id?: string | null;
+  is_active?: boolean;
+  is_internal?: boolean;
+  rank?: number;
+  external_id?: string | null;
+  metadata?: Metadata;
+}
+
 interface CreateCategoryInput {
   name: string;
   handle?: string;
@@ -445,85 +473,81 @@ interface UpdateCategoryInput {
   metadata?: Metadata;
 }
 
-function parseCreateCategoryInput(input: unknown): CreateCategoryInput {
-  const body = expectObject(input);
-  const name = requiredString(body, "name", { maxLength: 200 });
+function parseCreateCategoryInput(
+  input: CreateCategoryRequest
+): CreateCategoryInput {
+  assertRequestObject(input);
+  const name = requiredString(input, "name", { maxLength: 200 });
   const handle = normalizeHandle(
-    optionalString(body, "handle", { maxLength: 80 })
+    optionalString(input, "handle", { maxLength: 80 })
   );
+  const description = optionalString(input, "description");
+  const parentId = optionalString(input, "parent_category_id", {
+    maxLength: 64,
+  });
+  const externalId = optionalString(input, "external_id", { maxLength: 100 });
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     name,
     ...(handle !== undefined ? { handle } : {}),
-    ...(optionalString(body, "description") !== undefined
-      ? { description: optionalString(body, "description") }
-      : {}),
-    ...(optionalString(body, "parent_category_id", { maxLength: 64 }) !==
-    undefined
-      ? {
-          parentId: optionalString(body, "parent_category_id", {
-            maxLength: 64,
-          }),
-        }
-      : {}),
-    isActive: optionalBoolean(body, "is_active") ?? true,
-    isInternal: optionalBoolean(body, "is_internal") ?? false,
-    rank: optionalNumber(body, "rank") ?? 0,
-    ...(optionalString(body, "external_id", { maxLength: 100 }) !== undefined
-      ? { externalId: optionalString(body, "external_id", { maxLength: 100 }) }
-      : {}),
-    ...(() => {
-      const metadata = optionalMetadata(body);
-      return metadata !== undefined ? { metadata } : {};
-    })(),
+    ...(description !== undefined ? { description } : {}),
+    ...(parentId !== undefined ? { parentId } : {}),
+    isActive: optionalBoolean(input, "is_active") ?? true,
+    isInternal: optionalBoolean(input, "is_internal") ?? false,
+    rank: optionalNumber(input, "rank") ?? 0,
+    ...(externalId !== undefined ? { externalId } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseUpdateCategoryInput(input: unknown): UpdateCategoryInput {
-  const body = expectObject(input);
+function parseUpdateCategoryInput(
+  input: UpdateCategoryRequest
+): UpdateCategoryInput {
+  assertRequestObject(input);
   const result: UpdateCategoryInput = {};
 
-  const name = optionalString(body, "name", { maxLength: 200 });
+  const name = optionalString(input, "name", { maxLength: 200 });
   if (name !== undefined && name === "") {
     throw new CommerceError("invalid_data", "name must be a non-empty string");
   }
   if (name !== undefined) result.name = name;
 
   const handle = normalizeHandle(
-    optionalString(body, "handle", { maxLength: 80 })
+    optionalString(input, "handle", { maxLength: 80 })
   );
   if (handle !== undefined) result.handle = handle;
 
-  if (body.description !== undefined) {
+  if (input.description !== undefined) {
     result.description =
-      body.description === null || body.description === ""
+      input.description === null || input.description === ""
         ? null
-        : (optionalString(body, "description") ?? null);
+        : (optionalString(input, "description") ?? null);
   }
 
-  if (body.parent_category_id !== undefined) {
+  if (input.parent_category_id !== undefined) {
     result.parentId =
-      body.parent_category_id === null || body.parent_category_id === ""
+      input.parent_category_id === null || input.parent_category_id === ""
         ? null
-        : (optionalString(body, "parent_category_id", { maxLength: 64 }) ??
+        : (optionalString(input, "parent_category_id", { maxLength: 64 }) ??
           null);
   }
 
-  if (body.is_active !== undefined)
-    result.isActive = optionalBoolean(body, "is_active");
-  if (body.is_internal !== undefined)
-    result.isInternal = optionalBoolean(body, "is_internal");
-  if (body.rank !== undefined) result.rank = optionalNumber(body, "rank");
+  if (input.is_active !== undefined)
+    result.isActive = optionalBoolean(input, "is_active");
+  if (input.is_internal !== undefined)
+    result.isInternal = optionalBoolean(input, "is_internal");
+  if (input.rank !== undefined) result.rank = optionalNumber(input, "rank");
 
-  if (body.external_id !== undefined) {
+  if (input.external_id !== undefined) {
     result.externalId =
-      body.external_id === null || body.external_id === ""
+      input.external_id === null || input.external_id === ""
         ? null
-        : (optionalString(body, "external_id", { maxLength: 100 }) ?? null);
+        : (optionalString(input, "external_id", { maxLength: 100 }) ?? null);
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 

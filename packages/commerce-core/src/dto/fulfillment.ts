@@ -10,7 +10,9 @@ import type {
   shippingOptionPrice,
   shippingOptionType,
   shippingProfile,
-} from "../schema/fulfillment";
+} from "../schemas/fulfillment";
+import type { GeoZone } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 export type FulfillmentRow = InferSelectModel<typeof fulfillment>;
 export type FulfillmentAddressRow = InferSelectModel<typeof fulfillmentAddress>;
@@ -39,7 +41,7 @@ export interface FulfillmentAddressDTO {
   province: string | null;
   postal_code: string | null;
   phone: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface FulfillmentItemDTO {
@@ -47,7 +49,7 @@ export interface FulfillmentItemDTO {
   fulfillment_id: string;
   item_id: string;
   quantity: number;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface FulfillmentLabelDTO {
@@ -56,7 +58,7 @@ export interface FulfillmentLabelDTO {
   tracking_number: string;
   tracking_url: string | null;
   label_url: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface FulfillmentDTO {
@@ -66,7 +68,7 @@ export interface FulfillmentDTO {
   provider_id: string | null;
   shipping_option_id: string | null;
   requires_shipping: boolean;
-  data: Record<string, unknown>;
+  data: Metadata;
   delivery_address: FulfillmentAddressDTO | null;
   items: FulfillmentItemDTO[];
   labels: FulfillmentLabelDTO[];
@@ -77,7 +79,7 @@ export interface FulfillmentDTO {
   marked_shipped_by: string | null;
   created_by: string | null;
   status: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -86,22 +88,22 @@ export interface FulfillmentSetDTO {
   id: string;
   name: string;
   type: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface ServiceZoneDTO {
   id: string;
   name: string;
   fulfillment_set_id: string;
-  geo_zones: Record<string, unknown>[];
-  metadata: Record<string, unknown>;
+  geo_zones: GeoZone[];
+  metadata: Metadata;
 }
 
 export interface ShippingProfileDTO {
   id: string;
   name: string;
   type: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface ShippingOptionTypeDTO {
@@ -109,7 +111,7 @@ export interface ShippingOptionTypeDTO {
   label: string;
   description: string | null;
   code: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface ShippingOptionPriceDTO {
@@ -130,14 +132,14 @@ export interface ShippingOptionDTO {
   id: string;
   name: string;
   price_type: string;
-  data: Record<string, unknown>;
+  data: Metadata;
   service_zone_id: string | null;
   shipping_profile_id: string | null;
   provider_id: string | null;
   shipping_option_type_id: string | null;
   prices: ShippingOptionPriceDTO[];
   calculated_price: CalculatedShippingPriceDTO | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

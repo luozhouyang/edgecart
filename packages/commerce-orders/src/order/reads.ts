@@ -305,7 +305,7 @@ export async function loadOrderDTOs(
 
     const summaryRow = latestSummary.get(row.id) ?? null;
     const totals = summaryRow
-      ? (summaryRow.totals as unknown as OrderTotalsDTO)
+      ? summaryRow.totals
       : computeAggregateTotals(items, shippingMethods);
 
     return toOrderDTO(

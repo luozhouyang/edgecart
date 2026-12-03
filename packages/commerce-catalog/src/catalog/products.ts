@@ -36,6 +36,7 @@ import {
   ne,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadProductRelations } from "./_hydrate";
 import type { ProductPricingContext } from "./_hydrate";
 import {
@@ -46,6 +47,10 @@ import {
   assertSalesChannels,
   resolveTagRecords,
   parseUpdateProductInput,
+} from "./_inputs";
+import type {
+  CreateProductRequest,
+  UpdateProductRequest,
 } from "./_inputs";
 
 export interface ProductListResult {
@@ -305,7 +310,7 @@ export async function isProductVisibleInSalesChannels(
 export async function createProductForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateProductRequest
 ): Promise<ProductDTO> {
   const input = parseCreateProductInput(body);
   const handle = await resolveProductHandle(
@@ -378,7 +383,7 @@ export async function createProductForStore(
   const tagRecords = await resolveTagRecords(db, storeId, input.tags);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(product).values({
         id: productId,
         storeId,
@@ -505,7 +510,8 @@ export async function createProductForStore(
     }
 
     // D1 does not support interactive transactions. batch() is atomic.
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
 
     return await getProductById(db, storeId, productId);
   } catch (error) {
@@ -523,7 +529,7 @@ export async function updateProductForStore(
   db: CommerceDatabase,
   storeId: string,
   productId: string,
-  body: unknown
+  body: UpdateProductRequest
 ): Promise<ProductDTO> {
   const current = await getProductById(db, storeId, productId);
   const input = parseUpdateProductInput(body);
@@ -563,7 +569,7 @@ export async function updateProductForStore(
     await assertSalesChannels(db, storeId, input.salesChannelIds);
   }
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof product.$inferInsert> = {};
 
   if (input.title !== undefined) set.title = input.title;
   if (input.handle !== undefined) set.handle = input.handle;
@@ -589,13 +595,13 @@ export async function updateProductForStore(
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (Object.keys(set).length > 0) {
     statements.push(
       db
         .update(product)
-        .set(set as never)
+        .set(set)
         .where(and(eq(product.id, productId), eq(product.storeId, storeId)))
     );
   }
@@ -678,7 +684,8 @@ export async function updateProductForStore(
 
   if (statements.length > 0) {
     try {
-      await db.batch(statements as never);
+      const [firstStatement, ...restStatements] = statements;
+      await db.batch([firstStatement, ...restStatements]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new CommerceError(
@@ -734,7 +741,7 @@ export async function deleteProductForStore(
       .update(product)
       .set({ deletedAt: now })
       .where(and(eq(product.id, productId), eq(product.storeId, storeId))),
-  ] as never);
+  ]);
 
   return productId;
 }

@@ -13,6 +13,7 @@ import {
   type LinkBlock,
   type TableBlock,
 } from "@edgecart/plugin-blocks";
+import type { PluginManifest } from "@edgecart/plugin-sdk";
 import { useId } from "react";
 
 /**
@@ -349,7 +350,7 @@ export interface PluginAdminConfigResult {
  * manifest escape into a route render.
  */
 export function readPluginAdmin(
-  manifest: Record<string, unknown> | null | undefined
+  manifest: PluginManifest | null | undefined
 ): PluginAdminConfigResult {
   try {
     return { config: parseAdminConfig(manifest?.admin), error: null };

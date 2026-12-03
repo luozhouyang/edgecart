@@ -9,6 +9,7 @@ import {
 import { currency } from "./currency";
 import { productVariant } from "./catalog";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Pricing module (Medusa v2 field semantics).
@@ -66,7 +67,7 @@ export const priceList = sqliteTable(
     endsAt: integer("ends_at", { mode: "timestamp_ms" }),
     rulesCount: integer("rules_count").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

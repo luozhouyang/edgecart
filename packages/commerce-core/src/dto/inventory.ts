@@ -5,7 +5,8 @@ import type {
   reservationItem,
   stockLocation,
   stockLocationAddress,
-} from "../schema/inventory";
+} from "../schemas/inventory";
+import type { Metadata } from "../common/metadata";
 
 export type StockLocationRow = InferSelectModel<typeof stockLocation>;
 export type StockLocationAddressRow = InferSelectModel<
@@ -25,7 +26,7 @@ export interface StockLocationAddressDTO {
   province: string | null;
   postal_code: string | null;
   phone: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface StockLocationDTO {
@@ -33,7 +34,7 @@ export interface StockLocationDTO {
   name: string;
   address_id: string | null;
   address: StockLocationAddressDTO | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -46,7 +47,7 @@ export interface InventoryLevelDTO {
   reserved_quantity: number;
   incoming_quantity: number;
   available_quantity: number;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -67,7 +68,7 @@ export interface InventoryItemDTO {
   description: string | null;
   title: string | null;
   thumbnail: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   location_levels: InventoryLevelDTO[];
   created_at: string;
   updated_at: string;
@@ -83,7 +84,7 @@ export interface ReservationItemDTO {
   external_id: string | null;
   description: string | null;
   created_by: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

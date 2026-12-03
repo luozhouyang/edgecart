@@ -16,7 +16,6 @@ import {
   ID_PREFIX,
   newId,
   appliedRowCount,
-  expectObject,
   optionalString,
   toWebhookDeliveryDTO,
   toWebhookEndpointDTO,
@@ -26,6 +25,8 @@ import {
 import type {
   ListParams,
   CommerceDatabase,
+  Metadata,
+  MetadataValue,
   WebhookDeliveryDTO,
   WebhookDeliveryRow,
   WebhookEndpointDTO,
@@ -57,18 +58,34 @@ export interface WebhookDeliveryListResult {
   count: number;
 }
 
+export interface CreateWebhookEndpointRequest {
+  url?: MetadataValue;
+  events?: MetadataValue;
+  description?: MetadataValue;
+  active?: MetadataValue;
+}
+
+export interface UpdateWebhookEndpointRequest {
+  url?: MetadataValue;
+  events?: MetadataValue;
+  description?: MetadataValue;
+  active?: MetadataValue;
+}
+
 export async function createWebhookEndpointForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateWebhookEndpointRequest
 ): Promise<WebhookEndpointDTO> {
-  const input = expectObject(body, "webhook endpoint");
-  const url = parseWebhookUrl(input.url);
-  const events = parseWebhookEvents(input.events, ["*"]);
-  const description = optionalString(input, "description", {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new CommerceError("invalid_data", "webhook endpoint must be an object");
+  }
+  const url = parseWebhookUrl(body.url);
+  const events = parseWebhookEvents(body.events, ["*"]);
+  const description = optionalString(body, "description", {
     maxLength: 500,
   });
-  const active = parseActive(input.active, true);
+  const active = parseActive(body.active, true);
 
   const [{ value }] = await db
     .select({ value: count() })
@@ -137,24 +154,26 @@ export async function updateWebhookEndpointForStore(
   db: CommerceDatabase,
   storeId: string,
   endpointId: string,
-  body: unknown
+  body: UpdateWebhookEndpointRequest
 ): Promise<WebhookEndpointDTO> {
   const row = await getWebhookEndpointRow(db, storeId, endpointId);
-  const input = expectObject(body, "webhook endpoint");
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new CommerceError("invalid_data", "webhook endpoint must be an object");
+  }
   const patch: Partial<typeof webhookEndpoint.$inferInsert> = {};
 
-  if (input.url !== undefined) {
-    patch.url = parseWebhookUrl(input.url);
+  if (body.url !== undefined) {
+    patch.url = parseWebhookUrl(body.url);
   }
-  if (input.events !== undefined) {
-    patch.events = parseWebhookEvents(input.events);
+  if (body.events !== undefined) {
+    patch.events = parseWebhookEvents(body.events);
   }
-  if (input.description !== undefined) {
+  if (body.description !== undefined) {
     patch.description =
-      optionalString(input, "description", { maxLength: 500 }) ?? null;
+      optionalString(body, "description", { maxLength: 500 }) ?? null;
   }
-  if (input.active !== undefined) {
-    patch.active = parseActive(input.active);
+  if (body.active !== undefined) {
+    patch.active = parseActive(body.active);
   }
 
   if (Object.keys(patch).length === 0) {
@@ -538,7 +557,7 @@ export function buildWebhookRequestBody(event: OutboxEventDTO): string {
   });
 }
 
-export function parseWebhookUrl(value: unknown): string {
+export function parseWebhookUrl(value: MetadataValue | undefined): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new CommerceError("invalid_data", "url is required");
   }
@@ -576,7 +595,7 @@ export function parseWebhookUrl(value: unknown): string {
 }
 
 export function parseWebhookEvents(
-  value: unknown,
+  value: MetadataValue | undefined,
   fallback?: string[]
 ): string[] {
   if (value === undefined || value === null) {
@@ -633,7 +652,7 @@ function generateWebhookSecret(): string {
     .join("")}`;
 }
 
-function parseActive(value: unknown, fallback?: boolean): boolean {
+function parseActive(value: MetadataValue | undefined, fallback?: boolean): boolean {
   if (value === undefined) {
     if (fallback !== undefined) {
       return fallback;
@@ -790,12 +809,49 @@ async function markDeliveryFailure(
     );
 }
 
+function metadataString(value: MetadataValue): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function metadataObject(value: MetadataValue): Metadata {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return value;
+  }
+  return {};
+}
+
+/**
+ * Rebuilds the outbox event envelope stored on the delivery row. The column
+ * stores the serialized `OutboxEventDTO`, but its type is the JSON payload
+ * model; read the fields the delivery request needs explicitly.
+ */
+function storedOutboxEvent(row: WebhookDeliveryRow): OutboxEventDTO {
+  const stored = row.event;
+  return {
+    id: row.eventId,
+    store_id: row.storeId,
+    event_type: row.eventType,
+    aggregate_type: metadataString(stored.aggregate_type) ?? "",
+    aggregate_id: metadataString(stored.aggregate_id) ?? "",
+    payload: metadataObject(stored.payload),
+    status: row.status,
+    attempts: row.attempts,
+    available_at: row.nextAttemptAt.toISOString(),
+    processed_at: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    error: row.error ?? null,
+    metadata: {},
+    created_at:
+      metadataString(stored.created_at) ?? row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
 async function sendWebhook(
   fetcher: typeof fetch,
   endpoint: WebhookEndpointRow,
   row: WebhookDeliveryRow
 ): Promise<{ ok: boolean; status: number }> {
-  const event = row.event as unknown as OutboxEventDTO;
+  const event = storedOutboxEvent(row);
   const body = buildWebhookRequestBody(event);
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = await signWebhookPayload(

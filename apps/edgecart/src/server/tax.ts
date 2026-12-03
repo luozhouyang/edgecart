@@ -6,6 +6,9 @@ import {
     createTaxRateForStore,
     createTaxRateRuleForStore,
     createTaxRegionForStore,
+    type CreateTaxRateRequest,
+    type CreateTaxRateRuleRequest,
+    type CreateTaxRegionRequest,
     deletedResponse,
     deleteTaxRateForStore,
     deleteTaxRateRuleForStore,
@@ -43,7 +46,7 @@ router.post(
         const region = await createTaxRegionForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c),
+            await readJson<CreateTaxRegionRequest>(c),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_region", region), 201);
@@ -97,7 +100,7 @@ router.post(
         const rate = await createTaxRateForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c),
+            await readJson<CreateTaxRateRequest>(c),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_rate", rate), 201);
@@ -151,7 +154,7 @@ router.post(
         const rule = await createTaxRateRuleForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c),
+            await readJson<CreateTaxRateRuleRequest>(c),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_rate_rule", rule), 201);

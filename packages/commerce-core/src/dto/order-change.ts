@@ -8,7 +8,8 @@ import type {
   orderExchangeItem,
   orderReturn,
   orderReturnItem,
-} from "../schema/order-change";
+} from "../schemas/order-change";
+import type { Metadata } from "../common/metadata";
 
 export type OrderChangeRow = InferSelectModel<typeof orderChange>;
 export type OrderChangeActionRow = InferSelectModel<
@@ -30,7 +31,7 @@ export interface OrderChangeActionDTO {
   reference: string | null;
   reference_id: string | null;
   amount: number | null;
-  details: Record<string, unknown>;
+  details: Metadata;
   created_at: string;
 }
 
@@ -48,7 +49,7 @@ export interface OrderChangeDTO {
   declined_at: string | null;
   canceled_by: string | null;
   canceled_at: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   actions: OrderChangeActionDTO[];
   created_at: string;
   updated_at: string;
@@ -63,7 +64,7 @@ export interface OrderReturnItemDTO {
   damaged_quantity: number;
   reason: string | null;
   note: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderReturnDTO {
@@ -76,7 +77,7 @@ export interface OrderReturnDTO {
   received_at: string | null;
   refunded_at: string | null;
   canceled_at: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -90,7 +91,7 @@ export interface OrderClaimItemDTO {
   damaged_quantity: number;
   reason: string | null;
   note: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderClaimDTO {
@@ -104,7 +105,7 @@ export interface OrderClaimDTO {
   received_at: string | null;
   refunded_at: string | null;
   canceled_at: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -118,7 +119,7 @@ export interface OrderExchangeItemDTO {
   quantity: number;
   received_quantity: number;
   damaged_quantity: number;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderExchangeDTO {
@@ -132,7 +133,7 @@ export interface OrderExchangeDTO {
   received_at: string | null;
   refunded_at: string | null;
   canceled_at: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

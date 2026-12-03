@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Localized field overrides for storefront entities. Translations are applied
@@ -37,7 +38,7 @@ export const translation = sqliteTable(
     field: text("field").notNull(),
     value: text("value").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

@@ -7,7 +7,6 @@ import {
   ID_PREFIX,
   isUniqueViolation,
   mergeMetadata,
-  expectObject,
   requiredString,
   optionalString,
   optionalEnum,
@@ -25,9 +24,15 @@ import type {
 } from "@edgecart/commerce-core";
 import { eq, isNull, like, and, count, asc, desc, ne } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadPriceListRules } from "./_shared";
 import type { ParsedPriceListRule } from "./_shared";
 import { parsePriceListRules } from "./rules";
+import type {
+  PriceListRuleRequest,
+  PriceListRulesObjectRequest,
+} from "./rules";
+import { assertRequestObject } from "../_request";
 
 export interface PriceListListResult {
   priceLists: PriceListDTO[];
@@ -134,13 +139,13 @@ export async function getPriceListById(
 export async function createPriceListForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreatePriceListRequest
 ): Promise<PriceListDTO> {
   const input = parseCreatePriceListInput(body);
   const priceListId = newId(ID_PREFIX.priceList);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(priceList).values({
         id: priceListId,
         storeId,
@@ -167,7 +172,8 @@ export async function createPriceListForStore(
       );
     }
 
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -185,7 +191,7 @@ export async function updatePriceListForStore(
   db: CommerceDatabase,
   storeId: string,
   priceListId: string,
-  body: unknown
+  body: UpdatePriceListRequest
 ): Promise<PriceListDTO> {
   const current = await getPriceListById(db, storeId, priceListId);
   const input = parseUpdatePriceListInput(body);
@@ -212,7 +218,7 @@ export async function updatePriceListForStore(
     }
   }
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof priceList.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;
   if (input.description !== undefined) set.description = input.description;
   if (input.status !== undefined) set.status = input.status;
@@ -223,13 +229,13 @@ export async function updatePriceListForStore(
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (Object.keys(set).length > 0) {
     statements.push(
       db
         .update(priceList)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(priceList.id, priceListId),
@@ -273,7 +279,8 @@ export async function updatePriceListForStore(
 
   if (statements.length > 0) {
     try {
-      await db.batch(statements as never);
+      const [firstStatement, ...restStatements] = statements;
+      await db.batch([firstStatement, ...restStatements]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new CommerceError(
@@ -305,6 +312,30 @@ export async function deletePriceListForStore(
   return priceListId;
 }
 
+/** API body of `POST /price-lists`. All fields are untrusted and optional. */
+export interface CreatePriceListRequest {
+  title?: string;
+  description?: string;
+  status?: PriceListStatus;
+  type?: PriceListType;
+  starts_at?: string;
+  ends_at?: string;
+  metadata?: Metadata;
+  rules?: PriceListRuleRequest[] | PriceListRulesObjectRequest | null;
+}
+
+/** API body of `POST /price-lists/:id`. All fields are untrusted and optional. */
+export interface UpdatePriceListRequest {
+  title?: string;
+  description?: string | null;
+  status?: PriceListStatus;
+  type?: PriceListType;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  metadata?: Metadata;
+  rules?: PriceListRuleRequest[] | PriceListRulesObjectRequest | null;
+}
+
 interface CreatePriceListInput {
   title: string;
   description?: string;
@@ -327,17 +358,18 @@ interface UpdatePriceListInput {
   rules?: ParsedPriceListRule[];
 }
 
-function parseCreatePriceListInput(input: unknown): CreatePriceListInput {
-  const body = expectObject(input);
-  const title = requiredString(body, "title", { maxLength: 200 });
-  const description = optionalString(body, "description");
-  const status =
-    optionalEnum(body, "status", PRICE_LIST_STATUSES) ?? "draft";
-  const type = optionalEnum(body, "type", PRICE_LIST_TYPES) ?? "sale";
-  const startsAt = parseOptionalDate(body, "starts_at");
-  const endsAt = parseOptionalDate(body, "ends_at");
-  const metadata = optionalMetadata(body);
-  const rules = parsePriceListRules(body.rules);
+function parseCreatePriceListInput(
+  input: CreatePriceListRequest
+): CreatePriceListInput {
+  assertRequestObject(input);
+  const title = requiredString(input, "title", { maxLength: 200 });
+  const description = optionalString(input, "description");
+  const status = optionalEnum(input, "status", PRICE_LIST_STATUSES) ?? "draft";
+  const type = optionalEnum(input, "type", PRICE_LIST_TYPES) ?? "sale";
+  const startsAt = parseOptionalDate(input, "starts_at");
+  const endsAt = parseOptionalDate(input, "ends_at");
+  const metadata = optionalMetadata(input, "metadata");
+  const rules = parsePriceListRules(input.rules);
 
   return {
     title,
@@ -351,11 +383,13 @@ function parseCreatePriceListInput(input: unknown): CreatePriceListInput {
   };
 }
 
-function parseUpdatePriceListInput(input: unknown): UpdatePriceListInput {
-  const body = expectObject(input);
+function parseUpdatePriceListInput(
+  input: UpdatePriceListRequest
+): UpdatePriceListInput {
+  assertRequestObject(input);
   const result: UpdatePriceListInput = {};
 
-  const title = optionalString(body, "title", { maxLength: 200 });
+  const title = optionalString(input, "title", { maxLength: 200 });
   if (title !== undefined) {
     if (title === "") {
       throw new CommerceError(
@@ -366,47 +400,47 @@ function parseUpdatePriceListInput(input: unknown): UpdatePriceListInput {
     result.title = title;
   }
 
-  if (body.description !== undefined) {
+  if (input.description !== undefined) {
     result.description =
-      body.description === null || body.description === ""
+      input.description === null || input.description === ""
         ? null
-        : (optionalString(body, "description") ?? null);
+        : (optionalString(input, "description") ?? null);
   }
 
-  const status = optionalEnum(body, "status", PRICE_LIST_STATUSES);
+  const status = optionalEnum(input, "status", PRICE_LIST_STATUSES);
   if (status !== undefined) result.status = status;
 
-  const type = optionalEnum(body, "type", PRICE_LIST_TYPES);
+  const type = optionalEnum(input, "type", PRICE_LIST_TYPES);
   if (type !== undefined) result.type = type;
 
-  if (body.starts_at !== undefined) {
+  if (input.starts_at !== undefined) {
     result.startsAt =
-      body.starts_at === null || body.starts_at === ""
+      input.starts_at === null || input.starts_at === ""
         ? null
-        : (parseOptionalDate(body, "starts_at") ?? null);
+        : (parseOptionalDate(input, "starts_at") ?? null);
   }
-  if (body.ends_at !== undefined) {
+  if (input.ends_at !== undefined) {
     result.endsAt =
-      body.ends_at === null || body.ends_at === ""
+      input.ends_at === null || input.ends_at === ""
         ? null
-        : (parseOptionalDate(body, "ends_at") ?? null);
+        : (parseOptionalDate(input, "ends_at") ?? null);
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
-  if (body.rules !== undefined) {
-    result.rules = parsePriceListRules(body.rules);
+  if (input.rules !== undefined) {
+    result.rules = parsePriceListRules(input.rules);
   }
 
   return result;
 }
 
-function parseOptionalDate(
-  body: Record<string, unknown>,
-  field: string
+function parseOptionalDate<T extends object, K extends keyof T & string>(
+  body: T,
+  field: K
 ): Date | undefined {
   const value = optionalString(body, field, { maxLength: 40 });
   if (value === undefined) {

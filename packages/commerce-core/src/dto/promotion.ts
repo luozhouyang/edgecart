@@ -4,7 +4,8 @@ import type {
   campaign,
   promotion,
   promotionRule,
-} from "../schema/promotion";
+} from "../schemas/promotion";
+import type { Metadata } from "../common/metadata";
 
 export type CampaignRow = InferSelectModel<typeof campaign>;
 export type PromotionRow = InferSelectModel<typeof promotion>;
@@ -23,7 +24,7 @@ export interface CampaignDTO {
     limit: number | null;
     used: number;
   } | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -41,7 +42,7 @@ export interface ApplicationMethodDTO {
   apply_to_quantity: number | null;
   allocation: string;
   target_selection_strategy: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface PromotionRuleDTO {
@@ -50,7 +51,7 @@ export interface PromotionRuleDTO {
   attribute: string;
   operator: string;
   values: (string | number)[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface PromotionDTO {
@@ -63,7 +64,7 @@ export interface PromotionDTO {
   type: string;
   status: string;
   campaign_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   application_method: ApplicationMethodDTO | null;
   rules: PromotionRuleDTO[];
   created_at: string;

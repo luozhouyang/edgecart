@@ -8,6 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Tax module (Medusa v2 field semantics).
@@ -39,7 +40,7 @@ export const taxRegion = sqliteTable(
     providerId: text("provider_id").default("system").notNull(),
     createdBy: text("created_by"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -83,7 +84,7 @@ export const taxRate = sqliteTable(
       .notNull(),
     createdBy: text("created_by"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -117,7 +118,7 @@ export const taxRateRule = sqliteTable(
     referenceId: text("reference_id").notNull(),
     createdBy: text("created_by"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

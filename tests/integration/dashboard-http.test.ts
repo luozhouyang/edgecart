@@ -51,8 +51,8 @@ async function insertOrder(input: {
   } as never);
 }
 
-function dashboardRequest(): Promise<Response> {
-  return app.request("http://localhost/api/dashboard", {
+async function dashboardRequest(): Promise<Response> {
+  return await app.request("http://localhost/api/dashboard", {
     headers: { cookie, "x-store-id": storeId },
   });
 }

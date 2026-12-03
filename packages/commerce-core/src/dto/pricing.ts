@@ -5,12 +5,13 @@ import type {
   priceListRule,
   priceRule,
   priceSet,
-} from "../schema/pricing";
+} from "../schemas/pricing";
 import type {
   PriceListStatus,
   PriceListType,
   PriceRuleOperator,
-} from "../schema/pricing";
+} from "../schemas/pricing";
+import type { Metadata } from "../common/metadata";
 
 export type PriceRow = InferSelectModel<typeof price>;
 export type PriceRuleRow = InferSelectModel<typeof priceRule>;
@@ -58,7 +59,7 @@ export interface PriceListDTO {
   ends_at: string | null;
   rules_count: number;
   rules: PriceListRuleDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

@@ -6,6 +6,7 @@ import {
   pluginUsage,
   type CommerceDatabase,
   type PluginReleaseRow,
+  type PluginSettings,
 } from "@edgecart/commerce-core";
 import { sql } from "drizzle-orm";
 import {
@@ -14,7 +15,11 @@ import {
   type HookInvocation,
   type HookResponse,
   type PluginHook,
+  type PluginHookPayload,
+  type PluginHookPayloadValue,
+  type PluginHookResultValue,
   type PluginManifest,
+  type PolicyDecision,
 } from "@edgecart/plugin-sdk";
 import {
   parseAdminConfig,
@@ -35,7 +40,7 @@ import { PluginRunnerError } from "./errors";
 export interface PluginRunnerInput {
   release: PluginReleaseRow;
   manifest: PluginManifest;
-  invocation: HookInvocation;
+  invocation: HookInvocation<PluginHookPayload>;
   limits: { cpuMs: number; subRequests: number };
   /** Aborted when the per-plugin wall budget expires. */
   signal?: AbortSignal;
@@ -49,7 +54,7 @@ export interface InvokePluginHookOptions {
   db: CommerceDatabase;
   storeId: string;
   hook: PluginHook;
-  payload: unknown;
+  payload: PluginHookPayload;
   context: {
     requestId: string;
     locale?: string;
@@ -70,7 +75,7 @@ export interface PluginCallResult {
   pluginId: string;
   pluginVersion: string;
   ok: boolean;
-  value?: unknown;
+  value?: PluginHookResultValue;
   error?: { code: string; message?: string };
   durationMs: number;
 }
@@ -78,7 +83,7 @@ export interface PluginCallResult {
 export interface PluginHookResult {
   hook: PluginHook;
   results: PluginCallResult[];
-  value?: unknown;
+  value?: PluginHookResultValue;
   errors: PluginCallResult[];
 }
 
@@ -97,7 +102,9 @@ class PluginTimeoutError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isPayloadRecord(
+  value: PluginHookPayloadValue
+): value is PluginHookPayload {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -110,8 +117,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function payloadForInstallation(
   hook: PluginHook,
   capabilities: string[],
-  payload: unknown
-): unknown {
+  payload: PluginHookPayload
+): PluginHookPayload {
   if (
     hook !== "cart:calculate" &&
     hook !== "checkout:validate" &&
@@ -120,8 +127,10 @@ function payloadForInstallation(
   ) {
     return payload;
   }
-  if (!isRecord(payload)) return payload;
-  const filtered: Record<string, unknown> = { ...payload };
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    return payload;
+  }
+  const filtered: PluginHookPayload = { ...payload };
   if (!capabilities.includes("customers:read")) {
     delete filtered.customer_id;
   }
@@ -130,7 +139,7 @@ function payloadForInstallation(
     Array.isArray(filtered.items)
   ) {
     filtered.items = filtered.items.map((item) => {
-      if (!isRecord(item)) return item;
+      if (!isPayloadRecord(item)) return item;
       const copy = { ...item };
       delete copy.metadata;
       return copy;
@@ -187,8 +196,8 @@ function invocationByteLength(invocation: HookInvocation): number {
  */
 function invocationSettings(
   manifest: PluginManifest,
-  settings: Record<string, unknown>
-): Record<string, unknown> {
+  settings: PluginSettings
+): PluginSettings {
   try {
     return settingsForPlugin(
       parseAdminConfig(manifest.admin).settings,
@@ -200,11 +209,16 @@ function invocationSettings(
   }
 }
 
-function validateAdjustments(
-  value: unknown,
+export function validateAdjustments(
+  value: PluginHookResultValue | undefined,
   currency: string | undefined
 ): Adjustment[] {
-  if (!isRecord(value) || !Array.isArray(value.adjustments)) {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    !Array.isArray(value.adjustments)
+  ) {
     throw new CommerceError(
       "invalid_data",
       "cart:calculate must return { adjustments: [] }"
@@ -218,7 +232,7 @@ function validateAdjustments(
   }
   const adjustments: Adjustment[] = [];
   for (const raw of value.adjustments) {
-    if (!isRecord(raw)) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new CommerceError("invalid_data", "Invalid adjustment");
     }
     const kind = raw.kind;
@@ -230,7 +244,7 @@ function validateAdjustments(
       throw new CommerceError("invalid_data", "Invalid adjustment kind");
     }
     const amount = raw.amount;
-    if (!isRecord(amount)) {
+    if (typeof amount !== "object" || amount === null || Array.isArray(amount)) {
       throw new CommerceError("invalid_data", "Adjustment amount is missing");
     }
     if (
@@ -285,11 +299,15 @@ function validateAdjustments(
   return adjustments;
 }
 
-function validatePolicyDecision(value: unknown): {
-  allow: boolean;
-  reason?: string;
-} {
-  if (!isRecord(value) || typeof value.allow !== "boolean") {
+function validatePolicyDecision(
+  value: PluginHookResultValue | undefined
+): PolicyDecision {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    typeof value.allow !== "boolean"
+  ) {
     throw new CommerceError(
       "invalid_data",
       "Policy hook must return { allow: boolean }"
@@ -309,9 +327,9 @@ function validatePolicyDecision(value: unknown): {
 
 function validateHookValue(
   hook: PluginHook,
-  value: unknown,
+  value: PluginHookResultValue | undefined,
   currency: string | undefined
-): unknown {
+): PluginHookResultValue | undefined {
   switch (hook) {
     case "cart:calculate":
       return { adjustments: validateAdjustments(value, currency) };
@@ -322,6 +340,17 @@ function validateHookValue(
     default:
       return value;
   }
+}
+
+export function isPolicyDecisionValue(
+  value: PluginHookResultValue | undefined
+): value is PolicyDecision {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof value.allow === "boolean"
+  );
 }
 
 async function withTimeout<T>(
@@ -552,7 +581,7 @@ async function invokeOne(
       };
     }
 
-    let value: unknown;
+    let value: PluginHookResultValue | undefined;
     try {
       value = validateHookValue(options.hook, response.value, options.context.currency);
     } catch (error) {
@@ -693,13 +722,22 @@ export async function invokePluginHook(
     );
   }
 
-  let value: unknown;
+  let value: PluginHookResultValue;
   if (options.hook === "cart:calculate") {
     value = {
       adjustments: results.flatMap((result) => {
         if (!result.ok) return [];
-        const resultValue = result.value as { adjustments?: Adjustment[] };
-        return resultValue.adjustments ?? [];
+        const resultValue = result.value;
+        if (
+          typeof resultValue !== "object" ||
+          resultValue === null ||
+          Array.isArray(resultValue)
+        ) {
+          return [];
+        }
+        // validateHookValue already checked every adjustment; re-running the
+        // reader keeps the aggregate typed without an assertion.
+        return validateAdjustments(resultValue, options.context.currency);
       }),
     };
   } else if (
@@ -709,7 +747,8 @@ export async function invokePluginHook(
   ) {
     const decisions = results
       .filter((result) => result.ok)
-      .map((result) => result.value as { allow: boolean; reason?: string });
+      .map((result) => result.value)
+      .filter(isPolicyDecisionValue);
     value = {
       allow: decisions.every((decision) => decision.allow),
       ...(decisions.find((decision) => !decision.allow)?.reason
@@ -722,7 +761,9 @@ export async function invokePluginHook(
     value = results
       .filter((result) => result.ok)
       .map((result) => result.value)
-      .filter((entry) => entry !== undefined);
+      .filter(
+        (entry): entry is PluginHookResultValue => entry !== undefined
+      );
   }
 
   return {

@@ -7,6 +7,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { WebhookPayload } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 export const WEBHOOK_DELIVERY_STATUSES = [
   "pending",
@@ -72,7 +74,7 @@ export const webhookDelivery = sqliteTable(
     eventType: text("event_type").notNull(),
     /** Serialized outbox event, retained after outbox retention purges. */
     event: text("event", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<WebhookPayload>()
       .notNull(),
     status: text("status")
       .$type<WebhookDeliveryStatus>()

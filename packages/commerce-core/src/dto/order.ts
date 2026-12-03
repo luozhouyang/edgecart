@@ -10,9 +10,11 @@ import type {
   orderShippingMethodAdjustment,
   orderShippingMethodTaxLine,
   orderSummary,
-} from "../schema/order";
+} from "../schemas/order";
 import type { CartTotalsDTO } from "./cart";
 import type { LineTotals } from "../common/totals";
+import type { VariantOptionValue } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 export type OrderRow = InferSelectModel<typeof order>;
 export type OrderAddressRow = InferSelectModel<typeof orderAddress>;
@@ -50,7 +52,7 @@ export interface OrderAddressDTO {
   province: string | null;
   postal_code: string | null;
   phone: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderAdjustmentDTO {
@@ -92,7 +94,7 @@ export interface OrderLineItemDTO extends LineTotals {
   variant_sku: string | null;
   variant_barcode: string | null;
   variant_title: string | null;
-  variant_option_values: unknown[];
+  variant_option_values: VariantOptionValue[];
   requires_shipping: boolean;
   is_discountable: boolean;
   is_giftcard: boolean;
@@ -109,7 +111,7 @@ export interface OrderLineItemDTO extends LineTotals {
   written_off_quantity: number;
   adjustments: OrderAdjustmentDTO[];
   tax_lines: OrderTaxLineDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderShippingMethodDTO extends LineTotals {
@@ -121,10 +123,10 @@ export interface OrderShippingMethodDTO extends LineTotals {
   is_tax_inclusive: boolean;
   is_custom_amount: boolean;
   shipping_option_id: string | null;
-  data: Record<string, unknown>;
+  data: Metadata;
   adjustments: OrderAdjustmentDTO[];
   tax_lines: OrderTaxLineDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface OrderSummaryDTO {
@@ -159,7 +161,7 @@ export interface OrderDTO extends OrderTotalsDTO {
   items: OrderLineItemDTO[];
   shipping_methods: OrderShippingMethodDTO[];
   summary: OrderSummaryDTO | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;

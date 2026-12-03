@@ -8,6 +8,15 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type {
+  AuditData,
+  PluginEventData,
+  PluginManifestDocument,
+  PluginSettings,
+  PluginStorageData,
+} from "../common/data";
+import type { MerchantRule } from "../common/merchant-rules";
+import type { Metadata, MetadataValue } from "../common/metadata";
 
 /**
  * Plugin control plane.
@@ -123,7 +132,7 @@ export const pluginRelease = sqliteTable(
     pluginId: text("plugin_id").notNull(),
     version: text("version").notNull(),
     manifest: text("manifest", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<PluginManifestDocument>()
       .notNull(),
     trustHash: text("trust_hash").notNull(),
     bundleKey: text("bundle_key").notNull(),
@@ -195,7 +204,7 @@ export const pluginInstallation = sqliteTable(
       .notNull(),
     trustHash: text("trust_hash").notNull(),
     settings: text("settings", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<PluginSettings>()
       .default({})
       .notNull(),
     installedBy: text("installed_by"),
@@ -258,7 +267,8 @@ export const pluginKv = sqliteTable(
       .notNull()
       .references(() => store.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
-    value: text("value", { mode: "json" }).$type<unknown>(),
+    // A plugin key may hold any JSON value, not only an object.
+    value: text("value", { mode: "json" }).$type<MetadataValue>(),
     revision: integer("revision").default(1).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -284,7 +294,7 @@ export const pluginDocument = sqliteTable(
     collection: text("collection").notNull(),
     docId: text("doc_id").notNull(),
     data: text("data", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<PluginStorageData>()
       .notNull(),
     revision: integer("revision").default(1).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -384,7 +394,7 @@ export const pluginDelivery = sqliteTable(
     eventId: text("event_id").notNull(),
     eventType: text("event_type").notNull(),
     event: text("event", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<PluginEventData>()
       .notNull(),
     status: text("status")
       .$type<PluginDeliveryStatus>()
@@ -438,7 +448,7 @@ export const pluginAuditLog = sqliteTable(
     action: text("action").notNull(),
     capability: text("capability"),
     detail: text("detail", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<AuditData>()
       .default({})
       .notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -475,7 +485,7 @@ export const merchantRuleSet = sqliteTable(
       .default("draft")
       .notNull(),
     rules: text("rules", { mode: "json" })
-      .$type<unknown[]>()
+      .$type<MerchantRule[]>()
       .notNull(),
     createdBy: text("created_by"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })

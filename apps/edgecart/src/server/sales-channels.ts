@@ -4,6 +4,7 @@ import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createSalesChannelForStore,
+    type CreateSalesChannelRequest,
     entityResponse,
     listResponse,
     listSalesChannelsForStore,
@@ -46,7 +47,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateSalesChannelRequest>(c);
         const channel = await createSalesChannelForStore(
             c.get("db"),
             c.get("storeId")!,

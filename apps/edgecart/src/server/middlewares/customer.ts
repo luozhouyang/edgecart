@@ -72,9 +72,9 @@ export const resolveOrCreateCustomer = createMiddleware<HonoRuntimeContext>(
         let session: BetterAuthSession | null = null;
         try {
             const auth = await authServer();
-            session = (await auth.api.getSession({
+            session = await auth.api.getSession({
                 headers: c.req.raw.headers,
-            })) as BetterAuthSession | null;
+            });
         } catch (error) {
             console.error("Error resolving storefront customer:", error);
         }

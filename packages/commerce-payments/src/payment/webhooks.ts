@@ -11,9 +11,14 @@ import {
   paymentWebhookEvent,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, PaymentWebhookEvent } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  PaymentWebhookEvent,
+  WebhookPayload,
+} from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   readObjectMetadata,
   stringValue,
@@ -105,7 +110,7 @@ async function processStripeAuthorizationEvent(
     const now = new Date();
     const orderId = await resolveOrderId(db, session.storeId, collection);
 
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(capture).values({
         id: newId(ID_PREFIX.capture),
         storeId: session.storeId,
@@ -196,7 +201,10 @@ async function processStripeAuthorizationEvent(
     }
 
     try {
-      await db.batch(statements as never);
+      const [firstStatement, ...restStatements] = statements;
+      if (firstStatement) {
+        await db.batch([firstStatement, ...restStatements]);
+      }
     } catch (error) {
       if (!isUniqueViolation(error)) {
         throw error;
@@ -360,7 +368,7 @@ export async function recordPaymentWebhookEvent(
   providerId: string,
   eventId: string,
   type: string | undefined,
-  payload: Record<string, unknown>
+  payload: WebhookPayload
 ): Promise<{ event: ReturnType<typeof toPaymentWebhookEventDTO>; duplicate: boolean }> {
   const id = newId(ID_PREFIX.paymentWebhookEvent);
 

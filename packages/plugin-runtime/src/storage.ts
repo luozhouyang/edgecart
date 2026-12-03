@@ -4,7 +4,9 @@ import {
   pluginDocument,
   pluginKv,
   type CommerceDatabase,
+  type PluginStorageData,
 } from "@edgecart/commerce-core";
+import type { PluginStorageValue } from "@edgecart/plugin-sdk";
 
 const MAX_KEY_LENGTH = 255;
 const MAX_VALUE_BYTES = 64 * 1024;
@@ -21,7 +23,7 @@ function validateKey(key: string): void {
   }
 }
 
-function validateValue(value: unknown): void {
+function validateValue(value: PluginStorageValue): void {
   let serialized: string | undefined;
   try {
     serialized = JSON.stringify(value);
@@ -57,7 +59,7 @@ export async function getPluginKv(
   installId: string,
   storeId: string,
   key: string
-): Promise<unknown> {
+): Promise<PluginStorageValue | null> {
   validateKey(key);
   const [row] = await db
     .select({ value: pluginKv.value })
@@ -78,7 +80,7 @@ export async function putPluginKv(
   installId: string,
   storeId: string,
   key: string,
-  value: unknown
+  value: PluginStorageValue
 ): Promise<void> {
   validateKey(key);
   validateValue(value);
@@ -101,7 +103,12 @@ export async function putPluginKv(
   }
   await db
     .insert(pluginKv)
-    .values({ installId, storeId, key, value })
+    .values({
+      installId,
+      storeId,
+      key,
+      value,
+    })
     .onConflictDoUpdate({
       target: [pluginKv.installId, pluginKv.key],
       set: {
@@ -136,7 +143,7 @@ export async function getPluginDocument(
   storeId: string,
   collection: string,
   docId: string
-): Promise<Record<string, unknown> | null> {
+): Promise<PluginStorageData | null> {
   validateCollection(collection);
   const [row] = await db
     .select({ data: pluginDocument.data })
@@ -159,7 +166,7 @@ export async function putPluginDocument(
   storeId: string,
   collection: string,
   docId: string,
-  data: Record<string, unknown>
+  data: PluginStorageData
 ): Promise<void> {
   validateCollection(collection);
   validateKey(docId);

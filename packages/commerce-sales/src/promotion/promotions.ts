@@ -7,7 +7,6 @@ import {
   promotionRule,
   isUniqueViolation,
   toPromotionDTO,
-  expectObject,
   toPromotionRuleDTO,
   requiredString,
   cartPromotion,
@@ -27,6 +26,7 @@ import {
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  Metadata,
   PromotionDTO,
   PromotionStatus,
   PromotionRuleDTO,
@@ -37,9 +37,11 @@ import type {
   PromotionRuleOperator,
 } from "@edgecart/commerce-core";
 import { eq, isNull, and, asc } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadPromotionChildren } from "./_shared";
 import { validateBuyGetApplicationMethod } from "./buy-get";
 import { getCampaignForStore } from "./campaigns";
+import { assertRequestObject } from "../_request";
 
 // ---------------------------------------------------------------------------
 // promotions
@@ -48,7 +50,7 @@ import { getCampaignForStore } from "./campaigns";
 export async function createPromotionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreatePromotionRequest
 ): Promise<PromotionDTO> {
   const input = parsePromotionInput(body);
   if (input.type === "buyget") {
@@ -67,7 +69,7 @@ export async function createPromotionForStore(
 
   const id = newId(ID_PREFIX.promotion);
   const methodId = newId(ID_PREFIX.applicationMethod);
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(promotion).values({
       id,
       storeId,
@@ -131,7 +133,10 @@ export async function createPromotionForStore(
   );
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -245,7 +250,7 @@ export async function updatePromotionForStore(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  body: unknown
+  body: UpdatePromotionRequest
 ): Promise<PromotionDTO> {
   const existing = await getPromotionForStore(db, storeId, id);
   const input = parsePromotionUpdateInput(body);
@@ -283,7 +288,7 @@ export async function updatePromotionForStore(
     await getCampaignForStore(db, storeId, input.campaignId);
   }
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(promotion)
       .set({
@@ -367,7 +372,10 @@ export async function updatePromotionForStore(
   }
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -400,17 +408,17 @@ export async function deletePromotionForStore(
       aggregateId: id,
       payload: { id },
     }),
-  ] as never);
+  ]);
 }
 
 export async function createPromotionRuleForStore(
   db: CommerceDatabase,
   storeId: string,
   promotionId: string,
-  body: unknown
+  body: PromotionRuleRequest
 ): Promise<PromotionRuleDTO> {
   await getPromotionForStore(db, storeId, promotionId);
-  const rule = parseRule(expectObject(body), "body");
+  const rule = parseRule(body, "body");
   const id = newId(ID_PREFIX.promotionRule);
 
   await db.insert(promotionRule).values({
@@ -470,15 +478,15 @@ export async function addPromotionToCartForStore(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: AddPromotionToCartRequest
 ): Promise<void> {
   const cartRow = await getCartRow(db, storeId, cartId);
   if (cartRow.completedAt) {
     throw new CommerceError("conflict", "Cart is already completed");
   }
 
-  const input = expectObject(body);
-  const code = requiredString(input, "code", { maxLength: 64 });
+  assertRequestObject(body);
+  const code = requiredString(body, "code", { maxLength: 64 });
   const promotionRow = await getPromotionByCodeForStore(db, storeId, code);
 
   if (!promotionRow) {
@@ -545,7 +553,81 @@ async function getCartRow(
   return row;
 }
 
-function parsePromotionInput(input: unknown): {
+/** Raw application method payload; untrusted, so every field is optional. */
+export interface ApplicationMethodRequest {
+  type?: ApplicationMethodType;
+  target_type?: ApplicationTargetType;
+  value?: number;
+  currency_code?: string;
+  max_quantity?: number;
+  buy_rules_min_quantity?: number;
+  apply_to_quantity?: number;
+  allocation?: ApplicationAllocation;
+  target_selection_strategy?: string;
+  metadata?: Metadata;
+}
+
+/** Raw promotion rule payload; untrusted, so every field is optional. */
+export interface PromotionRuleRequest {
+  attribute?: string;
+  operator?: PromotionRuleOperator;
+  values?: (string | number)[];
+  metadata?: Metadata;
+}
+
+/** Raw promotion create payload; untrusted, so every field is optional. */
+export interface CreatePromotionRequest {
+  code?: string;
+  is_automatic?: boolean;
+  is_tax_inclusive?: boolean;
+  limit?: number;
+  type?: PromotionType;
+  status?: PromotionStatus;
+  campaign_id?: string;
+  metadata?: Metadata;
+  application_method?: ApplicationMethodRequest;
+  rules?: PromotionRuleRequest[];
+}
+
+/** Raw promotion update payload; untrusted, so every field is optional. */
+export interface UpdatePromotionRequest {
+  code?: string;
+  is_automatic?: boolean;
+  is_tax_inclusive?: boolean;
+  limit?: number | null;
+  type?: PromotionType;
+  status?: PromotionStatus;
+  campaign_id?: string | null;
+  metadata?: Metadata;
+  application_method?: ApplicationMethodRequest;
+}
+
+/** Raw add-promotion-to-cart payload; untrusted, so the field is optional. */
+export interface AddPromotionToCartRequest {
+  code?: string;
+}
+
+interface ParsedApplicationMethod {
+  type: ApplicationMethodType;
+  targetType: ApplicationTargetType;
+  value: number;
+  currencyCode?: string;
+  maxQuantity?: number;
+  buyRulesMinQuantity?: number;
+  applyToQuantity?: number;
+  allocation: ApplicationAllocation;
+  targetSelectionStrategy?: string;
+  metadata?: Metadata;
+}
+
+interface ParsedPromotionRule {
+  attribute: string;
+  operator: PromotionRuleOperator;
+  values: (string | number)[];
+  metadata?: Metadata;
+}
+
+interface CreatePromotionInput {
   code?: string;
   isAutomatic: boolean;
   isTaxInclusive: boolean;
@@ -553,61 +635,54 @@ function parsePromotionInput(input: unknown): {
   type: PromotionType;
   status: PromotionStatus;
   campaignId?: string;
-  metadata?: Record<string, unknown>;
-  applicationMethod: {
-    type: ApplicationMethodType;
-    targetType: ApplicationTargetType;
-    value: number;
-    currencyCode?: string;
-    maxQuantity?: number;
-    buyRulesMinQuantity?: number;
-    applyToQuantity?: number;
-    allocation: ApplicationAllocation;
-    targetSelectionStrategy?: string;
-    metadata?: Record<string, unknown>;
-  };
-  rules: {
-    attribute: string;
-    operator: PromotionRuleOperator;
-    values: (string | number)[];
-    metadata?: Record<string, unknown>;
-  }[];
-} {
-  const body = expectObject(input);
-  const code = optionalString(body, "code", { maxLength: 64 });
-  const isAutomatic = optionalBoolean(body, "is_automatic") ?? false;
-  const isTaxInclusive = optionalBoolean(body, "is_tax_inclusive") ?? false;
-  const limit = optionalNumber(body, "limit");
+  metadata?: Metadata;
+  applicationMethod: ParsedApplicationMethod;
+  rules: ParsedPromotionRule[];
+}
+
+interface UpdatePromotionInput {
+  code?: string;
+  isAutomatic?: boolean;
+  isTaxInclusive?: boolean;
+  limit?: number | null;
+  type?: PromotionType;
+  status?: PromotionStatus;
+  campaignId?: string | null;
+  metadata?: Metadata;
+  applicationMethod?: ParsedApplicationMethod;
+}
+
+function parsePromotionInput(input: CreatePromotionRequest): CreatePromotionInput {
+  assertRequestObject(input);
+  const code = optionalString(input, "code", { maxLength: 64 });
+  const isAutomatic = optionalBoolean(input, "is_automatic") ?? false;
+  const isTaxInclusive = optionalBoolean(input, "is_tax_inclusive") ?? false;
+  const limit = optionalNumber(input, "limit");
   if (limit !== undefined && (!Number.isInteger(limit) || limit <= 0)) {
     throw new CommerceError("invalid_data", "limit must be a positive integer");
   }
-  const type = optionalEnum(body, "type", PROMOTION_TYPES) ?? "standard";
-  const status = optionalEnum(body, "status", PROMOTION_STATUSES) ?? "draft";
-  const campaignId = optionalString(body, "campaign_id", { maxLength: 64 });
-  const metadata = optionalMetadata(body);
+  const type = optionalEnum(input, "type", PROMOTION_TYPES) ?? "standard";
+  const status = optionalEnum(input, "status", PROMOTION_STATUSES) ?? "draft";
+  const campaignId = optionalString(input, "campaign_id", { maxLength: 64 });
+  const metadata = optionalMetadata(input, "metadata");
 
-  if (!body.application_method) {
+  if (!input.application_method) {
     throw new CommerceError(
       "invalid_data",
       "application_method is required"
     );
   }
   const applicationMethodInput = parseApplicationMethod(
-    expectObject(body.application_method, "application_method")
+    input.application_method
   );
 
-  const rules: {
-    attribute: string;
-    operator: PromotionRuleOperator;
-    values: (string | number)[];
-    metadata?: Record<string, unknown>;
-  }[] = [];
-  if (body.rules !== undefined) {
-    if (!Array.isArray(body.rules)) {
+  const rules: ParsedPromotionRule[] = [];
+  if (input.rules !== undefined) {
+    if (!Array.isArray(input.rules)) {
       throw new CommerceError("invalid_data", "rules must be an array");
     }
-    for (const [index, raw] of body.rules.entries()) {
-      rules.push(parseRule(expectObject(raw, `rules[${index}]`), `rules[${index}]`));
+    for (const [index, raw] of input.rules.entries()) {
+      rules.push(parseRule(raw, `rules[${index}]`));
     }
   }
 
@@ -625,37 +700,18 @@ function parsePromotionInput(input: unknown): {
   };
 }
 
-function parsePromotionUpdateInput(input: unknown): {
-  code?: string;
-  isAutomatic?: boolean;
-  isTaxInclusive?: boolean;
-  limit?: number | null;
-  type?: PromotionType;
-  status?: PromotionStatus;
-  campaignId?: string | null;
-  metadata?: Record<string, unknown>;
-  applicationMethod?: {
-    type: ApplicationMethodType;
-    targetType: ApplicationTargetType;
-    value: number;
-    currencyCode?: string;
-    maxQuantity?: number;
-    buyRulesMinQuantity?: number;
-    applyToQuantity?: number;
-    allocation: ApplicationAllocation;
-    targetSelectionStrategy?: string;
-    metadata?: Record<string, unknown>;
-  };
-} {
-  const body = expectObject(input);
-  const code = optionalString(body, "code", { maxLength: 64 });
-  const isAutomatic = optionalBoolean(body, "is_automatic");
-  const isTaxInclusive = optionalBoolean(body, "is_tax_inclusive");
+function parsePromotionUpdateInput(
+  input: UpdatePromotionRequest
+): UpdatePromotionInput {
+  assertRequestObject(input);
+  const code = optionalString(input, "code", { maxLength: 64 });
+  const isAutomatic = optionalBoolean(input, "is_automatic");
+  const isTaxInclusive = optionalBoolean(input, "is_tax_inclusive");
   let limit: number | null | undefined;
-  if (body.limit === null) {
+  if (input.limit === null) {
     limit = null;
-  } else if (body.limit !== undefined) {
-    const value = optionalNumber(body, "limit");
+  } else if (input.limit !== undefined) {
+    const value = optionalNumber(input, "limit");
     if (value === undefined || !Number.isInteger(value) || value <= 0) {
       throw new CommerceError(
         "invalid_data",
@@ -664,15 +720,15 @@ function parsePromotionUpdateInput(input: unknown): {
     }
     limit = value;
   }
-  const type = optionalEnum(body, "type", PROMOTION_TYPES);
-  const status = optionalEnum(body, "status", PROMOTION_STATUSES);
+  const type = optionalEnum(input, "type", PROMOTION_TYPES);
+  const status = optionalEnum(input, "status", PROMOTION_STATUSES);
   let campaignId: string | null | undefined;
-  if (body.campaign_id === null) {
+  if (input.campaign_id === null) {
     campaignId = null;
-  } else if (body.campaign_id !== undefined) {
-    campaignId = optionalString(body, "campaign_id", { maxLength: 64 });
+  } else if (input.campaign_id !== undefined) {
+    campaignId = optionalString(input, "campaign_id", { maxLength: 64 });
   }
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     ...(code !== undefined ? { code: code.toUpperCase() } : {}),
@@ -683,35 +739,27 @@ function parsePromotionUpdateInput(input: unknown): {
     ...(status !== undefined ? { status } : {}),
     ...(campaignId !== undefined ? { campaignId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
-    ...(body.application_method !== undefined
+    ...(input.application_method !== undefined
       ? {
           applicationMethod: parseApplicationMethod(
-            expectObject(body.application_method, "application_method")
+            input.application_method
           ),
         }
       : {}),
   };
 }
 
-function parseApplicationMethod(body: Record<string, unknown>): {
-  type: ApplicationMethodType;
-  targetType: ApplicationTargetType;
-  value: number;
-  currencyCode?: string;
-  maxQuantity?: number;
-  buyRulesMinQuantity?: number;
-  applyToQuantity?: number;
-  allocation: ApplicationAllocation;
-  targetSelectionStrategy?: string;
-  metadata?: Record<string, unknown>;
-} {
-  const type = optionalEnum(body, "type", APPLICATION_METHOD_TYPES);
+function parseApplicationMethod(
+  input: ApplicationMethodRequest
+): ParsedApplicationMethod {
+  assertRequestObject(input, "application_method");
+  const type = optionalEnum(input, "type", APPLICATION_METHOD_TYPES);
   const targetType = optionalEnum(
-    body,
+    input,
     "target_type",
     APPLICATION_TARGET_TYPES
   );
-  const value = optionalNumber(body, "value");
+  const value = optionalNumber(input, "value");
 
   if (!type || !targetType || value === undefined) {
     throw new CommerceError(
@@ -732,7 +780,7 @@ function parseApplicationMethod(body: Record<string, unknown>): {
     );
   }
 
-  const currencyCode = optionalString(body, "currency_code", {
+  const currencyCode = optionalString(input, "currency_code", {
     maxLength: 3,
   });
   if (type === "fixed" && !currencyCode) {
@@ -742,20 +790,20 @@ function parseApplicationMethod(body: Record<string, unknown>): {
     );
   }
 
-  const maxQuantity = parseOptionalPositiveInt(body, "max_quantity");
+  const maxQuantity = parseOptionalPositiveInt(input, "max_quantity");
   const buyRulesMinQuantity = parseOptionalPositiveInt(
-    body,
+    input,
     "buy_rules_min_quantity"
   );
-  const applyToQuantity = parseOptionalPositiveInt(body, "apply_to_quantity");
+  const applyToQuantity = parseOptionalPositiveInt(input, "apply_to_quantity");
   const allocation =
-    optionalEnum(body, "allocation", APPLICATION_ALLOCATIONS) ?? "each";
+    optionalEnum(input, "allocation", APPLICATION_ALLOCATIONS) ?? "each";
   const targetSelectionStrategy = optionalString(
-    body,
+    input,
     "target_selection_strategy",
     { maxLength: 120 }
   );
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     type,
@@ -774,16 +822,12 @@ function parseApplicationMethod(body: Record<string, unknown>): {
 }
 
 function parseRule(
-  body: Record<string, unknown>,
+  input: PromotionRuleRequest,
   field: string
-): {
-  attribute: string;
-  operator: PromotionRuleOperator;
-  values: (string | number)[];
-  metadata?: Record<string, unknown>;
-} {
-  const attribute = requiredString(body, "attribute", { maxLength: 120 });
-  const operator = optionalEnum(body, "operator", PROMOTION_RULE_OPERATORS);
+): ParsedPromotionRule {
+  assertRequestObject(input, field);
+  const attribute = requiredString(input, "attribute", { maxLength: 120 });
+  const operator = optionalEnum(input, "operator", PROMOTION_RULE_OPERATORS);
   if (!operator) {
     throw new CommerceError(
       "invalid_data",
@@ -791,7 +835,7 @@ function parseRule(
     );
   }
 
-  const values = body.values;
+  const values = input.values;
   if (
     !Array.isArray(values) ||
     values.length === 0 ||
@@ -806,21 +850,21 @@ function parseRule(
     );
   }
 
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     attribute,
     operator,
-    values: values as (string | number)[],
+    values,
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseOptionalPositiveInt(
-  body: Record<string, unknown>,
-  field: string
+function parseOptionalPositiveInt<T extends object, K extends keyof T & string>(
+  input: T,
+  field: K
 ): number | undefined {
-  const value = optionalNumber(body, field);
+  const value = optionalNumber(input, field);
   if (value === undefined) {
     return undefined;
   }

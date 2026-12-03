@@ -5,6 +5,7 @@ import {
   type FormBlock,
   type FormField,
 } from "../../packages/plugin-blocks/src/index.ts";
+import type { PluginStorefrontManifest } from "../../packages/plugin-sdk/src/index.ts";
 import {
   capPluginUiResponse,
   findPluginFormBlock,
@@ -42,7 +43,9 @@ function entry(
   };
 }
 
-function fieldsFromSlots(slots: unknown): FormField[] {
+function fieldsFromSlots(
+  slots: NonNullable<PluginStorefrontManifest["slots"]>
+): FormField[] {
   const config = parseStorefrontConfig({ slots });
   const blocks = config.slots["cart.footer"] ?? [];
   const form = blocks.find((block) => block.type === "form") as
@@ -260,13 +263,13 @@ describe("storefront form validation", () => {
       expect(missing.errors).toContain("Name is required");
     }
 
-    const unknown = validatePluginFormValues(fields, {
+    const unknownField = validatePluginFormValues(fields, {
       name: "Ada",
       admin: true,
     });
-    expect(unknown.ok).toBe(false);
-    if (!unknown.ok) {
-      expect(unknown.errors).toContain("Unknown field: admin");
+    expect(unknownField.ok).toBe(false);
+    if (!unknownField.ok) {
+      expect(unknownField.errors).toContain("Unknown field: admin");
     }
 
     const wrongType = validatePluginFormValues(fields, {
@@ -345,19 +348,7 @@ describe("storefront form validation", () => {
 describe("storefront action results", () => {
   test("unwraps a successful install result", () => {
     const outcome = readStorefrontActionOutcome(
-      {
-        hook: "storefront:action",
-        results: [
-          {
-            installId: "plin_1",
-            ok: true,
-            value: { accepted: true },
-          },
-        ],
-        value: [{ accepted: true }],
-        errors: [],
-      },
-      "plin_1"
+      JSON.stringify({ accepted: true })
     );
     expect(outcome).toEqual({
       status: "ok",
@@ -365,18 +356,16 @@ describe("storefront action results", () => {
     });
   });
 
+  test("treats a missing value as an empty success", () => {
+    expect(readStorefrontActionOutcome(null)).toEqual({
+      status: "ok",
+      value: null,
+    });
+  });
+
   test("reports a plugin rejection with a bounded message", () => {
     const outcome = readStorefrontActionOutcome(
-      {
-        results: [
-          {
-            installId: "plin_1",
-            ok: true,
-            value: { ok: false, message: "  Out of stock  " },
-          },
-        ],
-      },
-      "plin_1"
+      JSON.stringify({ ok: false, message: "  Out of stock  " })
     );
     expect(outcome).toEqual({
       status: "rejected",
@@ -384,30 +373,9 @@ describe("storefront action results", () => {
     });
 
     const noMessage = readStorefrontActionOutcome(
-      { results: [{ installId: "plin_1", ok: true, value: { ok: false } }] },
-      "plin_1"
+      JSON.stringify({ ok: false })
     );
     expect(noMessage.status).toBe("rejected");
-  });
-
-  test("maps missing and failed invocations", () => {
-    expect(
-      readStorefrontActionOutcome({ results: [] }, "plin_1")
-    ).toEqual({ status: "unavailable" });
-
-    const failed = readStorefrontActionOutcome(
-      {
-        results: [
-          {
-            installId: "plin_1",
-            ok: false,
-            error: { code: "PLUGIN_ERROR", message: "secret internals" },
-          },
-        ],
-      },
-      "plin_1"
-    );
-    expect(failed).toEqual({ status: "failed" });
   });
 });
 
@@ -418,7 +386,7 @@ function fakeAssets(objects: Record<string, string>): R2Bucket {
       new TextEncoder().encode(value),
     ])
   );
-  return {
+  const bucket: Pick<R2Bucket, "get" | "head"> = {
     async get(key: string) {
       const bytes = encoded.get(key);
       if (!bytes) return null;
@@ -426,7 +394,7 @@ function fakeAssets(objects: Record<string, string>): R2Bucket {
         size: bytes.byteLength,
         httpEtag: `"${key}"`,
         body: new Blob([bytes]).stream(),
-      } as unknown as R2ObjectBody;
+      } as R2ObjectBody;
     },
     async head(key: string) {
       const bytes = encoded.get(key);
@@ -434,9 +402,10 @@ function fakeAssets(objects: Record<string, string>): R2Bucket {
       return {
         size: bytes.byteLength,
         httpEtag: `"${key}"`,
-      } as unknown as R2Object;
+      } as R2Object;
     },
-  } as unknown as R2Bucket;
+  };
+  return bucket as R2Bucket;
 }
 
 function assetsEnv(origins?: string): PluginAssetsEnv {

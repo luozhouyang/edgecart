@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 export const salesChannel = sqliteTable(
   "sales_channel",
@@ -21,7 +22,7 @@ export const salesChannel = sqliteTable(
       .default(false)
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

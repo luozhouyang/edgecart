@@ -6,6 +6,7 @@ import {
   newId,
   pluginAuditLog,
   toMerchantRuleSetDTO,
+  type AuditData,
   type CartDTO,
   type CommerceDatabase,
   type MerchantRuleSetDTO,
@@ -15,6 +16,8 @@ import {
   evaluateMerchantRules,
   parseMerchantRuleList,
   type MerchantRuleEvaluation,
+  type MerchantRuleDocumentInput,
+  type MerchantRuleInput,
 } from "./dsl";
 
 /** Control-plane audit; merchant pricing changes are attributable. */
@@ -24,7 +27,7 @@ async function recordRuleAudit(
   ruleSetId: string,
   actorId: string | null | undefined,
   action: string,
-  detail: Record<string, unknown> = {}
+  detail: AuditData = {}
 ): Promise<void> {
   try {
     await db.insert(pluginAuditLog).values({
@@ -127,7 +130,7 @@ export async function getMerchantRuleSet(
 export async function createMerchantRuleSet(
   db: CommerceDatabase,
   storeId: string,
-  rules: unknown,
+  rules: MerchantRuleDocumentInput | MerchantRuleInput[],
   actorId?: string | null
 ): Promise<MerchantRuleSetDTO> {
   const parsed = parseMerchantRuleList(rules);
@@ -214,7 +217,7 @@ export async function activateMerchantRuleSet(
           sql`not exists (select 1 from ${merchantRuleSet} where ${merchantRuleSet.storeId} = ${storeId} and ${merchantRuleSet.status} = 'active')`
         )
       ),
-  ] as never);
+  ]);
 
   const activated = await getRuleSetRow(db, storeId, id);
   if (activated.status !== "active") {
@@ -298,7 +301,7 @@ export async function archiveMerchantRuleSet(
  * same host validator as real cart reads.
  */
 export function simulateMerchantRules(
-  rules: unknown,
+  rules: MerchantRuleDocumentInput | MerchantRuleInput[],
   cart: CartDTO
 ): MerchantRuleEvaluation {
   return evaluateMerchantRules(parseMerchantRuleList(rules), cart);

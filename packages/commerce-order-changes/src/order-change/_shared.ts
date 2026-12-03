@@ -11,7 +11,6 @@ import {
   orderReturnItem,
   orderClaimItem,
   orderExchangeItem,
-  expectObject,
   requiredString,
   optionalString,
   optionalNumber,
@@ -19,15 +18,34 @@ import {
   paymentCollection,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  Metadata,
+} from "@edgecart/commerce-core";
 import { and, eq, isNull, inArray, or, sql } from "drizzle-orm";
 
-export interface ChangeItemInput {
+/** One `items[]` entry as accepted by the return/claim/exchange APIs. */
+export interface ChangeItemRequest {
+  id?: string;
+  quantity?: number;
+  reason?: string;
+  note?: string;
+}
+
+/** One `items[]` entry as accepted by the receive APIs. */
+export interface ReceiveItemRequest {
+  id?: string;
+  quantity?: number;
+  damaged_quantity?: number;
+}
+
+/** Validated item consumed by the change services. */
+export type ChangeItemInput = {
   id: string;
   quantity: number;
   reason?: string;
   note?: string;
-}
+};
 
 export async function loadLatestOrderItems(
   db: CommerceDatabase,
@@ -150,7 +168,7 @@ export async function validateReturnableItems(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  input: { items: ChangeItemInput[]; body: Record<string, unknown> },
+  items: ChangeItemInput[],
   excludeChangeId?: string
 ): Promise<ChangeItemInput[]> {
   const lineRows = await db
@@ -169,7 +187,7 @@ export async function validateReturnableItems(
     loadPendingReturnQuantities(db, storeId, orderId, excludeChangeId),
   ]);
 
-  for (const item of input.items) {
+  for (const item of items) {
     const line = lineById.get(item.id);
     if (!line) {
       throw new CommerceError(
@@ -189,7 +207,7 @@ export async function validateReturnableItems(
     }
   }
 
-  return input.items;
+  return items;
 }
 
 /**
@@ -297,12 +315,17 @@ async function loadPendingReturnQuantities(
   return pending;
 }
 
-export function parseChangeItemsInput(
-  input: unknown,
-  field: string
-): { items: ChangeItemInput[]; body: Record<string, unknown> } {
-  const body = expectObject(input);
-  const raw = body[field];
+export function parseChangeItemsInput<
+  T extends object,
+  K extends keyof T & string,
+>(
+  input: T,
+  field: K
+): { items: ChangeItemInput[]; body: T } {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const raw = input[field] as ChangeItemRequest[] | undefined;
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new CommerceError(
       "invalid_data",
@@ -311,8 +334,13 @@ export function parseChangeItemsInput(
   }
 
   const seen = new Set<string>();
-  const items = raw.map((value, index) => {
-    const item = expectObject(value, `${field}[${index}]`);
+  const items = raw.map((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new CommerceError(
+        "invalid_data",
+        `${field}[${index}] must be an object`
+      );
+    }
     const id = requiredString(item, "id", { maxLength: 64 });
     const quantity = parsePositiveInt(item, "quantity", `${field}[${index}]`);
     if (seen.has(id)) {
@@ -333,22 +361,30 @@ export function parseChangeItemsInput(
     };
   });
 
-  return { items, body };
+  return { items, body: input };
 }
 
-export function parseReceiveInput(
-  input: unknown
-): { id: string; quantity: number; damagedQuantity: number }[] {
-  const body = expectObject(input);
-  if (!Array.isArray(body.items) || body.items.length === 0) {
+export function parseReceiveInput(input: {
+  items?: ReceiveItemRequest[];
+}): { id: string; quantity: number; damagedQuantity: number }[] {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const raw = input.items;
+  if (!Array.isArray(raw) || raw.length === 0) {
     throw new CommerceError(
       "invalid_data",
       "items must be a non-empty array"
     );
   }
 
-  return body.items.map((value, index) => {
-    const item = expectObject(value, `items[${index}]`);
+  return raw.map((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new CommerceError(
+        "invalid_data",
+        `items[${index}] must be an object`
+      );
+    }
     const quantity = optionalNumber(item, "quantity");
     if (quantity === undefined || !Number.isInteger(quantity) || quantity < 0) {
       throw new CommerceError(
@@ -420,15 +456,23 @@ export async function assertPaymentBelongsToOrder(
   }
 }
 
-export function parseRefundPaymentId(input: unknown): string | null {
-  const body = expectObject(input);
-  return optionalString(body, "payment_id", { maxLength: 64 }) ?? null;
+export function parseRefundPaymentId(input: {
+  payment_id?: string;
+}): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  return optionalString(input, "payment_id", { maxLength: 64 }) ?? null;
 }
 
-export function parseRefundIdempotencyKey(input: unknown): string | null {
-  const body = expectObject(input);
+export function parseRefundIdempotencyKey(input: {
+  idempotency_key?: string;
+}): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
   return (
-    optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
+    optionalString(input, "idempotency_key", { maxLength: 255 }) ?? null
   );
 }
 
@@ -458,12 +502,14 @@ export async function loadOrderLinesByIds(
 }
 
 export function parseRefundAmount(
-  input: unknown,
+  input: { amount?: number },
   maxRefundable: number,
   alreadyRefunded: number
 ): number {
-  const body = expectObject(input);
-  const amount = optionalNumber(body, "amount");
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const amount = optionalNumber(input, "amount");
   const remaining = maxRefundable - alreadyRefunded;
 
   if (remaining <= 0) {
@@ -484,11 +530,10 @@ export function parseRefundAmount(
   return amount;
 }
 
-export function parsePositiveInt(
-  body: Record<string, unknown>,
-  field: string,
-  parent: string
-): number {
+export function parsePositiveInt<
+  T extends object,
+  K extends keyof T & string,
+>(body: T, field: K, parent: string): number {
   const value = optionalNumber(body, field);
   if (value === undefined || !Number.isInteger(value) || value <= 0) {
     throw new CommerceError(
@@ -499,8 +544,6 @@ export function parsePositiveInt(
   return value;
 }
 
-export function metadataOf(
-  body: Record<string, unknown>
-): Record<string, unknown> | null {
-  return optionalMetadata(body) ?? null;
+export function metadataOf(body: { metadata?: Metadata }): Metadata | null {
+  return optionalMetadata(body, "metadata") ?? null;
 }

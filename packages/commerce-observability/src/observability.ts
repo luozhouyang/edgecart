@@ -27,6 +27,7 @@ import type {
   OutboxEventDTO,
   OutboxEventRow,
   OutboxStatus,
+  Metadata,
 } from "@edgecart/commerce-core";
 
 export interface AuditLogListResult {
@@ -48,7 +49,7 @@ export async function recordAuditLog(
     requestId?: string | null;
     ip?: string | null;
     userAgent?: string | null;
-    metadata?: Record<string, unknown>;
+    metadata?: Metadata;
   }
 ): Promise<void> {
   await db.insert(auditLog).values({
@@ -106,7 +107,7 @@ export function buildOutboxEventStatement(
     eventType: string;
     aggregateType: string;
     aggregateId: string;
-    payload?: Record<string, unknown>;
+    payload?: Metadata;
     availableAt?: Date;
   }
 ) {
@@ -165,14 +166,16 @@ export interface DrainOutboxOptions {
    * Observes a failed delivery without changing retry behavior. The callback
    * is best-effort: if it throws, the error is logged and the drain continues.
    */
-  onDeliveryError?: (event: OutboxEventDTO, error: unknown) => void;
+  onDeliveryError?: (event: OutboxEventDTO, error: Error) => void;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message.slice(0, 1000);
-  }
-  return String(error).slice(0, 1000);
+/** Normalizes anything a caller throws into an `Error` for logging/retry. */
+function toError<T>(error: T): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function errorMessage(error: Error): string {
+  return error.message.slice(0, 1000);
 }
 
 /**
@@ -209,7 +212,7 @@ async function recordOutboxFailure(
   db: CommerceDatabase,
   storeId: string,
   row: OutboxEventRow,
-  error: unknown
+  error: Error
 ): Promise<void> {
   const attempts = row.attempts + 1;
   const exhausted = attempts >= OUTBOX_MAX_ATTEMPTS;
@@ -289,14 +292,14 @@ export async function drainOutboxEventsForStore(
     } catch (error) {
       console.error(`Outbox delivery failed for ${row.id}`, error);
       try {
-        options.onDeliveryError?.(event, error);
+        options.onDeliveryError?.(event, toError(error));
       } catch (observerError) {
         console.error(
           `Outbox delivery error observer failed for ${row.id}`,
           observerError
         );
       }
-      await recordOutboxFailure(db, storeId, row, error);
+      await recordOutboxFailure(db, storeId, row, toError(error));
       continue;
     }
 
@@ -516,7 +519,10 @@ export async function drainAllPendingOutbox(
           // Isolate a broken store: keep draining the rest and surface the
           // error in the aggregate result.
           console.error(`Outbox drain failed for store ${storeId}`, error);
-          failures.push({ store_id: storeId, error: errorMessage(error) });
+          failures.push({
+            store_id: storeId,
+            error: errorMessage(toError(error)),
+          });
           return { drained: 0, events: [] as OutboxEventDTO[] };
         }
       })

@@ -10,6 +10,7 @@ import {
   storeMember,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
+import type { StorefrontConfig } from "../../apps/edgecart/src/lib/storefront/api.ts";
 
 beforeEach(async () => {
   await resetDatabase();
@@ -67,7 +68,7 @@ describe("GET /api/storefront-config", () => {
     const res = await app.request("http://localhost/api/storefront-config");
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Record<string, unknown>;
+    const body = (await res.json()) as StorefrontConfig;
     expect(Object.keys(body).sort()).toEqual([
       "default_currency_code",
       "default_region",
@@ -77,7 +78,7 @@ describe("GET /api/storefront-config", () => {
     ]);
     expect(body.publishable_key).toMatch(/^pk_/);
 
-    const storeBody = body.store as Record<string, unknown>;
+    const storeBody = body.store;
     expect(storeBody.handle).toBe("test-store");
     // No admin or provider data may leak through the key-free path.
     const serialized = JSON.stringify(body);

@@ -7,8 +7,13 @@ import {
     type Block,
     type PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
-import { getActivePluginInstallationsForStore, isDeniedHostname } from "@edgecart/plugin-runtime";
-import { readJsonLimited } from "@/server/http";
+import type { PluginSettingsValue } from "@edgecart/plugin-sdk";
+import {
+    getActivePluginInstallationsForStore,
+    isDeniedHostname,
+} from "@edgecart/plugin-runtime";
+import { pluginKernel } from "@/server/bindings";
+import { readJsonObject } from "@/server/http";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
@@ -24,8 +29,8 @@ import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+interface PluginFormSubmissionRequest {
+    values?: PluginSettingsValue;
 }
 
 /**
@@ -69,7 +74,7 @@ router.get(
             // A plugin opts into the storefront by declaring `slots`; a
             // manifest with only admin UI (or none) is not rendered here.
             if (
-                !isRecord(rawStorefront) ||
+                rawStorefront === undefined ||
                 rawStorefront.slots === undefined ||
                 rawStorefront.slots === null
             ) {
@@ -135,8 +140,16 @@ router.post(
     "/store/plugins/forms/:installId/:formId",
     requirePublishableKey,
     async (c) => {
-        const body = await readJsonLimited(c, MAX_PLUGIN_FORM_BYTES * 2);
-        if (!isRecord(body) || !isRecord(body.values)) {
+        const body = await readJsonObject<PluginFormSubmissionRequest>(
+            c,
+            MAX_PLUGIN_FORM_BYTES * 2
+        );
+        if (
+            body.values === undefined ||
+            typeof body.values !== "object" ||
+            body.values === null ||
+            Array.isArray(body.values)
+        ) {
             throw new CommerceError(
                 "invalid_data",
                 "values must be an object"
@@ -208,7 +221,7 @@ router.post(
             );
         }
 
-        const kernel = c.env?.PLUGIN_KERNEL;
+        const kernel = pluginKernel(c.env);
         if (!kernel) {
             throw new CommerceError(
                 "not_allowed",
@@ -217,12 +230,13 @@ router.post(
         }
 
         const customerId = c.get("customerId");
-        let result: unknown;
+        let result: Awaited<
+            ReturnType<Env["PLUGIN_KERNEL"]["invokeStorefrontAction"]>
+        >;
         try {
-            result = await kernel.invokeHook({
+            result = await kernel.invokeStorefrontAction({
                 storeId,
                 installId,
-                hook: "storefront:action",
                 payload: {
                     form_id: formId,
                     values: validation.values,
@@ -246,10 +260,21 @@ router.post(
             );
         }
 
-        const outcome = readStorefrontActionOutcome(result, installId);
-        if (outcome.status === "ok") {
-            return c.json({ result: outcome.value ?? null });
+        if (result.status === "unavailable") {
+            throw new CommerceError(
+                "not_found",
+                "Plugin form is not available"
+            );
         }
+        if (result.status === "failed") {
+            throw new CommerceError(
+                "invalid_data",
+                "Plugin form submission failed",
+                "plugin_form_failed"
+            );
+        }
+
+        const outcome = readStorefrontActionOutcome(result.valueJson);
         if (outcome.status === "rejected") {
             throw new CommerceError(
                 "invalid_data",
@@ -257,17 +282,7 @@ router.post(
                 "plugin_form_rejected"
             );
         }
-        if (outcome.status === "failed") {
-            throw new CommerceError(
-                "invalid_data",
-                "Plugin form submission failed",
-                "plugin_form_failed"
-            );
-        }
-        throw new CommerceError(
-            "not_found",
-            "Plugin form is not available"
-        );
+        return c.json({ result: outcome.value ?? null });
     }
 );
 

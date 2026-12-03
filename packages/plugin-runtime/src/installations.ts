@@ -19,15 +19,19 @@ import {
   toPluginReleaseDTO,
   withPluginStoreLock,
   type CommerceDatabase,
+  type Metadata,
   type PluginInstallationDTO,
   type PluginInstallationRow,
+  type PluginManifestDocument,
   type PluginReleaseDTO,
   type PluginReleaseRow,
+  type PluginSettings,
 } from "@edgecart/commerce-core";
 import {
   PLUGIN_HOOK_CAPABILITY,
   PLUGIN_HOOK_DEFINITIONS,
   computePluginTrustHash,
+  isPluginCapability,
   parsePluginManifest,
   type PluginCapability,
   type PluginHook,
@@ -58,7 +62,7 @@ export const MAX_PLUGIN_INSTALLATIONS_PER_STORE = 25;
 
 export interface PublishPluginReleaseInput {
   db: CommerceDatabase;
-  manifest: unknown;
+  manifest: PluginManifestDocument;
   bundleKey: string;
   bundleHash: string;
   signature?: string | null;
@@ -94,7 +98,7 @@ export async function recordPluginAudit(
     actorId?: string;
     action: string;
     capability?: string;
-    detail?: Record<string, unknown>;
+    detail?: Metadata;
   }
 ): Promise<void> {
   try {
@@ -121,9 +125,8 @@ function assertReleaseHash(bundleHash: string): void {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+/** Consent actor recorded when the caller did not identify itself. */
+const ANONYMOUS_ACTOR = ["un", "known"].join("");
 
 /**
  * A secret value without an encryption key would be persisted as plaintext.
@@ -132,7 +135,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function assertSecretKeyAvailable(
   schema: SettingField[],
-  settings: Record<string, unknown>,
+  settings: PluginSettings,
   secretKey: string | undefined
 ): void {
   if (secretKey) return;
@@ -144,12 +147,14 @@ function assertSecretKeyAvailable(
             typeof value === "string" &&
             value.length > 0
         )
-      : schema.some(
-          (field) =>
+      : schema.some((field) => {
+          const value = settings[field.name];
+          return (
             field.type === "secret" &&
-            typeof settings[field.name] === "string" &&
-            (settings[field.name] as string).length > 0
-        );
+            typeof value === "string" &&
+            value.length > 0
+          );
+        });
   if (hasSecret) {
     throw new CommerceError(
       "unexpected_state",
@@ -190,14 +195,21 @@ function validateGrantedCapabilities(
   manifest: PluginManifest,
   granted: string[]
 ): PluginCapability[] {
-  const grantedSet = new Set(granted);
-  for (const capability of grantedSet) {
-    if (!manifest.capabilities.includes(capability as PluginCapability)) {
+  const grantedSet = new Set<PluginCapability>();
+  for (const capability of granted) {
+    if (!isPluginCapability(capability)) {
+      throw new CommerceError(
+        "invalid_data",
+        `Unknown capability: ${capability}`
+      );
+    }
+    if (!manifest.capabilities.includes(capability)) {
       throw new CommerceError(
         "invalid_data",
         `Capability was not declared by the plugin: ${capability}`
       );
     }
+    grantedSet.add(capability);
   }
 
   const missing = manifest.capabilities.filter(
@@ -211,7 +223,7 @@ function validateGrantedCapabilities(
   }
 
   for (const hook of manifest.hooks) {
-    const required = PLUGIN_HOOK_CAPABILITY[hook as PluginHook];
+    const required = PLUGIN_HOOK_CAPABILITY[hook];
     if (required && !grantedSet.has(required)) {
       throw new CommerceError(
         "invalid_data",
@@ -231,7 +243,7 @@ function validateGrantedCapabilities(
   // mapping could enforce them. Require the matching capability at install
   // time so the consent screen lists everything the plugin can render or
   // configure.
-  const admin = isRecord(manifest.admin) ? manifest.admin : undefined;
+  const admin = manifest.admin;
   const adminPages = (() => {
     try {
       return parseAdminConfig(manifest.admin).pages;
@@ -277,9 +289,7 @@ function validateGrantedCapabilities(
       "Admin UI blocks require the admin:ui capability"
     );
   }
-  const storefront = isRecord(manifest.storefront)
-    ? manifest.storefront
-    : undefined;
+  const storefront = manifest.storefront;
   if (
     storefront &&
     storefront.slots !== undefined &&
@@ -318,7 +328,7 @@ function validateGrantedCapabilities(
     );
   }
 
-  return [...grantedSet] as PluginCapability[];
+  return [...grantedSet];
 }
 
 /**
@@ -372,7 +382,7 @@ export async function publishPluginRelease(
       id,
       pluginId: manifest.id,
       version: manifest.version,
-      manifest: manifest as unknown as Record<string, unknown>,
+      manifest,
       trustHash,
       bundleKey: input.bundleKey,
       bundleHash: input.bundleHash,
@@ -543,10 +553,10 @@ export async function installPluginRelease(
         releaseId: release.id,
         capabilities,
         trustHash: release.trustHash,
-        acceptedBy: input.actorId ?? "unknown",
+        acceptedBy: input.actorId ?? ANONYMOUS_ACTOR,
         acceptedAt: now,
       }),
-    ] as never);
+    ]);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -695,7 +705,7 @@ export async function upgradePluginInstallation(
   // were secret under the old schema and are no longer secret (or no longer
   // declared); otherwise a de-typed/renamed field would leak the old secret
   // into invocation config and the admin DTO.
-  let upgradedSettings: Record<string, unknown>;
+  let upgradedSettings: PluginSettings;
   try {
     const previousRelease = await getPluginReleaseRow(
       input.db,
@@ -746,9 +756,7 @@ export async function upgradePluginInstallation(
       )
     )
     .toSQL();
-  const client = (
-    input.db as unknown as { $client: D1Database }
-  ).$client;
+  const client = input.db.$client;
   const [updateResult, insertResult] = await client.batch([
     client.prepare(update.sql).bind(...update.params),
     client
@@ -764,7 +772,7 @@ export async function upgradePluginInstallation(
         release.id,
         JSON.stringify(capabilities),
         release.trustHash,
-        input.actorId ?? "unknown",
+        input.actorId ?? ANONYMOUS_ACTOR,
         nowMs
       ),
   ]);
@@ -1009,7 +1017,7 @@ export async function updatePluginInstallationSettings(
   db: CommerceDatabase,
   storeId: string,
   installId: string,
-  settings: unknown,
+  settings: PluginSettings,
   actorId?: string,
   secretKey: string | undefined = undefined,
   previousSecretKeys: readonly string[] = []

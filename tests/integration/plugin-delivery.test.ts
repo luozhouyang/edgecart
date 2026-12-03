@@ -5,6 +5,7 @@ import {
   pluginDelivery,
   type CommerceDatabase,
   type OutboxEventDTO,
+  type PluginEventData,
 } from "../../packages/commerce-core/src/index.ts";
 import {
   computePluginTrustHash,
@@ -140,7 +141,7 @@ describe("plugin action delivery", () => {
     );
     await fanOutPluginDeliveriesForEvent(db, event(storeId));
 
-    const seen: unknown[] = [];
+    const seen: PluginEventData[] = [];
     const result = await deliverPendingPluginDeliveries(db, {
       invoke: async (invocation) => {
         expect(invocation.installId).toBe(installation.id);

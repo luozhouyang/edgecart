@@ -1,20 +1,24 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
 import {
   CommerceError,
   appliedRowCount,
+  createCommerceDatabase,
   pluginInstallation,
   pluginRelease,
   type CommerceDatabase,
   type PluginInstallationRow,
   type PluginReleaseRow,
+  type PluginSettings,
 } from "@edgecart/commerce-core";
 import { getProductById } from "@edgecart/commerce-catalog";
 import { getCartForStore } from "@edgecart/commerce-cart";
 import {
   type PluginCapability,
+  type PluginHostCartView,
+  type PluginHostProductView,
   type PluginManifest,
+  type PluginStorageValue,
 } from "@edgecart/plugin-sdk";
 import { getReleaseManifest } from "./manifest-cache";
 import { recordPluginAudit } from "./installations";
@@ -24,6 +28,7 @@ import {
   normalizePluginSettingsUpdate,
   pluginSettingsView,
   settingsSchemaForManifest,
+  type PluginSettingsView,
 } from "./settings";
 import {
   PluginTokenError,
@@ -40,6 +45,11 @@ import {
   getPluginKv,
   putPluginKv,
 } from "./storage";
+
+interface DnsJsonResponse {
+  Status?: number;
+  Answer?: { type?: number; data?: string }[];
+}
 
 export interface PluginBridgeEnv {
   DB: D1Database;
@@ -109,10 +119,7 @@ async function queryDns(
   if (!response.ok) {
     throw new Error("DNS_CHECK_FAILED");
   }
-  const body = (await response.json()) as {
-    Status?: number;
-    Answer?: { type?: unknown; data?: unknown }[];
-  };
+  const body = await response.json<DnsJsonResponse>();
   if (body.Status !== 0) {
     throw new Error("DNS_CHECK_FAILED");
   }
@@ -179,21 +186,19 @@ function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * `cart:read` exposes the cart, not the customer. A plugin without
  * `customers:read`/`customers:pii` receives a cart with the customer identity,
  * contact details, addresses and custom metadata removed.
  */
 function cartForCapabilities(
-  cart: unknown,
+  cart: PluginHostCartView,
   capabilities: string[]
-): unknown {
-  if (!isRecord(cart)) return cart;
-  const filtered: Record<string, unknown> = { ...cart };
+): PluginHostCartView {
+  if (typeof cart !== "object" || cart === null || Array.isArray(cart)) {
+    return cart;
+  }
+  const filtered: PluginHostCartView = { ...cart };
   if (!capabilities.includes("customers:read")) {
     filtered.customer_id = null;
   }
@@ -210,7 +215,9 @@ function cartForCapabilities(
     Array.isArray(filtered.items)
   ) {
     filtered.items = filtered.items.map((item) => {
-      if (!isRecord(item)) return item;
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        return item;
+      }
       const copy = { ...item };
       delete copy.metadata;
       return copy;
@@ -279,7 +286,7 @@ export class PluginHost extends WorkerEntrypoint<
   PluginHostProps
 > {
   #db(): CommerceDatabase {
-    return drizzle(this.env.DB) as unknown as CommerceDatabase;
+    return createCommerceDatabase(this.env.DB);
   }
 
   #settingsSecret(): string {
@@ -360,7 +367,10 @@ export class PluginHost extends WorkerEntrypoint<
     };
   }
 
-  async catalogGetProduct(token: string, id: string): Promise<unknown> {
+  async catalogGetProduct(
+    token: string,
+    id: string
+  ): Promise<PluginHostProductView> {
     const { claims } = await this.#authorize(token, "catalog:read");
     if (typeof id !== "string" || id.length === 0 || id.length > 128) {
       throw new CommerceError("invalid_data", "Invalid product id");
@@ -368,7 +378,7 @@ export class PluginHost extends WorkerEntrypoint<
     return await getProductById(this.#db(), claims.storeId, id);
   }
 
-  async cartGet(token: string): Promise<unknown> {
+  async cartGet(token: string): Promise<PluginHostCartView> {
     const { claims } = await this.#authorize(token, "cart:read");
     const cartId = claims.subject?.cartId;
     if (!cartId) {
@@ -394,7 +404,7 @@ export class PluginHost extends WorkerEntrypoint<
     token: string,
     collection: string,
     key: string
-  ): Promise<unknown> {
+  ): Promise<PluginStorageValue | null> {
     const context = await this.#authorize(token, "storage");
     this.#assertCollection(collection, context);
     if (collection !== "kv") {
@@ -412,7 +422,7 @@ export class PluginHost extends WorkerEntrypoint<
     token: string,
     collection: string,
     key: string,
-    value: unknown
+    value: PluginStorageValue
   ): Promise<void> {
     const context = await this.#authorize(token, "storage");
     this.#assertCollection(collection, context);
@@ -451,10 +461,7 @@ export class PluginHost extends WorkerEntrypoint<
    * redaction sentinel plus a `secret_configured` flag; the plugin never
    * receives a stored secret it did not write in this request.
    */
-  async settingsGet(token: string): Promise<{
-    settings: Record<string, unknown>;
-    secret_configured: Record<string, boolean>;
-  }> {
+  async settingsGet(token: string): Promise<PluginSettingsView> {
     const context = await this.#authorize(token, "settings");
     const schema = settingsSchemaForManifest(context.manifest);
     assertPluginSettingsSchema(schema);
@@ -468,11 +475,8 @@ export class PluginHost extends WorkerEntrypoint<
    */
   async settingsSet(
     token: string,
-    settings: unknown
-  ): Promise<{
-    settings: Record<string, unknown>;
-    secret_configured: Record<string, boolean>;
-  }> {
+    settings: PluginSettings
+  ): Promise<PluginSettingsView> {
     const context = await this.#authorize(token, "settings");
     const schema = settingsSchemaForManifest(context.manifest);
     assertPluginSettingsSchema(schema);
@@ -573,7 +577,11 @@ export class PluginHost extends WorkerEntrypoint<
       if (url.protocol !== "https:") {
         throw new Error("INVALID_SECRET_HEADER");
       }
-      if (!isRecord(secretHeaders)) {
+      if (
+        typeof secretHeaders !== "object" ||
+        secretHeaders === null ||
+        Array.isArray(secretHeaders)
+      ) {
         throw new Error("INVALID_SECRET_HEADER");
       }
       if (Object.keys(secretHeaders).length > 10) {
@@ -587,7 +595,9 @@ export class PluginHost extends WorkerEntrypoint<
         if (
           !HEADER_NAME_PATTERN.test(headerName) ||
           headerName.length > 128 ||
-          !isRecord(config) ||
+          typeof config !== "object" ||
+          config === null ||
+          Array.isArray(config) ||
           typeof config.setting !== "string" ||
           (config.prefix !== undefined &&
             (typeof config.prefix !== "string" ||

@@ -5,7 +5,6 @@ import {
   isUniqueViolation,
   ID_PREFIX,
   newId,
-  expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
@@ -21,6 +20,7 @@ import {
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  Metadata,
   TaxRateDTO,
   TaxRateRuleDTO,
   TaxRegionDTO,
@@ -28,6 +28,7 @@ import type {
   TaxRateRuleRow,
   TaxRateRuleReference,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface ComputedTaxLine {
   id: string;
@@ -64,6 +65,33 @@ export interface CartTaxCalculationOptions {
   automaticTaxes?: boolean;
 }
 
+/** Raw tax region create payload; untrusted, so every field is optional. */
+export interface CreateTaxRegionRequest {
+  country_code?: string;
+  province_code?: string;
+  provider_id?: string;
+  metadata?: Metadata;
+}
+
+/** Raw tax rate create payload; untrusted, so every field is optional. */
+export interface CreateTaxRateRequest {
+  tax_region_id?: string;
+  rate?: number;
+  name?: string;
+  code?: string;
+  is_default?: boolean;
+  is_combinable?: boolean;
+  metadata?: Metadata;
+}
+
+/** Raw tax rate rule create payload; untrusted, so every field is optional. */
+export interface CreateTaxRateRuleRequest {
+  tax_rate_id?: string;
+  reference?: TaxRateRuleReference;
+  reference_id?: string;
+  metadata?: Metadata;
+}
+
 // ---------------------------------------------------------------------------
 // tax regions
 // ---------------------------------------------------------------------------
@@ -71,7 +99,7 @@ export interface CartTaxCalculationOptions {
 export async function createTaxRegionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown,
+  body: CreateTaxRegionRequest,
   actorId?: string
 ): Promise<TaxRegionDTO> {
   const input = parseTaxRegionInput(body);
@@ -159,7 +187,7 @@ export async function deleteTaxRegionForStore(
 export async function createTaxRateForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown,
+  body: CreateTaxRateRequest,
   actorId?: string
 ): Promise<TaxRateDTO> {
   const input = parseTaxRateInput(body);
@@ -250,7 +278,7 @@ export async function deleteTaxRateForStore(
 export async function createTaxRateRuleForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown,
+  body: CreateTaxRateRuleRequest,
   actorId?: string
 ): Promise<TaxRateRuleDTO> {
   const input = parseTaxRateRuleInput(body);
@@ -631,14 +659,14 @@ async function getTaxRateRow(
 // input parsing
 // ---------------------------------------------------------------------------
 
-function parseTaxRegionInput(input: unknown): {
+function parseTaxRegionInput(input: CreateTaxRegionRequest): {
   countryCode: string;
   provinceCode?: string;
   providerId?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const countryCode = requiredString(body, "country_code", {
+  assertRequestObject(input);
+  const countryCode = requiredString(input, "country_code", {
     maxLength: 2,
   }).toLowerCase();
   if (!/^[a-z]{2}$/.test(countryCode)) {
@@ -647,11 +675,11 @@ function parseTaxRegionInput(input: unknown): {
       "country_code must be a two-letter ISO code"
     );
   }
-  const provinceCode = optionalString(body, "province_code", {
+  const provinceCode = optionalString(input, "province_code", {
     maxLength: 10,
   });
-  const providerId = optionalString(body, "provider_id", { maxLength: 64 });
-  const metadata = optionalMetadata(body);
+  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     countryCode,
@@ -663,17 +691,17 @@ function parseTaxRegionInput(input: unknown): {
   };
 }
 
-function parseTaxRateInput(input: unknown): {
+function parseTaxRateInput(input: CreateTaxRateRequest): {
   taxRegionId: string;
   rate: number;
   name: string;
   code?: string;
   isDefault?: boolean;
   isCombinable?: boolean;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const rate = body.rate;
+  assertRequestObject(input);
+  const rate = input.rate;
   if (
     typeof rate !== "number" ||
     !Number.isFinite(rate) ||
@@ -685,15 +713,15 @@ function parseTaxRateInput(input: unknown): {
       "rate must be a number between 0 and 100"
     );
   }
-  const code = optionalString(body, "code", { maxLength: 64 });
-  const isDefault = optionalBoolean(body, "is_default");
-  const isCombinable = optionalBoolean(body, "is_combinable");
-  const metadata = optionalMetadata(body);
+  const code = optionalString(input, "code", { maxLength: 64 });
+  const isDefault = optionalBoolean(input, "is_default");
+  const isCombinable = optionalBoolean(input, "is_combinable");
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
-    taxRegionId: requiredString(body, "tax_region_id", { maxLength: 64 }),
+    taxRegionId: requiredString(input, "tax_region_id", { maxLength: 64 }),
     rate,
-    name: requiredString(body, "name", { maxLength: 120 }),
+    name: requiredString(input, "name", { maxLength: 120 }),
     ...(code !== undefined ? { code } : {}),
     ...(isDefault !== undefined ? { isDefault } : {}),
     ...(isCombinable !== undefined ? { isCombinable } : {}),
@@ -701,15 +729,15 @@ function parseTaxRateInput(input: unknown): {
   };
 }
 
-function parseTaxRateRuleInput(input: unknown): {
+function parseTaxRateRuleInput(input: CreateTaxRateRuleRequest): {
   taxRateId: string;
   reference: TaxRateRuleReference;
   referenceId: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
+  assertRequestObject(input);
   const reference = optionalEnum(
-    body,
+    input,
     "reference",
     TAX_RATE_RULE_REFERENCES
   );
@@ -719,12 +747,12 @@ function parseTaxRateRuleInput(input: unknown): {
       `reference must be one of: ${TAX_RATE_RULE_REFERENCES.join(", ")}`
     );
   }
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
-    taxRateId: requiredString(body, "tax_rate_id", { maxLength: 64 }),
+    taxRateId: requiredString(input, "tax_rate_id", { maxLength: 64 }),
     reference,
-    referenceId: requiredString(body, "reference_id", { maxLength: 64 }),
+    referenceId: requiredString(input, "reference_id", { maxLength: 64 }),
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }

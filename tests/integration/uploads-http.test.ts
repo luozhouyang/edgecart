@@ -19,7 +19,7 @@ beforeEach(async () => {
   await addStoreMember(storeId, EMAIL);
 });
 
-function pngBytes(): Uint8Array {
+function pngBytes(): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(PNG_BASE64), (char) => char.charCodeAt(0));
 }
 

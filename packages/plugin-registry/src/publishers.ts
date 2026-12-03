@@ -26,7 +26,7 @@ const PUBLISHER_KEY_NAME_MAX = 100;
 const API_KEY_PATTERN = /^ec_sk_[A-Za-z0-9_-]{43}$/;
 
 function requiredString(
-  value: unknown,
+  value: string | undefined,
   field: string,
   maxLength: number
 ): string {
@@ -47,7 +47,7 @@ function requiredString(
 }
 
 function optionalString(
-  value: unknown,
+  value: string | null | undefined,
   field: string,
   maxLength: number
 ): string | null {
@@ -246,7 +246,7 @@ export interface CreatedPublisherKey {
 export async function createPluginPublisherKey(
   db: CommerceDatabase,
   publisherId: string,
-  name: unknown
+  name: string | undefined
 ): Promise<CreatedPublisherKey> {
   await getPluginPublisherRow(db, publisherId);
   const keyName = requiredString(name, "name", PUBLISHER_KEY_NAME_MAX);

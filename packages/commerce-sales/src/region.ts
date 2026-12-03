@@ -9,6 +9,7 @@ import {
   isNull,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   inChunks,
   CommerceError,
@@ -17,7 +18,6 @@ import {
   newId,
   getIso3166Country,
   mergeMetadata,
-  expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
@@ -36,6 +36,7 @@ import type {
   RegionCountryRow,
   RegionDTO,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface RegionListResult {
   regions: RegionDTO[];
@@ -51,6 +52,24 @@ export interface CreateRegionInput {
 }
 
 export interface UpdateRegionInput {
+  name?: string;
+  currency_code?: string;
+  automatic_taxes?: boolean;
+  countries?: string[];
+  metadata?: Metadata;
+}
+
+/** Raw region create payload; untrusted, so every field is optional. */
+export interface CreateRegionRequest {
+  name?: string;
+  currency_code?: string;
+  automatic_taxes?: boolean;
+  countries?: string[];
+  metadata?: Metadata;
+}
+
+/** Raw region update payload; untrusted, so every field is optional. */
+export interface UpdateRegionRequest {
   name?: string;
   currency_code?: string;
   automatic_taxes?: boolean;
@@ -133,7 +152,7 @@ export async function getRegionById(
 export async function createRegionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateRegionRequest
 ): Promise<RegionDTO> {
   const input = parseCreateRegionInput(body);
   const currencyCode = await assertCurrencyExists(db, input.currency_code);
@@ -143,7 +162,7 @@ export async function createRegionForStore(
 
   try {
     // D1 does not support interactive transactions. batch() is atomic.
-    const statements = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(region).values({
         id: regionId,
         storeId,
@@ -167,7 +186,10 @@ export async function createRegionForStore(
       ),
     ];
 
-    await db.batch(statements as any);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
 
     return await getRegionById(db, storeId, regionId);
   } catch (error) {
@@ -185,7 +207,7 @@ export async function updateRegionForStore(
   db: CommerceDatabase,
   storeId: string,
   regionId: string,
-  body: unknown
+  body: UpdateRegionRequest
 ): Promise<RegionDTO> {
   const input = parseUpdateRegionInput(body);
   const current = await getRegionById(db, storeId, regionId);
@@ -211,7 +233,7 @@ export async function updateRegionForStore(
       ? resolveCountries(normalizeCountries(input.countries))
       : undefined;
 
-  const statements: any[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (Object.keys(patch).length > 0) {
     patch.updatedAt = new Date();
@@ -262,7 +284,10 @@ export async function updateRegionForStore(
   try {
     if (statements.length > 0) {
       // D1 does not support interactive transactions. batch() is atomic.
-      await db.batch(statements as any);
+      const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
     }
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -305,20 +330,20 @@ export async function deleteRegionForStore(
           isNull(regionCountry.deletedAt)
         )
       ),
-  ] as any);
+  ]);
 
   return regionId;
 }
 
-export function parseCreateRegionInput(input: unknown): CreateRegionInput {
-  const body = expectObject(input);
-  const name = requiredString(body, "name", { maxLength: 120 });
-  const currencyCode = requiredString(body, "currency_code", {
+export function parseCreateRegionInput(input: CreateRegionRequest): CreateRegionInput {
+  assertRequestObject(input);
+  const name = requiredString(input, "name", { maxLength: 120 });
+  const currencyCode = requiredString(input, "currency_code", {
     maxLength: 3,
   }).toLowerCase();
-  const automaticTaxes = optionalBoolean(body, "automatic_taxes") ?? true;
-  const countries = optionalStringArray(body, "countries") ?? [];
-  const metadata = optionalMetadata(body);
+  const automaticTaxes = optionalBoolean(input, "automatic_taxes") ?? true;
+  const countries = optionalStringArray(input, "countries") ?? [];
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     name,
@@ -329,20 +354,19 @@ export function parseCreateRegionInput(input: unknown): CreateRegionInput {
   };
 }
 
-export function parseUpdateRegionInput(input: unknown): UpdateRegionInput {
-  const body = expectObject(input);
-
-  const name = optionalString(body, "name", { maxLength: 120 });
+export function parseUpdateRegionInput(input: UpdateRegionRequest): UpdateRegionInput {
+  assertRequestObject(input);
+  const name = optionalString(input, "name", { maxLength: 120 });
   if (name !== undefined && name === "") {
     throw new CommerceError("invalid_data", "name must be a non-empty string");
   }
 
-  const currencyCode = optionalString(body, "currency_code", {
+  const currencyCode = optionalString(input, "currency_code", {
     maxLength: 3,
   });
-  const automaticTaxes = optionalBoolean(body, "automatic_taxes");
-  const countries = optionalStringArray(body, "countries");
-  const metadata = optionalMetadata(body);
+  const automaticTaxes = optionalBoolean(input, "automatic_taxes");
+  const countries = optionalStringArray(input, "countries");
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     ...(name !== undefined ? { name } : {}),

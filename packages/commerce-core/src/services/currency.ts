@@ -4,7 +4,7 @@ import type { ListParams } from "../common/pagination";
 import { CommerceError } from "../common/errors";
 import type { CommerceDatabase } from "../db";
 import { toCurrencyDTO, type CurrencyDTO } from "../dto/currency";
-import { currency } from "../schema/currency";
+import { currency } from "../schemas/currency";
 
 export interface CurrencyListResult {
   currencies: CurrencyDTO[];

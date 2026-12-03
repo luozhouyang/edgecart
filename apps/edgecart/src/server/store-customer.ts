@@ -5,6 +5,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     createCustomerAddress,
+    type CustomerAddressRequest,
     deleteCustomerAddress,
     ensureCustomerForAuthUser,
     entityResponse,
@@ -124,7 +125,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             customerId,
-            await readJson(c)
+            await readJson<CustomerAddressRequest>(c)
         );
         return c.json(entityResponse("address", address), 201);
     }
@@ -141,7 +142,7 @@ router.post(
             c.get("storeId")!,
             customerId,
             c.req.param("id"),
-            await readJson(c)
+            await readJson<CustomerAddressRequest>(c)
         );
         return c.json(entityResponse("address", address));
     }

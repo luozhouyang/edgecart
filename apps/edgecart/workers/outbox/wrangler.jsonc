@@ -46,7 +46,8 @@
   "services": [
     {
       "binding": "PLUGIN_KERNEL",
-      "service": "edgecart-plugins"
+      "service": "edgecart-plugins",
+      "entrypoint": "PluginKernel"
     }
   ],
   "triggers": {

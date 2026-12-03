@@ -14,6 +14,7 @@ import {
   type CommerceDatabase,
   type OutboxEventDTO,
   type PluginDeliveryRow,
+  type PluginEventData,
 } from "@edgecart/commerce-core";
 import type { PluginHook } from "@edgecart/plugin-sdk";
 import { getActivePluginInstallationsForHook } from "./installations";
@@ -59,7 +60,7 @@ export interface PluginDeliveryInvocation {
   hook: PluginHook;
   eventId: string;
   eventType: string;
-  payload: unknown;
+  payload: PluginEventData;
 }
 
 export interface PluginDeliveryOutcome {
@@ -100,6 +101,22 @@ export async function fanOutPluginDeliveriesForEvent(
   }
 
   const now = new Date();
+  const eventData: PluginEventData = {
+    id: event.id,
+    store_id: event.store_id,
+    event_type: event.event_type,
+    aggregate_type: event.aggregate_type,
+    aggregate_id: event.aggregate_id,
+    payload: event.payload,
+    status: event.status,
+    attempts: event.attempts,
+    available_at: event.available_at,
+    processed_at: event.processed_at,
+    error: event.error,
+    metadata: event.metadata,
+    created_at: event.created_at,
+    updated_at: event.updated_at,
+  };
   let created = 0;
   for (const { installation } of installations) {
     const result = await db
@@ -110,7 +127,7 @@ export async function fanOutPluginDeliveriesForEvent(
         installationId: installation.id,
         eventId: event.id,
         eventType: event.event_type,
-        event: event as unknown as Record<string, unknown>,
+        event: eventData,
         status: "pending",
         attempts: 0,
         nextAttemptAt: now,
@@ -182,7 +199,7 @@ export async function deliverPendingPluginDeliveries(
       return;
     }
 
-    const event = row.event as unknown as Partial<OutboxEventDTO>;
+    const event: Partial<OutboxEventDTO> = row.event;
     const payload = event.payload ?? row.event;
 
     try {

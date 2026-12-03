@@ -1,4 +1,7 @@
-import { CommerceError } from "@edgecart/commerce-core";
+import {
+  CommerceError,
+  type PluginSettings,
+} from "@edgecart/commerce-core";
 import {
   PluginBlockError,
   REDACTED_SETTING_VALUE,
@@ -11,15 +14,12 @@ import {
 import type { PluginManifest } from "@edgecart/plugin-sdk";
 
 export interface PluginSettingsView {
-  settings: Record<string, unknown>;
+  settings: PluginSettings;
   secret_configured: Record<string, boolean>;
 }
 
-function asCommerceError(error: unknown): never {
-  if (error instanceof PluginBlockError) {
-    throw new CommerceError("invalid_data", error.message);
-  }
-  throw error;
+function isRecordValue(value: object | null | undefined): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Parses the settings schema; an invalid manifest is an invalid release. */
@@ -29,7 +29,10 @@ export function settingsSchemaForManifest(
   try {
     return parseAdminConfig(manifest.admin).settings;
   } catch (error) {
-    asCommerceError(error);
+    if (error instanceof PluginBlockError) {
+      throw new CommerceError("invalid_data", error.message);
+    }
+    throw error;
   }
 }
 
@@ -41,13 +44,10 @@ export function settingsSchemaForManifest(
  */
 export function pluginSettingsView(
   schema: SettingField[],
-  settings: unknown
+  settings: PluginSettings
 ): PluginSettingsView {
-  const source =
-    typeof settings === "object" && settings !== null && !Array.isArray(settings)
-      ? (settings as Record<string, unknown>)
-      : {};
-  const visible: Record<string, unknown> = {};
+  const source: PluginSettings = isRecordValue(settings) ? settings : {};
+  const visible: PluginSettings = {};
   const secretConfigured: Record<string, boolean> = {};
   // Only fields the manifest declares are visible. Legacy keys that are no
   // longer in the schema are not returned, so a renamed secret field cannot
@@ -72,23 +72,18 @@ export function pluginSettingsView(
 /** Applies write-only secret semantics and schema validation. */
 export function normalizePluginSettingsUpdate(
   schema: SettingField[],
-  incoming: unknown,
-  existing: unknown
-): Record<string, unknown> {
+  incoming: PluginSettings,
+  existing: PluginSettings
+): PluginSettings {
   try {
     // Stored secrets are ciphertext. Validating the merged object would apply
     // the plaintext length/size limits to that ciphertext, so a large secret
     // would make every later settings save fail. Validate the submitted
     // plaintext against an empty placeholder, then restore preserved
     // ciphertext unchanged.
-    const current =
-      typeof existing === "object" &&
-      existing !== null &&
-      !Array.isArray(existing)
-        ? (existing as Record<string, unknown>)
-        : {};
+    const current: PluginSettings = isRecordValue(existing) ? existing : {};
     const preserved = new Map<string, string>();
-    const scrubbedExisting: Record<string, unknown> = { ...current };
+    const scrubbedExisting: PluginSettings = { ...current };
     const secretNames =
       schema.length === 0
         ? Object.keys(current).filter(isSecretLikeSettingName)
@@ -107,12 +102,9 @@ export function normalizePluginSettingsUpdate(
       schema,
       mergeSecretSettingUpdates(schema, incoming, scrubbedExisting)
     );
-    const submitted =
-      typeof incoming === "object" &&
-      incoming !== null &&
-      !Array.isArray(incoming)
-        ? (incoming as Record<string, unknown>)
-        : {};
+    const submitted: PluginSettings = isRecordValue(incoming)
+      ? incoming
+      : {};
     for (const [name, value] of preserved) {
       // Schema-less settings are replaced wholesale, so an omitted key means
       // deletion. Declared secret fields keep their stored value when omitted
@@ -126,7 +118,10 @@ export function normalizePluginSettingsUpdate(
     }
     return validated;
   } catch (error) {
-    asCommerceError(error);
+    if (error instanceof PluginBlockError) {
+      throw new CommerceError("invalid_data", error.message);
+    }
+    throw error;
   }
 }
 
@@ -150,16 +145,12 @@ export function assertPluginSettingsSchema(schema: SettingField[]): void {
 export function settingsForUpgrade(
   fromSchema: SettingField[],
   toSchema: SettingField[],
-  settings: unknown
-): Record<string, unknown> {
-  if (
-    typeof settings !== "object" ||
-    settings === null ||
-    Array.isArray(settings)
-  ) {
+  settings: PluginSettings
+): PluginSettings {
+  if (!isRecordValue(settings)) {
     return {};
   }
-  const source = settings as Record<string, unknown>;
+  const source: PluginSettings = settings;
   if (toSchema.length === 0) {
     // Removing the schema removes the contract; only preserve settings when
     // both releases are schema-less legacy releases.
@@ -167,7 +158,7 @@ export function settingsForUpgrade(
   }
 
   const previous = new Map(fromSchema.map((field) => [field.name, field]));
-  const next: Record<string, unknown> = {};
+  const next: PluginSettings = {};
   for (const field of toSchema) {
     if (!(field.name in source)) continue;
     const before = previous.get(field.name);
@@ -187,13 +178,10 @@ export function settingsForUpgrade(
 
 /** Keys whose stored value changed; used for audit rows without values. */
 export function changedSettingKeys(
-  before: unknown,
-  after: Record<string, unknown>
+  before: PluginSettings,
+  after: PluginSettings
 ): string[] {
-  const previous =
-    typeof before === "object" && before !== null && !Array.isArray(before)
-      ? (before as Record<string, unknown>)
-      : {};
+  const previous: PluginSettings = isRecordValue(before) ? before : {};
   const keys = new Set([...Object.keys(previous), ...Object.keys(after)]);
   return [...keys]
     .filter(

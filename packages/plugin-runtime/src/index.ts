@@ -5,6 +5,7 @@ export * from "./dispatch";
 export * from "./dynamic-runner";
 export * from "./errors";
 export * from "./installations";
+export * from "./kernel-rpc";
 export * from "./limits";
 export * from "./maintenance";
 export * from "./secret-cipher";

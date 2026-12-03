@@ -6,6 +6,8 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { WebhookPayload } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Audit + transactional outbox. Audit rows intentionally have no FK to
@@ -28,7 +30,7 @@ export const auditLog = sqliteTable(
     ip: text("ip"),
     userAgent: text("user_agent"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -59,7 +61,7 @@ export const outboxEvent = sqliteTable(
     aggregateType: text("aggregate_type").notNull(),
     aggregateId: text("aggregate_id").notNull(),
     payload: text("payload", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<WebhookPayload>()
       .notNull(),
     status: text("status")
       .$type<OutboxStatus>()
@@ -72,7 +74,7 @@ export const outboxEvent = sqliteTable(
     processedAt: integer("processed_at", { mode: "timestamp_ms" }),
     error: text("error"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

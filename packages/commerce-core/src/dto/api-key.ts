@@ -1,6 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { apiKey } from "../schema/api-key";
-import type { ApiKeyType } from "../schema/api-key";
+import type { apiKey } from "../schemas/api-key";
+import type { ApiKeyType } from "../schemas/api-key";
 
 export type ApiKeyRow = InferSelectModel<typeof apiKey>;
 

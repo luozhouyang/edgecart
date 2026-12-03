@@ -6,6 +6,7 @@ import type {
   AdminMenuElement,
   AdminNavigateTarget,
 } from "@edgecart/plugin-blocks";
+import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
 
 export interface AdminElementContext {
   installId: string;
@@ -13,7 +14,7 @@ export interface AdminElementContext {
   disabled: boolean;
   onAction: (
     button: AdminButtonElement | AdminMenuElement,
-    value?: unknown,
+    value?: PluginHookResultValue,
     blockId?: string
   ) => void;
 }

@@ -7,6 +7,7 @@ import {
   computeBuyGetDiscounts,
   computeDiscounts,
   validateBuyGetApplicationMethod,
+  type BuyGetApplicationMethodInput,
   type BuyGetLineInput,
 } from "../../packages/commerce-sales/src/index.ts";
 
@@ -29,7 +30,7 @@ function total(discounts: { amount: number }[]): number {
   return discounts.reduce((sum, discount) => sum + discount.amount, 0);
 }
 
-function isInvalidData(error: unknown): boolean {
+function isInvalidDataError(error: Error): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";
 }
 
@@ -488,7 +489,7 @@ test("buyget validation rejects invalid configurations", () => {
     })
   );
 
-  const invalid: Record<string, unknown>[] = [
+  const invalid: BuyGetApplicationMethodInput[] = [
     { ...valid, targetType: "order" },
     { ...valid, targetType: "shipping_methods" },
     { ...valid, buyRulesMinQuantity: undefined },
@@ -511,11 +512,8 @@ test("buyget validation rejects invalid configurations", () => {
 
   for (const config of invalid) {
     assert.throws(
-      () =>
-        validateBuyGetApplicationMethod(
-          config as Parameters<typeof validateBuyGetApplicationMethod>[0]
-        ),
-      isInvalidData,
+      () => validateBuyGetApplicationMethod(config),
+      (error) => error instanceof Error && isInvalidDataError(error),
       JSON.stringify(config)
     );
   }
@@ -527,7 +525,7 @@ test("buyget validation rejects invalid configurations", () => {
         applyToQuantity: 2,
         maxQuantity: 1,
       }),
-    isInvalidData
+    (error) => error instanceof Error && isInvalidDataError(error)
   );
 });
 

@@ -8,6 +8,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { currency } from "./currency";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 export const region = sqliteTable(
   "region",
@@ -24,7 +25,7 @@ export const region = sqliteTable(
       .default(true)
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -57,7 +58,7 @@ export const regionCountry = sqliteTable(
     name: text("name").notNull(),
     displayName: text("display_name").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

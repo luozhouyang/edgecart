@@ -2,8 +2,8 @@ import type { InferSelectModel } from "drizzle-orm";
 import type {
   webhookDelivery,
   webhookEndpoint,
-} from "../schema/webhook";
-import type { WebhookDeliveryStatus } from "../schema/webhook";
+} from "../schemas/webhook";
+import type { WebhookDeliveryStatus } from "../schemas/webhook";
 
 export type WebhookEndpointRow = InferSelectModel<typeof webhookEndpoint>;
 export type WebhookDeliveryRow = InferSelectModel<typeof webhookDelivery>;

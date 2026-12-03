@@ -1,4 +1,4 @@
-import type { HookResponse } from "@edgecart/plugin-sdk";
+import type { HookResponse, PluginHookResultValue } from "@edgecart/plugin-sdk";
 import type { PluginReleaseRow } from "@edgecart/commerce-core";
 import type { PluginRunner, PluginRunnerInput } from "./dispatch";
 import { PluginRunnerError } from "./errors";
@@ -6,13 +6,13 @@ import { PluginRunnerError } from "./errors";
 const DEFAULT_COMPATIBILITY_DATE = "2026-11-24";
 const MAX_RESPONSE_BYTES = 512 * 1024;
 
-async function readCappedJson(response: Response): Promise<unknown> {
+async function readCappedJson(response: Response): Promise<PluginHookResultValue> {
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
     throw new Error("Plugin response is too large");
   }
   if (!response.body) {
-    return await response.json();
+    return await response.json<PluginHookResultValue>();
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -33,7 +33,10 @@ async function readCappedJson(response: Response): Promise<unknown> {
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(merged));
+  const parsed: PluginHookResultValue = JSON.parse(
+    new TextDecoder().decode(merged)
+  );
+  return parsed;
 }
 
 export interface DynamicWorkerRunnerOptions {
@@ -55,40 +58,50 @@ async function sha256Hex(value: ArrayBuffer): Promise<string> {
     .join("");
 }
 
-function parseHookResponse(value: unknown): HookResponse {
+function invalidHookResponse(): HookResponse {
+  return {
+    ok: false,
+    error: { code: "INVALID_RESPONSE", message: "Invalid hook response" },
+  };
+}
+
+function parseHookResponse(value: PluginHookResultValue): HookResponse {
   if (
     typeof value !== "object" ||
     value === null ||
-    typeof (value as { ok?: unknown }).ok !== "boolean"
+    Array.isArray(value) ||
+    typeof value.ok !== "boolean"
   ) {
+    return invalidHookResponse();
+  }
+  if (value.ok) {
     return {
-      ok: false,
-      error: { code: "INVALID_RESPONSE", message: "Invalid hook response" },
+      ok: true,
+      ...(value.value !== undefined ? { value: value.value } : {}),
     };
   }
-  const response = value as {
-    ok: boolean;
-    value?: unknown;
-    error?: { code?: unknown; message?: unknown };
-  };
-  if (response.ok) {
-    return response as HookResponse;
-  }
+  const error = value.error;
   if (
-    typeof response.error !== "object" ||
-    response.error === null ||
-    typeof response.error.code !== "string" ||
-    response.error.code.length === 0 ||
-    response.error.code.length > 128 ||
-    (response.error.message !== undefined &&
-      typeof response.error.message !== "string")
+    typeof error !== "object" ||
+    error === null ||
+    Array.isArray(error) ||
+    typeof error.code !== "string" ||
+    error.code.length === 0 ||
+    error.code.length > 128 ||
+    (error.message !== undefined &&
+      typeof error.message !== "string")
   ) {
-    return {
-      ok: false,
-      error: { code: "INVALID_RESPONSE", message: "Invalid hook response" },
-    };
+    return invalidHookResponse();
   }
-  return response as HookResponse;
+  return {
+    ok: false,
+    error: {
+      code: error.code,
+      ...(typeof error.message === "string"
+        ? { message: error.message }
+        : {}),
+    },
+  };
 }
 
 /**

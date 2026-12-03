@@ -33,10 +33,10 @@ import type {
   CommerceDatabase,
   OrderChangeDTO,
   LineTotals,
-  OrderTotalsDTO,
   OrderChangeRow,
   OrderExchangeRow,
   OrderChangeActionRow,
+  TotalsSnapshot,
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import {
@@ -44,6 +44,7 @@ import {
   calculateCartTaxLinesForStore,
 } from "@edgecart/commerce-sales";
 import { and, eq, desc, isNull, sql, inArray, asc } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   getOrderRow,
   getChangeRow,
@@ -107,7 +108,7 @@ export async function confirmOrderChangeForStore(
     );
   }
   const newVersion = orderRow.version + 1;
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   let addedTotal = 0;
   let addedTotals: LineTotals[] = [];
 
@@ -117,7 +118,7 @@ export async function confirmOrderChangeForStore(
       db,
       storeId,
       changeRow.orderId,
-      { items, body: {} },
+      items,
       changeRow.id
     );
     statements.push(
@@ -151,7 +152,7 @@ export async function confirmOrderChangeForStore(
       db,
       storeId,
       changeRow.orderId,
-      { items: returnPayload, body: {} },
+      returnPayload,
       changeRow.id
     );
     statements.push(
@@ -201,9 +202,7 @@ export async function confirmOrderChangeForStore(
     changeRow.orderId
   );
   if (latestSummary) {
-    const totals = {
-      ...(latestSummary.totals as unknown as OrderTotalsDTO),
-    };
+    const totals: TotalsSnapshot = { ...latestSummary.totals };
     if (addedTotals.length > 0) {
       const sum = (pick: (line: LineTotals) => number) =>
         addedTotals.reduce((acc, line) => acc + pick(line), 0);
@@ -233,7 +232,7 @@ export async function confirmOrderChangeForStore(
         storeId,
         orderId: changeRow.orderId,
         version: newVersion,
-        totals: totals as unknown as Record<string, unknown>,
+        totals,
       })
     );
   }
@@ -279,7 +278,10 @@ export async function confirmOrderChangeForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getOrderChangeForStore(db, storeId, changeId);
 }
@@ -299,7 +301,7 @@ export async function declineOrderChangeForStore(
   }
 
   const now = new Date();
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(orderChange)
       .set({
@@ -313,7 +315,10 @@ export async function declineOrderChangeForStore(
     ...(await buildEntityCancelStatements(db, storeId, changeRow, now))
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getOrderChangeForStore(db, storeId, changeId);
 }
@@ -336,7 +341,7 @@ export async function cancelOrderChangeForStore(
   }
 
   const now = new Date();
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(orderChange)
       .set({
@@ -350,7 +355,10 @@ export async function cancelOrderChangeForStore(
     ...(await buildEntityCancelStatements(db, storeId, changeRow, now))
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getOrderChangeForStore(db, storeId, changeId);
 }
@@ -366,9 +374,9 @@ async function buildRequestedStatements(
   version: number,
   items: { id: string; quantity: number }[],
   direction: "increase" | "decrease"
-): Promise<unknown[]> {
+): Promise<BatchItem<"sqlite">[]> {
   const latest = await loadLatestOrderItems(db, storeId, orderId);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   for (const item of items) {
     const current = latest.get(item.id);
@@ -409,7 +417,7 @@ export async function buildRequestedRevertStatements(
   orderId: string,
   change: OrderChangeRow,
   items: { id: string; quantity: number }[]
-): Promise<unknown[]> {
+): Promise<BatchItem<"sqlite">[]> {
   const orderRow = await getOrderRow(db, storeId, orderId);
   const statements = await buildRequestedStatements(
     db,
@@ -467,7 +475,7 @@ async function buildAddedLineStatements(
   changeId: string,
   taxAddress: { countryCode: string | null; provinceCode: string | null } | null
 ): Promise<{
-  statements: unknown[];
+  statements: BatchItem<"sqlite">[];
   lineId: string;
   amount: number;
   totals: LineTotals;
@@ -533,7 +541,11 @@ async function buildAddedLineStatements(
 
   const [optionRows, links] = await Promise.all([
     db
-      .select({ value: productOptionValue.value })
+      .select({
+        id: productOptionValue.id,
+        optionId: productOptionValue.optionId,
+        value: productOptionValue.value,
+      })
       .from(productVariantOption)
       .innerJoin(
         productOptionValue,
@@ -585,7 +597,7 @@ async function buildAddedLineStatements(
     taxLines,
   });
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(orderLineItem).values({
       id: lineId,
       storeId,
@@ -606,7 +618,11 @@ async function buildAddedLineStatements(
       variantSku: variant.variant.sku ?? null,
       variantBarcode: variant.variant.barcode ?? null,
       variantTitle: variant.variant.title,
-      variantOptionValues: optionRows.map((row) => row.value),
+      variantOptionValues: optionRows.map((row) => ({
+        id: row.id,
+        option_id: row.optionId,
+        value: row.value,
+      })),
       requiresShipping:
         links.length > 0
           ? links.some((link) => link.requiresShipping)
@@ -808,8 +824,8 @@ async function buildEntityCancelStatements(
   storeId: string,
   change: OrderChangeRow,
   now: Date
-): Promise<unknown[]> {
-  const statements: unknown[] = [];
+): Promise<BatchItem<"sqlite">[]> {
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (change.type === "return") {
     const [row] = await db

@@ -2,6 +2,7 @@ import {
   isSecretLikeSettingName,
   type SettingField,
 } from "@edgecart/plugin-blocks";
+import type { PluginSettings } from "@edgecart/commerce-core";
 
 /**
  * Secret settings are encrypted at rest with AES-256-GCM. The envelope names
@@ -75,7 +76,7 @@ async function keyMaterial(secret: string): Promise<KeyMaterial> {
   return await derived;
 }
 
-export function isEncryptedSecret(value: unknown): boolean {
+export function isEncryptedSecret(value: string | undefined): boolean {
   return (
     typeof value === "string" &&
     (value.startsWith(V1_PREFIX) || value.startsWith(V2_PREFIX))
@@ -150,14 +151,14 @@ export async function decryptSecret(
 ): Promise<string> {
   if (!isEncryptedSecret(value)) return value;
   const expectedId = envelopeKeyId(value);
-  let lastError: unknown;
+  let lastError: Error | undefined;
   for (const candidate of [secret, ...previousSecrets]) {
     const material = await keyMaterial(candidate);
     if (expectedId !== null && material.id !== expectedId) continue;
     try {
       return await decryptWith(material.key, value);
     } catch (error) {
-      lastError = error;
+      lastError = error as Error;
     }
   }
   throw lastError ?? new Error("SETTINGS_DECRYPT_FAILED");
@@ -182,7 +183,7 @@ export async function reencryptSecret(
 
 function secretSettingNames(
   schema: SettingField[],
-  settings: Record<string, unknown>
+  settings: PluginSettings
 ): string[] {
   if (schema.length > 0) {
     return schema
@@ -198,9 +199,9 @@ function secretSettingNames(
 /** Encrypts every declared secret value before it is written to D1. */
 export async function encryptSettingsSecrets(
   schema: SettingField[],
-  settings: Record<string, unknown>,
+  settings: PluginSettings,
   secret: string | undefined
-): Promise<Record<string, unknown>> {
+): Promise<PluginSettings> {
   if (!secret) return settings;
   const next = { ...settings };
   for (const name of secretSettingNames(schema, next)) {
@@ -219,10 +220,10 @@ export async function encryptSettingsSecrets(
  */
 export async function reencryptSettingsSecrets(
   schema: SettingField[],
-  settings: Record<string, unknown>,
+  settings: PluginSettings,
   secret: string | undefined,
   previousSecrets: readonly string[] = []
-): Promise<Record<string, unknown>> {
+): Promise<PluginSettings> {
   if (!secret) return settings;
   const next = { ...settings };
   for (const name of secretSettingNames(schema, next)) {

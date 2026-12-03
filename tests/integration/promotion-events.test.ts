@@ -12,6 +12,7 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
+import type { CreatePromotionRequest } from "../../packages/commerce-sales/src/promotion/promotions.ts";
 
 let db: CommerceDatabase;
 let storeId = "";
@@ -85,7 +86,7 @@ describe("promotion and campaign outbox events", () => {
   });
 
   test("rolls the event back with a duplicate promotion code", async () => {
-    const body = {
+    const body: CreatePromotionRequest = {
       code: "DUP",
       application_method: {
         type: "percentage",

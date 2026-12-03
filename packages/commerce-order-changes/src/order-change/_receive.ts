@@ -10,18 +10,23 @@ import {
   orderReturn,
   orderReturnItem,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  Metadata,
+  MetadataValue,
+} from "@edgecart/commerce-core";
 import { and, eq, isNull, sql, inArray } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadLatestOrderItems } from "./_shared";
 
-interface InventoryAllocation {
+type InventoryAllocation = {
   item_id: string;
   inventory_item_id: string;
   location_id: string;
   /** Component units consumed by the fulfillment. */
   quantity: number;
   required_quantity?: number;
-}
+};
 
 interface LineComponentRequirements {
   managesInventory: boolean;
@@ -85,7 +90,7 @@ export async function loadReceiveContext(
 
 export function enqueueReceivedUnitStatements(
   db: CommerceDatabase,
-  statements: unknown[],
+  statements: BatchItem<"sqlite">[],
   storeId: string,
   context: ReceiveContext,
   itemId: string,
@@ -226,7 +231,7 @@ export async function loadComponentRequirements(
 
 export function enqueueRestock(
   db: CommerceDatabase,
-  statements: unknown[],
+  statements: BatchItem<"sqlite">[],
   storeId: string,
   lineId: string,
   receivedUnits: number,
@@ -341,17 +346,23 @@ export async function loadReceivedByLine(
   return map;
 }
 
-function readAllocations(data: Record<string, unknown> | null): InventoryAllocation[] {
+function isInventoryAllocation(
+  entry: MetadataValue
+): entry is InventoryAllocation {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    !Array.isArray(entry) &&
+    typeof entry.item_id === "string" &&
+    typeof entry.inventory_item_id === "string" &&
+    typeof entry.location_id === "string" &&
+    typeof entry.quantity === "number"
+  );
+}
+
+function readAllocations(data: Metadata | null): InventoryAllocation[] {
   if (!data || !Array.isArray(data.inventory_allocations)) {
     return [];
   }
-  return (data.inventory_allocations as unknown[]).filter(
-    (entry): entry is InventoryAllocation =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as InventoryAllocation).item_id === "string" &&
-      typeof (entry as InventoryAllocation).inventory_item_id === "string" &&
-      typeof (entry as InventoryAllocation).location_id === "string" &&
-      typeof (entry as InventoryAllocation).quantity === "number"
-  );
+  return data.inventory_allocations.filter(isInventoryAllocation);
 }

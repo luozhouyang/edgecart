@@ -4,6 +4,7 @@ import { Label } from "@/components/ui/label";
 import type {
   AdminFormBlock,
   AdminFormField,
+  AdminFormValues,
 } from "@edgecart/plugin-blocks";
 import { useEffect, useId, useMemo, useState } from "react";
 
@@ -48,8 +49,8 @@ function fieldVisible(
 function validate(
   block: AdminFormBlock,
   values: Record<string, FormValue>
-): { ok: true; payload: Record<string, unknown> } | { ok: false; error: string } {
-  const payload: Record<string, unknown> = {};
+): { ok: true; payload: AdminFormValues } | { ok: false; error: string } {
+  const payload: AdminFormValues = {};
   const visible = block.fields.filter((field) => fieldVisible(field, values));
   for (const field of visible) {
     const value = values[field.action_id];
@@ -369,7 +370,7 @@ export function AdminFormView({
 }: {
   block: AdminFormBlock;
   disabled: boolean;
-  onSubmit: (values: Record<string, unknown>) => void;
+  onSubmit: (values: AdminFormValues) => void;
 }) {
   const signature = useMemo(
     () => JSON.stringify(block.fields),

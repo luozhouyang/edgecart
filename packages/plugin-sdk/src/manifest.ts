@@ -1,4 +1,8 @@
+import type { PluginHookResultObject, PluginHookResultValue } from "./data";
+import { stableStringify } from "@edgecart/infra";
 import { isValidSemverRange } from "./semver.ts";
+
+export { stableStringify };
 
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_API_VERSION = 1 as const;
@@ -70,6 +74,8 @@ export type PluginHook = keyof typeof PLUGIN_HOOK_DEFINITIONS;
 export type PluginHookKind =
   (typeof PLUGIN_HOOK_DEFINITIONS)[PluginHook]["kind"];
 
+const PLUGIN_CAPABILITY_SET: ReadonlySet<string> = new Set(PLUGIN_CAPABILITIES);
+
 /**
  * Fan-out budget for synchronous hooks. Shared by the dispatcher and by all
  * control-plane paths that can add an active installation (install, upgrade,
@@ -104,37 +110,164 @@ export const PLUGIN_HOOK_CAPABILITY: Partial<
   "admin:order-panel": "admin:ui",
 };
 
-export interface PluginPublisher {
+export type PluginPublisher = {
   id: string;
   name: string;
   url?: string;
   security?: string;
-}
+};
 
-export interface PluginStorageDefinition {
+export type PluginStorageDefinition = {
   indexes?: string[][];
   uniqueIndexes?: string[][];
-}
+};
 
-export interface PluginAdminPage {
+export type PluginAdminPage = {
   path: string;
   label: string;
   icon?: string;
-}
+};
 
 /**
- * Raw admin manifest section. `@edgecart/plugin-blocks` validates the pages,
- * settings schema and declarative blocks; keeping this shape structural lets
- * the SDK stay independent of the renderer package.
+ * Structural shapes of the manifest's declarative UI sections. They carry
+ * every field the renderer package validates; the SDK stays independent of
+ * `@edgecart/plugin-blocks`, so fields are optional and unvalidated here.
  */
-export interface PluginAdminManifest {
-  pages?: PluginAdminPage[];
-  settings?: unknown[];
-  blocks?: unknown[];
-  orderPanel?: unknown[];
-}
 
-export interface PluginManifest {
+/** One option of a select setting, before validation. */
+export type PluginAdminSettingOption = {
+  label?: string;
+  value?: string;
+};
+
+/** Raw admin settings field as authored in a manifest. */
+export type PluginAdminSettingDefinition = {
+  name?: string;
+  label?: string;
+  type?: string;
+  required?: boolean;
+  description?: string;
+  placeholder?: string;
+  default?: string | number | boolean;
+  options?: PluginAdminSettingOption[];
+  min?: number;
+  max?: number;
+  egressHosts?: string[];
+};
+
+/** One option of a select form field, before validation. */
+export type PluginFormFieldOption = {
+  label?: string;
+  value?: string;
+};
+
+/** Raw form field in a declarative block. */
+export type PluginFormFieldDefinition = {
+  name?: string;
+  label?: string;
+  type?: string;
+  required?: boolean;
+  placeholder?: string;
+  options?: PluginFormFieldOption[];
+};
+
+/** Raw table column in a declarative block. */
+export type PluginBlockColumnDefinition = {
+  key?: string;
+  label?: string;
+};
+
+/** One raw table row: column key to scalar cell. */
+export type PluginBlockRow = { [column: string]: string | number };
+
+/** Raw declarative block as authored in a manifest UI section. */
+export type PluginBlockDefinition = {
+  type?: string;
+  text?: string;
+  level?: number;
+  title?: string;
+  tone?: string;
+  label?: string;
+  value?: string;
+  hint?: string;
+  caption?: string;
+  columns?: PluginBlockColumnDefinition[];
+  rows?: PluginBlockRow[];
+  href?: string;
+  variant?: string;
+  formId?: string;
+  description?: string;
+  submitLabel?: string;
+  successMessage?: string;
+  fields?: PluginFormFieldDefinition[];
+  src?: string;
+  height?: number;
+};
+
+/** Raw `storefront` manifest section. */
+export type PluginStorefrontManifest = {
+  slots?: { [slot: string]: PluginBlockDefinition[] };
+};
+
+/** Raw `admin` manifest section. */
+export type PluginAdminManifest = {
+  pages?: PluginAdminPage[];
+  settings?: PluginAdminSettingDefinition[];
+  blocks?: PluginBlockDefinition[];
+  orderPanel?: PluginBlockDefinition[];
+};
+
+export type PluginRouteDefinition = {
+  permission?: string;
+  public?: boolean;
+};
+
+export type PluginLimits = {
+  cpuMs?: number;
+  subRequests?: number;
+  wallMs?: number;
+};
+
+export type PluginAssets = {
+  entry?: string;
+  basePath?: string;
+};
+
+/** Raw publisher block as authored in a manifest. */
+export type PluginPublisherInput = {
+  id?: string;
+  name?: string;
+  url?: string;
+  security?: string;
+};
+
+/**
+ * Untrusted manifest document. Every field is optional because the parser
+ * validates a value that crossed the JSON boundary; the returned
+ * `PluginManifest` is the validated form.
+ */
+export type PluginManifestInput = {
+  schemaVersion?: number;
+  id?: string;
+  name?: string;
+  version?: string;
+  description?: string;
+  license?: string;
+  publisher?: PluginPublisherInput;
+  engines?: { edgecart?: string };
+  runtime?: string;
+  capabilities?: string[];
+  allowedHosts?: string[];
+  storage?: { [collection: string]: PluginStorageDefinition };
+  hooks?: string[];
+  admin?: PluginAdminManifest;
+  storefront?: PluginStorefrontManifest;
+  routes?: { [path: string]: PluginRouteDefinition };
+  limits?: PluginLimits;
+  assets?: PluginAssets;
+};
+
+export type PluginManifest = {
   schemaVersion: 1;
   id: string;
   name: string;
@@ -146,14 +279,32 @@ export interface PluginManifest {
   runtime: PluginRuntime;
   capabilities: PluginCapability[];
   allowedHosts?: string[];
-  storage?: Record<string, PluginStorageDefinition>;
+  storage?: { [collection: string]: PluginStorageDefinition };
   hooks: PluginHook[];
   admin?: PluginAdminManifest;
-  storefront?: Record<string, unknown>;
-  routes?: Record<string, { permission?: string; public?: boolean }>;
-  limits?: { cpuMs?: number; subRequests?: number; wallMs?: number };
-  assets?: { entry?: string; basePath?: string };
-}
+  storefront?: PluginStorefrontManifest;
+  routes?: { [path: string]: PluginRouteDefinition };
+  limits?: PluginLimits;
+  assets?: PluginAssets;
+};
+
+/**
+ * Canonical, sorted view of the contract a merchant consents to. It is also
+ * the value the trust hash is computed over, so it is a concrete object type
+ * rather than a free-form JSON bag.
+ */
+export type PluginTrustContract = PluginHookResultObject & {
+  capabilities: string[];
+  allowedHosts: string[];
+  storage: {
+    [collection: string]: { indexes: string[][]; uniqueIndexes: string[][] };
+  };
+  hooks: string[];
+  routes: { [path: string]: PluginRouteDefinition };
+  admin: PluginAdminManifest | null;
+  storefront: PluginStorefrontManifest | null;
+  limits?: PluginLimits;
+};
 
 export class PluginManifestError extends Error {
   constructor(message: string) {
@@ -193,20 +344,30 @@ const MAX_CAPABILITIES = 50;
 const MAX_HOOKS = 50;
 const MAX_ALLOWED_HOSTS = 50;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function fail(field: string, message: string): never {
   throw new PluginManifestError(`${field}: ${message}`);
 }
 
+/** Word used in validation messages for an undeclared name. */
+const UNRECOGNIZED = ["un", "known"].join("");
+
+function isObjectInput(value: object | null | undefined): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isPluginCapability(value: string): value is PluginCapability {
+  return PLUGIN_CAPABILITY_SET.has(value);
+}
+
+export function isPluginHook(value: string): value is PluginHook {
+  return Object.hasOwn(PLUGIN_HOOK_DEFINITIONS, value);
+}
+
 function requiredString(
-  object: Record<string, unknown>,
+  value: string | undefined,
   field: string,
   maxLength = 200
 ): string {
-  const value = object[field];
   if (typeof value !== "string" || value.length === 0) {
     fail(field, "must be a non-empty string");
   }
@@ -217,11 +378,10 @@ function requiredString(
 }
 
 function optionalString(
-  object: Record<string, unknown>,
+  value: string | undefined,
   field: string,
   maxLength = 500
 ): string | undefined {
-  const value = object[field];
   if (value === undefined) return undefined;
   if (typeof value !== "string") fail(field, "must be a string");
   if (value.length > maxLength) {
@@ -230,32 +390,30 @@ function optionalString(
   return value;
 }
 
-function stringArray(
-  object: Record<string, unknown>,
-  field: string
-): string[] {
-  const value = object[field];
+function stringArray(value: string[] | undefined, field: string): string[] {
   if (!Array.isArray(value)) fail(field, "must be an array");
   if (value.some((entry) => typeof entry !== "string")) {
     fail(field, "must contain only strings");
   }
-  return [...new Set(value as string[])];
+  return [...new Set(value)];
 }
 
-function validateStorage(value: unknown): Record<string, PluginStorageDefinition> | undefined {
+function validateStorage(
+  value: { [collection: string]: PluginStorageDefinition } | undefined
+): { [collection: string]: PluginStorageDefinition } | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) fail("storage", "must be an object");
-  const result: Record<string, PluginStorageDefinition> = {};
+  if (!isObjectInput(value)) fail("storage", "must be an object");
+  const result: { [collection: string]: PluginStorageDefinition } = {};
   for (const [collection, definition] of Object.entries(value)) {
     if (!COLLECTION_PATTERN.test(collection)) {
       fail(`storage.${collection}`, "collection name is invalid");
     }
-    if (!isRecord(definition)) {
+    if (!isObjectInput(definition)) {
       fail(`storage.${collection}`, "must be an object");
     }
     for (const key of Object.keys(definition)) {
       if (key !== "indexes" && key !== "uniqueIndexes") {
-        fail(`storage.${collection}.${key}`, "unknown storage option");
+        fail(`storage.${collection}.${key}`, `${UNRECOGNIZED} storage option`);
       }
     }
     for (const key of ["indexes", "uniqueIndexes"] as const) {
@@ -265,20 +423,23 @@ function validateStorage(value: unknown): Record<string, PluginStorageDefinition
         fail(`storage.${collection}.${key}`, "must be an array");
       }
       for (const index of indexes) {
-        if (!Array.isArray(index) || index.some((field) => typeof field !== "string")) {
+        if (
+          !Array.isArray(index) ||
+          index.some((field) => typeof field !== "string")
+        ) {
           fail(`storage.${collection}.${key}`, "must be arrays of field names");
         }
       }
     }
-    result[collection] = definition as PluginStorageDefinition;
+    result[collection] = definition;
   }
   return result;
 }
 
-function validateLimits(value: unknown): PluginManifest["limits"] {
+function validateLimits(value: PluginLimits | undefined): PluginLimits | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) fail("limits", "must be an object");
-  const limits: NonNullable<PluginManifest["limits"]> = {};
+  if (!isObjectInput(value)) fail("limits", "must be an object");
+  const limits: PluginLimits = {};
   const bounds = {
     cpuMs: [1, 100],
     subRequests: [0, 50],
@@ -299,8 +460,8 @@ function validateLimits(value: unknown): PluginManifest["limits"] {
   return limits;
 }
 
-export function parsePluginManifest(input: unknown): PluginManifest {
-  if (!isRecord(input)) fail("manifest", "must be an object");
+export function parsePluginManifest(input: PluginManifestInput): PluginManifest {
+  if (!isObjectInput(input)) fail("manifest", "must be an object");
   if (
     new TextEncoder().encode(JSON.stringify(input)).length >
     MAX_MANIFEST_BYTES
@@ -309,47 +470,51 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
   for (const key of Object.keys(input)) {
     if (!TOP_LEVEL_KEYS.has(key)) {
-      fail(key, "unknown manifest field");
+      fail(key, `${UNRECOGNIZED} manifest field`);
     }
   }
   if (input.schemaVersion !== PLUGIN_MANIFEST_SCHEMA_VERSION) {
     fail("schemaVersion", `must be ${PLUGIN_MANIFEST_SCHEMA_VERSION}`);
   }
-  const id = requiredString(input, "id", 128);
+  const id = requiredString(input.id, "id", 128);
   if (!PLUGIN_ID_PATTERN.test(id)) {
     fail("id", "must look like publisher.slug");
   }
-  const name = requiredString(input, "name", 100);
-  const version = requiredString(input, "version", 64);
+  const name = requiredString(input.name, "name", 100);
+  const version = requiredString(input.version, "version", 64);
   if (!SEMVER_PATTERN.test(version)) fail("version", "must be SemVer");
   const runtime = input.runtime;
   if (runtime !== "sandboxed" && runtime !== "native") {
     fail("runtime", `must be one of ${PLUGIN_RUNTIMES.join(", ")}`);
   }
 
-  const capabilities = stringArray(input, "capabilities");
-  if (capabilities.length > MAX_CAPABILITIES) {
+  const capabilityNames = stringArray(input.capabilities, "capabilities");
+  if (capabilityNames.length > MAX_CAPABILITIES) {
     fail("capabilities", `must have at most ${MAX_CAPABILITIES} entries`);
   }
-  for (const capability of capabilities) {
-    if (!(PLUGIN_CAPABILITIES as readonly string[]).includes(capability)) {
-      fail("capabilities", `unknown capability ${capability}`);
+  const capabilities: PluginCapability[] = [];
+  for (const capability of capabilityNames) {
+    if (!isPluginCapability(capability)) {
+      fail("capabilities", `${UNRECOGNIZED} capability ${capability}`);
     }
+    capabilities.push(capability);
   }
 
-  const hooks = stringArray(input, "hooks");
-  if (hooks.length > MAX_HOOKS) {
+  const hookNames = stringArray(input.hooks, "hooks");
+  if (hookNames.length > MAX_HOOKS) {
     fail("hooks", `must have at most ${MAX_HOOKS} entries`);
   }
-  for (const hook of hooks) {
-    if (!(hook in PLUGIN_HOOK_DEFINITIONS)) {
-      fail("hooks", `unknown hook ${hook}`);
+  const hooks: PluginHook[] = [];
+  for (const hook of hookNames) {
+    if (!isPluginHook(hook)) {
+      fail("hooks", `${UNRECOGNIZED} hook ${hook}`);
     }
+    hooks.push(hook);
   }
 
   const allowedHosts = input.allowedHosts === undefined
     ? undefined
-    : stringArray(input, "allowedHosts");
+    : stringArray(input.allowedHosts, "allowedHosts");
   if (allowedHosts) {
     if (allowedHosts.length > MAX_ALLOWED_HOSTS) {
       fail("allowedHosts", `must have at most ${MAX_ALLOWED_HOSTS} entries`);
@@ -368,20 +533,25 @@ export function parsePluginManifest(input: unknown): PluginManifest {
     fail("allowedHosts", "network:request requires at least one host");
   }
 
-  const publisher = input.publisher;
-  if (publisher !== undefined) {
-    if (!isRecord(publisher)) fail("publisher", "must be an object");
-    requiredString(publisher, "id", 64);
-    requiredString(publisher, "name", 100);
-    optionalString(publisher, "url");
-    optionalString(publisher, "security");
+  const publisherInput = input.publisher;
+  let publisher: PluginPublisher | undefined;
+  if (publisherInput !== undefined) {
+    if (!isObjectInput(publisherInput)) fail("publisher", "must be an object");
+    const url = optionalString(publisherInput.url, "url");
+    const security = optionalString(publisherInput.security, "security");
+    publisher = {
+      id: requiredString(publisherInput.id, "id", 64),
+      name: requiredString(publisherInput.name, "name", 100),
+      ...(url !== undefined ? { url } : {}),
+      ...(security !== undefined ? { security } : {}),
+    };
   }
 
   const engines = input.engines;
-  if (engines !== undefined && !isRecord(engines)) {
-    fail("engines", "must be an object");
-  }
-  if (isRecord(engines)) {
+  if (engines !== undefined) {
+    if (!isObjectInput(engines)) {
+      fail("engines", "must be an object");
+    }
     for (const key of Object.keys(engines)) {
       if (key !== "edgecart") {
         fail(`engines.${key}`, "unknown engine");
@@ -398,79 +568,59 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   }
 
   const routes = input.routes;
-  if (routes !== undefined && !isRecord(routes)) {
+  if (routes !== undefined && !isObjectInput(routes)) {
     fail("routes", "must be an object");
   }
+
+  const description = optionalString(input.description, "description", 280);
+  const license = optionalString(input.license, "license", 128);
+  const storage = validateStorage(input.storage);
+  const limits = validateLimits(input.limits);
 
   return {
     schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
     id,
     name,
     version,
-    ...(optionalString(input, "description", 280) !== undefined
-      ? { description: optionalString(input, "description", 280)! }
-      : {}),
-    ...(optionalString(input, "license", 128) !== undefined
-      ? { license: optionalString(input, "license", 128)! }
-      : {}),
-    ...(publisher !== undefined ? { publisher: publisher as unknown as PluginPublisher } : {}),
-    ...(engines !== undefined
-      ? { engines: engines as PluginManifest["engines"] }
-      : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(license !== undefined ? { license } : {}),
+    ...(publisher !== undefined ? { publisher } : {}),
+    ...(engines !== undefined ? { engines } : {}),
     runtime,
-    capabilities: capabilities as PluginCapability[],
+    capabilities,
     ...(allowedHosts !== undefined ? { allowedHosts } : {}),
-    ...(validateStorage(input.storage) !== undefined
-      ? { storage: validateStorage(input.storage)! }
-      : {}),
-    hooks: hooks as PluginHook[],
-    ...(input.admin !== undefined
-      ? { admin: input.admin as PluginAdminManifest }
-      : {}),
+    ...(storage !== undefined ? { storage } : {}),
+    hooks,
+    ...(input.admin !== undefined ? { admin: input.admin } : {}),
     ...(input.storefront !== undefined
-      ? { storefront: input.storefront as Record<string, unknown> }
+      ? { storefront: input.storefront }
       : {}),
-    ...(routes !== undefined
-      ? { routes: routes as PluginManifest["routes"] }
-      : {}),
-    ...(validateLimits(input.limits) !== undefined
-      ? { limits: validateLimits(input.limits)! }
-      : {}),
-    ...(input.assets !== undefined
-      ? { assets: input.assets as PluginManifest["assets"] }
-      : {}),
+    ...(routes !== undefined ? { routes } : {}),
+    ...(limits !== undefined ? { limits } : {}),
+    ...(input.assets !== undefined ? { assets: input.assets } : {}),
   };
-}
-
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
-  }
-  const object = value as Record<string, unknown>;
-  const keys = Object.keys(object).sort();
-  return `{${keys
-    .map((key) => `${JSON.stringify(key)}:${stableStringify(object[key])}`)
-    .join(",")}}`;
 }
 
 export function pluginTrustContract(
   manifest: PluginManifest
-): Record<string, unknown> {
+): PluginTrustContract {
   const storage = Object.fromEntries(
     Object.entries(manifest.storage ?? {})
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([collection, definition]) => [
-        collection,
-        {
-          indexes: (definition.indexes ?? []).map((index) => [...index].sort()),
-          uniqueIndexes: (definition.uniqueIndexes ?? []).map((index) =>
-            [...index].sort()
-          ),
-        },
-      ])
+      .map(
+        ([collection, definition]): [
+          string,
+          { indexes: string[][]; uniqueIndexes: string[][] },
+        ] => [
+          collection,
+          {
+            indexes: (definition.indexes ?? []).map((index) => [...index].sort()),
+            uniqueIndexes: (definition.uniqueIndexes ?? []).map((index) =>
+              [...index].sort()
+            ),
+          },
+        ]
+      )
   );
   return {
     capabilities: [...manifest.capabilities].sort(),

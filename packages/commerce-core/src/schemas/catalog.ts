@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Catalog schema (Medusa v2 field semantics, D1 physical types).
@@ -37,7 +38,7 @@ export const productType = sqliteTable(
     value: text("value").notNull(),
     externalId: text("external_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -67,7 +68,7 @@ export const productCollection = sqliteTable(
     handle: text("handle").notNull(),
     externalId: text("external_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -108,7 +109,7 @@ export const productCategory = sqliteTable(
     externalId: text("external_id"),
     parentCategoryId: text("parent_category_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -138,7 +139,7 @@ export const productTag = sqliteTable(
     value: text("value").notNull(),
     externalId: text("external_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -188,7 +189,7 @@ export const product = sqliteTable(
     typeId: text("type_id").references(() => productType.id),
     collectionId: text("collection_id").references(() => productCollection.id),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -230,7 +231,7 @@ export const productOption = sqliteTable(
       .default(false)
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -260,7 +261,7 @@ export const productOptionValue = sqliteTable(
     value: text("value").notNull(),
     rank: integer("rank").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -310,7 +311,7 @@ export const productVariant = sqliteTable(
     height: real("height"),
     width: real("width"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     variantRank: integer("variant_rank").default(0).notNull(),
     thumbnail: text("thumbnail"),
@@ -354,7 +355,7 @@ export const productImage = sqliteTable(
     url: text("url").notNull(),
     rank: integer("rank").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

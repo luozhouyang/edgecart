@@ -5,6 +5,10 @@ import type {
   HostCartAdjustment,
   MerchantRuleSetDTO,
 } from "@edgecart/commerce";
+import type {
+  MerchantRuleDocumentInput,
+  MerchantRuleInput,
+} from "@edgecart/merchant-rules";
 import { useAdminRequest } from "@/hooks/use-admin-orders";
 
 export interface MerchantRuleSetListResponse {
@@ -39,8 +43,12 @@ export interface MerchantSimulationResponse {
   original_totals: MerchantTotals;
 }
 
+export type MerchantRuleDocumentRequest =
+  | MerchantRuleDocumentInput
+  | MerchantRuleInput[];
+
 export interface MerchantSimulationInput {
-  rules?: unknown;
+  rules?: MerchantRuleInput[];
   rule_set_id?: string;
   cart_id: string;
 }
@@ -85,7 +93,9 @@ export function useMerchantRules() {
     }
   }
 
-  async function saveDraft(document: unknown): Promise<MerchantRuleSetDTO> {
+  async function saveDraft(
+    document: MerchantRuleDocumentRequest
+  ): Promise<MerchantRuleSetDTO> {
     return run("save", async () => {
       const result = await requireRequest()<MerchantRuleSetResponse>(
         "/merchant-rules",

@@ -9,7 +9,12 @@ import type {
   pluginRelease,
   pluginReview,
   pluginUsage,
-} from "../schema/plugin";
+} from "../schemas/plugin";
+import type {
+  PluginManifestDocument,
+  PluginSettings,
+} from "../common/data";
+import type { MerchantRule } from "../common/merchant-rules";
 
 export type PluginReleaseRow = InferSelectModel<typeof pluginRelease>;
 export type PluginInstallationRow = InferSelectModel<
@@ -29,7 +34,7 @@ export interface PluginReleaseDTO {
   id: string;
   plugin_id: string;
   version: string;
-  manifest: Record<string, unknown>;
+  manifest: PluginManifestDocument;
   trust_hash: string;
   bundle_key: string;
   bundle_hash: string;
@@ -49,7 +54,7 @@ export interface PluginInstallationDTO {
   status: string;
   granted_capabilities: string[];
   trust_hash: string;
-  settings: Record<string, unknown>;
+  settings: PluginSettings;
   installed_by: string | null;
   last_error: string | null;
   disabled_at: string | null;
@@ -208,7 +213,7 @@ export interface MerchantRuleSetDTO {
   store_id: string;
   version: number;
   status: string;
-  rules: unknown[];
+  rules: MerchantRule[];
   created_by: string | null;
   created_at: string;
   updated_at: string;

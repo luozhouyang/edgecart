@@ -4,6 +4,7 @@ import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createCustomerGroupForStore,
+    type CreateCustomerGroupRequest,
     deletedResponse,
     deleteCustomerGroupForStore,
     entityResponse,
@@ -12,6 +13,8 @@ import {
     listCustomerGroupsForStore,
     listResponse,
     parseListParams,
+    type UpdateCustomerGroupMembersRequest,
+    type UpdateCustomerGroupRequest,
     updateCustomerGroupForStore,
     updateCustomerGroupMembersForStore,
 } from "@edgecart/commerce";
@@ -52,7 +55,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateCustomerGroupRequest>(c);
         const group = await createCustomerGroupForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -81,7 +84,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateCustomerGroupRequest>(c);
         const group = await updateCustomerGroupForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -128,7 +131,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateCustomerGroupMembersRequest>(c);
         const group = await updateCustomerGroupMembersForStore(
             c.get("db"),
             c.get("storeId")!,

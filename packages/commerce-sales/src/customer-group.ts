@@ -1,12 +1,12 @@
 import { and, asc, count, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   inChunks,
   CommerceError,
   ID_PREFIX,
   newId,
   mergeMetadata,
-  expectObject,
   optionalMetadata,
   optionalString,
   toCustomerGroupDTO,
@@ -15,18 +15,40 @@ import {
   customerGroupCustomer,
 } from "@edgecart/commerce-core";
 import type {
+  Metadata,
   ListParams,
   CommerceDatabase,
   CustomerGroupDTO,
   CustomerGroupRow,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface CustomerGroupListResult {
   customerGroups: CustomerGroupDTO[];
   count: number;
 }
 
-function parseGroupName(input: Record<string, unknown>): string {
+/** Raw customer group create payload; untrusted, so every field is optional. */
+export interface CreateCustomerGroupRequest {
+  name?: string;
+  metadata?: Metadata;
+}
+
+/** Raw customer group update payload; untrusted, so every field is optional. */
+export interface UpdateCustomerGroupRequest {
+  name?: string;
+  metadata?: Metadata;
+}
+
+/** Raw membership update payload; untrusted, so every field is optional. */
+export interface UpdateCustomerGroupMembersRequest {
+  add?: string[];
+  remove?: string[];
+}
+
+function parseGroupName(
+  input: CreateCustomerGroupRequest | UpdateCustomerGroupRequest
+): string {
   const name = optionalString(input, "name", { maxLength: 120 });
   if (name === undefined || !name.trim()) {
     throw new CommerceError("invalid_data", "name is required");
@@ -35,7 +57,7 @@ function parseGroupName(input: Record<string, unknown>): string {
 }
 
 function parseCustomerIds(
-  value: unknown,
+  value: string[] | undefined,
   field: string
 ): string[] {
   if (value === undefined) {
@@ -186,16 +208,16 @@ export async function getCustomerGroupForStore(
 export async function createCustomerGroupForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateCustomerGroupRequest
 ): Promise<CustomerGroupDTO> {
-  const input = expectObject(body);
+  assertRequestObject(body);
   const groupId = newId(ID_PREFIX.customerGroup);
 
   await db.insert(customerGroup).values({
     id: groupId,
     storeId,
-    name: parseGroupName(input),
-    metadata: optionalMetadata(input) ?? null,
+    name: parseGroupName(body),
+    metadata: optionalMetadata(body, "metadata") ?? null,
   });
 
   return await getCustomerGroupForStore(db, storeId, groupId);
@@ -205,23 +227,26 @@ export async function updateCustomerGroupForStore(
   db: CommerceDatabase,
   storeId: string,
   groupId: string,
-  body: unknown
+  body: UpdateCustomerGroupRequest
 ): Promise<CustomerGroupDTO> {
   const row = await getCustomerGroupRow(db, storeId, groupId);
-  const input = expectObject(body);
+  assertRequestObject(body);
 
-  const set: Record<string, unknown> = {};
-  if (input.name !== undefined) {
-    set.name = parseGroupName(input);
+  const set: Partial<typeof customerGroup.$inferInsert> = {};
+  if (body.name !== undefined) {
+    set.name = parseGroupName(body);
   }
-  if (input.metadata !== undefined) {
-    set.metadata = mergeMetadata(row.metadata, optionalMetadata(input) ?? null);
+  if (body.metadata !== undefined) {
+    set.metadata = mergeMetadata(
+      row.metadata,
+      optionalMetadata(body, "metadata") ?? null
+    );
   }
 
   if (Object.keys(set).length > 0) {
     await db
       .update(customerGroup)
-      .set(set as never)
+      .set(set)
       .where(
         and(
           eq(customerGroup.id, groupId),
@@ -258,7 +283,7 @@ export async function deleteCustomerGroupForStore(
           eq(customerGroupCustomer.storeId, storeId)
         )
       ),
-  ] as never);
+  ]);
 
   return groupId;
 }
@@ -294,16 +319,16 @@ export async function updateCustomerGroupMembersForStore(
   db: CommerceDatabase,
   storeId: string,
   groupId: string,
-  body: unknown
+  body: UpdateCustomerGroupMembersRequest
 ): Promise<CustomerGroupDTO> {
   await getCustomerGroupRow(db, storeId, groupId);
-  const input = expectObject(body);
-  const add = parseCustomerIds(input.add, "add");
-  const remove = parseCustomerIds(input.remove, "remove");
+  assertRequestObject(body);
+  const add = parseCustomerIds(body.add, "add");
+  const remove = parseCustomerIds(body.remove, "remove");
 
   await assertCustomersBelongToStore(db, storeId, add);
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (add.length > 0) {
     for (const part of chunkIds(add)) {
@@ -340,7 +365,10 @@ export async function updateCustomerGroupMembersForStore(
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   }
 
   return await getCustomerGroupForStore(db, storeId, groupId);

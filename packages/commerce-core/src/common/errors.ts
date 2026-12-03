@@ -1,3 +1,11 @@
+interface CaughtRecord {
+  name?: string;
+  type?: string;
+  message?: string;
+  code?: string;
+  cause?: CaughtRecord | string | number | boolean | null | undefined;
+}
+
 export type CommerceErrorType =
   | "invalid_data"
   | "not_found"
@@ -64,7 +72,19 @@ export function errorBody(
   };
 }
 
-export function isCommerceError(error: unknown): error is CommerceError {
+/**
+ * Narrows any thrown value to the enumerable fields used for error
+ * normalization. `catch` bindings are untyped at compile time, so callers can
+ * pass them here without an assertion.
+ */
+function caughtRecord<T>(value: T): CaughtRecord | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  return value as CaughtRecord;
+}
+
+export function isCommerceError<T>(error: T): error is T & CommerceError {
   return error instanceof CommerceError;
 }
 
@@ -73,19 +93,14 @@ export function isCommerceError(error: unknown): error is CommerceError {
  * calls reconstruct errors and drop the prototype, so `instanceof` fails even
  * though the enumerable `name`/`type`/`code`/`message` fields survive.
  */
-export function commerceErrorLike(error: unknown): CommerceError | null {
+export function commerceErrorLike<T>(error: T): CommerceError | null {
   if (error instanceof CommerceError) {
     return error;
   }
-  if (typeof error !== "object" || error === null) {
+  const candidate = caughtRecord(error);
+  if (!candidate) {
     return null;
   }
-  const candidate = error as {
-    name?: unknown;
-    type?: unknown;
-    message?: unknown;
-    code?: unknown;
-  };
   if (
     candidate.name !== "CommerceError" ||
     typeof candidate.type !== "string" ||
@@ -149,25 +164,23 @@ const CONSTRAINT_MESSAGES: {
  * message (for example `insufficient_stock`). Services use this to translate
  * or deliberately ignore database invariants they know about.
  */
-export function errorMatchesConstraint(
-  error: unknown,
+export function errorMatchesConstraint<T>(
+  error: T,
   message: string
 ): boolean {
-  let current: unknown = error;
+  let current = caughtRecord(error);
 
   for (let depth = 0; depth < 5; depth += 1) {
-    if (typeof current !== "object" || current === null) {
+    if (!current) {
       return false;
     }
 
-    const text = String(
-      (current as { message?: unknown }).message ?? ""
-    );
+    const text = String(current.message ?? "");
     if (text.includes(message)) {
       return true;
     }
 
-    current = (current as { cause?: unknown }).cause;
+    current = caughtRecord(current.cause);
   }
 
   return false;
@@ -178,7 +191,7 @@ export function errorMatchesConstraint(
  * invariants to API-facing errors. Returns null for unrelated errors so the
  * caller can fall back to generic error handling.
  */
-export function constraintError(error: unknown): CommerceError | null {
+export function constraintError<T>(error: T): CommerceError | null {
   for (const entry of CONSTRAINT_MESSAGES) {
     if (errorMatchesConstraint(error, entry.needle)) {
       return new CommerceError(entry.type, entry.message);
@@ -192,20 +205,18 @@ export function constraintError(error: unknown): CommerceError | null {
   return null;
 }
 
-export function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation<T>(error: T): boolean {
   // D1 wraps driver failures in `D1_ERROR` and nests the SQLite error under
   // `cause`, so walk the chain instead of only inspecting the top level.
-  let current: unknown = error;
+  let current = caughtRecord(error);
 
   for (let depth = 0; depth < 5; depth += 1) {
-    if (typeof current !== "object" || current === null) {
+    if (!current) {
       return false;
     }
 
-    const code = (current as { code?: unknown }).code;
-    const message = String(
-      (current as { message?: unknown }).message ?? ""
-    );
+    const code = current.code;
+    const message = String(current.message ?? "");
 
     // Trigger aborts also report SQLITE_CONSTRAINT; only unique/primary-key
     // constraint failures are safe to treat as a concurrent duplicate.
@@ -219,7 +230,7 @@ export function isUniqueViolation(error: unknown): boolean {
       return true;
     }
 
-    current = (current as { cause?: unknown }).cause;
+    current = caughtRecord(current.cause);
   }
 
   return false;

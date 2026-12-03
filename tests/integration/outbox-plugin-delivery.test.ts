@@ -17,8 +17,14 @@ import {
 import {
   installPluginRelease,
   publishPluginRelease,
+  type ActionHookInvocationInput,
+  type ActionHookRpcResult,
 } from "../../packages/plugin-runtime/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
+import type { Metadata, MetadataValue } from "../../packages/commerce/src/index.ts";
+
+/** One kernel call plus the event payload parsed back out of its JSON. */
+type KernelCall = ActionHookInvocationInput & { payload: Metadata };
 
 const storeId = "str_test";
 
@@ -59,24 +65,25 @@ async function seedOrderPlugin(db: Awaited<ReturnType<typeof seedPricedVariant>>
   return installation;
 }
 
+interface FakeKernel {
+  calls: KernelCall[];
+  invokeActionHook(
+    input: ActionHookInvocationInput
+  ): Promise<ActionHookRpcResult>;
+}
+
 function pluginKernel(
-  calls: unknown[],
+  calls: KernelCall[],
   outcome: "ok" | "fail" = "ok"
-): NonNullable<OutboxWorkerEnv["PLUGIN_KERNEL"]> {
+): FakeKernel {
   return {
-    async invokeHook(input) {
-      calls.push(input);
-      return {
-        results: [
-          {
-            installId: input.installId!,
-            ok: outcome === "ok",
-            ...(outcome === "fail"
-              ? { error: { code: "PLUGIN_ERROR", message: "boom" } }
-              : {}),
-          },
-        ],
-      };
+    calls,
+    async invokeActionHook(input): Promise<ActionHookRpcResult> {
+      const payload: Metadata = JSON.parse(input.payloadJson);
+      calls.push({ ...input, payload });
+      return outcome === "ok"
+        ? { status: "ok" }
+        : { status: "failed", error: "boom" };
     },
   };
 }
@@ -112,10 +119,10 @@ async function runTick(workerEnv: OutboxWorkerEnv) {
   const originalLog = console.log;
   const originalError = console.error;
   const logs: string[] = [];
-  console.log = (...args: unknown[]) => {
+  console.log = (...args: MetadataValue[]) => {
     logs.push(args.map(String).join(" "));
   };
-  console.error = (...args: unknown[]) => {
+  console.error = (...args: MetadataValue[]) => {
     logs.push(args.map(String).join(" "));
   };
   try {
@@ -127,7 +134,8 @@ async function runTick(workerEnv: OutboxWorkerEnv) {
   }
   return logs.map((line) => {
     try {
-      return JSON.parse(line) as Record<string, unknown>;
+      const entry: Metadata = JSON.parse(line);
+      return entry;
     } catch {
       return { line };
     }
@@ -144,9 +152,11 @@ describe("outbox plugin action delivery", () => {
     const installation = await seedOrderPlugin(db);
     await insertOrderCreatedEvent(env.DB);
 
-    const calls: unknown[] = [];
+    const calls: KernelCall[] = [];
     const workerEnv: OutboxWorkerEnv = {
-      ...(env as unknown as OutboxWorkerEnv),
+      ...env,
+      // The worker only calls `invokeActionHook`; the rest of the kernel
+      // Service surface is never exercised by this test double.
       PLUGIN_KERNEL: pluginKernel(calls),
     };
     const logs = await runTick(workerEnv);
@@ -186,7 +196,7 @@ describe("outbox plugin action delivery", () => {
     await insertOrderCreatedEvent(env.DB);
 
     const workerEnv: OutboxWorkerEnv = {
-      ...(env as unknown as OutboxWorkerEnv),
+      ...env,
       PLUGIN_KERNEL: pluginKernel([], "fail"),
     };
     const logs = await runTick(workerEnv);
@@ -207,9 +217,9 @@ describe("outbox plugin action delivery", () => {
     await insertOrderCreatedEvent(env.DB);
 
     const workerEnv: OutboxWorkerEnv = {
-      ...(env as unknown as OutboxWorkerEnv),
+      ...env,
       PLUGIN_KERNEL: {
-        async invokeHook() {
+        async invokeActionHook() {
           throw new Error("kernel unavailable");
         },
       },

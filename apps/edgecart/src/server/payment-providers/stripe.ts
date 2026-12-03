@@ -12,14 +12,26 @@ import {
     type PaymentWebhookVerificationInput,
 } from "@edgecart/commerce";
 import Stripe from "stripe";
+import type {
+    Metadata,
+    MetadataValue,
+    PaymentWebhookData,
+} from "@edgecart/commerce";
 
-function stringValue(value: unknown): string | null {
+function stringValue(value: MetadataValue | null | undefined): string | null {
     return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function intentIdFrom(
-    data: Record<string, unknown> | null
-): string {
+function stripeResourceId(
+    value: string | { id: string } | null | undefined
+): string | null {
+    if (typeof value === "string") {
+        return value.length > 0 ? value : null;
+    }
+    return value ? value.id : null;
+}
+
+function intentIdFrom(data: Metadata | null): string {
     const intentId = stringValue(data?.payment_intent_id);
     if (!intentId) {
         throw new CommerceError(
@@ -31,7 +43,7 @@ function intentIdFrom(
 }
 
 function toStripeMetadata(
-    metadata: Record<string, unknown> | null | undefined
+    metadata: Metadata | null | undefined
 ): Record<string, string> {
     const result: Record<string, string> = {};
     if (!metadata) {
@@ -132,9 +144,9 @@ export function createStripePaymentProvider(
                     payment_intent_id: intent.id,
                     provider_status: intent.status,
                     amount_received: intent.amount_received,
-                    latest_charge: stringValue(intent.latest_charge),
+                    latest_charge: stripeResourceId(intent.latest_charge),
                 },
-                captureReference: stringValue(intent.latest_charge) ?? intent.id,
+                captureReference: stripeResourceId(intent.latest_charge) ?? intent.id,
                 capturedAmount:
                     intent.status === "succeeded"
                         ? intent.amount_received
@@ -150,7 +162,7 @@ export function createStripePaymentProvider(
                 { amount_to_capture: context.amount },
                 { idempotencyKey: context.idempotencyKey }
             );
-            const charge = stringValue(intent.latest_charge);
+            const charge = stripeResourceId(intent.latest_charge);
 
             return {
                 reference: charge ?? intent.id,
@@ -187,7 +199,7 @@ export function createStripePaymentProvider(
                     provider: "stripe",
                     provider_status: refund.status,
                     refund_id: refund.id,
-                    payment_intent_id: stringValue(refund.payment_intent),
+                    payment_intent_id: stripeResourceId(refund.payment_intent),
                 },
             };
         },
@@ -251,11 +263,16 @@ export function createStripePaymentProvider(
                 );
             }
 
+            const data: PaymentWebhookData = JSON.parse(
+                JSON.stringify(event.data)
+            );
+            const raw: Metadata = JSON.parse(JSON.stringify(event));
+
             return {
                 id: event.id,
                 type: event.type,
-                data: event.data as unknown as PaymentWebhookEvent["data"],
-                raw: event as unknown as Record<string, unknown>,
+                data,
+                raw,
             };
         };
     }

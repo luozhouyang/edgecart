@@ -7,7 +7,7 @@ import { createStripePaymentProvider } from "./stripe";
  */
 export function resolvePaymentProvider(
     providerId: string,
-    env: CloudflareEnv
+    env: Env
 ): PaymentProvider | undefined {
     if (providerId === "stripe") {
         if (!env.STRIPE_SECRET_KEY) {

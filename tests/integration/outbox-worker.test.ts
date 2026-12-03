@@ -12,6 +12,7 @@ import worker, {
   type OutboxWorkerEnv,
 } from "../../apps/edgecart/workers/outbox/src/index.ts";
 import { resetDatabase } from "./helpers";
+import type { Metadata, MetadataValue } from "../../packages/commerce/src/index.ts";
 
 /**
  * The outbox worker runs against the real bindings: queue handlers go through
@@ -23,7 +24,7 @@ beforeEach(async () => {
   await resetDatabase();
 });
 
-const workerEnv = env as unknown as OutboxWorkerEnv;
+const workerEnv: OutboxWorkerEnv = env;
 
 /** Captures the worker's structured logs without touching the real console. */
 async function captureConsole(
@@ -34,10 +35,10 @@ async function captureConsole(
   const originalLog = console.log;
   const originalError = console.error;
 
-  console.log = (...args: unknown[]) => {
+  console.log = (...args: MetadataValue[]) => {
     logs.push(args.map((arg) => String(arg)).join(" "));
   };
-  console.error = (...args: unknown[]) => {
+  console.error = (...args: MetadataValue[]) => {
     errors.push(args.map((arg) => String(arg)).join(" "));
   };
 
@@ -51,7 +52,7 @@ async function captureConsole(
 }
 
 test("queue consumer acks valid and unknown event types with one log line each", async () => {
-  const batch = createMessageBatch("edgecart-outbox", [
+  const batch = createMessageBatch<MetadataValue>("edgecart-outbox", [
     {
       id: "msg_1",
       timestamp: Date.now(),
@@ -89,7 +90,7 @@ test("queue consumer acks valid and unknown event types with one log line each",
   expect(errors).toEqual([]);
   expect(logs.length).toBe(2);
 
-  const first = JSON.parse(logs[0]);
+  const first: Metadata = JSON.parse(logs[0]);
   expect(first.event).toBe("outbox.queue.delivered");
   expect(first.event_id).toBe("obx_1");
   expect(first.event_type).toBe("order.placed");
@@ -98,7 +99,7 @@ test("queue consumer acks valid and unknown event types with one log line each",
   expect(first.aggregate_id).toBe("order_1");
   expect(first.attempts).toBe(1);
 
-  const second = JSON.parse(logs[1]);
+  const second: Metadata = JSON.parse(logs[1]);
   expect(second.event_id).toBe("obx_2");
   expect(second.event_type).toBe("future.event");
   expect(second.store_id).toBe("store_2");
@@ -110,7 +111,7 @@ test("queue consumer acks valid and unknown event types with one log line each",
 });
 
 test("queue consumer throws on malformed payloads so they retry or DLQ", async () => {
-  const batch = createMessageBatch("edgecart-outbox", [
+  const batch = createMessageBatch<MetadataValue>("edgecart-outbox", [
     {
       id: "msg_ok",
       timestamp: Date.now(),
@@ -157,10 +158,10 @@ test("queue consumer throws on malformed payloads so they retry or DLQ", async (
   expect(result.retryBatch.retry).toBe(false);
 
   expect(errors.length).toBe(2);
-  const firstError = JSON.parse(errors[0]);
+  const firstError: Metadata = JSON.parse(errors[0]);
   expect(firstError.event).toBe("outbox.queue.invalid");
   expect(firstError.message_id).toBe("msg_missing_id");
-  const secondError = JSON.parse(errors[1]);
+  const secondError: Metadata = JSON.parse(errors[1]);
   expect(secondError.message_id).toBe("msg_not_object");
 });
 
@@ -222,20 +223,23 @@ test("scheduled handler drains pending outbox events into processed rows", async
     attempts: number;
     processed_at: number | null;
   }>();
-  expect(rows.results).toEqual([
+  expect(
+    rows.results.map(({ id, status, attempts }) => ({ id, status, attempts }))
+  ).toEqual([
     {
       id: "obx_sched_1",
       status: "processed",
       attempts: 1,
-      processed_at: expect.any(Number),
     },
     {
       id: "obx_sched_2",
       status: "processed",
       attempts: 1,
-      processed_at: expect.any(Number),
     },
   ]);
+  expect(
+    rows.results.every((row) => typeof row.processed_at === "number")
+  ).toBe(true);
 
   // No matching webhook endpoints: the delivery sweep still ran without
   // producing rows or failing the tick.
@@ -244,9 +248,9 @@ test("scheduled handler drains pending outbox events into processed rows", async
   ).first<{ count: number }>();
   expect(deliveries?.count).toBe(0);
 
-  const drainLog = logs.map((line) => JSON.parse(line)).find(
-    (line) => line.event === "outbox.drain"
-  );
+  const drainLog = logs
+    .map((line): Metadata => JSON.parse(line))
+    .find((line) => line.event === "outbox.drain");
   expect(drainLog).toMatchObject({
     stores: 1,
     drained: 2,
@@ -254,9 +258,9 @@ test("scheduled handler drains pending outbox events into processed rows", async
     error_count: 0,
     failed_store_ids: [],
   });
-  const deliverLog = logs.map((line) => JSON.parse(line)).find(
-    (line) => line.event === "webhook.deliver"
-  );
+  const deliverLog = logs
+    .map((line): Metadata => JSON.parse(line))
+    .find((line) => line.event === "webhook.deliver");
   expect(deliverLog).toMatchObject({ attempted: 0, delivered: 0, failed: 0 });
   // The drain, delivery sweep, and both purges succeed, so nothing is logged
   // as an error.
@@ -341,7 +345,7 @@ test("scheduled handler queues and sends the order confirmation email", async ()
   expect(delivery?.sent_at).not.toBeNull();
 
   const emailLog = logs
-    .map((line) => JSON.parse(line))
+    .map((line): Metadata => JSON.parse(line))
     .find((line) => line.event === "email.deliver");
   expect(emailLog).toMatchObject({
     provider: "cloudflare_email",

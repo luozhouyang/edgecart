@@ -1,4 +1,5 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   CommerceError,
   ID_PREFIX,
@@ -6,7 +7,6 @@ import {
   mergeMetadata,
   computeAggregateTotals,
   computeAmountTotals,
-  expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
@@ -39,7 +39,7 @@ import type {
   CartDTO,
   CartLineItemRow,
   CartRow,
-  CartTaxLineDTO,
+  ShippingMethodData,
 } from "@edgecart/commerce-core";
 
 import {
@@ -56,6 +56,7 @@ import {
   isProductVisibleInSalesChannels,
   resolvePriceForVariant,
 } from "@edgecart/commerce-catalog";
+import { assertRequestObject } from "./_request";
 
 /**
  * Upper bound for a single cart line's quantity. Promotions and totals are
@@ -68,7 +69,7 @@ export async function createCartForStore(
   db: CommerceDatabase,
   storeId: string,
   allowedSalesChannelIds: string[],
-  body: unknown
+  body: CreateCartRequest
 ): Promise<CartDTO> {
   const input = parseCreateCartInput(body);
 
@@ -183,8 +184,7 @@ export async function getCartForStore(
   ]);
 
   const items = itemRows.map((item) => {
-    const computedTax = (computedTaxLines.items.get(item.id) ??
-      []) as CartTaxLineDTO[];
+    const computedTax = computedTaxLines.items.get(item.id) ?? [];
     const computedAdjustments =
       computedPromotions.itemAdjustments.get(item.id) ?? [];
     return toCartLineItemDTO(
@@ -204,8 +204,7 @@ export async function getCartForStore(
   });
 
   const shippingMethods = methodRows.map((method) => {
-    const computedTax = (computedTaxLines.shippingMethods.get(method.id) ??
-      []) as CartTaxLineDTO[];
+    const computedTax = computedTaxLines.shippingMethods.get(method.id) ?? [];
     const computedAdjustments =
       computedPromotions.shippingAdjustments.get(method.id) ?? [];
     return toCartShippingMethodDTO(
@@ -241,13 +240,13 @@ export async function updateCartForStore(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: UpdateCartRequest
 ): Promise<CartDTO> {
   const row = await getCartRow(db, storeId, cartId);
   assertCartOpen(row);
   const input = parseUpdateCartInput(body);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof cart.$inferInsert> = {};
 
   if (input.email !== undefined) {
     set.email = input.email ? input.email.toLowerCase() : null;
@@ -284,7 +283,7 @@ export async function updateCartForStore(
     set.metadata = mergeMetadata(row.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (input.shippingAddress !== undefined) {
     if (input.shippingAddress === null) {
@@ -322,13 +321,14 @@ export async function updateCartForStore(
     statements.push(
       db
         .update(cart)
-        .set(set as never)
+        .set(set)
         .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)))
     );
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   }
 
   if (set.customerId !== undefined || set.regionId !== undefined) {
@@ -343,7 +343,7 @@ export async function addLineItemToCart(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown,
+  body: AddLineItemRequest,
   options: { salesChannelIds?: readonly string[] } = {}
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
@@ -550,7 +550,7 @@ export async function updateCartLineItem(
   storeId: string,
   cartId: string,
   lineId: string,
-  body: unknown
+  body: UpdateLineItemRequest
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
   assertCartOpen(cartRow);
@@ -638,7 +638,7 @@ export async function addCartShippingMethod(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: ShippingMethodRequest
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
   assertCartOpen(cartRow);
@@ -646,7 +646,7 @@ export async function addCartShippingMethod(
 
   let name = input.name;
   let amount = input.amount;
-  let shippingOptionData: Record<string, unknown> | null = null;
+  let shippingOptionData: ShippingMethodData | null = null;
 
   if (input.shippingOptionId) {
     const [option] = await db
@@ -759,7 +759,7 @@ export async function applyCartPromotion(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: ApplyPromotionRequest
 ): Promise<CartDTO> {
   await addPromotionToCartForStore(db, storeId, cartId, body);
   return await getCartForStore(db, storeId, cartId);
@@ -784,13 +784,13 @@ export async function setCartCustomer(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  body: unknown
+  body: CartCustomerRequest
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
   assertCartOpen(cartRow);
   const input = parseCartCustomerInput(body);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof cart.$inferInsert> = {};
   if (input.customerId !== undefined) {
     if (input.customerId) {
       const customerRow = await getCustomerById(
@@ -813,7 +813,7 @@ export async function setCartCustomer(
   if (Object.keys(set).length > 0) {
     await db
       .update(cart)
-      .set(set as never)
+      .set(set)
       .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)));
 
     if (set.customerId !== undefined) {
@@ -849,8 +849,9 @@ async function repriceCartLinesForStore(
     );
 
   const linesWithVariants = lines.filter(
-    (line) => line.variantId !== null
-  ) as ((typeof lines)[number] & { variantId: string })[];
+    (line): line is CartLineItemRow & { variantId: string } =>
+      line.variantId !== null
+  );
   if (linesWithVariants.length === 0) {
     return;
   }
@@ -863,7 +864,7 @@ async function repriceCartLinesForStore(
       )
     : [];
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   for (const line of linesWithVariants) {
     const price = await resolvePriceForVariant(
       db,
@@ -897,7 +898,8 @@ async function repriceCartLinesForStore(
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   }
 }
 
@@ -1132,7 +1134,7 @@ async function upsertCartAddress(
   existingAddressId: string | null,
   customerId: string | null,
   address: CartAddressInput,
-  statements: unknown[]
+  statements: BatchItem<"sqlite">[]
 ): Promise<string> {
   if (existingAddressId) {
     const [existing] = await db
@@ -1151,7 +1153,7 @@ async function upsertCartAddress(
       statements.push(
         db
           .update(cartAddress)
-          .set(address as never)
+          .set(address)
           .where(eq(cartAddress.id, existingAddressId))
       );
       return existingAddressId;
@@ -1164,8 +1166,8 @@ async function upsertCartAddress(
       id: addressId,
       storeId,
       customerId,
-      ...(address as object),
-    } as never)
+      ...address,
+    })
   );
   return addressId;
 }
@@ -1173,6 +1175,79 @@ async function upsertCartAddress(
 // ---------------------------------------------------------------------------
 // parsers
 // ---------------------------------------------------------------------------
+
+/** API body of `POST /carts`. All fields are untrusted and optional. */
+export interface CreateCartRequest {
+  region_id?: string;
+  customer_id?: string;
+  email?: string;
+  currency_code?: string;
+  locale?: string;
+  sales_channel_id?: string;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /carts/:id`. All fields are untrusted and optional. */
+export interface UpdateCartRequest {
+  email?: string | null;
+  locale?: string | null;
+  customer_id?: string | null;
+  region_id?: string | null;
+  metadata?: Metadata;
+  shipping_address?: CartAddressRequest | null;
+  billing_address?: CartAddressRequest | null;
+}
+
+/** Nested shipping/billing address on cart update. */
+export interface CartAddressRequest {
+  company?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  address_1?: string | null;
+  address_2?: string | null;
+  city?: string | null;
+  country_code?: string | null;
+  province?: string | null;
+  postal_code?: string | null;
+  phone?: string | null;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /carts/:id/line-items`. */
+export interface AddLineItemRequest {
+  variant_id?: string;
+  quantity?: number;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /carts/:id/line-items/:lineId`. */
+export interface UpdateLineItemRequest {
+  quantity?: number;
+}
+
+/** API body of `POST /carts/:id/shipping-methods`. */
+export interface ShippingMethodRequest {
+  name?: string;
+  description?: string;
+  amount?: number;
+  is_tax_inclusive?: boolean;
+  shipping_option_id?: string;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /carts/:id/customer`. */
+export interface CartCustomerRequest {
+  customer_id?: string | null;
+  email?: string | null;
+}
+
+/**
+ * API body of `POST /carts/:id/promotions`. Mirrors the request type owned by
+ * `@edgecart/commerce-sales`; that package does not re-export it.
+ */
+export interface ApplyPromotionRequest {
+  code?: string;
+}
 
 interface CreateCartInput {
   regionId?: string;
@@ -1232,184 +1307,163 @@ interface CartCustomerInput {
   email?: string | null;
 }
 
-function parseCreateCartInput(input: unknown): CreateCartInput {
-  const body = expectObject(input);
-  const metadata = optionalMetadata(body);
+function parseCreateCartInput(input: CreateCartRequest): CreateCartInput {
+  assertRequestObject(input);
+  const metadata = optionalMetadata(input, "metadata");
+  const regionId = optionalString(input, "region_id", { maxLength: 64 });
+  const customerId = optionalString(input, "customer_id", { maxLength: 64 });
+  const email = optionalString(input, "email", { maxLength: 320 });
+  const currencyCode = optionalString(input, "currency_code", {
+    maxLength: 3,
+  });
+  const locale = optionalString(input, "locale", { maxLength: 35 });
+  const salesChannelId = optionalString(input, "sales_channel_id", {
+    maxLength: 64,
+  });
 
   return {
-    ...(optionalString(body, "region_id", { maxLength: 64 }) !== undefined
-      ? { regionId: optionalString(body, "region_id", { maxLength: 64 }) }
-      : {}),
-    ...(optionalString(body, "customer_id", { maxLength: 64 }) !== undefined
-      ? { customerId: optionalString(body, "customer_id", { maxLength: 64 }) }
-      : {}),
-    ...(optionalString(body, "email", { maxLength: 320 }) !== undefined
-      ? { email: optionalString(body, "email", { maxLength: 320 }) }
-      : {}),
-    ...(optionalString(body, "currency_code", { maxLength: 3 }) !== undefined
-      ? {
-          currencyCode: optionalString(body, "currency_code", {
-            maxLength: 3,
-          }),
-        }
-      : {}),
-    ...(optionalString(body, "locale", { maxLength: 35 }) !== undefined
-      ? { locale: optionalString(body, "locale", { maxLength: 35 }) }
-      : {}),
-    ...(optionalString(body, "sales_channel_id", { maxLength: 64 }) !==
-    undefined
-      ? {
-          salesChannelId: optionalString(body, "sales_channel_id", {
-            maxLength: 64,
-          }),
-        }
-      : {}),
+    ...(regionId !== undefined ? { regionId } : {}),
+    ...(customerId !== undefined ? { customerId } : {}),
+    ...(email !== undefined ? { email } : {}),
+    ...(currencyCode !== undefined ? { currencyCode } : {}),
+    ...(locale !== undefined ? { locale } : {}),
+    ...(salesChannelId !== undefined ? { salesChannelId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseUpdateCartInput(input: unknown): UpdateCartInput {
-  const body = expectObject(input);
+function parseUpdateCartInput(input: UpdateCartRequest): UpdateCartInput {
+  assertRequestObject(input);
   const result: UpdateCartInput = {};
 
-  assignNullable(result, "email", body, "email", 320);
-  assignNullable(result, "locale", body, "locale", 35);
-  assignNullable(result, "customerId", body, "customer_id", 64);
-  assignNullable(result, "regionId", body, "region_id", 64);
+  assignNullable(result, "email", input.email, "email", 320);
+  assignNullable(result, "locale", input.locale, "locale", 35);
+  assignNullable(result, "customerId", input.customer_id, "customer_id", 64);
+  assignNullable(result, "regionId", input.region_id, "region_id", 64);
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
-  if (body.shipping_address !== undefined) {
+  if (input.shipping_address !== undefined) {
     result.shippingAddress =
-      body.shipping_address === null
+      input.shipping_address === null
         ? null
-        : parseCartAddress(body.shipping_address);
+        : parseCartAddress(input.shipping_address);
   }
-  if (body.billing_address !== undefined) {
+  if (input.billing_address !== undefined) {
     result.billingAddress =
-      body.billing_address === null
+      input.billing_address === null
         ? null
-        : parseCartAddress(body.billing_address);
+        : parseCartAddress(input.billing_address);
   }
 
   return result;
 }
 
-function parseAddLineItemInput(input: unknown): AddLineItemInput {
-  const body = expectObject(input);
+function parseAddLineItemInput(input: AddLineItemRequest): AddLineItemInput {
+  assertRequestObject(input);
   const quantity =
-    body.quantity === undefined
+    input.quantity === undefined
       ? 1
-      : parseQuantity(body, "quantity", 1);
-  const metadata = optionalMetadata(body);
+      : parseQuantity(input, "quantity", 1);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
-    variantId: requiredString(body, "variant_id", { maxLength: 64 }),
-    quantity: quantity as number,
+    variantId: requiredString(input, "variant_id", { maxLength: 64 }),
+    quantity,
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseUpdateLineItemInput(input: unknown): UpdateLineItemInput {
-  const body = expectObject(input);
+function parseUpdateLineItemInput(
+  input: UpdateLineItemRequest
+): UpdateLineItemInput {
+  assertRequestObject(input);
   return {
-    quantity: parseQuantity(body, "quantity", 1) as number,
+    quantity: parseQuantity(input, "quantity", 1),
   };
 }
 
-function parseShippingMethodInput(input: unknown): ShippingMethodInput {
-  const body = expectObject(input);
-  const metadata = optionalMetadata(body);
-  const name = optionalString(body, "name", { maxLength: 200 });
-  const description = optionalString(body, "description", { maxLength: 500 });
-  const shippingOptionId = optionalString(body, "shipping_option_id", {
+function parseShippingMethodInput(
+  input: ShippingMethodRequest
+): ShippingMethodInput {
+  assertRequestObject(input);
+  const metadata = optionalMetadata(input, "metadata");
+  const name = optionalString(input, "name", { maxLength: 200 });
+  const description = optionalString(input, "description", { maxLength: 500 });
+  const shippingOptionId = optionalString(input, "shipping_option_id", {
     maxLength: 64,
   });
 
   let amount: number | undefined;
-  if (body.amount !== undefined) {
+  if (input.amount !== undefined) {
     if (
-      typeof body.amount !== "number" ||
-      !Number.isInteger(body.amount) ||
-      body.amount < 0
+      typeof input.amount !== "number" ||
+      !Number.isInteger(input.amount) ||
+      input.amount < 0
     ) {
       throw new CommerceError(
         "invalid_data",
         "amount must be an integer >= 0"
       );
     }
-    amount = body.amount;
+    amount = input.amount;
   }
 
   return {
     ...(name !== undefined ? { name } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(amount !== undefined ? { amount } : {}),
-    isTaxInclusive: optionalBoolean(body, "is_tax_inclusive") ?? false,
+    isTaxInclusive: optionalBoolean(input, "is_tax_inclusive") ?? false,
     ...(shippingOptionId !== undefined ? { shippingOptionId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseCartCustomerInput(input: unknown): CartCustomerInput {
-  const body = expectObject(input);
+function parseCartCustomerInput(
+  input: CartCustomerRequest
+): CartCustomerInput {
+  assertRequestObject(input);
   const result: CartCustomerInput = {};
 
-  assignNullable(result, "customerId", body, "customer_id", 64);
-  assignNullable(result, "email", body, "email", 320);
+  assignNullable(result, "customerId", input.customer_id, "customer_id", 64);
+  assignNullable(result, "email", input.email, "email", 320);
 
   return result;
 }
 
-function parseCartAddress(input: unknown): CartAddressInput {
-  const body = expectObject(input, "address");
+function parseCartAddress(input: CartAddressRequest): CartAddressInput {
+  assertRequestObject(input, "address");
   const result: CartAddressInput = {};
 
-  const nullable = (
-    key: keyof CartAddressInput,
-    field: string,
-    maxLength?: number
-  ) => {
-    if (body[field] === undefined) {
-      return;
-    }
-    if (body[field] === null || body[field] === "") {
-      (result as Record<string, unknown>)[key] = null;
-      return;
-    }
-    (result as Record<string, unknown>)[key] =
-      optionalString(body, field, { maxLength }) ?? null;
-  };
-
-  nullable("company", "company", 200);
-  nullable("firstName", "first_name", 100);
-  nullable("lastName", "last_name", 100);
-  nullable("address1", "address_1", 500);
-  nullable("address2", "address_2", 500);
-  nullable("city", "city", 100);
-  nullable("countryCode", "country_code", 2);
-  nullable("province", "province", 100);
-  nullable("postalCode", "postal_code", 32);
-  nullable("phone", "phone", 32);
+  assignNullable(result, "company", input.company, "company", 200);
+  assignNullable(result, "firstName", input.first_name, "first_name", 100);
+  assignNullable(result, "lastName", input.last_name, "last_name", 100);
+  assignNullable(result, "address1", input.address_1, "address_1", 500);
+  assignNullable(result, "address2", input.address_2, "address_2", 500);
+  assignNullable(result, "city", input.city, "city", 100);
+  assignNullable(result, "countryCode", input.country_code, "country_code", 2);
+  assignNullable(result, "province", input.province, "province", 100);
+  assignNullable(result, "postalCode", input.postal_code, "postal_code", 32);
+  assignNullable(result, "phone", input.phone, "phone", 32);
 
   if (typeof result.countryCode === "string") {
     result.countryCode = result.countryCode.toUpperCase();
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
   return result;
 }
 
-function parseQuantity(
-  body: Record<string, unknown>,
-  field: string,
+function parseQuantity<T extends object, K extends keyof T & string>(
+  body: T,
+  field: K,
   minimum: number
 ): number {
   const value = body[field];
@@ -1432,20 +1486,34 @@ function parseQuantity(
   return value;
 }
 
-function assignNullable(
-  target: object,
-  key: string,
-  body: Record<string, unknown>,
+/**
+ * Assigns an optional, nullable string field during an update. `undefined`
+ * keeps the field untouched, `null` and `""` clear it, and any other value is
+ * trimmed and length-checked exactly like `optionalString`.
+ */
+function assignNullable<K extends string>(
+  target: Partial<Record<K, string | null>>,
+  key: K,
+  value: string | null | undefined,
   field: string,
   maxLength?: number
 ): void {
-  if (body[field] === undefined) {
+  if (value === undefined) {
     return;
   }
-  const store = target as Record<string, unknown>;
-  if (body[field] === null || body[field] === "") {
-    store[key] = null;
+  if (value === null || value === "") {
+    target[key] = null;
     return;
   }
-  store[key] = optionalString(body, field, { maxLength }) ?? null;
+  if (typeof value !== "string") {
+    throw new CommerceError("invalid_data", `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (maxLength && trimmed.length > maxLength) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must be at most ${maxLength} characters`
+    );
+  }
+  target[key] = trimmed;
 }

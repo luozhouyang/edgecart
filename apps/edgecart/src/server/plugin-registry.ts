@@ -5,7 +5,6 @@ import {
     toPluginUsageDTO,
     type CommerceDatabase,
     type PluginPublisherKeyDTO,
-    type PluginUsageDTO,
 } from "@edgecart/commerce";
 import {
     approvePluginRelease,
@@ -19,9 +18,11 @@ import {
     suspendPluginPublisher,
     yankPluginRelease,
 } from "@edgecart/plugin-registry";
+import type { PluginInstallationRpc } from "@edgecart/plugin-runtime";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import { requirePlatformAdmin } from "@/server/middlewares/platform-admin";
+import { pluginKernel } from "@/server/bindings";
 import { readTextLimited } from "@/server/http";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { and, eq, isNull } from "drizzle-orm";
@@ -60,35 +61,53 @@ const TRUST_HASH_MAX = 64;
 const MAX_GRANTED_CAPABILITIES = 50;
 const CAPABILITY_MAX = 64;
 
+interface CreatePublisherRequest {
+    name?: string;
+    email?: string | null;
+    homepage?: string | null;
+    public_key?: string;
+}
+
+interface CreatePublisherKeyRequest {
+    name?: string;
+}
+
+interface ReviewReleaseRequest {
+    note?: string | null;
+}
+
+interface UpgradeInstallRequest {
+    release_id?: string;
+    trust_hash?: string;
+    granted_capabilities?: string[];
+}
+
 function kernel(c: {
-    env: CloudflareEnv;
-}): PluginKernelBinding {
-    if (!c.env.PLUGIN_KERNEL) {
+    env: Env;
+}): Env["PLUGIN_KERNEL"] {
+    const binding = pluginKernel(c.env);
+    if (!binding) {
         throw new CommerceError(
             "not_allowed",
             "Plugin kernel is not configured"
         );
     }
-    return c.env.PLUGIN_KERNEL;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+    return binding;
 }
 
 /**
  * Reads a JSON object with a hard byte cap and an allow-list of fields. An
  * empty body is accepted for note-only review actions.
  */
-async function readBody(
+async function readBody<T extends object>(
     c: Context<HonoRuntimeContext>,
-    allowed: readonly string[]
-): Promise<Record<string, unknown>> {
+    allowed: readonly (keyof T & string)[]
+): Promise<Partial<T>> {
     // Streaming cap: a chunked request has no reliable Content-Length.
     const text = await readTextLimited(c, MAX_BODY_BYTES);
     if (text.trim().length === 0) return {};
 
-    let parsed: unknown;
+    let parsed: Partial<T>;
     try {
         parsed = JSON.parse(text);
     } catch {
@@ -97,14 +116,15 @@ async function readBody(
             "Request body must be valid JSON"
         );
     }
-    if (!isRecord(parsed)) {
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         throw new CommerceError(
             "invalid_data",
             "Request body must be an object"
         );
     }
+    const allowedFields = new Set<string>(allowed);
     for (const key of Object.keys(parsed)) {
-        if (!allowed.includes(key)) {
+        if (!allowedFields.has(key)) {
             throw new CommerceError(
                 "invalid_data",
                 `Unknown request field: ${key}`
@@ -115,11 +135,10 @@ async function readBody(
 }
 
 function requiredString(
-    body: Record<string, unknown>,
+    value: string | undefined,
     field: string,
     maxLength: number
 ): string {
-    const value = body[field];
     if (typeof value !== "string" || value.trim().length === 0) {
         throw new CommerceError(
             "invalid_data",
@@ -137,11 +156,10 @@ function requiredString(
 }
 
 function optionalString(
-    body: Record<string, unknown>,
+    value: string | null | undefined,
     field: string,
     maxLength: number
 ): string | null {
-    const value = body[field];
     if (value === undefined || value === null || value === "") return null;
     if (typeof value !== "string") {
         throw new CommerceError("invalid_data", `${field} must be a string`);
@@ -156,26 +174,32 @@ function optionalString(
 }
 
 function stringArrayField(
-    body: Record<string, unknown>,
+    value: string[] | undefined,
     field: string
 ): string[] {
-    const value = body[field];
-    if (
-        !Array.isArray(value) ||
-        value.some((entry) => typeof entry !== "string")
-    ) {
+    if (!Array.isArray(value)) {
         throw new CommerceError(
             "invalid_data",
             `${field} must be an array of strings`
         );
     }
-    if (value.length > MAX_GRANTED_CAPABILITIES) {
+    const result: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "string") {
+            throw new CommerceError(
+                "invalid_data",
+                `${field} must be an array of strings`
+            );
+        }
+        result.push(entry);
+    }
+    if (result.length > MAX_GRANTED_CAPABILITIES) {
         throw new CommerceError(
             "invalid_data",
             `${field} must have at most ${MAX_GRANTED_CAPABILITIES} entries`
         );
     }
-    for (const entry of value as string[]) {
+    for (const entry of result) {
         if (entry.length === 0 || entry.length > CAPABILITY_MAX) {
             throw new CommerceError(
                 "invalid_data",
@@ -183,7 +207,7 @@ function stringArrayField(
             );
         }
     }
-    return value as string[];
+    return result;
 }
 
 function integerQuery(
@@ -261,17 +285,21 @@ router.post(
     requireSession,
     requirePlatformAdmin,
     async (c) => {
-        const body = await readBody(c, [
+        const body = await readBody<CreatePublisherRequest>(c, [
             "name",
             "email",
             "homepage",
             "public_key",
         ]);
         const publisher = await createPluginPublisher(c.get("db"), {
-            name: requiredString(body, "name", NAME_MAX),
-            email: optionalString(body, "email", EMAIL_MAX),
-            homepage: optionalString(body, "homepage", HOMEPAGE_MAX),
-            publicKey: requiredString(body, "public_key", PUBLIC_KEY_MAX),
+            name: requiredString(body.name, "name", NAME_MAX),
+            email: optionalString(body.email, "email", EMAIL_MAX),
+            homepage: optionalString(body.homepage, "homepage", HOMEPAGE_MAX),
+            publicKey: requiredString(
+                body.public_key,
+                "public_key",
+                PUBLIC_KEY_MAX
+            ),
         });
         return c.json({ publisher }, 201);
     }
@@ -282,11 +310,11 @@ router.post(
     requireSession,
     requirePlatformAdmin,
     async (c) => {
-        const body = await readBody(c, ["name"]);
+        const body = await readBody<CreatePublisherKeyRequest>(c, ["name"]);
         const created = await createPluginPublisherKey(
             c.get("db"),
             c.req.param("id"),
-            requiredString(body, "name", NAME_MAX)
+            requiredString(body.name, "name", NAME_MAX)
         );
         // One-time raw key: do not cache and do not let the generic
         // idempotency middleware persist it in a response body.
@@ -345,13 +373,13 @@ router.post(
     requireSession,
     requirePlatformAdmin,
     async (c) => {
-        const body = await readBody(c, ["note"]);
+        const body = await readBody<ReviewReleaseRequest>(c, ["note"]);
         const decision = await approvePluginRelease(
             c.get("db"),
             c.req.param("id"),
             {
                 reviewerId: c.get("session")?.user.id,
-                note: optionalString(body, "note", NOTE_MAX),
+                note: optionalString(body.note, "note", NOTE_MAX),
             }
         );
         return c.json(decision);
@@ -363,13 +391,13 @@ router.post(
     requireSession,
     requirePlatformAdmin,
     async (c) => {
-        const body = await readBody(c, ["note"]);
+        const body = await readBody<ReviewReleaseRequest>(c, ["note"]);
         const decision = await rejectPluginRelease(
             c.get("db"),
             c.req.param("id"),
             {
                 reviewerId: c.get("session")?.user.id,
-                note: optionalString(body, "note", NOTE_MAX),
+                note: optionalString(body.note, "note", NOTE_MAX),
             }
         );
         return c.json(decision);
@@ -407,22 +435,26 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readBody(c, [
+        const body = await readBody<UpgradeInstallRequest>(c, [
             "release_id",
             "trust_hash",
             "granted_capabilities",
         ]);
-        const installation = await kernel(c).upgradeInstall({
+        const installation: PluginInstallationRpc = await kernel(c).upgradeInstall({
             storeId: c.get("storeId")!,
             installId: c.req.param("installId"),
             releaseId: requiredString(
-                body,
+                body.release_id,
                 "release_id",
                 RELEASE_ID_MAX
             ),
-            trustHash: requiredString(body, "trust_hash", TRUST_HASH_MAX),
+            trustHash: requiredString(
+                body.trust_hash,
+                "trust_hash",
+                TRUST_HASH_MAX
+            ),
             grantedCapabilities: stringArrayField(
-                body,
+                body.granted_capabilities,
                 "granted_capabilities"
             ),
             actorId: c.get("session")?.user.id,
@@ -456,7 +488,7 @@ router.get(
             );
         return c.json({
             period,
-            usage: rows.map(toPluginUsageDTO) as PluginUsageDTO[],
+            usage: rows.map(toPluginUsageDTO),
         });
     }
 );

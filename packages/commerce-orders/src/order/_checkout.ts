@@ -14,6 +14,8 @@ import {
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  Metadata,
+  MetadataValue,
   OrderPaymentStatus,
   CartLineItemDTO,
   OrderDTO,
@@ -121,30 +123,35 @@ export function resolveInitialPaymentStatus(
   return "not_paid";
 }
 
-export interface OrderInventoryAllocation {
+export type OrderInventoryAllocation = {
   item_id: string;
   inventory_item_id: string;
   location_id: string;
   quantity: number;
   allow_backorder?: boolean;
+};
+
+function isOrderInventoryAllocation(
+  entry: MetadataValue
+): entry is OrderInventoryAllocation {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    !Array.isArray(entry) &&
+    typeof entry.item_id === "string" &&
+    typeof entry.inventory_item_id === "string" &&
+    typeof entry.location_id === "string" &&
+    typeof entry.quantity === "number"
+  );
 }
 
 export function readOrderAllocations(
-  data: Record<string, unknown> | null
+  data: Metadata | null
 ): OrderInventoryAllocation[] {
   if (!data || !Array.isArray(data.inventory_allocations)) {
     return [];
   }
-  return (data.inventory_allocations as unknown[]).filter(
-    (entry): entry is OrderInventoryAllocation =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as OrderInventoryAllocation).item_id === "string" &&
-      typeof (entry as OrderInventoryAllocation).inventory_item_id ===
-        "string" &&
-      typeof (entry as OrderInventoryAllocation).location_id === "string" &&
-      typeof (entry as OrderInventoryAllocation).quantity === "number"
-  );
+  return data.inventory_allocations.filter(isOrderInventoryAllocation);
 }
 
 export interface ReservationPlan {

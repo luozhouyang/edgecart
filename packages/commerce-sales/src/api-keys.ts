@@ -8,13 +8,13 @@ import {
   isNull,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   inChunks,
   CommerceError,
   isUniqueViolation,
   ID_PREFIX,
   newId,
-  expectObject,
   optionalEnum,
   requiredString,
   toApiKeyDTO,
@@ -33,10 +33,18 @@ import type {
 } from "@edgecart/commerce-core";
 
 import { assertSalesChannelsForStore, ensureDefaultSalesChannel } from "./sales-channels";
+import { assertRequestObject } from "./_request";
 
 export interface ApiKeyListResult {
   apiKeys: ApiKeyDTO[];
   count: number;
+}
+
+/** Raw API key create payload; untrusted, so every field is optional. */
+export interface CreateApiKeyRequest {
+  title?: string;
+  type?: ApiKeyType;
+  sales_channel_ids?: string[];
 }
 
 export interface AuthenticatedPublishableKey {
@@ -82,7 +90,7 @@ export async function createApiKeyForStore(
   db: CommerceDatabase,
   storeId: string,
   userId: string,
-  body: unknown
+  body: CreateApiKeyRequest
 ): Promise<ApiKeyCreatedDTO> {
   const input = parseCreateApiKeyInput(body);
 
@@ -106,7 +114,7 @@ export async function createApiKeyForStore(
   const keyId = newId(ID_PREFIX.apiKey);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(apiKey).values({
         id: keyId,
         storeId,
@@ -131,7 +139,10 @@ export async function createApiKeyForStore(
       );
     }
 
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -242,7 +253,7 @@ export async function deleteApiKeyForStore(
       .update(apiKey)
       .set({ deletedAt: new Date(), revokedAt: new Date() })
       .where(and(eq(apiKey.id, keyId), eq(apiKey.storeId, storeId))),
-  ] as never);
+  ]);
 
   return keyId;
 }
@@ -331,24 +342,24 @@ async function loadKeyChannels(
   return result;
 }
 
-function parseCreateApiKeyInput(input: unknown): {
+function parseCreateApiKeyInput(input: CreateApiKeyRequest): {
   title: string;
   type: ApiKeyType;
   salesChannelIds: string[];
 } {
-  const body = expectObject(input);
-  const title = requiredString(body, "title", { maxLength: 200 });
-  const type = optionalEnum(body, "type", API_KEY_TYPES) ?? "publishable";
+  assertRequestObject(input);
+  const title = requiredString(input, "title", { maxLength: 200 });
+  const type = optionalEnum(input, "type", API_KEY_TYPES) ?? "publishable";
   const salesChannelIds = parseStringArray(
-    body.sales_channel_ids,
+    input.sales_channel_ids,
     "sales_channel_ids"
   );
 
   return { title, type, salesChannelIds };
 }
 
-function parseStringArray(value: unknown, field: string): string[] {
-  if (value === undefined || value === null) {
+function parseStringArray(value: string[] | undefined, field: string): string[] {
+  if (value == null) {
     return [];
   }
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
@@ -360,7 +371,7 @@ function parseStringArray(value: unknown, field: string): string[] {
   return Array.from(
     new Set(
       value
-        .map((item) => (item as string).trim())
+        .map((item) => item.trim())
         .filter(Boolean)
     )
   );

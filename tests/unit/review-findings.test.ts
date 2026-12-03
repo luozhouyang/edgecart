@@ -66,7 +66,7 @@ test("tax-inclusive adjustments are normalized to the line tax basis", () => {
 });
 
 test("automatic_taxes=false does not apply region rates", async () => {
-  const db = {} as unknown as CommerceDatabase;
+  const db = {} as CommerceDatabase;
 
   const lines = await calculateCartTaxLinesForStore(
     db,

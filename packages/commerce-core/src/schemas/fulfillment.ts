@@ -11,6 +11,12 @@ import { stockLocation } from "./inventory";
 import { order, orderLineItem } from "./order";
 import { region } from "./region";
 import { store } from "./store";
+import type {
+  FulfillmentData,
+  GeoZone,
+  ShippingOptionData,
+} from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Fulfillment module (Medusa v2 field semantics).
@@ -41,7 +47,7 @@ export const fulfillmentSet = sqliteTable(
     name: text("name").notNull(),
     type: text("type").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -73,11 +79,11 @@ export const serviceZone = sqliteTable(
       .references(() => fulfillmentSet.id, { onDelete: "cascade" }),
     /** Geo zones: [{ type: "country", country_code: "us" }] */
     geoZones: text("geo_zones", { mode: "json" })
-      .$type<Record<string, unknown>[]>()
+      .$type<GeoZone[]>()
       .default([])
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -107,7 +113,7 @@ export const shippingProfile = sqliteTable(
     name: text("name").notNull(),
     type: text("type").default("default").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -137,7 +143,7 @@ export const shippingOptionType = sqliteTable(
     description: text("description"),
     code: text("code").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -165,7 +171,7 @@ export const shippingOption = sqliteTable(
       .references(() => store.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     priceType: text("price_type").default("flat").notNull(),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<ShippingOptionData>(),
     serviceZoneId: text("service_zone_id").references(() => serviceZone.id, {
       onDelete: "set null",
     }),
@@ -179,7 +185,7 @@ export const shippingOption = sqliteTable(
       { onDelete: "set null" }
     ),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -218,7 +224,7 @@ export const shippingOptionPrice = sqliteTable(
     /** Integer minor units. */
     amount: integer("amount").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -257,7 +263,7 @@ export const fulfillmentAddress = sqliteTable(
     postalCode: text("postal_code"),
     phone: text("phone"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -293,7 +299,7 @@ export const fulfillment = sqliteTable(
     requiresShipping: integer("requires_shipping", { mode: "boolean" })
       .default(true)
       .notNull(),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<FulfillmentData>(),
     deliveryAddressId: text("delivery_address_id").references(
       () => fulfillmentAddress.id,
       { onDelete: "set null" }
@@ -305,7 +311,7 @@ export const fulfillment = sqliteTable(
     markedShippedBy: text("marked_shipped_by"),
     createdBy: text("created_by"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -338,7 +344,7 @@ export const fulfillmentItem = sqliteTable(
       .references(() => orderLineItem.id, { onDelete: "cascade" }),
     quantity: integer("quantity").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -371,7 +377,7 @@ export const fulfillmentLabel = sqliteTable(
     trackingUrl: text("tracking_url"),
     labelUrl: text("label_url"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

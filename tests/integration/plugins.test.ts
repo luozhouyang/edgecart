@@ -10,8 +10,12 @@ import {
 } from "../../packages/commerce-core/src/index.ts";
 import {
   computePluginTrustHash,
+  isPluginHookResultObject,
   parsePluginManifest,
+  type PluginHookResultValue,
   type PluginManifest,
+  type PluginSettings,
+  type PluginStorageValue,
 } from "../../packages/plugin-sdk/src/index.ts";
 import { REDACTED_SETTING_VALUE } from "../../packages/plugin-blocks/src/index.ts";
 import {
@@ -35,6 +39,16 @@ import {
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 const TOKEN_SECRET = "test-plugin-token-secret";
+
+/**
+ * A JavaScript caller can pass anything to the storage boundary; the runtime
+ * validates the value and must reject a non-JSON `undefined`.
+ */
+function untrustedStorageValue(
+  value: PluginStorageValue | undefined
+): PluginStorageValue {
+  return value as PluginStorageValue;
+}
 
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -199,7 +213,13 @@ describe("plugin releases and installations", () => {
     });
 
     await expect(
-      putPluginKv(db, installed.id, storeId, "undefined", undefined)
+      putPluginKv(
+        db,
+        installed.id,
+        storeId,
+        "undefined",
+        untrustedStorageValue(undefined)
+      )
     ).rejects.toMatchObject({ type: "invalid_data" });
 
     // 30k CJK characters are ~90 KB in UTF-8 but only 30k UTF-16 units; the
@@ -331,7 +351,7 @@ describe("plugin releases and installations", () => {
       trustHash: release.trust_hash,
     });
 
-    let limits: unknown;
+    let limits: Parameters<PluginRunner["run"]>[0]["limits"] | undefined;
     await invokePluginHook({
       db,
       storeId,
@@ -661,7 +681,7 @@ describe("plugin releases and installations", () => {
       (await listPluginInstallations(db, storeId))[0].settings
     ).toEqual(updated.settings);
 
-    let config: unknown;
+    let config: PluginSettings | undefined;
     await invokePluginHook({
       db,
       storeId,
@@ -981,7 +1001,11 @@ describe("plugin hook dispatch", () => {
       subject: { cartId: "cart_test" },
     });
 
-    expect((result.value as { adjustments: unknown[] }).adjustments).toHaveLength(1);
+    if (!isPluginHookResultObject(result.value)) {
+      throw new Error("expected the cart hook to return an object value");
+    }
+    const adjustments: PluginHookResultValue = result.value.adjustments;
+    expect(adjustments).toHaveLength(1);
     expect(result.errors).toHaveLength(0);
 
     const rows = await db

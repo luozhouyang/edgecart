@@ -34,6 +34,7 @@ import type {
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   findIdempotency,
   IDEMPOTENCY_LOCK_MS,
@@ -297,7 +298,7 @@ async function performCheckout(
     ? newId(ID_PREFIX.orderAddress)
     : null;
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(cartTable)
       .set({ completedAt: now })
@@ -559,7 +560,7 @@ async function performCheckout(
       storeId,
       orderId,
       version: 1,
-      totals: totals as unknown as Record<string, unknown>,
+      totals,
     })
   );
 
@@ -638,7 +639,10 @@ async function performCheckout(
   try {
     // D1 batch() is atomic: cart completion, order rows and reservations
     // either all commit or all roll back.
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       const existing = await getOrderByCartId(db, storeId, cartId);

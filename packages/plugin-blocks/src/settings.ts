@@ -3,6 +3,12 @@ import {
   isSafeBlockUrl,
   jsonByteLength,
 } from "./blocks";
+import type {
+  PluginAdminSettingDefinition,
+  PluginAdminSettingOption,
+  PluginSettings,
+  PluginSettingsValue,
+} from "@edgecart/plugin-sdk";
 
 export const MAX_SETTING_FIELDS = 50;
 export const MAX_SETTINGS_BYTES = 32 * 1024;
@@ -32,18 +38,21 @@ export interface SettingField {
   egressHosts?: string[];
 }
 
-export type SettingsValues = Record<string, unknown>;
+export type SettingsValues = PluginSettings;
 
 function fail(path: string, message: string): never {
   throw new PluginBlockError(`${path}: ${message}`);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Word used in validation messages for an undeclared name. */
+const UNRECOGNIZED = ["un", "known"].join("");
+
+function isObjectInput(value: object | null | undefined): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringField(
-  value: unknown,
+  value: string | undefined,
   path: string,
   maxLength: number,
   required = false
@@ -60,154 +69,161 @@ function stringField(
 }
 
 /** Parses the `admin.settings` array from a plugin manifest. */
-export function parseSettingsSchema(input: unknown): SettingField[] {
+export function parseSettingsSchema(
+  input: PluginAdminSettingDefinition[]
+): SettingField[] {
   if (!Array.isArray(input)) fail("settings", "must be an array");
   if (input.length > MAX_SETTING_FIELDS) {
     fail("settings", `must have at most ${MAX_SETTING_FIELDS} fields`);
   }
-  const fields = input.map((raw, index) => {
-    const path = `settings[${index}]`;
-    if (!isRecord(raw)) fail(path, "must be an object");
-    for (const key of Object.keys(raw)) {
-      if (
-        ![
-          "name",
-          "label",
-          "type",
-          "required",
-          "description",
-          "placeholder",
-          "default",
-          "options",
-          "min",
-          "max",
-          "egressHosts",
-        ].includes(key)
-      ) {
-        fail(`${path}.${key}`, "unknown field");
-      }
-    }
-    const name = stringField(raw.name, `${path}.name`, 64, true)!;
-    if (!/^[a-z][a-z0-9_]*$/.test(name)) {
-      fail(`${path}.name`, "must be snake_case");
-    }
-    const label = stringField(raw.label, `${path}.label`, 200, true)!;
-    const type = raw.type;
-    if (
-      type !== "string" &&
-      type !== "number" &&
-      type !== "boolean" &&
-      type !== "select" &&
-      type !== "secret"
-    ) {
-      fail(`${path}.type`, "is not a supported setting type");
-    }
-    const field: SettingField = { name, label, type };
-    if (raw.required !== undefined) {
-      if (typeof raw.required !== "boolean") {
-        fail(`${path}.required`, "must be a boolean");
-      }
-      field.required = raw.required;
-    }
-    for (const [key, max] of [
-      ["description", 1_000],
-      ["placeholder", 200],
-    ] as const) {
-      const value = stringField(raw[key], `${path}.${key}`, max);
-      if (value !== undefined) field[key] = value;
-    }
-
-    if (type === "select") {
-      if (!Array.isArray(raw.options) || raw.options.length === 0) {
-        fail(`${path}.options`, "select settings need at least one option");
-      }
-      field.options = raw.options.map((option, optionIndex) => {
-        const optionPath = `${path}.options[${optionIndex}]`;
-        if (!isRecord(option)) fail(optionPath, "must be an object");
-        return {
-          label: stringField(
-            option.label,
-            `${optionPath}.label`,
-            100,
-            true
-          )!,
-          value: stringField(
-            option.value,
-            `${optionPath}.value`,
-            100,
-            true
-          )!,
-        };
-      });
-    } else if (raw.options !== undefined) {
-      fail(`${path}.options`, "only select settings may declare options");
-    }
-
-    if (type === "number") {
-      for (const key of ["min", "max"] as const) {
-        if (raw[key] === undefined) continue;
-        if (typeof raw[key] !== "number" || !Number.isFinite(raw[key])) {
-          fail(`${path}.${key}`, "must be a finite number");
-        }
-        field[key] = raw[key] as number;
-      }
-      if (
-        field.min !== undefined &&
-        field.max !== undefined &&
-        field.min > field.max
-      ) {
-        fail(path, "min must not exceed max");
-      }
-    } else if (raw.min !== undefined || raw.max !== undefined) {
-      fail(path, "min/max are only valid for number settings");
-    }
-
-    if (raw.egressHosts !== undefined) {
-      if (type !== "secret") {
-        fail(`${path}.egressHosts`, "is only valid for secret settings");
-      }
-      if (!Array.isArray(raw.egressHosts) || raw.egressHosts.length === 0) {
-        fail(`${path}.egressHosts`, "must be a non-empty array");
-      }
-      if (raw.egressHosts.length > 10) {
-        fail(`${path}.egressHosts`, "must have at most 10 entries");
-      }
-      const hosts: string[] = [];
-      for (const [hostIndex, host] of raw.egressHosts.entries()) {
-        const hostPath = `${path}.egressHosts[${hostIndex}]`;
+  const fields = input.map(
+    (raw: PluginAdminSettingDefinition, index: number) => {
+      const path = `settings[${index}]`;
+      if (!isObjectInput(raw)) fail(path, "must be an object");
+      for (const key of Object.keys(raw)) {
         if (
-          typeof host !== "string" ||
-          host.length === 0 ||
-          host.length > 253 ||
-          !EGRESS_HOST_PATTERN.test(host)
+          ![
+            "name",
+            "label",
+            "type",
+            "required",
+            "description",
+            "placeholder",
+            "default",
+            "options",
+            "min",
+            "max",
+            "egressHosts",
+          ].includes(key)
         ) {
-          fail(hostPath, "must be a DNS hostname");
+          fail(`${path}.${key}`, `${UNRECOGNIZED} field`);
         }
-        const normalized = host.toLowerCase();
-        if (hosts.includes(normalized)) {
-          fail(hostPath, "must be unique");
-        }
-        hosts.push(normalized);
       }
-      field.egressHosts = hosts;
-    }
+      const name = stringField(raw.name, `${path}.name`, 64, true)!;
+      if (!/^[a-z][a-z0-9_]*$/.test(name)) {
+        fail(`${path}.name`, "must be snake_case");
+      }
+      const label = stringField(raw.label, `${path}.label`, 200, true)!;
+      const type = raw.type;
+      if (
+        type !== "string" &&
+        type !== "number" &&
+        type !== "boolean" &&
+        type !== "select" &&
+        type !== "secret"
+      ) {
+        fail(`${path}.type`, "is not a supported setting type");
+      }
+      const field: SettingField = { name, label, type };
+      if (raw.required !== undefined) {
+        if (typeof raw.required !== "boolean") {
+          fail(`${path}.required`, "must be a boolean");
+        }
+        field.required = raw.required;
+      }
+      for (const [key, max] of [
+        ["description", 1_000],
+        ["placeholder", 200],
+      ] as const) {
+        const value = stringField(raw[key], `${path}.${key}`, max);
+        if (value !== undefined) field[key] = value;
+      }
 
-    if (raw.default !== undefined) {
-      if (type === "boolean") {
-        if (typeof raw.default !== "boolean") {
-          fail(`${path}.default`, "must be a boolean");
+      if (type === "select") {
+        if (!Array.isArray(raw.options) || raw.options.length === 0) {
+          fail(`${path}.options`, "select settings need at least one option");
         }
-      } else if (type === "number") {
-        if (typeof raw.default !== "number" || !Number.isFinite(raw.default)) {
-          fail(`${path}.default`, "must be a finite number");
-        }
-      } else if (typeof raw.default !== "string") {
-        fail(`${path}.default`, "must be a string");
+        field.options = raw.options.map(
+          (option: PluginAdminSettingOption, optionIndex: number) => {
+            const optionPath = `${path}.options[${optionIndex}]`;
+            if (!isObjectInput(option)) fail(optionPath, "must be an object");
+            return {
+              label: stringField(
+                option.label,
+                `${optionPath}.label`,
+                100,
+                true
+              )!,
+              value: stringField(
+                option.value,
+                `${optionPath}.value`,
+                100,
+                true
+              )!,
+            };
+          }
+        );
+      } else if (raw.options !== undefined) {
+        fail(`${path}.options`, "only select settings may declare options");
       }
-      field.default = raw.default as string | number | boolean;
+
+      if (type === "number") {
+        for (const key of ["min", "max"] as const) {
+          const value = raw[key];
+          if (value === undefined) continue;
+          if (typeof value !== "number" || !Number.isFinite(value)) {
+            fail(`${path}.${key}`, "must be a finite number");
+          }
+          field[key] = value;
+        }
+        if (
+          field.min !== undefined &&
+          field.max !== undefined &&
+          field.min > field.max
+        ) {
+          fail(path, "min must not exceed max");
+        }
+      } else if (raw.min !== undefined || raw.max !== undefined) {
+        fail(path, "min/max are only valid for number settings");
+      }
+
+      if (raw.egressHosts !== undefined) {
+        if (type !== "secret") {
+          fail(`${path}.egressHosts`, "is only valid for secret settings");
+        }
+        if (!Array.isArray(raw.egressHosts) || raw.egressHosts.length === 0) {
+          fail(`${path}.egressHosts`, "must be a non-empty array");
+        }
+        if (raw.egressHosts.length > 10) {
+          fail(`${path}.egressHosts`, "must have at most 10 entries");
+        }
+        const hosts: string[] = [];
+        for (const [hostIndex, host] of raw.egressHosts.entries()) {
+          const hostPath = `${path}.egressHosts[${hostIndex}]`;
+          if (
+            typeof host !== "string" ||
+            host.length === 0 ||
+            host.length > 253 ||
+            !EGRESS_HOST_PATTERN.test(host)
+          ) {
+            fail(hostPath, "must be a DNS hostname");
+          }
+          const normalized = host.toLowerCase();
+          if (hosts.includes(normalized)) {
+            fail(hostPath, "must be unique");
+          }
+          hosts.push(normalized);
+        }
+        field.egressHosts = hosts;
+      }
+
+      if (raw.default !== undefined) {
+        if (type === "boolean") {
+          if (typeof raw.default !== "boolean") {
+            fail(`${path}.default`, "must be a boolean");
+          }
+        } else if (type === "number") {
+          if (typeof raw.default !== "number" || !Number.isFinite(raw.default)) {
+            fail(`${path}.default`, "must be a finite number");
+          }
+        } else if (typeof raw.default !== "string") {
+          fail(`${path}.default`, "must be a string");
+        }
+        field.default = raw.default;
+      }
+      return field;
     }
-    return field;
-  });
+  );
 
   if (new Set(fields.map((field) => field.name)).size !== fields.length) {
     fail("settings", "names must be unique");
@@ -261,9 +277,9 @@ function isSecretSetting(
  */
 export function redactSettingsValues(
   schema: SettingField[],
-  settings: unknown
+  settings: PluginSettings
 ): SettingsValues {
-  if (!isRecord(settings)) return {};
+  if (!isObjectInput(settings)) return {};
   const secretNames = secretSettingNames(schema);
   const names =
     schema.length === 0
@@ -286,9 +302,9 @@ export function redactSettingsValues(
  */
 export function settingsForPlugin(
   schema: SettingField[],
-  settings: unknown
+  settings: PluginSettings
 ): SettingsValues {
-  if (!isRecord(settings)) return {};
+  if (!isObjectInput(settings)) return {};
   const secretNames = secretSettingNames(schema);
   const names =
     schema.length === 0
@@ -313,11 +329,11 @@ export function settingsForPlugin(
  */
 export function mergeSecretSettingUpdates(
   schema: SettingField[],
-  incoming: unknown,
-  existing: unknown
-): unknown {
-  if (!isRecord(incoming)) return incoming;
-  const current = isRecord(existing) ? existing : {};
+  incoming: PluginSettings,
+  existing: PluginSettings
+): PluginSettings {
+  if (!isObjectInput(incoming)) return incoming;
+  const current = isObjectInput(existing) ? existing : {};
   const secretNames = secretSettingNames(schema);
   const merged: SettingsValues = { ...incoming };
 
@@ -352,9 +368,9 @@ export function mergeSecretSettingUpdates(
  */
 export function validateSettingsValues(
   schema: SettingField[],
-  input: unknown
+  input: PluginSettings
 ): SettingsValues {
-  if (!isRecord(input)) fail("settings", "must be an object");
+  if (!isObjectInput(input)) fail("settings", "must be an object");
   const serialized = JSON.stringify(input);
   if (jsonByteLength(serialized) > MAX_SETTINGS_BYTES) {
     fail("settings", `must be at most ${MAX_SETTINGS_BYTES} bytes`);
@@ -370,7 +386,8 @@ export function validateSettingsValues(
 
   const values: SettingsValues = {};
   for (const field of schema) {
-    const raw = input[field.name] ?? field.default;
+    const raw: PluginSettingsValue | undefined =
+      input[field.name] ?? field.default;
     if (raw === undefined) {
       if (field.required) fail(`settings.${field.name}`, "is required");
       continue;

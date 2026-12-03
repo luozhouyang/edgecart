@@ -13,6 +13,13 @@ import { customer } from "./customer";
 import { region } from "./region";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
+import type {
+  ShippingMethodData,
+  TaxLineData,
+  VariantOptionValue,
+} from "../common/data";
+import type { Metadata } from "../common/metadata";
+import type { TotalsSnapshot } from "../common/totals";
 
 export const ORDER_STATUSES = [
   "pending",
@@ -107,7 +114,7 @@ export const order = sqliteTable(
     locale: text("locale"),
     noNotification: integer("no_notification", { mode: "boolean" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     /**
      * Bearer token for guest order reads. Checkout returns it once; storefront
@@ -182,7 +189,7 @@ export const orderAddress = sqliteTable(
     postalCode: text("postal_code"),
     phone: text("phone"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -222,7 +229,7 @@ export const orderLineItem = sqliteTable(
     variantBarcode: text("variant_barcode"),
     variantTitle: text("variant_title"),
     variantOptionValues: text("variant_option_values", { mode: "json" }).$type<
-      unknown[]
+      VariantOptionValue[]
     >(),
     requiresShipping: integer("requires_shipping", { mode: "boolean" })
       .default(true)
@@ -242,7 +249,7 @@ export const orderLineItem = sqliteTable(
     compareAtUnitPrice: integer("compare_at_unit_price"),
     unitPrice: integer("unit_price").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -289,7 +296,7 @@ export const orderItem = sqliteTable(
       .notNull(),
     writtenOffQuantity: integer("written_off_quantity").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -321,7 +328,7 @@ export const orderSummary = sqliteTable(
       .references(() => order.id, { onDelete: "cascade" }),
     version: integer("version").default(1).notNull(),
     totals: text("totals", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<TotalsSnapshot>()
       .notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -359,9 +366,9 @@ export const orderShippingMethod = sqliteTable(
       .default(false)
       .notNull(),
     shippingOptionId: text("shipping_option_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<ShippingMethodData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -422,7 +429,7 @@ export const orderLineItemAdjustment = sqliteTable(
     description: text("description"),
     providerId: text("provider_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
   },
   (table) => [
@@ -448,9 +455,9 @@ export const orderLineItemTaxLine = sqliteTable(
     rate: real("rate").default(0).notNull(),
     providerId: text("provider_id"),
     taxRateId: text("tax_rate_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<TaxLineData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
   },
   (table) => [index("ix_order_line_item_tax_line_item_id").on(table.itemId)]
@@ -478,7 +485,7 @@ export const orderShippingMethodAdjustment = sqliteTable(
     description: text("description"),
     providerId: text("provider_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
   },
   (table) => [
@@ -506,9 +513,9 @@ export const orderShippingMethodTaxLine = sqliteTable(
     rate: real("rate").default(0).notNull(),
     providerId: text("provider_id"),
     taxRateId: text("tax_rate_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<TaxLineData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
   },
   (table) => [

@@ -1,5 +1,6 @@
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { createMiddleware } from "hono/factory";
+import type { JSONValue } from "hono/utils/types";
 
 interface FieldSpec {
   includeAll: boolean;
@@ -69,16 +70,22 @@ function parseFields(fields: string): FieldSpec {
   return root;
 }
 
-function projectValue(value: unknown, spec: FieldSpec): unknown {
+function isJsonRecord(
+  value: JSONValue
+): value is Record<string, JSONValue> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function projectValue(value: JSONValue, spec: FieldSpec): JSONValue {
   if (Array.isArray(value)) {
     return value.map((entry) => projectValue(entry, spec));
   }
-  if (typeof value !== "object" || value === null) {
+  if (!isJsonRecord(value)) {
     return value;
   }
 
-  const source = value as Record<string, unknown>;
-  const result: Record<string, unknown> = {};
+  const source = value;
+  const result: Record<string, JSONValue> = {};
 
   for (const key of Object.keys(source)) {
     if (spec.excludes.has(key)) {
@@ -108,16 +115,16 @@ function projectValue(value: unknown, spec: FieldSpec): unknown {
   return result;
 }
 
-function projectResponse(data: unknown, spec: FieldSpec): unknown {
+function projectResponse(data: JSONValue, spec: FieldSpec): JSONValue {
   if (Array.isArray(data)) {
     return data.map((entry) => projectValue(entry, spec));
   }
-  if (typeof data !== "object" || data === null) {
+  if (!isJsonRecord(data)) {
     return data;
   }
 
-  const source = data as Record<string, unknown>;
-  const result: Record<string, unknown> = {};
+  const source = data;
+  const result: Record<string, JSONValue> = {};
   for (const [key, value] of Object.entries(source)) {
     if (key === "count" || key === "offset" || key === "limit") {
       result[key] = value;
@@ -146,7 +153,7 @@ export const fieldSelection = createMiddleware<HonoRuntimeContext>(
       return;
     }
 
-    const data = (await response.json()) as unknown;
+    const data: JSONValue = await response.json();
     const headers = new Headers(response.headers);
     headers.delete("content-length");
     c.res = new Response(

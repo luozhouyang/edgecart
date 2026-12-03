@@ -1,47 +1,11 @@
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  like,
-  isNull,
-  ne,
-  or,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, like, isNull, ne, or, } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
-  inChunks,
-  CommerceError,
-  isUniqueViolation,
-  ID_PREFIX,
-  newId,
-  mergeMetadata,
-  slugify,
-  expectObject,
-  optionalEnum,
-  optionalMetadata,
-  optionalString,
-  requiredString,
-  toStoreDTO,
-  STORE_STATUSES,
-  store,
-  storeCurrency,
-  storeLocale,
-  storeMember,
-  currency,
-} from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  Metadata,
-  CommerceDatabase,
-  StoreCurrencyRow,
-  StoreDTO,
-  StoreLocaleRow,
-  StoreStatus,
-  StoreRole,
-} from "@edgecart/commerce-core";
+  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, mergeMetadata, slugify, toStoreDTO, store, storeCurrency, storeLocale, storeMember, currency } from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, StoreCurrencyRow, StoreLocaleRow } from "@edgecart/commerce-core";
+import type { StoreRole, StoreDTO } from "@edgecart/contract";
+import type { CreateStoreInput, UpdateStoreInput } from "@edgecart/api-schemas";
 
 const ROLE_RANK: Record<StoreRole, number> = {
   viewer: 1,
@@ -53,33 +17,6 @@ const ROLE_RANK: Record<StoreRole, number> = {
 export interface StoreListResult {
   stores: StoreDTO[];
   count: number;
-}
-
-export interface CreateStoreInput {
-  name: string;
-  handle?: string;
-  domain?: string;
-  description?: string;
-  logo_url?: string;
-  status: StoreStatus;
-  timezone: string;
-  currency_code: string;
-  locale_code: string;
-  metadata?: Metadata;
-}
-
-export interface UpdateStoreInput {
-  name?: string;
-  handle?: string;
-  domain?: string;
-  description?: string;
-  logo_url?: string;
-  status?: StoreStatus;
-  timezone?: string;
-  default_region_id?: string;
-  default_sales_channel_id?: string;
-  default_location_id?: string;
-  metadata?: Metadata;
 }
 
 export function hasStoreRole(actual: StoreRole, required: StoreRole): boolean {
@@ -204,24 +141,23 @@ export async function getStoreById(
 export async function createStoreForUser(
   db: CommerceDatabase,
   userId: string,
-  body: unknown
+  input: CreateStoreInput
 ): Promise<StoreDTO> {
-  const input = parseCreateStoreInput(body);
-  const currencyCode = await ensureCurrency(db, input.currency_code);
+  const currencyCode = await ensureCurrency(db, input.currencyCode);
   const handle = await resolveUniqueHandle(db, input.name, input.handle);
 
   const storeId = newId(ID_PREFIX.store);
 
   try {
     // D1 does not support interactive transactions. batch() is atomic.
-    const statements = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(store).values({
         id: storeId,
         name: input.name,
         handle,
         domain: input.domain ?? null,
         description: input.description ?? null,
-        logoUrl: input.logo_url ?? null,
+        logoUrl: input.logoUrl ?? null,
         status: input.status,
         timezone: input.timezone,
         metadata: input.metadata ?? null,
@@ -241,11 +177,14 @@ export async function createStoreForUser(
       db.insert(storeLocale).values({
         id: newId(ID_PREFIX.storeLocale),
         storeId,
-        localeCode: input.locale_code,
+        localeCode: input.localeCode,
       }),
     ];
 
-    await db.batch(statements as any);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
 
     return await getStoreById(db, storeId);
   } catch (error) {
@@ -262,9 +201,8 @@ export async function createStoreForUser(
 export async function updateStoreForUser(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  input: UpdateStoreInput
 ): Promise<StoreDTO> {
-  const input = parseUpdateStoreInput(body);
   const current = await getStoreById(db, storeId);
 
   if (input.handle && input.handle !== current.handle) {
@@ -318,17 +256,17 @@ export async function updateStoreForUser(
   if (input.description !== undefined) {
     patch.description = input.description || null;
   }
-  if (input.logo_url !== undefined) patch.logoUrl = input.logo_url || null;
+  if (input.logoUrl !== undefined) patch.logoUrl = input.logoUrl || null;
   if (input.status !== undefined) patch.status = input.status;
   if (input.timezone !== undefined) patch.timezone = input.timezone;
-  if (input.default_region_id !== undefined) {
-    patch.defaultRegionId = input.default_region_id || null;
+  if (input.defaultRegionId !== undefined) {
+    patch.defaultRegionId = input.defaultRegionId || null;
   }
-  if (input.default_sales_channel_id !== undefined) {
-    patch.defaultSalesChannelId = input.default_sales_channel_id || null;
+  if (input.defaultSalesChannelId !== undefined) {
+    patch.defaultSalesChannelId = input.defaultSalesChannelId || null;
   }
-  if (input.default_location_id !== undefined) {
-    patch.defaultLocationId = input.default_location_id || null;
+  if (input.defaultLocationId !== undefined) {
+    patch.defaultLocationId = input.defaultLocationId || null;
   }
   if (input.metadata !== undefined) {
     patch.metadata = mergeMetadata(current.metadata, input.metadata);
@@ -368,97 +306,6 @@ export async function deleteStoreForUser(
   }
 
   return result[0].id;
-}
-
-export function parseCreateStoreInput(input: unknown): CreateStoreInput {
-  const body = expectObject(input);
-  const name = requiredString(body, "name", { maxLength: 120 });
-  const rawHandle = optionalString(body, "handle", { maxLength: 80 });
-  const handle = rawHandle ? normalizeHandle(rawHandle) : undefined;
-  const domain = normalizeDomain(optionalString(body, "domain", { maxLength: 253 }));
-  const description = optionalString(body, "description", { maxLength: 2000 });
-  const logoUrl = optionalString(body, "logo_url", { maxLength: 500 });
-  const status =
-    optionalEnum(body, "status", STORE_STATUSES) ?? "active";
-  const timezone =
-    optionalString(body, "timezone", { maxLength: 64 }) ?? "UTC";
-  const currencyCode =
-    optionalString(body, "currency_code", { maxLength: 3 }) ?? "usd";
-  const localeCode =
-    optionalString(body, "locale_code", { maxLength: 35 }) ?? "en-US";
-  const metadata = optionalMetadata(body);
-
-  return {
-    name,
-    ...(handle ? { handle } : {}),
-    ...(domain ? { domain } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(logoUrl !== undefined ? { logo_url: logoUrl } : {}),
-    status,
-    timezone,
-    currency_code: currencyCode.toLowerCase(),
-    locale_code: localeCode,
-    ...(metadata ? { metadata } : {}),
-  };
-}
-
-export function parseUpdateStoreInput(input: unknown): UpdateStoreInput {
-  const body = expectObject(input);
-
-  const name = optionalString(body, "name", { maxLength: 120 });
-  if (name !== undefined && name === "") {
-    throw new CommerceError("invalid_data", "name must be a non-empty string");
-  }
-
-  const rawHandle = optionalString(body, "handle", { maxLength: 80 });
-  const handle = rawHandle ? normalizeHandle(rawHandle) : undefined;
-
-  const rawDomain = optionalString(body, "domain", { maxLength: 253 });
-  // An explicit empty string clears the domain; an absent field leaves it
-  // untouched. `normalizeDomain` collapses empty input to `undefined`, so the
-  // two cases have to be distinguished before it runs.
-  const domain =
-    rawDomain === undefined
-      ? undefined
-      : rawDomain === ""
-        ? ""
-        : normalizeDomain(rawDomain);
-  const description = optionalString(body, "description", { maxLength: 2000 });
-  const logoUrl = optionalString(body, "logo_url", { maxLength: 500 });
-  const status = optionalEnum(body, "status", STORE_STATUSES);
-  const timezone = optionalString(body, "timezone", { maxLength: 64 });
-  const defaultRegionId = optionalString(body, "default_region_id", {
-    maxLength: 64,
-  });
-  const defaultSalesChannelId = optionalString(
-    body,
-    "default_sales_channel_id",
-    { maxLength: 64 }
-  );
-  const defaultLocationId = optionalString(body, "default_location_id", {
-    maxLength: 64,
-  });
-  const metadata = optionalMetadata(body);
-
-  return {
-    ...(name !== undefined ? { name } : {}),
-    ...(handle !== undefined ? { handle } : {}),
-    ...(domain !== undefined ? { domain } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(logoUrl !== undefined ? { logo_url: logoUrl } : {}),
-    ...(status !== undefined ? { status } : {}),
-    ...(timezone !== undefined ? { timezone } : {}),
-    ...(defaultRegionId !== undefined
-      ? { default_region_id: defaultRegionId }
-      : {}),
-    ...(defaultSalesChannelId !== undefined
-      ? { default_sales_channel_id: defaultSalesChannelId }
-      : {}),
-    ...(defaultLocationId !== undefined
-      ? { default_location_id: defaultLocationId }
-      : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
 }
 
 async function loadStoreRelations(
@@ -560,26 +407,4 @@ async function resolveUniqueHandle(
   }
 
   return handle;
-}
-
-function normalizeHandle(value: string): string {
-  const handle = slugify(value);
-  if (!handle) {
-    throw new CommerceError(
-      "invalid_data",
-      "handle must contain at least one letter or number"
-    );
-  }
-  return handle;
-}
-
-function normalizeDomain(value: string | undefined): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  return value
-    .replace(/^https?:\/\//i, "")
-    .replace(/\/.*$/, "")
-    .trim()
-    .toLowerCase();
 }

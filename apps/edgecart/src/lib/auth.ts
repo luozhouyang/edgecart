@@ -1,13 +1,12 @@
 import { env } from "cloudflare:workers";
 import { betterAuth, User } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { drizzle } from "drizzle-orm/d1";
-import * as schema from "@/db/schemas";
+import { createCommerceDatabase } from "@edgecart/commerce";
 import { emails } from "./smtp";
 import { trustedOrigins } from "./trusted-origins";
 
 export const authServer = async () => {
-    const db = drizzle(env.DB, { schema });
+    const db = createCommerceDatabase(env.DB);
 
     return betterAuth({
         appName: "edgecart",

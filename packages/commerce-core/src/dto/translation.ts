@@ -1,5 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { translation } from "../schema/translation";
+import type { translation } from "../schemas/translation";
+import type { Metadata } from "../common/metadata";
 
 export type TranslationRow = InferSelectModel<typeof translation>;
 
@@ -10,7 +11,7 @@ export interface TranslationDTO {
   locale: string;
   field: string;
   value: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

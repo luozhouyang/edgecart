@@ -15,12 +15,21 @@ import {
   parsePriceListRules,
   parsePriceRules,
   type PriceCandidate,
+  type PriceListRulesObjectRequest,
   type PriceRuleEvaluationContext,
   type PriceRuleInput,
 } from "../../packages/commerce-catalog/src/index.ts";
 
-function isInvalidData(error: unknown): boolean {
+function isInvalidDataError(error: Error): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";
+}
+
+function expectInvalidData(fn: () => void, message?: string): void {
+  assert.throws(
+    fn,
+    (error) => error instanceof Error && isInvalidDataError(error),
+    message
+  );
 }
 
 function candidate(overrides: Partial<PriceCandidate> = {}): PriceCandidate {
@@ -341,11 +350,11 @@ test("price rule attributes are validated when prices are written", () => {
 
   assert.throws(
     () => parsePriceRules([{ attribute: "customer.tier", value: "vip" }]),
-    isInvalidData
+    (error) => error instanceof Error && isInvalidDataError(error)
   );
   assert.throws(
     () => parsePriceRules([{ attribute: "Region.id", value: "reg_1" }]),
-    isInvalidData
+    (error) => error instanceof Error && isInvalidDataError(error)
   );
   assert.deepEqual(parsePriceRules(undefined), []);
 });
@@ -375,21 +384,18 @@ test("price list rule attributes are validated when lists are written", () => {
     [...SUPPORTED_RULE_ATTRIBUTES]
   );
 
-  assert.throws(
-    () =>
-      parsePriceListRules([
-        { attribute: "customer.tier", value: ["vip"] },
-      ]),
-    isInvalidData
+  expectInvalidData(() =>
+    parsePriceListRules([{ attribute: "customer.tier", value: ["vip"] }])
   );
-  assert.throws(
-    () => parsePriceListRules({ "customer.tier": ["vip"] }),
-    isInvalidData
-  );
-  assert.throws(
-    () => parsePriceListRules({ "Region.id": ["reg_1"] }),
-    isInvalidData
-  );
+  const unsupportedAttribute: PriceListRulesObjectRequest & {
+    "customer.tier": string[];
+  } = { "customer.tier": ["vip"] };
+  expectInvalidData(() => parsePriceListRules(unsupportedAttribute));
+
+  const wrongCaseAttribute: PriceListRulesObjectRequest & {
+    "Region.id": string[];
+  } = { "Region.id": ["reg_1"] };
+  expectInvalidData(() => parsePriceListRules(wrongCaseAttribute));
 });
 
 test("price lists are active at the start boundary and not at the end", () => {

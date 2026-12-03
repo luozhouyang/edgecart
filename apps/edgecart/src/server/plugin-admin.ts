@@ -4,7 +4,9 @@ import {
     parseAdminInteraction,
     type AdminBlockResponse,
     type AdminInteraction,
+    type AdminInteractionInput,
 } from "@edgecart/plugin-blocks";
+import { pluginKernel } from "@/server/bindings";
 import { readJsonLimited } from "@/server/http";
 import { rateLimit } from "@/server/middlewares/ratelimit";
 import { requireSession } from "@/server/middlewares/session";
@@ -23,18 +25,19 @@ router.use("/plugins/installs/:id/admin/*", async (c, next) => {
     await next();
 });
 
-function kernel(c: { env: CloudflareEnv }): PluginKernelBinding {
-    if (!c.env.PLUGIN_KERNEL) {
+function kernel(c: { env: Env }): Env["PLUGIN_KERNEL"] {
+    const binding = pluginKernel(c.env);
+    if (!binding) {
         throw new CommerceError(
             "not_allowed",
             "Plugin kernel is not configured"
         );
     }
-    return c.env.PLUGIN_KERNEL;
+    return binding;
 }
 
 function interactionFromBody(
-    body: unknown,
+    body: AdminInteractionInput,
     expected: "page_load" | "action"
 ): AdminInteraction {
     try {
@@ -66,15 +69,16 @@ router.post(
     requireStore("header", "admin"),
     rateLimit("strict"),
     async (c) => {
-        const body = await readJsonLimited(c);
+        const body = await readJsonLimited<AdminInteractionInput>(c);
         const interaction = interactionFromBody(body, "page_load");
-        const response = await kernel(c).invokeAdminInteraction({
+        const responseJson = await kernel(c).invokeAdminInteraction({
             storeId: c.get("storeId")!,
             installId: c.req.param("id"),
             actorId: c.get("session")!.user.id,
             requestId: c.get("requestId") ?? crypto.randomUUID(),
-            interaction,
+            interactionJson: JSON.stringify(interaction),
         });
+        const response: AdminBlockResponse = JSON.parse(responseJson);
         return c.json<{ plugin_admin: AdminBlockResponse }>({
             plugin_admin: response,
         });
@@ -87,15 +91,16 @@ router.post(
     requireStore("header", "admin"),
     rateLimit("strict"),
     async (c) => {
-        const body = await readJsonLimited(c);
+        const body = await readJsonLimited<AdminInteractionInput>(c);
         const interaction = interactionFromBody(body, "action");
-        const response = await kernel(c).invokeAdminInteraction({
+        const responseJson = await kernel(c).invokeAdminInteraction({
             storeId: c.get("storeId")!,
             installId: c.req.param("id"),
             actorId: c.get("session")!.user.id,
             requestId: c.get("requestId") ?? crypto.randomUUID(),
-            interaction,
+            interactionJson: JSON.stringify(interaction),
         });
+        const response: AdminBlockResponse = JSON.parse(responseJson);
         return c.json<{ plugin_admin: AdminBlockResponse }>({
             plugin_admin: response,
         });

@@ -4,22 +4,23 @@ import {
   createAdminRequest,
   type AdminRequestOptions,
 } from "@/lib/admin/api";
+import type { PluginInvocationDTO } from "@edgecart/commerce";
 import type {
-  PluginInstallationDTO,
-  PluginInvocationDTO,
-  PluginReleaseDTO,
-} from "@edgecart/commerce";
+  PluginInstallationRpc,
+  PluginReleaseRpc,
+} from "@edgecart/plugin-runtime";
 import {
   parsePluginManifest,
   type PluginManifest,
+  type PluginSettings,
 } from "@edgecart/plugin-sdk";
 import { useCallback } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
 
 export interface PluginCatalogResponse {
-  plugin_releases: PluginReleaseDTO[];
-  plugin_installations: PluginInstallationDTO[];
+  plugin_releases: PluginReleaseRpc[];
+  plugin_installations: PluginInstallationRpc[];
 }
 
 export interface PluginInvocationsResponse {
@@ -27,7 +28,7 @@ export interface PluginInvocationsResponse {
 }
 
 interface PluginInstallationResponse {
-  plugin_installation: PluginInstallationDTO;
+  plugin_installation: PluginInstallationRpc;
 }
 
 const CATALOG_KEY = "admin-plugins";
@@ -50,7 +51,7 @@ function pluginMutationKey(
  * Normalizes transport failures so callers only have to understand
  * `AdminApiError`, mirroring HTTP errors produced by `createAdminRequest`.
  */
-function asAdminApiError(error: unknown): AdminApiError {
+function asAdminApiError<T>(error: T): AdminApiError {
   if (error instanceof AdminApiError) {
     return error;
   }
@@ -159,7 +160,7 @@ export function useInstallPlugin() {
   const key = storeId ? pluginMutationKey(storeId, "install") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationDTO,
+    PluginInstallationRpc,
     AdminApiError,
     PluginMutationKey | null,
     InstallPluginArgs
@@ -203,7 +204,7 @@ export function useSetPluginEnabled() {
   const key = storeId ? pluginMutationKey(storeId, "toggle") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationDTO,
+    PluginInstallationRpc,
     AdminApiError,
     PluginMutationKey | null,
     SetPluginEnabledArgs
@@ -232,7 +233,7 @@ export function useSetPluginEnabled() {
 
 export interface UpdatePluginSettingsArgs {
   installationId: string;
-  settings: Record<string, unknown>;
+  settings: PluginSettings;
 }
 
 export function useUpdatePluginSettings() {
@@ -241,7 +242,7 @@ export function useUpdatePluginSettings() {
   const key = storeId ? pluginMutationKey(storeId, "settings") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationDTO,
+    PluginInstallationRpc,
     AdminApiError,
     PluginMutationKey | null,
     UpdatePluginSettingsArgs
@@ -273,7 +274,7 @@ export function useUninstallPlugin() {
   const key = storeId ? pluginMutationKey(storeId, "uninstall") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationDTO,
+    PluginInstallationRpc,
     AdminApiError,
     PluginMutationKey | null,
     string
@@ -305,7 +306,7 @@ export function useUninstallPlugin() {
  * invalid manifests are reported as `null` instead of thrown.
  */
 export function readPluginManifest(
-  release: PluginReleaseDTO | null | undefined
+  release: PluginReleaseRpc | null | undefined
 ): PluginManifest | null {
   if (!release) {
     return null;
@@ -322,7 +323,7 @@ export function readPluginManifest(
  * rules; disabling the button here avoids a pointless round-trip.
  */
 export function pluginInstallBlockReason(
-  release: PluginReleaseDTO,
+  release: PluginReleaseRpc,
   manifest: PluginManifest | null
 ): string | null {
   if (release.yanked_at) {

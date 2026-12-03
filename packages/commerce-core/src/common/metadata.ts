@@ -1,4 +1,17 @@
-export type Metadata = Record<string, unknown>;
+export type MetadataScalar = string | number | boolean | null;
+
+/**
+ * Medusa-compatible metadata values: JSON-shaped, nested objects and arrays
+ * are allowed, and an empty string deletes a key during a merge.
+ */
+export type MetadataValue =
+  | MetadataScalar
+  | Metadata
+  | MetadataValue[];
+
+export interface Metadata {
+  [key: string]: MetadataValue;
+}
 
 /**
  * Medusa-compatible metadata semantics:
@@ -23,12 +36,18 @@ export function mergeMetadata(
   return result;
 }
 
-export function normalizeMetadata(value: unknown): Metadata | null {
+function isMetadata(value: MetadataValue): value is Metadata {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function normalizeMetadata(
+  value: MetadataValue | undefined
+): Metadata | null {
   if (value === undefined || value === null) {
     return null;
   }
-  if (typeof value !== "object" || Array.isArray(value)) {
+  if (!isMetadata(value)) {
     throw new TypeError("metadata must be an object");
   }
-  return value as Metadata;
+  return value;
 }

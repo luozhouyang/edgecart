@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 
 async function handle({ request }: { request: Request }) {
   try {
-    return await app.fetch(request, env as unknown as CloudflareEnv);
+    return await app.fetch(request, env);
   } catch (error) {
     console.error("Unhandled API error", error);
     throw error;

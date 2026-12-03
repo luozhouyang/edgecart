@@ -1,5 +1,5 @@
 /**
- * Compatibility shim: the storefront API client now lives in
- * `@edgecart/store-api` so it can be reused by storefront surfaces.
+ * Compatibility shim: the storefront API client lives in
+ * `@edgecart/storefront-api` so it can be reused by storefront surfaces.
  */
-export * from "@edgecart/store-api";
+export * from "@edgecart/storefront-api";

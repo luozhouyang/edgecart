@@ -1,6 +1,7 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { StoreStatus } from "../schema/store";
-import type { store, storeCurrency, storeLocale } from "../schema";
+import type { StoreStatus } from "../schemas/store";
+import type { store, storeCurrency, storeLocale } from "../schemas";
+import type { Metadata } from "../common/metadata";
 
 export type StoreRow = InferSelectModel<typeof store>;
 export type StoreCurrencyRow = InferSelectModel<typeof storeCurrency>;
@@ -31,7 +32,7 @@ export interface StoreDTO {
   default_location_id: string | null;
   supported_currencies: StoreCurrencyDTO[];
   supported_locales: StoreLocaleDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

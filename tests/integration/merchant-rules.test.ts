@@ -29,6 +29,8 @@ import {
   listMerchantRuleSets,
   parseMerchantRuleList,
   simulateMerchantRules,
+  type MerchantRuleBlock,
+  type MerchantRuleDrop,
 } from "../../packages/merchant-rules/src/index.ts";
 import {
   applyMerchantCartHooks,
@@ -199,7 +201,14 @@ describe("merchant rule set versions", () => {
       storeId,
       version: 1,
       status: "draft",
-      rules: [{ id: "Not Valid", when: {}, then: { type: "block_checkout" } }],
+      rules: [
+        {
+          id: "Not Valid",
+          enabled: true,
+          when: {},
+          then: { type: "block_checkout", reason: "corrupted draft" },
+        },
+      ],
     });
 
     await expect(
@@ -281,7 +290,7 @@ describe("merchant rules in the cart and checkout flow", () => {
 
     // The plugin hook entry point applies merchant rules even with no kernel.
     const throughPlugins = await applyPluginCartHooks(
-      env as unknown as CloudflareEnv,
+      env,
       { db, storeId, cart }
     );
     expect(throughPlugins.total).toBe(7_200);
@@ -307,7 +316,7 @@ describe("merchant rules in the cart and checkout flow", () => {
 
     // Display still shows the discount.
     const displayed = await applyPluginCartHooks(
-      env as unknown as CloudflareEnv,
+      env,
       { db, storeId, cart }
     );
     expect(displayed.total).toBe(7_200);
@@ -317,7 +326,7 @@ describe("merchant rules in the cart and checkout flow", () => {
         requestPath: `/store/carts/${cart.id}/complete`,
         requestMethod: "POST",
         prepareCart: (current) =>
-          applyPluginCartHooks(env as unknown as CloudflareEnv, {
+          applyPluginCartHooks(env, {
             db,
             storeId,
             cart: current,
@@ -351,7 +360,14 @@ describe("merchant rules in the cart and checkout flow", () => {
       storeId,
       version: 1,
       status: "active",
-      rules: [{ id: "Broken", when: {}, then: { type: "block_checkout" } }],
+      rules: [
+        {
+          id: "Broken",
+          enabled: true,
+          when: {},
+          then: { type: "block_checkout", reason: "corrupted" },
+        },
+      ],
     });
 
     const displayed = await applyMerchantCartHooks(db, { storeId, cart });
@@ -446,7 +462,7 @@ async function signUpAndSignIn(email: string): Promise<string> {
   return match[0];
 }
 
-function adminRequest(
+async function adminRequest(
   cookie: string,
   path: string,
   init: RequestInit = {}
@@ -457,7 +473,7 @@ function adminRequest(
   if (init.body !== undefined) {
     headers.set("Content-Type", "application/json");
   }
-  return merchantRulesRouter.request(`http://localhost${path}`, {
+  return await merchantRulesRouter.request(`http://localhost${path}`, {
     ...init,
     headers,
   });
@@ -545,8 +561,8 @@ describe("merchant rules admin API", () => {
     expect(simulatedResponse.status).toBe(200);
     const simulated = (await simulatedResponse.json()) as {
       matched: string[];
-      dropped: unknown[];
-      block: unknown;
+      dropped: MerchantRuleDrop[];
+      block: MerchantRuleBlock | null;
       adjustments: { amount: { minorUnits: number } }[];
       totals: { subtotal: number; discount_total: number; total: number };
     };
@@ -565,7 +581,7 @@ describe("merchant rules admin API", () => {
       "/merchant-rules/simulate",
       {
         method: "POST",
-        body: JSON.stringify({ rules: TEN_PERCENT, cart_id: cart.id }),
+        body: JSON.stringify({ rules: TEN_PERCENT.rules, cart_id: cart.id }),
       }
     );
     expect(simulatedRulesResponse.status).toBe(200);
@@ -576,7 +592,7 @@ describe("merchant rules admin API", () => {
       {
         method: "POST",
         body: JSON.stringify({
-          rules: TEN_PERCENT,
+          rules: TEN_PERCENT.rules,
           cart_id: "cart_missing",
         }),
       }

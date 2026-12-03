@@ -92,10 +92,10 @@ export interface ParsedPriceListRule {
   value: string[];
 }
 
-export function parseOptionalInteger(
-  body: Record<string, unknown>,
-  field: string
-): number | undefined {
+export function parseOptionalInteger<
+  T extends object,
+  K extends keyof T & string,
+>(body: T, field: K): number | undefined {
   const value = body[field];
   if (value === undefined || value === null) {
     return undefined;

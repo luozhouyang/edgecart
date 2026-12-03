@@ -1,4 +1,4 @@
-import { applyD1Migrations, type D1Migration } from "cloudflare:test";
+import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 
 /**
@@ -9,8 +9,7 @@ import { env } from "cloudflare:workers";
  * `TEST_MIGRATIONS` is injected by `vitest.workers.config.mts` using the
  * official `readD1Migrations()` helper.
  */
-const migrations = (env as unknown as { TEST_MIGRATIONS: D1Migration[] })
-  .TEST_MIGRATIONS;
+const migrations = env.TEST_MIGRATIONS;
 
 if (!Array.isArray(migrations) || migrations.length === 0) {
   throw new Error(

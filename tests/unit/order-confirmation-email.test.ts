@@ -40,7 +40,7 @@ function buildOrder(overrides: Partial<OrderDTO> = {}): OrderDTO {
       },
     ],
     ...overrides,
-  } as unknown as OrderDTO;
+  } as OrderDTO;
 }
 
 test("renders subject, items, totals and escaping", () => {

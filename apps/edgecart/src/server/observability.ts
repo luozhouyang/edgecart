@@ -2,7 +2,6 @@ import { getDb } from "@/server/db";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { env } from "cloudflare:workers";
 import {
     CommerceError,
     auditLog,
@@ -115,13 +114,7 @@ router.post(
         // queue (the cron delivers both). When a Cloudflare Queue producer
         // binding is configured, drain also publishes each event to it;
         // without one, event delivery beyond webhooks/email is a no-op.
-        const queue = (
-            env as unknown as {
-                OUTBOX_QUEUE?: {
-                    send: (body: unknown) => Promise<void>;
-                };
-            }
-        ).OUTBOX_QUEUE;
+        const queue = c.env.OUTBOX_QUEUE;
 
         const result = await drainOutboxEventsForStore(
             c.get("db"),

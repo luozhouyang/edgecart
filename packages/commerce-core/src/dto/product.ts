@@ -9,9 +9,10 @@ import type {
   productTag,
   productType,
   productVariant,
-} from "../schema/catalog";
+} from "../schemas/catalog";
 import type { ProductVariantInventoryItemDTO } from "./inventory";
 import type { PriceDTO } from "./pricing";
+import type { Metadata } from "../common/metadata";
 
 export type ProductRow = InferSelectModel<typeof product>;
 export type ProductVariantRow = InferSelectModel<typeof productVariant>;
@@ -31,7 +32,7 @@ export interface ProductTypeDTO {
   id: string;
   value: string;
   external_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +42,7 @@ export interface ProductCollectionDTO {
   title: string;
   handle: string;
   external_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -57,7 +58,7 @@ export interface ProductCategoryDTO {
   rank: number;
   external_id: string | null;
   parent_category_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -66,7 +67,7 @@ export interface ProductTagDTO {
   id: string;
   value: string;
   external_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -76,7 +77,7 @@ export interface ProductOptionValueDTO {
   option_id: string;
   value: string;
   rank: number;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface CalculatedPriceDTO {
@@ -91,7 +92,7 @@ export interface ProductOptionDTO {
   id: string;
   title: string;
   is_exclusive: boolean;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   values: ProductOptionValueDTO[];
 }
 
@@ -99,7 +100,7 @@ export interface ProductImageDTO {
   id: string;
   url: string;
   rank: number;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface ProductVariantDTO {
@@ -122,7 +123,7 @@ export interface ProductVariantDTO {
   width: number | null;
   variant_rank: number;
   thumbnail: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   options: ProductOptionValueDTO[];
   prices: PriceDTO[];
   calculated_price: CalculatedPriceDTO | null;
@@ -154,7 +155,7 @@ export interface ProductDTO {
   external_id: string | null;
   type_id: string | null;
   collection_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   type: ProductTypeDTO | null;
   collection: ProductCollectionDTO | null;
   options: ProductOptionDTO[];

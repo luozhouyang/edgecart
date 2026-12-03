@@ -6,8 +6,10 @@ import {
 } from "@/lib/admin/api";
 import type {
   AdminBlockResponse,
+  AdminFormValues,
   AdminQuery,
 } from "@edgecart/plugin-blocks";
+import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
 import useSWR from "swr";
 import useSWRMutation from "swr/mutation";
 
@@ -38,7 +40,7 @@ function pageKey(
   ] as const;
 }
 
-function asAdminApiError(error: unknown): AdminApiError {
+function asAdminApiError<T>(error: T): AdminApiError {
   if (error instanceof AdminApiError) {
     return error;
   }
@@ -114,13 +116,13 @@ export type PluginAdminActionArgs =
       type: "block_action";
       action_id: string;
       block_id?: string;
-      value?: unknown;
+      value?: PluginHookResultValue;
     }
   | {
       type: "form_submit";
       action_id: string;
       block_id?: string;
-      values: Record<string, unknown>;
+      values: AdminFormValues;
     };
 
 export function usePluginAdminAction(

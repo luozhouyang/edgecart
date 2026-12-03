@@ -8,7 +8,6 @@ import {
   inChunks,
   serviceZone,
   toShippingOptionDTO,
-  expectObject,
   requiredString,
   optionalString,
   optionalEnum,
@@ -18,12 +17,16 @@ import {
 import type {
   ShippingOptionDTO,
   CommerceDatabase,
+  GeoZone,
   ListParams,
+  Metadata,
+  ShippingOptionData,
   ShippingOptionPriceRow,
   CalculatedShippingPriceDTO,
 } from "@edgecart/commerce-core";
 import { eq, isNull, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   throwTranslateUnique,
   getServiceZoneRow,
@@ -42,6 +45,26 @@ export interface ShippingOptionFilters {
   providerId?: string;
 }
 
+/** One `prices[]` entry as accepted by the shipping option API. */
+export interface ShippingOptionPriceRequest {
+  currency_code?: string;
+  region_id?: string;
+  amount?: number;
+}
+
+/** Raw body read by the shipping option create/update endpoints. */
+export interface ShippingOptionRequest {
+  name?: string;
+  price_type?: "flat" | "calculated";
+  data?: ShippingOptionData;
+  service_zone_id?: string;
+  shipping_profile_id?: string;
+  provider_id?: string;
+  shipping_option_type_id?: string;
+  metadata?: Metadata;
+  prices?: ShippingOptionPriceRequest[];
+}
+
 // ---------------------------------------------------------------------------
 // shipping options
 // ---------------------------------------------------------------------------
@@ -49,7 +72,7 @@ export interface ShippingOptionFilters {
 export async function createShippingOptionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: ShippingOptionRequest
 ): Promise<ShippingOptionDTO> {
   const input = parseShippingOptionInput(body, true);
   if (input.name === undefined) {
@@ -59,7 +82,7 @@ export async function createShippingOptionForStore(
 
   const id = newId(ID_PREFIX.shippingOption);
   const prices = input.prices ?? [];
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(shippingOption).values({
       id,
       storeId,
@@ -90,7 +113,10 @@ export async function createShippingOptionForStore(
   }
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     throwTranslateUnique(error, "Shipping option or price already exists");
   }
@@ -168,13 +194,13 @@ export async function updateShippingOptionForStore(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  body: unknown
+  body: ShippingOptionRequest
 ): Promise<ShippingOptionDTO> {
   const existing = await getShippingOptionRow(db, storeId, id);
   const input = parseShippingOptionInput(body, false);
   await assertShippingOptionReferences(db, storeId, input);
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(shippingOption)
       .set({
@@ -228,7 +254,10 @@ export async function updateShippingOptionForStore(
   }
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     throwTranslateUnique(error, "Shipping option price already exists");
   }
@@ -417,7 +446,7 @@ function chooseShippingOptionPrice(
 }
 
 function zoneMatchesCountry(
-  geoZones: Record<string, unknown>[],
+  geoZones: GeoZone[],
   countryCode: string
 ): boolean {
   const normalized = countryCode.toLowerCase();
@@ -477,52 +506,72 @@ async function assertShippingOptionReferences(
 }
 
 function parseShippingOptionInput(
-  input: unknown,
+  input: ShippingOptionRequest,
   requireName: boolean
 ): {
   name?: string;
   priceType?: "flat" | "calculated";
-  data?: Record<string, unknown>;
+  data?: ShippingOptionData;
   serviceZoneId?: string;
   shippingProfileId?: string;
   providerId?: string;
   shippingOptionTypeId?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
   prices?: { currencyCode: string; regionId?: string; amount: number }[];
 } {
-  const body = expectObject(input);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
   const name = requireName
-    ? requiredString(body, "name", { maxLength: 120 })
-    : optionalString(body, "name", { maxLength: 120 });
-  const priceType = optionalEnum(body, "price_type", [
+    ? requiredString(input, "name", { maxLength: 120 })
+    : optionalString(input, "name", { maxLength: 120 });
+  const priceType = optionalEnum(input, "price_type", [
     "flat",
     "calculated",
   ] as const);
-  const data =
-    body.data !== undefined ? expectObject(body.data, "data") : undefined;
-  const serviceZoneId = optionalString(body, "service_zone_id", {
+  let data: ShippingOptionData | undefined;
+  if (input.data !== undefined) {
+    if (
+      typeof input.data !== "object" ||
+      input.data === null ||
+      Array.isArray(input.data)
+    ) {
+      throw new CommerceError("invalid_data", "data must be an object");
+    }
+    data = input.data;
+  }
+  const serviceZoneId = optionalString(input, "service_zone_id", {
     maxLength: 64,
   });
-  const shippingProfileId = optionalString(body, "shipping_profile_id", {
+  const shippingProfileId = optionalString(input, "shipping_profile_id", {
     maxLength: 64,
   });
-  const providerId = optionalString(body, "provider_id", { maxLength: 64 });
+  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
   const shippingOptionTypeId = optionalString(
-    body,
+    input,
     "shipping_option_type_id",
     { maxLength: 64 }
   );
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   let prices:
     | { currencyCode: string; regionId?: string; amount: number }[]
     | undefined;
-  if (body.prices !== undefined) {
-    if (!Array.isArray(body.prices)) {
+  if (input.prices !== undefined) {
+    if (!Array.isArray(input.prices)) {
       throw new CommerceError("invalid_data", "prices must be an array");
     }
-    prices = body.prices.map((raw, index) => {
-      const price = expectObject(raw, `prices[${index}]`);
+    prices = input.prices.map((price, index) => {
+      if (
+        typeof price !== "object" ||
+        price === null ||
+        Array.isArray(price)
+      ) {
+        throw new CommerceError(
+          "invalid_data",
+          `prices[${index}] must be an object`
+        );
+      }
       const amount = optionalNumber(price, "amount");
       if (amount === undefined || !Number.isInteger(amount) || amount < 0) {
         throw new CommerceError(

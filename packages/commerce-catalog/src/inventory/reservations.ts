@@ -6,7 +6,6 @@ import {
   newId,
   ID_PREFIX,
   errorMatchesConstraint,
-  expectObject,
   requiredString,
   optionalString,
   optionalBoolean,
@@ -21,6 +20,7 @@ import type {
 import { eq, isNull, and, count, asc, desc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { assertInventoryItem, assertLocations, parseQuantity } from "./_shared";
+import { assertRequestObject } from "../_request";
 
 export interface ReservationListResult {
   reservations: ReservationItemDTO[];
@@ -106,7 +106,7 @@ export async function getReservationById(
 export async function createReservationForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown,
+  body: CreateReservationRequest,
   createdBy?: string
 ): Promise<ReservationItemDTO> {
   const input = parseCreateReservationInput(body, createdBy);
@@ -191,13 +191,27 @@ export async function deleteReservationForStore(
   return reservationId;
 }
 
+/** API body of `POST /reservations`. Untrusted fields, all optional. */
+export interface CreateReservationRequest {
+  inventory_item_id?: string;
+  location_id?: string;
+  quantity?: number;
+  line_item_id?: string;
+  allow_backorder?: boolean;
+  raw_quantity?: Metadata | null;
+  external_id?: string;
+  description?: string;
+  created_by?: string;
+  metadata?: Metadata;
+}
+
 interface CreateReservationInput {
   inventoryItemId: string;
   locationId: string;
   quantity: number;
   lineItemId?: string;
   allowBackorder: boolean;
-  rawQuantity?: Record<string, unknown>;
+  rawQuantity?: Metadata;
   externalId?: string;
   description?: string;
   createdBy?: string;
@@ -205,38 +219,51 @@ interface CreateReservationInput {
 }
 
 function parseCreateReservationInput(
-  input: unknown,
+  input: CreateReservationRequest,
   createdBy?: string
 ): CreateReservationInput {
-  const body = expectObject(input);
+  assertRequestObject(input);
+
+  const inventoryItemId = requiredString(input, "inventory_item_id", {
+    maxLength: 64,
+  });
+  const locationId = requiredString(input, "location_id", { maxLength: 64 });
+  const quantity = parseQuantity(input, "quantity", true, 1) as number;
+  const lineItemId = optionalString(input, "line_item_id", { maxLength: 64 });
+  const rawQuantity = parseRawQuantity(input.raw_quantity);
+  const externalId = optionalString(input, "external_id", { maxLength: 100 });
+  const description = optionalString(input, "description");
+  const requestedCreatedBy = optionalString(input, "created_by", {
+    maxLength: 64,
+  });
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
-    inventoryItemId: requiredString(body, "inventory_item_id", {
-      maxLength: 64,
-    }),
-    locationId: requiredString(body, "location_id", { maxLength: 64 }),
-    quantity: parseQuantity(body, "quantity", true, 1) as number,
-    ...(optionalString(body, "line_item_id", { maxLength: 64 }) !== undefined
-      ? { lineItemId: optionalString(body, "line_item_id", { maxLength: 64 }) }
-      : {}),
-    allowBackorder: optionalBoolean(body, "allow_backorder") ?? false,
-    ...(body.raw_quantity !== undefined
-      ? { rawQuantity: expectObject(body.raw_quantity, "raw_quantity") }
-      : {}),
-    ...(optionalString(body, "external_id", { maxLength: 100 }) !== undefined
-      ? { externalId: optionalString(body, "external_id", { maxLength: 100 }) }
-      : {}),
-    ...(optionalString(body, "description") !== undefined
-      ? { description: optionalString(body, "description") }
-      : {}),
-    ...(optionalString(body, "created_by", { maxLength: 64 }) !== undefined
-      ? { createdBy: optionalString(body, "created_by", { maxLength: 64 }) }
+    inventoryItemId,
+    locationId,
+    quantity,
+    ...(lineItemId !== undefined ? { lineItemId } : {}),
+    allowBackorder: optionalBoolean(input, "allow_backorder") ?? false,
+    ...(rawQuantity !== undefined ? { rawQuantity } : {}),
+    ...(externalId !== undefined ? { externalId } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(requestedCreatedBy !== undefined
+      ? { createdBy: requestedCreatedBy }
       : createdBy !== undefined
         ? { createdBy }
         : {}),
-    ...(() => {
-      const metadata = optionalMetadata(body);
-      return metadata !== undefined ? { metadata } : {};
-    })(),
+    ...(metadata !== undefined ? { metadata } : {}),
   };
+}
+
+function parseRawQuantity(
+  value: Metadata | null | undefined
+): Metadata | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new CommerceError("invalid_data", "raw_quantity must be an object");
+  }
+  return value;
 }

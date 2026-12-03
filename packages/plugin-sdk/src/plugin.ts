@@ -4,6 +4,13 @@ import type {
   PluginManifest,
   PluginRuntime,
 } from "./manifest";
+import type {
+  PluginHookPayload,
+  PluginHookResultValue,
+  PluginLogValue,
+  PluginSettings,
+  PluginStorageValue,
+} from "./data";
 
 export const PLUGIN_ERROR_CODES = [
   "HOOK_NOT_IMPLEMENTED",
@@ -19,39 +26,126 @@ export const PLUGIN_ERROR_CODES = [
 export type PluginErrorCode = (typeof PLUGIN_ERROR_CODES)[number];
 
 export interface PluginLogger {
-  debug(...args: unknown[]): void;
-  info(...args: unknown[]): void;
-  warn(...args: unknown[]): void;
-  error(...args: unknown[]): void;
+  debug(...args: PluginLogValue[]): void;
+  info(...args: PluginLogValue[]): void;
+  warn(...args: PluginLogValue[]): void;
+  error(...args: PluginLogValue[]): void;
+}
+
+/**
+ * Product data exposed to a sandboxed plugin. The kernel projects a
+ * `ProductDTO` onto this view; plugins must not depend on columns their
+ * capabilities do not cover.
+ */
+export interface PluginHostProductVariantView {
+  id: string;
+  product_id: string;
+  title: string;
+  sku: string | null;
+  metadata: PluginSettings;
+}
+
+export interface PluginHostProductView {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  handle: string;
+  status: string;
+  thumbnail: string | null;
+  metadata: PluginSettings;
+  variants: PluginHostProductVariantView[];
+}
+
+/** Address fields are omitted from the cart view unless PII is granted. */
+export interface PluginHostAddressView {
+  id?: string;
+  customer_id?: string | null;
+  company?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  address_1?: string | null;
+  address_2?: string | null;
+  city?: string | null;
+  country_code?: string | null;
+  province?: string | null;
+  postal_code?: string | null;
+  phone?: string | null;
+  metadata?: PluginSettings;
+}
+
+export interface PluginHostCartLineView {
+  id: string;
+  product_id: string | null;
+  variant_id: string | null;
+  quantity: number;
+  unit_price: number;
+  subtotal: number;
+  total: number;
+  is_discountable: boolean;
+  /** Removed unless the installation holds `catalog:read`. */
+  metadata?: PluginSettings;
+}
+
+export interface PluginHostShippingMethodView {
+  id: string;
+  shipping_option_id: string | null;
+  amount: number;
+}
+
+/** Cart data exposed to a sandboxed plugin. */
+export interface PluginHostCartView {
+  id: string;
+  region_id: string | null;
+  customer_id: string | null;
+  sales_channel_id: string | null;
+  email: string | null;
+  currency_code: string;
+  locale: string | null;
+  completed_at: string | null;
+  shipping_address_id: string | null;
+  billing_address_id: string | null;
+  shipping_address: PluginHostAddressView | null;
+  billing_address: PluginHostAddressView | null;
+  items: PluginHostCartLineView[];
+  shipping_methods: PluginHostShippingMethodView[];
+  subtotal: number;
+  discount_total: number;
+  tax_total: number;
+  total: number;
+  metadata: PluginSettings;
+}
+
+export interface PluginSettingsView {
+  settings: PluginSettings;
+  secret_configured: Record<string, boolean>;
 }
 
 /**
  * The narrow RPC surface a sandboxed plugin receives. Every method takes the
  * short-lived invocation token; the kernel verifies it before touching data.
  */
-export interface PluginSettingsView {
-  settings: Record<string, unknown>;
-  secret_configured: Record<string, boolean>;
-}
-
 export interface PluginHostBinding {
-  catalogGetProduct(token: string, id: string): Promise<unknown>;
-  cartGet(token: string): Promise<unknown>;
+  catalogGetProduct(
+    token: string,
+    id: string
+  ): Promise<PluginHostProductView>;
+  cartGet(token: string): Promise<PluginHostCartView>;
   settingsGet(token: string): Promise<PluginSettingsView>;
   settingsSet(
     token: string,
-    settings: Record<string, unknown>
+    settings: PluginSettings
   ): Promise<PluginSettingsView>;
   storageGet(
     token: string,
     collection: string,
     key: string
-  ): Promise<unknown>;
+  ): Promise<PluginStorageValue | null>;
   storagePut(
     token: string,
     collection: string,
     key: string,
-    value: unknown
+    value: PluginStorageValue
   ): Promise<void>;
   storageDelete(
     token: string,
@@ -92,7 +186,7 @@ export interface InvocationContext {
   };
 }
 
-export interface HookInvocation<Payload = unknown> {
+export interface HookInvocation<Payload = PluginHookPayload> {
   v: 1;
   invocationId: string;
   hook: PluginHook;
@@ -102,30 +196,30 @@ export interface HookInvocation<Payload = unknown> {
   pluginVersion: string;
   payload: Payload;
   /** The installation's merchant-configured settings. */
-  config: Record<string, unknown>;
+  config: PluginSettings;
   context: InvocationContext;
   token: string;
 }
 
-export interface PluginContext<Config = Record<string, unknown>> {
+export interface PluginContext {
   storeId: string;
   installId: string;
   pluginId: string;
-  config: Config;
+  config: PluginSettings;
   storage: {
-    get(key: string): Promise<unknown>;
-    put(key: string, value: unknown): Promise<void>;
+    get(key: string): Promise<PluginStorageValue | null>;
+    put(key: string, value: PluginStorageValue): Promise<void>;
     delete(key: string): Promise<void>;
   };
   catalog: {
-    getProduct(id: string): Promise<unknown>;
+    getProduct(id: string): Promise<PluginHostProductView>;
   };
   cart: {
-    get(): Promise<unknown>;
+    get(): Promise<PluginHostCartView>;
   };
   settings: {
     get(): Promise<PluginSettingsView>;
-    set(settings: Record<string, unknown>): Promise<PluginSettingsView>;
+    set(settings: PluginSettings): Promise<PluginSettingsView>;
   };
   http: {
     fetch(
@@ -145,23 +239,21 @@ export interface PluginContext<Config = Record<string, unknown>> {
   now(): Date;
 }
 
-export type HookHandler<Payload = unknown, Config = Record<string, unknown>> = (
+export type HookHandler<Payload = PluginHookPayload> = (
   invocation: HookInvocation<Payload>,
-  context: PluginContext<Config>
-) => unknown | Promise<unknown>;
+  context: PluginContext
+) => PluginHookResultValue | Promise<PluginHookResultValue>;
 
-export interface PluginDefinition<Config = Record<string, unknown>> {
+export interface PluginDefinition {
   manifest: PluginManifest;
-  hooks?: Partial<Record<PluginHook, HookHandler<unknown, Config>>>;
+  hooks?: Partial<Record<PluginHook, HookHandler>>;
 }
 
-export function definePlugin<Config = Record<string, unknown>>(
-  definition: PluginDefinition<Config>
-): PluginDefinition<Config> {
+export function definePlugin(definition: PluginDefinition): PluginDefinition {
   return definition;
 }
 
-export interface Adjustment {
+export type Adjustment = {
   kind:
     | "line_discount"
     | "order_discount"
@@ -171,38 +263,38 @@ export interface Adjustment {
   amount: { currency: string; minorUnits: number };
   message?: string;
   metadata?: Record<string, string>;
-}
+};
 
-export interface PolicyDecision {
+export type PolicyDecision = {
   allow: boolean;
   reason?: string;
-}
+};
 
-export interface HookSuccess {
+export type HookSuccess = {
   ok: true;
-  value?: unknown;
-}
+  value?: PluginHookResultValue;
+};
 
-export interface HookFailure {
+export type HookFailure = {
   ok: false;
   error: {
     code: PluginErrorCode | string;
     message?: string;
   };
-}
+};
 
 export type HookResponse = HookSuccess | HookFailure;
 
-function jsonResponse(body: unknown): Response {
+function jsonResponse(body: PluginHookResultValue): Response {
   return new Response(JSON.stringify(body), {
     headers: { "content-type": "application/json" },
   });
 }
 
-function createPluginContext<Config>(
+function createPluginContext(
   invocation: HookInvocation,
   env: PluginEnv
-): PluginContext<Config> {
+): PluginContext {
   const token = invocation.token;
   const host = env.HOST;
   if (!host) {
@@ -215,7 +307,7 @@ function createPluginContext<Config>(
     storeId: invocation.storeId,
     installId: invocation.installId,
     pluginId: invocation.pluginId,
-    config: invocation.config as Config,
+    config: invocation.config,
     storage: {
       get: (key) => requireHost().storageGet(token, "kv", key),
       put: (key, value) =>
@@ -255,13 +347,13 @@ function createPluginContext<Config>(
  * Default fetch handler for a sandboxed plugin bundle. The kernel posts a
  * HookInvocation and receives a JSON HookResponse.
  */
-export function createPluginFetchHandler<Config>(
-  plugin: PluginDefinition<Config>
+export function createPluginFetchHandler(
+  plugin: PluginDefinition
 ): (request: Request, env: PluginEnv) => Promise<Response> {
   return async (request, env) => {
     let invocation: HookInvocation;
     try {
-      invocation = (await request.json()) as HookInvocation;
+      invocation = await request.json<HookInvocation>();
     } catch {
       return jsonResponse({
         ok: false,

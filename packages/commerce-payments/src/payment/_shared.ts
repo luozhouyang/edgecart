@@ -4,11 +4,12 @@ import {
   payment,
   order,
   manualPaymentProvider,
-  expectObject,
   optionalNumber,
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  Metadata,
+  MetadataValue,
   PaymentCollectionRow,
   PaymentRow,
   OrderPaymentStatus,
@@ -20,20 +21,23 @@ import type { SQL } from "drizzle-orm";
 
 export const SUPPORTED_PAYMENT_PROVIDERS = ["manual", "stripe"] as const;
 
-export function stringValue(value: unknown): string | null {
+/** Body fields shared by the money-movement endpoints. */
+export interface AmountRequest {
+  amount?: number;
+}
+
+export function stringValue(value: MetadataValue): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-export function numberValue(value: unknown): number | null {
+export function numberValue(value: MetadataValue): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 }
 
-export function readObjectMetadata(
-  object: Record<string, unknown>
-): Record<string, unknown> {
+export function readObjectMetadata(object: Metadata): Metadata {
   const metadata = object.metadata;
   if (metadata && typeof metadata === "object" && !Array.isArray(metadata)) {
-    return metadata as Record<string, unknown>;
+    return metadata;
   }
   return {};
 }
@@ -200,11 +204,13 @@ export function resolvePaymentProvider(
 }
 
 export function parseAmountInput(
-  input: unknown,
+  input: AmountRequest,
   field: string
 ): number | undefined {
-  const body = expectObject(input);
-  const amount = optionalNumber(body, field);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const amount = optionalNumber(input, "amount");
   if (amount === undefined) {
     return undefined;
   }

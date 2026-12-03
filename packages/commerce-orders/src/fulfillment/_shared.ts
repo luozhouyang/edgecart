@@ -105,7 +105,7 @@ export async function getShippingOptionTypeRow(
   return row;
 }
 
-export function throwTranslateUnique(error: unknown, message: string): never {
+export function throwTranslateUnique<T>(error: T, message: string): never {
   if (isUniqueViolation(error)) {
     throw new CommerceError("duplicate_error", message);
   }

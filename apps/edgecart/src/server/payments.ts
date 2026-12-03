@@ -21,6 +21,13 @@ import {
     parseListParams,
     recordPaymentWebhookEvent,
     refundPaymentForStore,
+    type AmountRequest,
+    type CapturePaymentRequest,
+    type CreatePaymentCollectionRequest,
+    type CreatePaymentSessionRequest,
+    type Metadata,
+    type RefundPaymentRequest,
+    type WebhookPayload,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -30,7 +37,7 @@ const router = new Hono<HonoRuntimeContext>();
  * Admins can see session state but must not receive provider client secrets,
  * which are bearer tokens for confirming a payment.
  */
-function redactCollectionSecrets<T extends { sessions: { data: Record<string, unknown> }[] }>(
+function redactCollectionSecrets<T extends { sessions: { data: Metadata }[] }>(
     collection: T
 ): T {
     return {
@@ -43,7 +50,7 @@ function redactCollectionSecrets<T extends { sessions: { data: Record<string, un
 }
 
 function providerOptions(c: {
-    env: CloudflareEnv;
+    env: Env;
 }) {
     return {
         resolveProvider: (providerId: string) =>
@@ -56,7 +63,7 @@ router.post(
     "/store/payment-collections",
     requirePublishableKey,
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreatePaymentCollectionRequest>(c);
         const collection = await createPaymentCollectionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -87,7 +94,7 @@ router.post(
     "/store/payment-collections/:id/sessions",
     requirePublishableKey,
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreatePaymentSessionRequest>(c);
         const collection = await createPaymentSessionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -235,7 +242,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonWithIdempotency(c);
+        const body = await readJsonWithIdempotency<CapturePaymentRequest>(c);
         const collection = await capturePaymentForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -254,7 +261,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonWithIdempotency(c);
+        const body = await readJsonWithIdempotency<RefundPaymentRequest>(c);
         const collection = await refundPaymentForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -315,8 +322,7 @@ router.post("/payments/webhooks/:provider", async (c) => {
         throw new CommerceError("unauthorized", "Invalid webhook secret");
     }
 
-    const body = await readJson(c);
-    const payload = body as Record<string, unknown>;
+    const payload = await readJson<WebhookPayload>(c);
     const eventId =
         typeof payload.id === "string" && payload.id
             ? payload.id

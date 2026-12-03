@@ -1,14 +1,15 @@
 import { Button } from "@/components/ui/button";
 import type {
-  PluginInstallationDTO,
-  PluginReleaseDTO,
-} from "@edgecart/commerce";
+  PluginInstallationRpc,
+  PluginReleaseRpc,
+} from "@edgecart/plugin-runtime";
 import type {
   AdminBlockResponse,
   AdminFormBlock,
   AdminPageDefinition,
   AdminQuery,
 } from "@edgecart/plugin-blocks";
+import type { PluginAdminActionArgs } from "@/hooks/use-plugin-admin";
 import type { PluginManifest } from "@edgecart/plugin-sdk";
 import { usePluginAdminAction, usePluginAdminPage } from "@/hooks/use-plugin-admin";
 import { adminErrorMessage } from "@/lib/admin/api";
@@ -19,8 +20,8 @@ import { AdminBlocks, type AdminBlockContext } from "./admin-block-renderer";
 import { adminHref } from "./admin-element-renderer";
 
 export interface AdminConsoleProps {
-  installation: PluginInstallationDTO;
-  release: PluginReleaseDTO;
+  installation: PluginInstallationRpc;
+  release: PluginReleaseRpc;
   manifest: PluginManifest;
   pages: AdminPageDefinition[];
   page: string;
@@ -113,28 +114,10 @@ export function AdminConsole({
   const current = override ?? consolePage;
   const pluginName = manifest.name || installation.plugin_id;
 
-  async function handleAction(
-    type: "block_action" | "form_submit",
-    args:
-      | { action_id: string; block_id?: string; value?: unknown }
-      | { action_id: string; block_id?: string; values: Record<string, unknown> }
-  ) {
+  async function handleAction(action: PluginAdminActionArgs) {
     setActionError(null);
     try {
-      const response =
-        type === "block_action"
-          ? await runAction({
-              type,
-              action_id: args.action_id,
-              block_id: args.block_id,
-              value: "value" in args ? args.value : undefined,
-            })
-          : await runAction({
-              type,
-              action_id: args.action_id,
-              block_id: args.block_id,
-              values: (args as { values: Record<string, unknown> }).values,
-            });
+      const response = await runAction(action);
       if (response.toast) setToast(response.toast);
       if (response.navigate) {
         if (response.navigate.kind === "external") {
@@ -170,14 +153,16 @@ export function AdminConsole({
     query,
     onQueryChange,
     onAction: (element, value, blockId) => {
-      void handleAction("block_action", {
+      void handleAction({
+        type: "block_action",
         action_id: element.action_id,
         block_id: blockId,
         value,
       });
     },
     onFormSubmit: (block: AdminFormBlock, values) => {
-      void handleAction("form_submit", {
+      void handleAction({
+        type: "form_submit",
         action_id: block.submit.action_id,
         block_id: block.block_id,
         values,

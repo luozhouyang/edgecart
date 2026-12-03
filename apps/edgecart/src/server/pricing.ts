@@ -8,6 +8,8 @@ import {
     PRICE_LIST_TYPES,
     addPriceForVariant,
     createPriceListForStore,
+    type CreatePriceListRequest,
+    type CreatePriceRequest,
     deletedResponse,
     deletePriceForStore,
     deletePriceListForStore,
@@ -21,6 +23,8 @@ import {
     updatePriceListForStore,
     type PriceListStatus,
     type PriceListType,
+    type UpdatePriceListRequest,
+    type UpdatePriceRequest,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -93,7 +97,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreatePriceListRequest>(c);
         const priceList = await createPriceListForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -122,7 +126,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdatePriceListRequest>(c);
         const priceList = await updatePriceListForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -180,7 +184,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreatePriceRequest>(c);
         const price = await addPriceForVariant(
             c.get("db"),
             c.get("storeId")!,
@@ -197,7 +201,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdatePriceRequest>(c);
         const price = await updatePriceForStore(
             c.get("db"),
             c.get("storeId")!,

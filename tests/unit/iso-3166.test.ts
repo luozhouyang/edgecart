@@ -86,10 +86,18 @@ test("getIso3166Country upper-cases lookups and rejects unknown codes", () => {
   assert.equal(getIso3166Country(""), undefined);
 });
 
+/**
+ * The fake only answers the currency lookup; the generic boundary assertion
+ * stands in for the D1 client the service is typed against.
+ */
+function asCommerceDatabase<T>(value: object): T {
+  return value as T;
+}
+
 test("region creation rejects an unknown country code before writing", async () => {
   // Only the currency existence check runs before country validation, so a
   // minimal fake is enough to prove the request fails without touching D1.
-  const db = {
+  const db = asCommerceDatabase<CommerceDatabase>({
     select: () => ({
       from: () => ({
         where: () => ({
@@ -97,7 +105,7 @@ test("region creation rejects an unknown country code before writing", async () 
         }),
       }),
     }),
-  } as unknown as CommerceDatabase;
+  });
 
   await assert.rejects(
     createRegionForStore(db, "store_test", {
@@ -105,7 +113,7 @@ test("region creation rejects an unknown country code before writing", async () 
       currency_code: "usd",
       countries: ["us", "xx"],
     }),
-    (error: unknown) => {
+    (error) => {
       assert.ok(error instanceof CommerceError);
       assert.equal(error.type, "invalid_data");
       assert.equal(error.message, "Unknown country code: XX");

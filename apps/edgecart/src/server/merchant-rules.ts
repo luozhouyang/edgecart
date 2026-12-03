@@ -1,7 +1,6 @@
 import {
     CommerceError,
     applyCartAdjustments,
-    expectObject,
     getCartForStore,
     isCommerceError,
     type CartDTO,
@@ -17,14 +16,26 @@ import {
     listMerchantRuleSets,
     parseMerchantRuleList,
     type MerchantRule,
+    type MerchantRuleDocumentInput,
+    type MerchantRuleInput,
 } from "@edgecart/merchant-rules";
-import { readJsonLimited } from "@/server/http";
+import { readJsonObject } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+type CreateMerchantRuleSetRequest =
+    | MerchantRuleDocumentInput
+    | MerchantRuleInput[];
+
+interface SimulateMerchantRulesRequest {
+    rules?: MerchantRuleInput[];
+    rule_set_id?: string;
+    cart_id?: string;
+}
 
 const SIMULATE_KEYS = new Set(["rules", "rule_set_id", "cart_id"]);
 
@@ -46,10 +57,9 @@ function pickTotals(totals: CartTotalsDTO) {
 }
 
 function requiredString(
-    body: Record<string, unknown>,
+    value: string | undefined,
     field: string
 ): string {
-    const value = body[field];
     if (typeof value !== "string" || value.length === 0) {
         throw new CommerceError(
             "invalid_data",
@@ -81,7 +91,7 @@ router.post(
         const ruleSet = await createMerchantRuleSet(
             c.get("db"),
             c.get("storeId")!,
-            await readJsonLimited(c),
+            await readJsonObject<CreateMerchantRuleSetRequest>(c),
             c.get("session")?.user.id
         );
         return c.json({ merchant_rule_set: ruleSet }, 201);
@@ -93,7 +103,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = expectObject(await readJsonLimited(c), "body");
+        const body = await readJsonObject<SimulateMerchantRulesRequest>(c);
         for (const key of Object.keys(body)) {
             if (!SIMULATE_KEYS.has(key)) {
                 throw new CommerceError(
@@ -103,7 +113,7 @@ router.post(
             }
         }
 
-        const cartId = requiredString(body, "cart_id");
+        const cartId = requiredString(body.cart_id, "cart_id");
         const hasRules = body.rules !== undefined;
         const hasRuleSetId = body.rule_set_id !== undefined;
         if (hasRules === hasRuleSetId) {
@@ -116,7 +126,7 @@ router.post(
         let rules: MerchantRule[];
         let ruleSetId: string | null = null;
         if (hasRuleSetId) {
-            ruleSetId = requiredString(body, "rule_set_id");
+            ruleSetId = requiredString(body.rule_set_id, "rule_set_id");
             const stored = await getMerchantRuleSet(
                 c.get("db"),
                 c.get("storeId")!,
@@ -124,7 +134,7 @@ router.post(
             );
             rules = parseMerchantRuleList({ rules: stored.rules });
         } else {
-            rules = parseMerchantRuleList(body.rules);
+            rules = parseMerchantRuleList({ rules: body.rules });
         }
 
         // Loading through the store-scoped cart service also proves the cart

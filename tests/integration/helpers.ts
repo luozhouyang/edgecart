@@ -1,4 +1,3 @@
-/// <reference types="@cloudflare/workers-types" />
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
 import { env } from "cloudflare:workers";
@@ -7,6 +6,7 @@ import {
   customer,
   customerGroup,
   customerGroupCustomer,
+  createCommerceDatabase,
   paymentCollection,
   price,
   priceList,
@@ -19,10 +19,9 @@ import {
   store,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
-import { drizzle } from "drizzle-orm/d1";
 
 export function testDb(): CommerceDatabase {
-  return drizzle(env.DB) as unknown as CommerceDatabase;
+  return createCommerceDatabase(env.DB);
 }
 
 /**

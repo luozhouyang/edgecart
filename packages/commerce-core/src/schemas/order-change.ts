@@ -8,6 +8,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { order, orderLineItem } from "./order";
 import { store } from "./store";
+import type { OrderChangeData } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Order change module (Medusa v2 field semantics).
@@ -72,7 +74,7 @@ export const orderChange = sqliteTable(
     canceledBy: text("canceled_by"),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -107,10 +109,10 @@ export const orderChangeAction = sqliteTable(
     referenceId: text("reference_id"),
     amount: integer("amount"),
     details: text("details", { mode: "json" }).$type<
-      Record<string, unknown>
+      OrderChangeData
     >(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -150,7 +152,7 @@ export const orderReturn = sqliteTable(
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -185,7 +187,7 @@ export const orderReturnItem = sqliteTable(
     reason: text("reason"),
     note: text("note"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -226,7 +228,7 @@ export const orderClaim = sqliteTable(
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -258,7 +260,7 @@ export const orderClaimItem = sqliteTable(
     reason: text("reason"),
     note: text("note"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -297,7 +299,7 @@ export const orderExchange = sqliteTable(
     refundedAt: integer("refunded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -331,7 +333,7 @@ export const orderExchangeItem = sqliteTable(
     receivedQuantity: integer("received_quantity").default(0).notNull(),
     damagedQuantity: integer("damaged_quantity").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

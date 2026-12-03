@@ -29,7 +29,14 @@ import {
     setCartCustomer,
     updateCartForStore,
     updateCartLineItem,
+    type AddLineItemRequest,
+    type ApplyPromotionRequest,
+    type CartCustomerRequest,
     type CartDTO,
+    type CreateCartRequest,
+    type ShippingMethodRequest,
+    type UpdateCartRequest,
+    type UpdateLineItemRequest,
 } from "@edgecart/commerce";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -76,17 +83,13 @@ router.use("/store/carts", requirePublishableKey);
 router.use("/store/orders/*", requirePublishableKey);
 
 router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<CreateCartRequest>(c);
     const customerId = c.get("customerId");
     // A signed-in buyer's cart is linked at creation so checkout copies the
     // customer onto the order. The session decides the identity.
-    const input =
-        customerId &&
-        body &&
-        typeof body === "object" &&
-        !Array.isArray(body)
-            ? { ...(body as Record<string, unknown>), customer_id: customerId }
-            : body;
+    const input: CreateCartRequest = customerId
+        ? { ...body, customer_id: customerId }
+        : body;
     const cart = await createCartForStore(
         c.get("db"),
         c.get("storeId")!,
@@ -106,7 +109,7 @@ router.get("/store/carts/:id", async (c) => {
 });
 
 router.post("/store/carts/:id", async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<UpdateCartRequest>(c);
     const cart = await updateCartForStore(
         c.get("db"),
         c.get("storeId")!,
@@ -117,7 +120,7 @@ router.post("/store/carts/:id", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items", async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<AddLineItemRequest>(c);
     const cart = await addLineItemToCart(
         c.get("db"),
         c.get("storeId")!,
@@ -129,7 +132,7 @@ router.post("/store/carts/:id/line-items", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items/:lineId", async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<UpdateLineItemRequest>(c);
     const cart = await updateCartLineItem(
         c.get("db"),
         c.get("storeId")!,
@@ -151,7 +154,7 @@ router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
 });
 
 router.post("/store/carts/:id/shipping-methods", async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<ShippingMethodRequest>(c);
     const cart = await addCartShippingMethod(
         c.get("db"),
         c.get("storeId")!,
@@ -175,7 +178,7 @@ router.delete(
 );
 
 router.post("/store/carts/:id/promotions", async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<ApplyPromotionRequest>(c);
     const cart = await applyCartPromotion(
         c.get("db"),
         c.get("storeId")!,
@@ -208,11 +211,12 @@ router.post(
         }
 
         // The buyer identity comes from the session, never from the body.
+        const customer: CartCustomerRequest = { customer_id: customerId };
         const cart = await setCartCustomer(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            { customer_id: customerId }
+            customer
         );
         return cartResponse(c, cart);
     }

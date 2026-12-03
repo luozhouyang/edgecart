@@ -9,7 +9,6 @@ import {
   toShippingProfileDTO,
   shippingOptionType,
   toShippingOptionTypeDTO,
-  expectObject,
   optionalMetadata,
   requiredString,
   optionalString,
@@ -18,6 +17,8 @@ import {
 import type {
   CommerceDatabase,
   FulfillmentSetDTO,
+  GeoZone,
+  Metadata,
   ServiceZoneDTO,
   ShippingProfileDTO,
   ShippingOptionTypeDTO,
@@ -32,6 +33,36 @@ import {
   getShippingOptionTypeRow,
 } from "./_shared";
 
+/** Raw body of `POST /fulfillment-sets`. */
+export interface CreateFulfillmentSetRequest {
+  name?: string;
+  type?: string;
+  metadata?: Metadata;
+}
+
+/** Raw body of `POST /service-zones`. */
+export interface CreateServiceZoneRequest {
+  name?: string;
+  fulfillment_set_id?: string;
+  geo_zones?: GeoZone[];
+  metadata?: Metadata;
+}
+
+/** Raw body of `POST /shipping-profiles`. */
+export interface CreateShippingProfileRequest {
+  name?: string;
+  type?: string;
+  metadata?: Metadata;
+}
+
+/** Raw body of `POST /shipping-option-types`. */
+export interface CreateShippingOptionTypeRequest {
+  label?: string;
+  code?: string;
+  description?: string;
+  metadata?: Metadata;
+}
+
 // ---------------------------------------------------------------------------
 // fulfillment sets / service zones / profiles / option types
 // ---------------------------------------------------------------------------
@@ -39,7 +70,7 @@ import {
 export async function createFulfillmentSetForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateFulfillmentSetRequest
 ): Promise<FulfillmentSetDTO> {
   const input = parseFulfillmentSetInput(body);
   const id = newId(ID_PREFIX.fulfillmentSet);
@@ -86,7 +117,7 @@ export async function getFulfillmentSetForStore(
 export async function createServiceZoneForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateServiceZoneRequest
 ): Promise<ServiceZoneDTO> {
   const input = parseServiceZoneInput(body);
   await getFulfillmentSetRow(db, storeId, input.fulfillmentSetId);
@@ -141,7 +172,7 @@ export async function getServiceZoneForStore(
 export async function createShippingProfileForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateShippingProfileRequest
 ): Promise<ShippingProfileDTO> {
   const input = parseShippingProfileInput(body);
   const id = newId(ID_PREFIX.shippingProfile);
@@ -190,7 +221,7 @@ export async function getShippingProfileForStore(
 export async function createShippingOptionTypeForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateShippingOptionTypeRequest
 ): Promise<ShippingOptionTypeDTO> {
   const input = parseShippingOptionTypeInput(body);
   const id = newId(ID_PREFIX.shippingOptionType);
@@ -235,28 +266,32 @@ export async function listShippingOptionTypesForStore(
 // input parsing
 // ---------------------------------------------------------------------------
 
-function parseFulfillmentSetInput(input: unknown): {
+function parseFulfillmentSetInput(input: CreateFulfillmentSetRequest): {
   name: string;
   type: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const metadata = optionalMetadata(body);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const metadata = optionalMetadata(input, "metadata");
   return {
-    name: requiredString(body, "name", { maxLength: 120 }),
-    type: optionalString(body, "type", { maxLength: 60 }) ?? "shipping",
+    name: requiredString(input, "name", { maxLength: 120 }),
+    type: optionalString(input, "type", { maxLength: 60 }) ?? "shipping",
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseServiceZoneInput(input: unknown): {
+function parseServiceZoneInput(input: CreateServiceZoneRequest): {
   name: string;
   fulfillmentSetId: string;
-  geoZones?: Record<string, unknown>[];
-  metadata?: Record<string, unknown>;
+  geoZones?: GeoZone[];
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const geoZones = body.geo_zones;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const geoZones = input.geo_zones;
   if (
     geoZones !== undefined &&
     (!Array.isArray(geoZones) ||
@@ -267,46 +302,50 @@ function parseServiceZoneInput(input: unknown): {
       "geo_zones must be an array of objects"
     );
   }
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
-    name: requiredString(body, "name", { maxLength: 120 }),
-    fulfillmentSetId: requiredString(body, "fulfillment_set_id", {
+    name: requiredString(input, "name", { maxLength: 120 }),
+    fulfillmentSetId: requiredString(input, "fulfillment_set_id", {
       maxLength: 64,
     }),
-    ...(geoZones !== undefined
-      ? { geoZones: geoZones as Record<string, unknown>[] }
-      : {}),
+    ...(geoZones !== undefined ? { geoZones } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseShippingProfileInput(input: unknown): {
+function parseShippingProfileInput(input: CreateShippingProfileRequest): {
   name: string;
   type: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const metadata = optionalMetadata(body);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const metadata = optionalMetadata(input, "metadata");
   return {
-    name: requiredString(body, "name", { maxLength: 120 }),
-    type: optionalString(body, "type", { maxLength: 60 }) ?? "default",
+    name: requiredString(input, "name", { maxLength: 120 }),
+    type: optionalString(input, "type", { maxLength: 60 }) ?? "default",
     ...(metadata !== undefined ? { metadata } : {}),
   };
 }
 
-function parseShippingOptionTypeInput(input: unknown): {
+function parseShippingOptionTypeInput(
+  input: CreateShippingOptionTypeRequest
+): {
   label: string;
   code: string;
   description?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const description = optionalString(body, "description", { maxLength: 500 });
-  const metadata = optionalMetadata(body);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const description = optionalString(input, "description", { maxLength: 500 });
+  const metadata = optionalMetadata(input, "metadata");
   return {
-    label: requiredString(body, "label", { maxLength: 120 }),
-    code: requiredString(body, "code", { maxLength: 60 }),
+    label: requiredString(input, "label", { maxLength: 120 }),
+    code: requiredString(input, "code", { maxLength: 60 }),
     ...(description !== undefined ? { description } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   };

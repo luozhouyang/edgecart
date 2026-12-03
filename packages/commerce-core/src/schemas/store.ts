@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { currency } from "./currency";
+import type { Metadata } from "../common/metadata";
 
 export const STORE_STATUSES = ["active", "inactive", "suspended"] as const;
 export type StoreStatus = (typeof STORE_STATUSES)[number];
@@ -26,7 +27,7 @@ export const store = sqliteTable(
     defaultSalesChannelId: text("default_sales_channel_id"),
     defaultLocationId: text("default_location_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

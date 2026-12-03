@@ -1,5 +1,6 @@
 import type {
   AdminQuery,
+  AdminTableCellValue,
   AdminTableBlock,
 } from "@edgecart/plugin-blocks";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,7 @@ const relativeFormatter = new Intl.RelativeTimeFormat(undefined, {
   numeric: "auto",
 });
 
-function relativeTime(value: unknown): string {
+function relativeTime(value: AdminTableCellValue): string {
   const date =
     typeof value === "number"
       ? new Date(value)
@@ -45,7 +46,7 @@ function CellValue({
   format,
   context,
 }: {
-  value: unknown;
+  value: AdminTableCellValue | undefined;
   format: AdminTableBlock["columns"][number]["format"];
   context: AdminTableContext;
 }) {
@@ -63,7 +64,7 @@ function CellValue({
     ) {
       return (
         <AdminElementView
-          element={value as Parameters<typeof AdminElementView>[0]["element"]}
+          element={value}
           context={context}
         />
       );

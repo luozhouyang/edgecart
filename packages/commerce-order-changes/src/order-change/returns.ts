@@ -9,17 +9,17 @@ import {
   inChunks,
   toOrderReturnDTO,
   orderItem,
-  optionalMetadata,
-  expectObject,
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  Metadata,
   OrderReturnDTO,
   PaymentProviderOptions,
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   loadReceivedByLine,
   loadAllocationsByLine,
@@ -43,6 +43,26 @@ import {
   getChangeRow,
 } from "./_shared";
 import { buildRequestedRevertStatements } from "./changes";
+import type { ChangeItemRequest, ReceiveItemRequest } from "./_shared";
+
+/** Raw body of `POST /orders/:id/returns`. */
+export interface CreateReturnRequest {
+  items?: ChangeItemRequest[];
+  metadata?: Metadata;
+}
+
+/** Raw body of `POST /returns/:id/receive`. */
+export interface ReceiveReturnRequest {
+  items?: ReceiveItemRequest[];
+}
+
+/** Raw body of `POST /returns/:id/refund`. */
+export interface RefundReturnRequest {
+  amount?: number;
+  payment_id?: string;
+  idempotency_key?: string;
+  metadata?: Metadata;
+}
 
 // ---------------------------------------------------------------------------
 // returns
@@ -52,7 +72,7 @@ export async function createReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: unknown,
+  body: CreateReturnRequest,
   actorId?: string
 ): Promise<OrderReturnDTO> {
   const orderRow = await getOrderRow(db, storeId, orderId);
@@ -65,13 +85,13 @@ export async function createReturnForStore(
     db,
     storeId,
     orderRow.id,
-    input
+    input.items
   );
 
   const returnId = newId(ID_PREFIX.orderReturn);
   const changeId = newId(ID_PREFIX.orderChange);
   const now = new Date();
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(orderChange).values({
       id: changeId,
       storeId,
@@ -122,7 +142,10 @@ export async function createReturnForStore(
     );
   }
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getReturnForStore(db, storeId, returnId);
 }
@@ -193,7 +216,7 @@ export async function receiveReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   returnId: string,
-  body: unknown
+  body: ReceiveReturnRequest
 ): Promise<OrderReturnDTO> {
   const returnRow = await getReturnRow(db, storeId, returnId);
   if (returnRow.status === "canceled") {
@@ -238,7 +261,7 @@ export async function receiveReturnForStore(
       loadComponentRequirements(db, storeId, returnRow.orderId),
     ]);
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   const now = new Date();
   let allReceived = true;
   let anyReceived = false;
@@ -334,7 +357,10 @@ export async function receiveReturnForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   await refreshReturnStatus(db, storeId, returnId);
 
@@ -345,7 +371,7 @@ export async function refundReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   returnId: string,
-  body: unknown,
+  body: RefundReturnRequest,
   options: PaymentProviderOptions = {}
 ): Promise<OrderReturnDTO> {
   const returnRow = await getReturnRow(db, storeId, returnId);
@@ -389,7 +415,7 @@ export async function refundReturnForStore(
   const idempotencyKey =
     parseRefundIdempotencyKey(body) ?? `return:${returnId}`;
   const metadata = {
-    ...(optionalMetadata(expectObject(body)) ?? {}),
+    ...(metadataOf(body) ?? {}),
     return_id: returnId,
   };
 
@@ -476,7 +502,7 @@ export async function cancelReturnForStore(
   const changeRow = returnRow.orderChangeId
     ? await getChangeRow(db, storeId, returnRow.orderChangeId)
     : null;
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   const now = new Date();
 
   if (changeRow && changeRow.status === "confirmed") {
@@ -519,7 +545,10 @@ export async function cancelReturnForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getReturnForStore(db, storeId, returnId);
 }

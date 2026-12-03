@@ -13,6 +13,7 @@ import {
     listResponse,
     parseListParams,
     type ApiKeyType,
+    type CreateApiKeyRequest,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -60,7 +61,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateApiKeyRequest>(c);
         const apiKey = await createApiKeyForStore(
             c.get("db"),
             c.get("storeId")!,

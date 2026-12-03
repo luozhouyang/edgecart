@@ -1,5 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { taxRate, taxRateRule, taxRegion } from "../schema/tax";
+import type { taxRate, taxRateRule, taxRegion } from "../schemas/tax";
+import type { Metadata } from "../common/metadata";
 
 export type TaxRegionRow = InferSelectModel<typeof taxRegion>;
 export type TaxRateRow = InferSelectModel<typeof taxRate>;
@@ -10,7 +11,7 @@ export interface TaxRateRuleDTO {
   tax_rate_id: string;
   reference: string;
   reference_id: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface TaxRateDTO {
@@ -21,7 +22,7 @@ export interface TaxRateDTO {
   name: string;
   is_default: boolean;
   is_combinable: boolean;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   rules: TaxRateRuleDTO[];
   created_at: string;
   updated_at: string;
@@ -32,7 +33,7 @@ export interface TaxRegionDTO {
   country_code: string;
   province_code: string | null;
   provider_id: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   tax_rates: TaxRateDTO[];
   created_at: string;
   updated_at: string;

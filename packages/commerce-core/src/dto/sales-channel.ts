@@ -1,5 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { salesChannel } from "../schema/sales-channel";
+import type { salesChannel } from "../schemas/sales-channel";
+import type { Metadata } from "../common/metadata";
 
 export type SalesChannelRow = InferSelectModel<typeof salesChannel>;
 
@@ -8,7 +9,7 @@ export interface SalesChannelDTO {
   name: string;
   description: string | null;
   is_disabled: boolean;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

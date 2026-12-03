@@ -4,6 +4,7 @@ import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createRegionForStore,
+    type CreateRegionRequest,
     deletedResponse,
     deleteRegionForStore,
     entityResponse,
@@ -11,6 +12,7 @@ import {
     listRegionsForStore,
     listResponse,
     parseListParams,
+    type UpdateRegionRequest,
     updateRegionForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -45,7 +47,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateRegionRequest>(c);
         const region = await createRegionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -74,7 +76,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateRegionRequest>(c);
         const region = await updateRegionForStore(
             c.get("db"),
             c.get("storeId")!,

@@ -48,7 +48,7 @@ beforeEach(async () => {
   });
 });
 
-function storefrontRequest(
+async function storefrontRequest(
   path: string,
   init: RequestInit = {},
   authenticated = true
@@ -61,7 +61,7 @@ function storefrontRequest(
   if (init.body !== undefined) {
     headers.set("Content-Type", "application/json");
   }
-  return app.request(`http://localhost/api${path}`, { ...init, headers });
+  return await app.request(`http://localhost/api${path}`, { ...init, headers });
 }
 
 describe("storefront customer account", () => {

@@ -1,9 +1,35 @@
 import { expect, test } from "vitest";
-import Stripe from "stripe";
 
 import { createStripePaymentProvider } from "../../apps/edgecart/src/server/payment-providers/stripe.ts";
 
 const WEBHOOK_SECRET = "whsec_test_secret";
+
+/**
+ * Builds a Stripe-style signature header over `t.payload`. The provider
+ * verifies it with `constructEventAsync`, so tests do not need the Stripe SDK.
+ */
+async function signPayload(
+  payload: string,
+  secret: string,
+  timestamp = Math.floor(Date.now() / 1000)
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}.${payload}`)
+  );
+  const digest = [...new Uint8Array(signature)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `t=${timestamp},v1=${digest}`;
+}
 
 function eventPayload(): string {
   return JSON.stringify({
@@ -31,11 +57,11 @@ function eventPayload(): string {
  */
 async function captureErrors<T>(
   run: () => Promise<T>
-): Promise<{ error: unknown; errors: string[] }> {
+): Promise<{ error: Error | null; errors: string[] }> {
   const errors: string[] = [];
   const originalError = console.error;
 
-  console.error = (...args: unknown[]) => {
+  console.error = (...args: (string | Error)[]) => {
     errors.push(args.map((arg) => String(arg)).join(" "));
   };
 
@@ -43,7 +69,10 @@ async function captureErrors<T>(
     await run();
     return { error: null, errors };
   } catch (error) {
-    return { error, errors };
+    return {
+      error: error instanceof Error ? error : new Error(String(error)),
+      errors,
+    };
   } finally {
     console.error = originalError;
   }
@@ -60,10 +89,7 @@ test("stripe provider advertises single-capture external semantics", () => {
 
 test("stripe webhook verification accepts a valid signature", async () => {
   const payload = eventPayload();
-  const signature = Stripe.webhooks.generateTestHeaderString({
-    payload,
-    secret: WEBHOOK_SECRET,
-  });
+  const signature = await signPayload(payload, WEBHOOK_SECRET);
   const provider = createStripePaymentProvider(
     "sk_test_dummy",
     WEBHOOK_SECRET
@@ -121,11 +147,11 @@ test("stripe webhook verification rejects a stale timestamp signature", async ()
   // webhook was delivered 10 minutes ago. The signature over `t.payload` is
   // valid, so only the timestamp check can reject it.
   const staleTimestamp = Math.floor(Date.now() / 1000) - 600;
-  const signature = Stripe.webhooks.generateTestHeaderString({
+  const signature = await signPayload(
     payload,
-    secret: WEBHOOK_SECRET,
-    timestamp: staleTimestamp,
-  });
+    WEBHOOK_SECRET,
+    staleTimestamp
+  );
 
   const { error, errors } = await captureErrors(() =>
     provider.verifyWebhook!({

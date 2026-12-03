@@ -4,6 +4,7 @@ import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createCategoryForStore,
+    type CreateCategoryRequest,
     deletedResponse,
     deleteCategoryForStore,
     entityResponse,
@@ -11,6 +12,7 @@ import {
     listCategoriesForStore,
     listResponse,
     parseListParams,
+    type UpdateCategoryRequest,
     updateCategoryForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -62,7 +64,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateCategoryRequest>(c);
         const category = await createCategoryForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -91,7 +93,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateCategoryRequest>(c);
         const category = await updateCategoryForStore(
             c.get("db"),
             c.get("storeId")!,

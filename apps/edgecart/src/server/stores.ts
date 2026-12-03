@@ -6,6 +6,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     CommerceError,
     createStoreForUser,
+    type CreateStoreRequest,
     deletedResponse,
     deleteStoreForUser,
     entityResponse,
@@ -14,6 +15,7 @@ import {
     listResponse,
     listStoresForUser,
     parseListParams,
+    type UpdateStoreRequest,
     updateStoreForUser,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -49,7 +51,7 @@ router.get(
 );
 
 router.post("/stores", requireSession, async (c) => {
-    const body = await readJson(c);
+    const body = await readJson<CreateStoreRequest>(c);
     const store = await createStoreForUser(
         c.get("db"),
         c.get("session")!.user.id,
@@ -92,7 +94,7 @@ router.post(
     requireSession,
     requireStore("param", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateStoreRequest>(c);
         const store = await updateStoreForUser(
             c.get("db"),
             c.get("storeId")!,

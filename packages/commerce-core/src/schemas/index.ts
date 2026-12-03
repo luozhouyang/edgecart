@@ -1,4 +1,5 @@
 export * from "./api-key";
+export * from "./betterauth";
 export * from "./cart";
 export * from "./catalog";
 export * from "./currency";

@@ -10,6 +10,8 @@ import { cart } from "./cart";
 import { currency } from "./currency";
 import { order } from "./order";
 import { store } from "./store";
+import type { ProviderData, WebhookPayload } from "../common/data";
+import type { Metadata } from "../common/metadata";
 
 export const PAYMENT_COLLECTION_STATUSES = [
   "not_paid",
@@ -70,7 +72,7 @@ export const paymentCollection = sqliteTable(
       .default("not_paid")
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -107,9 +109,9 @@ export const paymentSession = sqliteTable(
       .references(() => currency.code),
     amount: integer("amount").notNull(),
     providerId: text("provider_id").notNull(),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<ProviderData>(),
     context: text("context", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     status: text("status")
       .$type<PaymentSessionStatus>()
@@ -117,7 +119,7 @@ export const paymentSession = sqliteTable(
       .notNull(),
     authorizedAt: integer("authorized_at", { mode: "timestamp_ms" }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -159,9 +161,9 @@ export const payment = sqliteTable(
       .notNull()
       .references(() => currency.code),
     providerId: text("provider_id").notNull(),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<ProviderData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     capturedAt: integer("captured_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
@@ -197,7 +199,7 @@ export const capture = sqliteTable(
      */
     idempotencyKey: text("idempotency_key"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -247,7 +249,7 @@ export const refund = sqliteTable(
       .notNull(),
     error: text("error"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -276,7 +278,7 @@ export const paymentWebhookEvent = sqliteTable(
     providerId: text("provider_id").notNull(),
     eventId: text("event_id").notNull(),
     type: text("type"),
-    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>(),
+    payload: text("payload", { mode: "json" }).$type<WebhookPayload>(),
     processedAt: integer("processed_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

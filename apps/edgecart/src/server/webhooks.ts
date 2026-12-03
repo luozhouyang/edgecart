@@ -4,6 +4,7 @@ import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createWebhookEndpointForStore,
+    type CreateWebhookEndpointRequest,
     deletedResponse,
     deleteWebhookEndpointForStore,
     entityResponse,
@@ -13,6 +14,7 @@ import {
     listWebhookEndpointsForStore,
     parseListParams,
     rotateWebhookEndpointSecretForStore,
+    type UpdateWebhookEndpointRequest,
     updateWebhookEndpointForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -40,7 +42,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateWebhookEndpointRequest>(c);
         const endpoint = await createWebhookEndpointForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -69,7 +71,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateWebhookEndpointRequest>(c);
         const endpoint = await updateWebhookEndpointForStore(
             c.get("db"),
             c.get("storeId")!,

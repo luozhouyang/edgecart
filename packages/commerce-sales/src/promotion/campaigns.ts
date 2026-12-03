@@ -5,7 +5,6 @@ import {
   isUniqueViolation,
   CommerceError,
   toCampaignDTO,
-  expectObject,
   optionalString,
   optionalMetadata,
   requiredString,
@@ -13,17 +12,39 @@ import {
   optionalNumber,
   outboxEvent,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, CampaignDTO } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  CampaignDTO,
+  Metadata,
+} from "@edgecart/commerce-core";
 import { and, eq, isNull, asc } from "drizzle-orm";
+import { assertRequestObject } from "../_request";
 
 // ---------------------------------------------------------------------------
 // campaigns
 // ---------------------------------------------------------------------------
 
+/** Raw campaign budget payload; untrusted, so every field is optional. */
+export interface CampaignBudgetRequest {
+  type?: "spend" | "usage";
+  limit?: number;
+}
+
+/** Raw campaign create payload; untrusted, so every field is optional. */
+export interface CreateCampaignRequest {
+  name?: string;
+  description?: string;
+  campaign_identifier?: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  budget?: CampaignBudgetRequest;
+  metadata?: Metadata;
+}
+
 export async function createCampaignForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateCampaignRequest
 ): Promise<CampaignDTO> {
   const input = parseCampaignInput(body);
   const id = newId(ID_PREFIX.campaign);
@@ -57,7 +78,7 @@ export async function createCampaignForStore(
           campaign_identifier: input.campaignIdentifier ?? null,
         },
       }),
-    ] as never);
+    ]);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -127,38 +148,38 @@ export async function deleteCampaignForStore(
       aggregateId: id,
       payload: { id },
     }),
-  ] as never);
+  ]);
 }
 
 // ---------------------------------------------------------------------------
 // input parsing
 // ---------------------------------------------------------------------------
 
-function parseCampaignInput(input: unknown): {
+function parseCampaignInput(input: CreateCampaignRequest): {
   name: string;
   description?: string;
   campaignIdentifier?: string;
   startsAt?: Date;
   endsAt?: Date;
   budget?: { type: "spend" | "usage"; limit: number };
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const description = optionalString(body, "description", { maxLength: 500 });
-  const campaignIdentifier = optionalString(body, "campaign_identifier", {
+  assertRequestObject(input);
+  const description = optionalString(input, "description", { maxLength: 500 });
+  const campaignIdentifier = optionalString(input, "campaign_identifier", {
     maxLength: 120,
   });
-  const startsAt = parseDate(body.starts_at, "starts_at");
-  const endsAt = parseDate(body.ends_at, "ends_at");
-  const metadata = optionalMetadata(body);
-  const budget = parseBudget(body.budget);
+  const startsAt = parseDate(input.starts_at, "starts_at");
+  const endsAt = parseDate(input.ends_at, "ends_at");
+  const metadata = optionalMetadata(input, "metadata");
+  const budget = parseBudget(input.budget);
 
   if (startsAt && endsAt && endsAt <= startsAt) {
     throw new CommerceError("invalid_data", "ends_at must be after starts_at");
   }
 
   return {
-    name: requiredString(body, "name", { maxLength: 120 }),
+    name: requiredString(input, "name", { maxLength: 120 }),
     ...(description !== undefined ? { description } : {}),
     ...(campaignIdentifier !== undefined ? { campaignIdentifier } : {}),
     ...(startsAt !== undefined ? { startsAt } : {}),
@@ -168,16 +189,16 @@ function parseCampaignInput(input: unknown): {
   };
 }
 
-function parseBudget(input: unknown): {
+function parseBudget(input: CampaignBudgetRequest | undefined): {
   type: "spend" | "usage";
   limit: number;
 } | undefined {
-  if (input === undefined || input === null) {
+  if (input == null) {
     return undefined;
   }
-  const body = expectObject(input, "budget");
-  const type = optionalEnum(body, "type", ["spend", "usage"] as const);
-  const limit = optionalNumber(body, "limit");
+  assertRequestObject(input, "budget");
+  const type = optionalEnum(input, "type", ["spend", "usage"] as const);
+  const limit = optionalNumber(input, "limit");
   if (!type || limit === undefined || !Number.isInteger(limit) || limit <= 0) {
     throw new CommerceError(
       "invalid_data",
@@ -187,7 +208,10 @@ function parseBudget(input: unknown): {
   return { type, limit };
 }
 
-function parseDate(value: unknown, field: string): Date | undefined {
+function parseDate(
+  value: string | null | undefined,
+  field: string
+): Date | undefined {
   if (value === undefined || value === null) {
     return undefined;
   }

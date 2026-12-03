@@ -12,7 +12,6 @@ import {
   orderExchange,
   payment,
   errorMatchesConstraint,
-  expectObject,
   optionalString,
   optionalMetadata,
 } from "@edgecart/commerce-core";
@@ -23,10 +22,13 @@ import type {
   PaymentCollectionDTO,
   RefundStatus,
   PaymentWebhookEvent,
+  Metadata,
+  ProviderData,
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   getPaymentRow,
   getCollectionRow,
@@ -38,7 +40,13 @@ import {
   readObjectMetadata,
   numberValue,
 } from "./_shared";
+import type { AmountRequest } from "./_shared";
 import { getPaymentCollectionForStore } from "./sessions";
+
+export interface RefundPaymentRequest extends AmountRequest {
+  idempotency_key?: string;
+  metadata?: Metadata;
+}
 
 export interface RefundPaymentOptions extends PaymentProviderOptions {
   /**
@@ -52,14 +60,14 @@ export interface RefundPaymentOptions extends PaymentProviderOptions {
     nextRefunded: number;
     orderId: string | null;
     collection: PaymentCollectionRow;
-  }) => unknown[];
+  }) => BatchItem<"sqlite">[];
 }
 
 export async function refundPaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   paymentId: string,
-  body: unknown,
+  body: RefundPaymentRequest,
   options: RefundPaymentOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const paymentRow = await getPaymentRow(db, storeId, paymentId);
@@ -149,7 +157,7 @@ export async function refundPaymentForStore(
   const refundId = newId(ID_PREFIX.refund);
 
   let reference = refundId;
-  let providerMetadata: Record<string, unknown> | null = requestedMetadata
+  let providerMetadata: ProviderData | null = requestedMetadata
     ? { ...requestedMetadata, provider: provider.id }
     : null;
 
@@ -196,7 +204,7 @@ export async function refundPaymentForStore(
   const nextRefunded = refunded + refundAmount;
   const orderId = await resolveOrderId(db, storeId, collection);
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(refund).values({
       id: refundId,
       storeId,
@@ -258,7 +266,10 @@ export async function refundPaymentForStore(
   }
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     // A concurrent request with the same idempotency key (or a webhook that
     // recorded the same provider reference first) won the unique index; its
@@ -323,10 +334,10 @@ function refundedForEntitySql(
 function buildRefundBookkeepingStatements(
   db: CommerceDatabase,
   storeId: string,
-  metadata: Record<string, unknown>,
+  metadata: Metadata,
   refundedAt: Date
-): unknown[] {
-  const statements: unknown[] = [];
+): BatchItem<"sqlite">[] {
+  const statements: BatchItem<"sqlite">[] = [];
   const timestamp = refundedAt.getTime();
 
   const link = (metadataKey: string) => {
@@ -577,7 +588,7 @@ export async function processStripeRefundEvent(
   // restores them. Both paths recompute from the succeeded refund set, so a
   // duplicate delivery cannot decrement or increment twice.
   const localRefundId = existing?.id ?? refundId ?? newId(ID_PREFIX.refund);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   if (existing) {
     statements.push(
       db
@@ -659,7 +670,10 @@ export async function processStripeRefundEvent(
   );
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (!isUniqueViolation(error)) {
       // A late success that would push succeeded refunds past the captured
@@ -678,15 +692,20 @@ export async function processStripeRefundEvent(
   }
 }
 
-function parseRefundIdempotencyKey(input: unknown): string | null {
-  const body = expectObject(input);
+function parseRefundIdempotencyKey(input: RefundPaymentRequest): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
   return (
-    optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
+    optionalString(input, "idempotency_key", { maxLength: 255 }) ?? null
   );
 }
 
 function parseRefundMetadata(
-  input: unknown
-): Record<string, unknown> | null {
-  return optionalMetadata(expectObject(input)) ?? null;
+  input: RefundPaymentRequest
+): Metadata | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  return optionalMetadata(input, "metadata") ?? null;
 }

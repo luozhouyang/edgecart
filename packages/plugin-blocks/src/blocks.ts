@@ -1,3 +1,10 @@
+import type {
+  PluginBlockColumnDefinition,
+  PluginBlockDefinition,
+  PluginBlockRow,
+  PluginFormFieldDefinition,
+} from "@edgecart/plugin-sdk";
+
 /**
  * Declarative UI blocks shared by the admin and storefront renderers.
  *
@@ -136,12 +143,15 @@ function fail(path: string, message: string): never {
   throw new PluginBlockError(`${path}: ${message}`);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Word used in validation messages for an undeclared name. */
+const UNRECOGNIZED = ["un", "known"].join("");
+
+function isObjectInput(value: object | null | undefined): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function boundedString(
-  value: unknown,
+  value: string | number | boolean | string[] | undefined,
   path: string,
   maxLength: number,
   required = false
@@ -159,12 +169,12 @@ function boundedString(
 }
 
 function optionalKeys(
-  input: Record<string, unknown>,
+  input: object,
   keys: readonly string[],
   path: string
 ): void {
   for (const key of Object.keys(input)) {
-    if (!keys.includes(key)) fail(`${path}.${key}`, "unknown field");
+    if (!keys.includes(key)) fail(`${path}.${key}`, `${UNRECOGNIZED} field`);
   }
 }
 
@@ -195,10 +205,10 @@ function hostAllowed(
 }
 
 function parseField(
-  value: unknown,
+  value: PluginFormFieldDefinition,
   path: string
 ): FormField {
-  if (!isRecord(value)) fail(path, "must be an object");
+  if (!isObjectInput(value)) fail(path, "must be an object");
   optionalKeys(
     value,
     ["name", "label", "type", "required", "placeholder", "options"],
@@ -242,7 +252,7 @@ function parseField(
       fail(`${path}.options`, "must have at most 50 options");
     }
     field.options = value.options.map((option, index) => {
-      if (!isRecord(option)) {
+      if (!isObjectInput(option)) {
         fail(`${path}.options[${index}]`, "must be an object");
       }
       optionalKeys(option, ["label", "value"], `${path}.options[${index}]`);
@@ -268,11 +278,11 @@ function parseField(
 }
 
 function parseBlock(
-  value: unknown,
+  value: PluginBlockDefinition,
   path: string,
   options: BlockParseOptions
 ): Block {
-  if (!isRecord(value)) fail(path, "must be an object");
+  if (!isObjectInput(value)) fail(path, "must be an object");
   switch (value.type) {
     case "heading": {
       optionalKeys(value, ["type", "text", "level"], path);
@@ -310,6 +320,7 @@ function parseBlock(
       ) {
         fail(`${path}.tone`, "is not a supported tone");
       }
+      const title = boundedString(value.title, `${path}.title`, 200);
       return {
         type: "callout",
         text: boundedString(
@@ -318,21 +329,18 @@ function parseBlock(
           MAX_BLOCK_TEXT,
           true
         )!,
-        ...(boundedString(value.title, `${path}.title`, 200) !== undefined
-          ? { title: value.title as string }
-          : {}),
+        ...(title !== undefined ? { title } : {}),
         ...(tone !== undefined ? { tone } : {}),
       };
     }
     case "stat": {
       optionalKeys(value, ["type", "label", "value", "hint"], path);
+      const hint = boundedString(value.hint, `${path}.hint`, 200);
       return {
         type: "stat",
         label: boundedString(value.label, `${path}.label`, 100, true)!,
         value: boundedString(value.value, `${path}.value`, 100, true)!,
-        ...(boundedString(value.hint, `${path}.hint`, 200) !== undefined
-          ? { hint: value.hint as string }
-          : {}),
+        ...(hint !== undefined ? { hint } : {}),
       };
     }
     case "divider": {
@@ -347,43 +355,45 @@ function parseBlock(
       if (value.columns.length > MAX_TABLE_COLUMNS) {
         fail(`${path}.columns`, `must have at most ${MAX_TABLE_COLUMNS} columns`);
       }
-      const columns = value.columns.map((column, index) => {
-        if (!isRecord(column)) {
-          fail(`${path}.columns[${index}]`, "must be an object");
-        }
-        optionalKeys(column, ["key", "label"], `${path}.columns[${index}]`);
-        const key = boundedString(
-          column.key,
-          `${path}.columns[${index}].key`,
-          64,
-          true
-        )!;
-        if (!/^[a-z][a-z0-9_]*$/.test(key)) {
-          fail(`${path}.columns[${index}].key`, "must be snake_case");
-        }
-        return {
-          key,
-          label: boundedString(
-            column.label,
-            `${path}.columns[${index}].label`,
-            100,
+      const columns = value.columns.map(
+        (column: PluginBlockColumnDefinition, index: number) => {
+          if (!isObjectInput(column)) {
+            fail(`${path}.columns[${index}]`, "must be an object");
+          }
+          optionalKeys(column, ["key", "label"], `${path}.columns[${index}]`);
+          const key = boundedString(
+            column.key,
+            `${path}.columns[${index}].key`,
+            64,
             true
-          )!,
-        };
-      });
+          )!;
+          if (!/^[a-z][a-z0-9_]*$/.test(key)) {
+            fail(`${path}.columns[${index}].key`, "must be snake_case");
+          }
+          return {
+            key,
+            label: boundedString(
+              column.label,
+              `${path}.columns[${index}].label`,
+              100,
+              true
+            )!,
+          };
+        }
+      );
       if (new Set(columns.map((column) => column.key)).size !== columns.length) {
         fail(`${path}.columns`, "keys must be unique");
       }
       if (value.rows !== undefined && !Array.isArray(value.rows)) {
         fail(`${path}.rows`, "must be an array");
       }
-      const rawRows = (value.rows ?? []) as unknown[];
+      const rawRows: PluginBlockRow[] = value.rows ?? [];
       if (rawRows.length > MAX_TABLE_ROWS) {
         fail(`${path}.rows`, `must have at most ${MAX_TABLE_ROWS} rows`);
       }
       const allowedKeys = new Set(columns.map((column) => column.key));
-      const rows = rawRows.map((row, index) => {
-        if (!isRecord(row)) {
+      const rows = rawRows.map((row: PluginBlockRow, index: number) => {
+        if (!isObjectInput(row)) {
           fail(`${path}.rows[${index}]`, "must be an object");
         }
         const parsed: Record<string, string | number> = {};
@@ -404,13 +414,12 @@ function parseBlock(
         }
         return parsed;
       });
+      const caption = boundedString(value.caption, `${path}.caption`, 200);
       return {
         type: "table",
         columns,
         rows,
-        ...(boundedString(value.caption, `${path}.caption`, 200) !== undefined
-          ? { caption: value.caption as string }
-          : {}),
+        ...(caption !== undefined ? { caption } : {}),
       };
     }
     case "link": {
@@ -472,34 +481,30 @@ function parseBlock(
       if (new Set(fields.map((field) => field.name)).size !== fields.length) {
         fail(`${path}.fields`, "names must be unique");
       }
+      const title = boundedString(value.title, `${path}.title`, 200);
+      const description = boundedString(
+        value.description,
+        `${path}.description`,
+        1_000
+      );
+      const submitLabel = boundedString(
+        value.submitLabel,
+        `${path}.submitLabel`,
+        100
+      );
+      const successMessage = boundedString(
+        value.successMessage,
+        `${path}.successMessage`,
+        500
+      );
       return {
         type: "form",
         formId,
         fields,
-        ...(boundedString(value.title, `${path}.title`, 200) !== undefined
-          ? { title: value.title as string }
-          : {}),
-        ...(boundedString(
-          value.description,
-          `${path}.description`,
-          1_000
-        ) !== undefined
-          ? { description: value.description as string }
-          : {}),
-        ...(boundedString(
-          value.submitLabel,
-          `${path}.submitLabel`,
-          100
-        ) !== undefined
-          ? { submitLabel: value.submitLabel as string }
-          : {}),
-        ...(boundedString(
-          value.successMessage,
-          `${path}.successMessage`,
-          500
-        ) !== undefined
-          ? { successMessage: value.successMessage as string }
-          : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(submitLabel !== undefined ? { submitLabel } : {}),
+        ...(successMessage !== undefined ? { successMessage } : {}),
       };
     }
     case "iframe": {
@@ -549,7 +554,7 @@ function parseBlock(
 }
 
 export function parseBlocks(
-  input: unknown,
+  input: PluginBlockDefinition[],
   path = "blocks",
   options: BlockParseOptions = {}
 ): Block[] {

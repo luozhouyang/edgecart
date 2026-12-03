@@ -11,15 +11,16 @@
     "preview": "vite preview",
     "deploy": "pnpm run build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "cf-typegen": "wrangler types",
-    "ba:generate": "auth generate --config ./better-auth.config.ts --output ./src/db/schemas/betterauth.ts -y",
+    "cf-typegen": "wrangler types -c ./wrangler.jsonc -c ../edgecart-plugins/wrangler.jsonc",
+    "ba:generate": "auth generate --config ./better-auth.config.ts --output ../../packages/commerce-core/src/schemas/betterauth.ts -y",
     "db:generate": "drizzle-kit generate --config ./drizzle.config.ts",
     "db:migrate": "pnpm db:migrate:local",
     "db:migrate:local": "wrangler d1 migrations apply edgecart --local",
     "db:migrate:remote": "wrangler d1 migrations apply edgecart --remote",
     "outbox:dev": "wrangler dev --config workers/outbox/wrangler.jsonc",
     "outbox:dev:scheduled": "wrangler dev --config workers/outbox/wrangler.jsonc --test-scheduled",
-    "outbox:deploy": "wrangler deploy --config workers/outbox/wrangler.jsonc"
+    "outbox:deploy": "wrangler deploy --config workers/outbox/wrangler.jsonc",
+    "outbox:typegen": "wrangler types workers/outbox/worker-configuration.d.ts -c workers/outbox/wrangler.jsonc -c ../edgecart-plugins/wrangler.jsonc --include-runtime false --include-main-module false"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

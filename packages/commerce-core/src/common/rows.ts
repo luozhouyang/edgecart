@@ -1,19 +1,8 @@
 /**
- * D1 result handling shared by the CAS-style delivery loops (outbox, webhook,
- * email). Drizzle's D1 driver returns the raw `D1Result`; test doubles expose
- * `changes` directly. Anything unrecognized counts as "not applied" so a row
- * that was not claimed is never delivered.
+ * Applied row count for a Drizzle D1 mutation (`run`). Drizzle's D1 driver
+ * returns the raw `D1Result`, whose `meta.changes` is the number of rows the
+ * statement touched.
  */
-export function appliedRowCount(result: unknown): number {
-  if (typeof result !== "object" || result === null) {
-    return 0;
-  }
-
-  const meta = (result as { meta?: { changes?: unknown } }).meta;
-  if (typeof meta?.changes === "number") {
-    return meta.changes;
-  }
-
-  const changes = (result as { changes?: unknown }).changes;
-  return typeof changes === "number" ? changes : 0;
+export function appliedRowCount<T>(result: D1Result<T>): number {
+  return result.meta.changes;
 }

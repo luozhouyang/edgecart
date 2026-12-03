@@ -9,6 +9,7 @@ import {
 import { cart } from "./cart";
 import { currency } from "./currency";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Promotion module (Medusa v2 field semantics).
@@ -69,7 +70,7 @@ export const campaign = sqliteTable(
     budgetLimit: integer("budget_limit"),
     budgetUsed: integer("budget_used").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -113,7 +114,7 @@ export const promotion = sqliteTable(
       onDelete: "set null",
     }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -161,7 +162,7 @@ export const applicationMethod = sqliteTable(
       .notNull(),
     targetSelectionStrategy: text("target_selection_strategy"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -193,7 +194,7 @@ export const promotionRule = sqliteTable(
       .$type<(string | number)[]>()
       .notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

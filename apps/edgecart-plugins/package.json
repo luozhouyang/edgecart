@@ -7,10 +7,12 @@
     "dev": "wrangler dev --config wrangler.jsonc",
     "deploy": "wrangler deploy --config wrangler.jsonc",
     "dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "wrangler types"
   },
   "dependencies": {
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/plugin-blocks": "workspace:*",
     "@edgecart/plugin-registry": "workspace:*",
     "@edgecart/plugin-runtime": "workspace:*",
     "@edgecart/plugin-sdk": "workspace:*",

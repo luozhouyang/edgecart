@@ -11,9 +11,13 @@ import {
   parseAdminConfig,
   parseAdminInteraction,
   parseAdminPages,
+  type AdminBlockInput,
+  type AdminBlockResponseInput,
+  type AdminInteractionInput,
+  type AdminPageDefinition,
 } from "../../packages/plugin-blocks/src/index.ts";
 
-function expectBlockError(fn: () => unknown, pattern: RegExp): void {
+function expectBlockError(fn: () => void, pattern: RegExp): void {
   try {
     fn();
   } catch (error) {
@@ -30,7 +34,10 @@ const options = {
   allowedHosts: ["cdn.example.com", "*.images.example.com"],
 };
 
-function response(blocks: unknown[], extra: Record<string, unknown> = {}) {
+function response(
+  blocks: AdminBlockInput[],
+  extra: Omit<AdminBlockResponseInput, "blocks"> = {}
+) {
   return parseAdminBlockResponse({ blocks, ...extra }, options);
 }
 
@@ -59,8 +66,15 @@ describe("admin pages", () => {
       () => parseAdminPages([{ path: "UPPER", label: "A" }]),
       /slug/
     );
+    // `href` is not an admin page field; the untrusted JSON reaches the
+    // parser as a non-fresh object so the runtime check owns the rejection.
+    const withUnknownField: AdminPageDefinition & { href: string } = {
+      path: "a",
+      label: "A",
+      href: "/x",
+    };
     expectBlockError(
-      () => parseAdminPages([{ path: "a", label: "A", href: "/x" }]),
+      () => parseAdminPages([withUnknownField]),
       /unknown field/
     );
     expectBlockError(
@@ -251,8 +265,12 @@ describe("admin blocks", () => {
   });
 
   test("rejects unknown blocks and malformed table/form data", () => {
+    const iframeBlock: AdminBlockInput & { src: string } = {
+      type: "iframe",
+      src: "https://example.com",
+    };
     expectBlockError(
-      () => response([{ type: "iframe", src: "https://example.com" }]),
+      () => response([iframeBlock]),
       /unknown block type/
     );
     expectBlockError(
@@ -450,7 +468,7 @@ describe("admin blocks", () => {
       new RegExp(String(ADMIN_MAX_RESPONSE_BYTES))
     );
 
-    let nested: unknown = { type: "header", text: "Deep" };
+    let nested: AdminBlockInput = { type: "header", text: "Deep" };
     for (let index = 0; index < ADMIN_MAX_DEPTH + 1; index += 1) {
       nested = { type: "accordion", label: `Level ${index}`, blocks: [nested] };
     }
@@ -547,12 +565,13 @@ describe("admin interactions", () => {
       () => parseAdminInteraction({ type: "page_load", page: "missing" }, { pages }),
       /declared plugin page/
     );
+    const withUnknownField: AdminInteractionInput & { script: string } = {
+      type: "page_load",
+      page: "jobs",
+      script: "alert(1)",
+    };
     expectBlockError(
-      () =>
-        parseAdminInteraction(
-          { type: "page_load", page: "jobs", script: "alert(1)" },
-          { pages }
-        ),
+      () => parseAdminInteraction(withUnknownField, { pages }),
       /unknown field/
     );
     expectBlockError(

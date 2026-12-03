@@ -1,3 +1,4 @@
+import type { Metadata } from "@edgecart/commerce";
 export type StoreStatus = "active" | "inactive" | "suspended";
 export type StoreRole = "owner" | "admin" | "member" | "viewer";
 
@@ -26,7 +27,7 @@ export interface Store {
   default_location_id: string | null;
   supported_currencies: StoreCurrency[];
   supported_locales: StoreLocale[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +42,7 @@ export interface CreateStoreRequest {
   timezone?: string;
   currency_code?: string;
   locale_code?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 }
 
 export interface UpdateStoreRequest {
@@ -55,7 +56,7 @@ export interface UpdateStoreRequest {
   default_region_id?: string;
   default_sales_channel_id?: string;
   default_location_id?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Metadata;
 }
 
 export interface StoreListResponse {

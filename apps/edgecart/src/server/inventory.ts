@@ -6,6 +6,9 @@ import {
     createInventoryItemForStore,
     createReservationForStore,
     createStockLocationForStore,
+    type CreateInventoryItemRequest,
+    type CreateReservationRequest,
+    type CreateStockLocationRequest,
     deletedResponse,
     deleteInventoryItemForStore,
     deleteReservationForStore,
@@ -14,6 +17,7 @@ import {
     getInventoryItemById,
     getReservationById,
     getStockLocationById,
+    type InventoryLevelRequest,
     linkVariantInventoryItem,
     listInventoryItemsForStore,
     listReservationsForStore,
@@ -22,8 +26,11 @@ import {
     parseListParams,
     setInventoryLevelForItem,
     unlinkVariantInventoryItem,
+    type UpdateInventoryItemRequest,
+    type UpdateStockLocationRequest,
     updateInventoryItemForStore,
     updateStockLocationForStore,
+    type VariantInventoryLinkRequest,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -62,7 +69,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateStockLocationRequest>(c);
         const location = await createStockLocationForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -91,7 +98,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateStockLocationRequest>(c);
         const location = await updateStockLocationForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -150,7 +157,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateInventoryItemRequest>(c);
         const item = await createInventoryItemForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -179,7 +186,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<InventoryLevelRequest>(c);
         const level = await setInventoryLevelForItem(
             c.get("db"),
             c.get("storeId")!,
@@ -195,7 +202,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateInventoryItemRequest>(c);
         const item = await updateInventoryItemForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -258,7 +265,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateReservationRequest>(c);
         const reservation = await createReservationForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -302,7 +309,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<VariantInventoryLinkRequest>(c);
         const link = await linkVariantInventoryItem(
             c.get("db"),
             c.get("storeId")!,

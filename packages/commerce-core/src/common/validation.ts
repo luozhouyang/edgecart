@@ -1,16 +1,9 @@
 import { CommerceError } from "./errors";
-import { normalizeMetadata, type Metadata } from "./metadata";
+import { normalizeMetadata, type Metadata, type MetadataValue } from "./metadata";
 
-export function expectObject(value: unknown, field = "body"): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new CommerceError("invalid_data", `${field} must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
-export function requiredString(
-  object: Record<string, unknown>,
-  field: string,
+export function requiredString<T extends object, K extends keyof T & string>(
+  object: T,
+  field: K,
   options: { maxLength?: number } = {}
 ): string {
   const value = object[field];
@@ -27,9 +20,9 @@ export function requiredString(
   return trimmed;
 }
 
-export function optionalString(
-  object: Record<string, unknown>,
-  field: string,
+export function optionalString<T extends object, K extends keyof T & string>(
+  object: T,
+  field: K,
   options: { maxLength?: number } = {}
 ): string | undefined {
   const value = object[field];
@@ -49,9 +42,9 @@ export function optionalString(
   return trimmed;
 }
 
-export function optionalBoolean(
-  object: Record<string, unknown>,
-  field: string
+export function optionalBoolean<T extends object, K extends keyof T & string>(
+  object: T,
+  field: K
 ): boolean | undefined {
   const value = object[field];
   if (value === undefined || value === null) {
@@ -63,9 +56,9 @@ export function optionalBoolean(
   return value;
 }
 
-export function optionalNumber(
-  object: Record<string, unknown>,
-  field: string
+export function optionalNumber<T extends object, K extends keyof T & string>(
+  object: T,
+  field: K
 ): number | undefined {
   const value = object[field];
   if (value === undefined || value === null) {
@@ -77,48 +70,55 @@ export function optionalNumber(
   return value;
 }
 
-export function optionalEnum<T extends string>(
-  object: Record<string, unknown>,
-  field: string,
-  values: readonly T[]
-): T | undefined {
+export function optionalEnum<
+  T extends object,
+  K extends keyof T & string,
+  V extends string,
+>(
+  object: T,
+  field: K,
+  values: readonly V[]
+): V | undefined {
   const value = object[field];
   if (value === undefined || value === null) {
     return undefined;
   }
-  if (typeof value !== "string" || !values.includes(value as T)) {
+  if (typeof value !== "string" || !values.includes(value as V)) {
     throw new CommerceError(
       "invalid_data",
       `${field} must be one of: ${values.join(", ")}`
     );
   }
-  return value as T;
+  return value as V;
 }
 
-export function optionalMetadata(
-  object: Record<string, unknown>,
-  field = "metadata"
+export function optionalMetadata<T extends object, K extends keyof T & string>(
+  object: T,
+  field: K
 ): Metadata | undefined {
   const value = object[field];
   if (value === undefined) {
     return undefined;
   }
   try {
-    return normalizeMetadata(value) ?? undefined;
+    return normalizeMetadata(value as MetadataValue) ?? undefined;
   } catch {
     throw new CommerceError("invalid_data", `${field} must be an object`);
   }
 }
 
-export function optionalStringArray(
-  object: Record<string, unknown>,
-  field: string
-): string[] | undefined {
+export function optionalStringArray<
+  T extends object,
+  K extends keyof T & string,
+>(object: T, field: K): string[] | undefined {
   const value = object[field];
   if (value === undefined || value === null) {
     return undefined;
   }
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+  if (
+    !Array.isArray(value) ||
+    !value.every((item): item is string => typeof item === "string")
+  ) {
     throw new CommerceError("invalid_data", `${field} must be an array of strings`);
   }
   return value.map((item) => item.trim()).filter(Boolean);

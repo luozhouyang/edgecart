@@ -4,7 +4,8 @@ import type {
   customerAddress,
   customerGroup,
   customerGroupCustomer,
-} from "../schema/customer";
+} from "../schemas/customer";
+import type { Metadata } from "../common/metadata";
 
 export type CustomerRow = InferSelectModel<typeof customer>;
 export type CustomerAddressRow = InferSelectModel<typeof customerAddress>;
@@ -16,7 +17,7 @@ export type CustomerGroupCustomerRow = InferSelectModel<
 export interface CustomerGroupDTO {
   id: string;
   name: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   customers_count: number;
   created_at: string;
   updated_at: string;
@@ -38,7 +39,7 @@ export interface CustomerAddressDTO {
   province: string | null;
   postal_code: string | null;
   phone: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -53,7 +54,7 @@ export interface CustomerDTO {
   has_account: boolean;
   created_by: string | null;
   auth_user_id: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   addresses: CustomerAddressDTO[];
   created_at: string;
   updated_at: string;

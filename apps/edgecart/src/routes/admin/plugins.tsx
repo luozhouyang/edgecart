@@ -25,9 +25,10 @@ import {
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type {
-  PluginInstallationDTO,
-  PluginReleaseDTO,
-} from "@edgecart/commerce";
+  PluginInstallationRpc,
+  PluginReleaseRpc,
+} from "@edgecart/plugin-runtime";
+import type { PluginSettings } from "@edgecart/plugin-sdk";
 import {
   validateSettingsValues,
   PluginBlockError,
@@ -51,7 +52,7 @@ export const Route = createFileRoute("/admin/plugins")({
 function PluginsPage() {
   const { currentStore } = useCurrentStore();
   const { releases, installations, error, isLoading } = usePluginCatalog();
-  const [consentRelease, setConsentRelease] = useState<PluginReleaseDTO | null>(
+  const [consentRelease, setConsentRelease] = useState<PluginReleaseRpc | null>(
     null
   );
 
@@ -247,8 +248,8 @@ function InstalledPluginCard({
   installation,
   release,
 }: {
-  installation: PluginInstallationDTO;
-  release: PluginReleaseDTO | null;
+  installation: PluginInstallationRpc;
+  release: PluginReleaseRpc | null;
 }) {
   const manifest = readPluginManifest(release);
   const admin = readPluginAdmin(release?.manifest);
@@ -583,12 +584,12 @@ function InvocationLog({ installId }: { installId: string }) {
 }
 
 type SettingsDraft =
-  | { ok: true; payload: Record<string, unknown> }
+  | { ok: true; payload: PluginSettings }
   | { ok: false; error: string };
 
 function initialSettingValues(
   schema: SettingField[],
-  settings: Record<string, unknown>
+  settings: PluginSettings
 ): Record<string, string | boolean> {
   const values: Record<string, string | boolean> = {};
   for (const field of schema) {
@@ -627,9 +628,9 @@ function initialSettingValues(
 function buildSettingsPayload(
   schema: SettingField[],
   values: Record<string, string | boolean>,
-  settings: Record<string, unknown>
+  settings: PluginSettings
 ): SettingsDraft {
-  const payload: Record<string, unknown> = {};
+  const payload: PluginSettings = {};
   for (const field of schema) {
     const value = values[field.name];
     if (field.type === "boolean") {
@@ -659,7 +660,7 @@ function buildSettingsPayload(
   return { ok: true, payload };
 }
 
-function validationMessage(error: unknown): string {
+function validationMessage<T>(error: T): string {
   if (error instanceof PluginBlockError) {
     return error.message;
   }
@@ -678,7 +679,7 @@ function fieldHelp(field: SettingField): string | null {
 }
 
 function hasStoredValue(
-  settings: Record<string, unknown>,
+  settings: PluginSettings,
   name: string
 ): boolean {
   return typeof settings[name] === "string" && settings[name] !== "";
@@ -688,7 +689,7 @@ function PluginSettings({
   installation,
   schema,
 }: {
-  installation: PluginInstallationDTO;
+  installation: PluginInstallationRpc;
   schema: SettingField[];
 }) {
   const { updateSettings, isSaving } = useUpdatePluginSettings();
@@ -716,9 +717,9 @@ function PluginSettings({
     setFormError(null);
     setSaved(false);
 
-    let payload: Record<string, unknown>;
+    let payload: PluginSettings;
     if (schema.length === 0) {
-      let parsed: unknown;
+      let parsed: PluginSettings;
       try {
         parsed = JSON.parse(json);
       } catch {
@@ -934,7 +935,7 @@ function CatalogCard({
   release,
   onInstall,
 }: {
-  release: PluginReleaseDTO;
+  release: PluginReleaseRpc;
   onInstall: () => void;
 }) {
   const manifest = readPluginManifest(release);
@@ -1002,7 +1003,7 @@ function CatalogCard({
   );
 }
 
-function installFailureMessage(error: unknown): string {
+function installFailureMessage<T>(error: T): string {
   const message = adminErrorMessage(error);
   const installationLimit =
     /(plugin|installation).*(limit|maximum)|(limit|maximum).*(plugin|installation)|too many plugins/i.test(
@@ -1018,7 +1019,7 @@ function ConsentDialog({
   release,
   onClose,
 }: {
-  release: PluginReleaseDTO;
+  release: PluginReleaseRpc;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);

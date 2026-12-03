@@ -19,8 +19,15 @@ import {
   settingsForPlugin,
   validateSettingsValues,
 } from "../../packages/plugin-blocks/src/index.ts";
+import type {
+  PluginAdminManifest,
+  PluginAdminSettingDefinition,
+  PluginBlockDefinition,
+  PluginSettings,
+  PluginSettingsValue,
+} from "../../packages/plugin-sdk/src/index.ts";
 
-function expectBlockError(fn: () => unknown, pattern: RegExp): void {
+function expectBlockError(fn: () => void, pattern: RegExp): void {
   try {
     fn();
   } catch (error) {
@@ -103,8 +110,15 @@ describe("parseBlocks", () => {
       () => parseBlocks([{ type: "video", src: "https://example.com/a.mp4" }]),
       /not a supported block type/
     );
+    // `html` is not a block field; a non-fresh JSON object reaches the runtime
+    // validator so the test exercises the parser rather than the type.
+    const withUnknownField: PluginBlockDefinition & { html: string } = {
+      type: "heading",
+      text: "Hi",
+      html: "<b>Hi</b>",
+    };
     expectBlockError(
-      () => parseBlocks([{ type: "heading", text: "Hi", html: "<b>Hi</b>" }]),
+      () => parseBlocks([withUnknownField]),
       /unknown field/
     );
     expectBlockError(
@@ -294,8 +308,13 @@ describe("admin and storefront config slots", () => {
       () => parseAdminConfig({ orderPanel: [iframeBlock] }),
       /iframes are not allowed in this slot/
     );
+    const withUnknownField: PluginAdminManifest & {
+      widget: PluginBlockDefinition[];
+    } = {
+      widget: [],
+    };
     expectBlockError(
-      () => parseAdminConfig({ widget: [] }),
+      () => parseAdminConfig(withUnknownField),
       /unknown field/
     );
   });
@@ -362,11 +381,14 @@ describe("parseSettingsSchema", () => {
   });
 
   test("rejects malformed schemas", () => {
+    const withUnknownField: PluginAdminSettingDefinition & { html: string } = {
+      name: "x",
+      label: "X",
+      type: "string",
+      html: "<b>x</b>",
+    };
     expectBlockError(
-      () =>
-        parseSettingsSchema([
-          { name: "x", label: "X", type: "string", html: "<b>x</b>" },
-        ]),
+      () => parseSettingsSchema([withUnknownField]),
       /unknown field/
     );
     expectBlockError(
@@ -533,12 +555,18 @@ describe("validateSettingsValues", () => {
   });
 
   test("requires an object and enforces the byte limit", () => {
+    // Settings arrive as untrusted JSON at the host boundary; the runtime
+    // validator, not the type, rejects non-objects.
+    const asSettings = (
+      value: PluginSettings | PluginSettingsValue
+    ): PluginSettings => value as PluginSettings;
+
     expectBlockError(
-      () => validateSettingsValues([], null),
+      () => validateSettingsValues([], asSettings(null)),
       /settings: must be an object/
     );
     expectBlockError(
-      () => validateSettingsValues([], []),
+      () => validateSettingsValues([], asSettings([])),
       /settings: must be an object/
     );
     expectBlockError(

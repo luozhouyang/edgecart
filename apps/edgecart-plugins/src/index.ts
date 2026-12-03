@@ -1,8 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
 import {
   CommerceError,
+  createCommerceDatabase,
   isCommerceError,
   pluginInvocation,
   toPluginInvocationDTO,
@@ -22,6 +22,10 @@ import {
   parsePluginManifest,
   type PluginHook,
 } from "@edgecart/plugin-sdk";
+import type {
+  AdminBlockResponse,
+  AdminInteraction,
+} from "@edgecart/plugin-blocks";
 import {
   DynamicWorkerRunner,
   installPluginRelease,
@@ -37,35 +41,45 @@ import {
   upgradePluginInstallation,
   getPluginInstallation,
   getPluginRelease,
-  type InvocationSubject,
-  type PluginBridgeEnv,
+  type PluginInstallationRpc,
+  type PluginReleaseRpc,
+  type PluginSettingsRpc,
+} from "@edgecart/plugin-runtime";
+import type {
+  Adjustment,
+  PluginHookPayload,
+  PluginManifest,
+  PluginManifestInput,
+  PluginSettings,
+  PolicyDecision,
+} from "@edgecart/plugin-sdk";
+import {
+  isPolicyDecisionValue,
+  validateAdjustments,
+  type AdminInteractionRpcInput,
+  type ActionHookInvocationInput,
+  type ActionHookRpcResult,
+  type CartHookInvocationInput,
+  type PluginHookContextInput,
+  type PluginHookResult,
+  type StorefrontActionInvocationInput,
+  type StorefrontActionRpcResult,
 } from "@edgecart/plugin-runtime";
 
+/**
+ * The generated types declare this in the kernel's own program. Restating it
+ * here keeps `ctx.exports` typed when the app's program compiles this module
+ * through the generated service binding.
+ */
+declare global {
+  namespace Cloudflare {
+    interface GlobalProps {
+      mainModule: typeof import("./index");
+    }
+  }
+}
+
 export { PluginHost } from "@edgecart/plugin-runtime";
-
-export interface PluginKernelEnv extends PluginBridgeEnv {
-  PLUGIN_BUNDLES: R2Bucket;
-  LOADER: WorkerLoader;
-  PLUGIN_COMPATIBILITY_DATE?: string;
-  /** Optional dedicated key; falls back to TOKEN_SECRET with HKDF separation. */
-  PLUGIN_ENCRYPTION_KEY?: string;
-  /** Comma-separated prior keys used to decrypt during a rotation. */
-  PLUGIN_ENCRYPTION_KEY_PREVIOUS?: string;
-}
-
-interface HookInvocationInput {
-  storeId: string;
-  hook: PluginHook;
-  payload: unknown;
-  installId?: string;
-  context: {
-    requestId: string;
-    locale?: string;
-    currency?: string;
-    actor?: { type: "admin" | "customer" | "system"; id?: string };
-  };
-  subject?: InvocationSubject;
-}
 
 interface UpgradeInstallInput {
   storeId: string;
@@ -74,14 +88,6 @@ interface UpgradeInstallInput {
   trustHash: string;
   grantedCapabilities: string[];
   actorId?: string;
-}
-
-interface AdminInteractionInput {
-  storeId: string;
-  installId: string;
-  actorId: string;
-  requestId: string;
-  interaction: Parameters<typeof invokeAdminInteraction>[0]["interaction"];
 }
 
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
@@ -124,11 +130,27 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
     .join("");
 }
 
-function db(env: PluginKernelEnv): CommerceDatabase {
-  return drizzle(env.DB) as unknown as CommerceDatabase;
+/**
+ * Bindings this Worker owns: the generated `Env` (DB, R2, Worker Loader,
+ * compatibility date) plus the secrets `wrangler types` cannot infer. The
+ * app's program also compiles this entrypoint through the generated service
+ * binding, so the interface states the kernel's contract explicitly instead
+ * of relying on the importing program's global `Env`.
+ */
+interface PluginKernelEnv extends Env {
+  PLUGIN_BUNDLES: R2Bucket;
+  LOADER: WorkerLoader;
+  PLUGIN_COMPATIBILITY_DATE: "2026-11-24";
+  TOKEN_SECRET: string;
+  PLUGIN_ENCRYPTION_KEY?: string;
+  PLUGIN_ENCRYPTION_KEY_PREVIOUS?: string;
 }
 
-function errorResponse(error: unknown): Response {
+function db(env: PluginKernelEnv): CommerceDatabase {
+  return createCommerceDatabase(env.DB);
+}
+
+function errorResponse<T>(error: T): Response {
   if (error instanceof PluginManifestError) {
     return Response.json(
       { error: { type: "invalid_data", message: error.message } },
@@ -156,11 +178,16 @@ function errorResponse(error: unknown): Response {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+interface ExternalReleaseRequest {
+  manifest?: PluginManifestInput;
+  bundle_base64?: string;
+  bundle?: string;
+  signature?: string;
 }
 
-async function readRequestBody(request: Request): Promise<Record<string, unknown>> {
+async function readRequestBody<T extends object>(
+  request: Request
+): Promise<T> {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_REQUEST_BYTES) {
     throw new CommerceError("invalid_data", "Request body is too large");
@@ -182,13 +209,13 @@ async function readRequestBody(request: Request): Promise<Record<string, unknown
     }
     text += decoder.decode();
   }
-  let parsed: unknown;
+  let parsed: T;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text) as T;
   } catch {
     throw new CommerceError("invalid_data", "Request body must be valid JSON");
   }
-  if (!isRecord(parsed)) {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new CommerceError("invalid_data", "Request body must be an object");
   }
   return parsed;
@@ -218,7 +245,30 @@ function unauthorized(message: string): Response {
  * (publisher create/revoke, review, yank) is a separate platform-admin surface
  * on the app Worker gated by `PLATFORM_ADMIN_EMAILS`.
  */
-export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
+function settingsRpc(settings: PluginSettings): PluginSettingsRpc {
+  const result: PluginSettingsRpc = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+function installationRpc(dto: PluginInstallationDTO): PluginInstallationRpc {
+  return { ...dto, settings: settingsRpc(dto.settings) };
+}
+
+function releaseRpc(dto: PluginReleaseDTO): PluginReleaseRpc {
+  return { ...dto, manifest: parsePluginManifest(dto.manifest) };
+}
+
+export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   private settingsSecret(): string {
     return this.env.PLUGIN_ENCRYPTION_KEY || this.env.TOKEN_SECRET;
   }
@@ -366,7 +416,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     request: Request,
     auth: { publisherId: string; publisherName: string }
   ): Promise<Response> {
-    const body = await readRequestBody(request);
+    const body = await readRequestBody<ExternalReleaseRequest>(request);
     const allowed = new Set([
       "manifest",
       "bundle",
@@ -402,6 +452,9 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       );
     }
 
+    if (body.manifest === undefined || body.manifest === null) {
+      throw new CommerceError("invalid_data", "manifest must be an object");
+    }
     const manifest = parsePluginManifest(body.manifest);
     if (
       body.signature !== undefined &&
@@ -441,21 +494,22 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   async listReleases(
     pluginId?: string,
     limit?: number
-  ): Promise<PluginReleaseDTO[]> {
-    return await listPluginReleases(db(this.env), pluginId, limit);
+  ): Promise<PluginReleaseRpc[]> {
+    const releases = await listPluginReleases(db(this.env), pluginId, limit);
+    return releases.map(releaseRpc);
   }
 
-  async getRelease(releaseId: string): Promise<PluginReleaseDTO> {
-    return await getPluginRelease(db(this.env), releaseId);
+  async getRelease(releaseId: string): Promise<PluginReleaseRpc> {
+    return releaseRpc(await getPluginRelease(db(this.env), releaseId));
   }
 
   async publishRelease(input: {
-    manifest: unknown;
+    manifest: PluginManifest;
     bundleKey: string;
     bundleHash: string;
     signature?: string | null;
     publisherId?: string | null;
-  }): Promise<PluginReleaseDTO> {
+  }): Promise<PluginReleaseRpc> {
     // A release records only a bundle reference; verify the object exists and
     // matches the declared hash so a typo or tampered upload cannot become an
     // installable release.
@@ -481,27 +535,27 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     // signature over the canonical payload, then `pending` review. Operator
     // service-binding publishes stay approved for backward compatibility.
     if (input.publisherId) {
-      return await publishRegistryRelease({
+      return releaseRpc(await publishRegistryRelease({
         db: db(this.env),
         manifest: input.manifest,
         bundleKey: input.bundleKey,
         bundleHash: input.bundleHash,
         signature: input.signature ?? "",
         publisherId: input.publisherId,
-      });
+      }));
     }
 
-    return await publishPluginRelease({
+    return releaseRpc(await publishPluginRelease({
       db: db(this.env),
       manifest: input.manifest,
       bundleKey: input.bundleKey,
       bundleHash: input.bundleHash,
       signature: input.signature ?? null,
       publisherId: null,
-    });
+    }));
   }
 
-  async listInstalls(storeId: string): Promise<PluginInstallationDTO[]> {
+  async listInstalls(storeId: string): Promise<PluginInstallationRpc[]> {
     const installations = await listPluginInstallations(db(this.env), storeId);
     // Migrate pre-encryption secret rows while the admin is listing them.
     for (const installation of installations) {
@@ -513,13 +567,13 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
         this.previousSettingsSecrets()
       );
     }
-    return installations;
+    return installations.map(installationRpc);
   }
 
   async getInstall(
     storeId: string,
     installId: string
-  ): Promise<PluginInstallationDTO> {
+  ): Promise<PluginInstallationRpc> {
     const installation = await getPluginInstallation(
       db(this.env),
       storeId,
@@ -532,7 +586,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       this.settingsSecret(),
       this.previousSettingsSecrets()
     );
-    return installation;
+    return installationRpc(installation);
   }
 
   async install(input: {
@@ -541,12 +595,12 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     grantedCapabilities: string[];
     trustHash: string;
     actorId?: string;
-  }): Promise<PluginInstallationDTO> {
+  }): Promise<PluginInstallationRpc> {
     await this.assertBundleAvailable(input.releaseId);
-    return await installPluginRelease({
+    return installationRpc(await installPluginRelease({
       db: db(this.env),
       ...input,
-    });
+    }));
   }
 
   private async assertBundleAvailable(releaseId: string): Promise<void> {
@@ -568,9 +622,9 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
 
   async upgradeInstall(
     input: UpgradeInstallInput
-  ): Promise<PluginInstallationDTO> {
+  ): Promise<PluginInstallationRpc> {
     await this.assertBundleAvailable(input.releaseId);
-    return await upgradePluginInstallation({
+    return installationRpc(await upgradePluginInstallation({
       db: db(this.env),
       storeId: input.storeId,
       installId: input.installId,
@@ -580,7 +634,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       actorId: input.actorId,
       secretKey: this.settingsSecret(),
       previousSecretKeys: this.previousSettingsSecrets(),
-    });
+    }));
   }
 
   async setEnabled(
@@ -588,23 +642,23 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     installId: string,
     enabled: boolean,
     actorId?: string
-  ): Promise<PluginInstallationDTO> {
-    return await setPluginInstallationEnabled(
+  ): Promise<PluginInstallationRpc> {
+    return installationRpc(await setPluginInstallationEnabled(
       db(this.env),
       storeId,
       installId,
       enabled,
       actorId
-    );
+    ));
   }
 
   async updateSettings(
     storeId: string,
     installId: string,
-    settings: unknown,
+    settings: PluginSettingsRpc,
     actorId?: string
-  ): Promise<PluginInstallationDTO> {
-    return await updatePluginInstallationSettings(
+  ): Promise<PluginInstallationRpc> {
+    return installationRpc(await updatePluginInstallationSettings(
       db(this.env),
       storeId,
       installId,
@@ -612,20 +666,20 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       actorId,
       this.settingsSecret(),
       this.previousSettingsSecrets()
-    );
+    ));
   }
 
   async uninstall(
     storeId: string,
     installId: string,
     actorId?: string
-  ): Promise<PluginInstallationDTO> {
-    return await uninstallPlugin(
+  ): Promise<PluginInstallationRpc> {
+    return installationRpc(await uninstallPlugin(
       db(this.env),
       storeId,
       installId,
       actorId
-    );
+    ));
   }
 
   async listInvocations(
@@ -648,11 +702,7 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   }
 
   private runner(): DynamicWorkerRunner {
-    const exports = this.ctx.exports as unknown as {
-      PluginHost?: (options: {
-        props: { pluginId: string };
-      }) => Fetcher;
-    };
+    const exports = this.ctx.exports;
     if (!exports.PluginHost) {
       throw new CommerceError(
         "unexpected_state",
@@ -669,14 +719,105 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     });
   }
 
-  async invokeHook(input: HookInvocationInput): Promise<unknown> {
+  async invokeCartCalculate(
+    input: CartHookInvocationInput
+  ): Promise<Adjustment[]> {
+    const result = await this.runHook({
+      storeId: input.storeId,
+      hook: "cart:calculate",
+      payload: input.payload,
+      context: input.context,
+    });
+    return validateAdjustments(result.value, input.context.currency);
+  }
+
+  async invokeCheckoutValidate(
+    input: CartHookInvocationInput
+  ): Promise<PolicyDecision> {
+    const result = await this.runHook({
+      storeId: input.storeId,
+      hook: "checkout:validate",
+      payload: input.payload,
+      context: input.context,
+    });
+    if (!isPolicyDecisionValue(result.value)) {
+      throw new CommerceError(
+        "conflict",
+        "Plugin checkout policy returned an invalid response",
+        "plugin_hook_failed"
+      );
+    }
+    return { allow: result.value.allow, reason: result.value.reason };
+  }
+
+  async invokeStorefrontAction(
+    input: StorefrontActionInvocationInput
+  ): Promise<StorefrontActionRpcResult> {
+    const result = await this.runHook({
+      storeId: input.storeId,
+      hook: "storefront:action",
+      payload: input.payload,
+      context: input.context,
+      installId: input.installId,
+    });
+    const entry = result.results.find(
+      (candidate) => candidate.installId === input.installId
+    );
+    if (!entry) {
+      return { status: "unavailable" };
+    }
+    if (!entry.ok) {
+      return { status: "failed" };
+    }
+    return {
+      status: "ok",
+      valueJson:
+        entry.value === undefined ? null : JSON.stringify(entry.value),
+    };
+  }
+
+  async invokeActionHook(
+    input: ActionHookInvocationInput
+  ): Promise<ActionHookRpcResult> {
+    const payload: PluginHookPayload = JSON.parse(input.payloadJson);
+    const result = await this.runHook({
+      storeId: input.storeId,
+      hook: input.hook,
+      payload,
+      context: {
+        requestId: input.requestId,
+        actor: { type: "system" },
+      },
+      installId: input.installId,
+    });
+    const entry = result.results.find(
+      (candidate) => candidate.installId === input.installId
+    );
+    if (!entry) {
+      return { status: "inactive" };
+    }
+    if (entry.ok) {
+      return { status: "ok" };
+    }
+    return {
+      status: "failed",
+      error: entry.error?.message ?? entry.error?.code ?? "PLUGIN_ERROR",
+    };
+  }
+
+  private async runHook(input: {
+    storeId: string;
+    hook: PluginHook;
+    payload: PluginHookPayload;
+    context: PluginHookContextInput;
+    installId?: string;
+  }): Promise<PluginHookResult> {
     return await invokePluginHook({
       db: db(this.env),
       storeId: input.storeId,
       hook: input.hook,
       payload: input.payload,
       context: input.context,
-      subject: input.subject,
       installId: input.installId,
       runner: this.runner(),
       tokenSecret: this.env.TOKEN_SECRET,
@@ -684,17 +825,21 @@ export default class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   }
 
   async invokeAdminInteraction(
-    input: AdminInteractionInput
-  ): Promise<Awaited<ReturnType<typeof invokeAdminInteraction>>> {
-    return await invokeAdminInteraction({
+    input: AdminInteractionRpcInput
+  ): Promise<string> {
+    const interaction: AdminInteraction = JSON.parse(input.interactionJson);
+    const response: AdminBlockResponse = await invokeAdminInteraction({
       db: db(this.env),
       storeId: input.storeId,
       installId: input.installId,
       actorId: input.actorId,
       requestId: input.requestId,
-      interaction: input.interaction,
+      interaction,
       runner: this.runner(),
       tokenSecret: this.env.TOKEN_SECRET,
     });
+    return JSON.stringify(response);
   }
 }
+
+export default PluginKernel;

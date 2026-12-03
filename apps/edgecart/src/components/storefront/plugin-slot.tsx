@@ -32,7 +32,7 @@ class PluginBlocksBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch(error: unknown) {
+  componentDidCatch(error: Error) {
     console.error("Failed to render plugin blocks", error);
   }
 

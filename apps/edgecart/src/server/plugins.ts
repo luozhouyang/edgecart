@@ -1,10 +1,11 @@
-import {
-    CommerceError,
-    type PluginInstallationDTO,
-    type PluginInvocationDTO,
-    type PluginReleaseDTO,
-} from "@edgecart/commerce";
+import { CommerceError } from "@edgecart/commerce";
+import type { MetadataValue } from "@edgecart/commerce";
+import type {
+    PluginReleaseRpc,
+    PluginSettingsRpc,
+} from "@edgecart/plugin-runtime";
 import { readJsonLimited } from "@/server/http";
+import { pluginKernel } from "@/server/bindings";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -23,26 +24,32 @@ router.use("/plugins/*", async (c, next) => {
 });
 
 function kernel(c: {
-    env: CloudflareEnv;
-}): PluginKernelBinding {
-    if (!c.env.PLUGIN_KERNEL) {
+    env: Env;
+}): Env["PLUGIN_KERNEL"] {
+    const binding = pluginKernel(c.env);
+    if (!binding) {
         throw new CommerceError(
             "not_allowed",
             "Plugin kernel is not configured"
         );
     }
-    return c.env.PLUGIN_KERNEL;
+    return binding;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+interface InstallPluginRequest {
+    release_id?: MetadataValue;
+    trust_hash?: MetadataValue;
+    granted_capabilities?: MetadataValue;
 }
 
-function stringField(
-    body: Record<string, unknown>,
+interface UpdatePluginSettingsRequest {
+    settings?: MetadataValue;
+}
+
+function requiredString(
+    value: MetadataValue | undefined,
     field: string
 ): string {
-    const value = body[field];
     if (typeof value !== "string" || value.length === 0) {
         throw new CommerceError(
             "invalid_data",
@@ -52,18 +59,56 @@ function stringField(
     return value;
 }
 
-function stringArrayField(
-    body: Record<string, unknown>,
+function requiredStringArray(
+    value: MetadataValue | undefined,
     field: string
 ): string[] {
-    const value = body[field];
-    if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    if (!Array.isArray(value)) {
         throw new CommerceError(
             "invalid_data",
             `${field} must be an array of strings`
         );
     }
-    return value as string[];
+    const result: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "string") {
+            throw new CommerceError(
+                "invalid_data",
+                `${field} must be an array of strings`
+            );
+        }
+        result.push(entry);
+    }
+    return result;
+}
+
+function requiredSettings(
+    value: MetadataValue | undefined,
+    field: string
+): PluginSettingsRpc {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new CommerceError(
+            "invalid_data",
+            `${field} must be an object`
+        );
+    }
+    const settings: PluginSettingsRpc = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (
+            entry === null ||
+            typeof entry === "string" ||
+            typeof entry === "number" ||
+            typeof entry === "boolean"
+        ) {
+            settings[key] = entry;
+            continue;
+        }
+        throw new CommerceError(
+            "invalid_data",
+            `${field} values must be strings, numbers, booleans or null`
+        );
+    }
+    return settings;
 }
 
 router.get(
@@ -88,7 +133,7 @@ router.get(
                     .filter((releaseId) => !known.has(releaseId))
             ),
         ];
-        const fallback: PluginReleaseDTO[] = [];
+        const fallback: PluginReleaseRpc[] = [];
         await Promise.all(
             missing.map(async (releaseId) => {
                 try {
@@ -100,8 +145,8 @@ router.get(
             })
         );
         return c.json({
-            plugin_releases: [...releases, ...fallback] as PluginReleaseDTO[],
-            plugin_installations: installations as PluginInstallationDTO[],
+            plugin_releases: [...releases, ...fallback],
+            plugin_installations: installations,
         });
     }
 );
@@ -111,20 +156,14 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonLimited(c);
-        if (!isRecord(body)) {
-            throw new CommerceError(
-                "invalid_data",
-                "Request body must be an object"
-            );
-        }
+        const body = await readJsonLimited<InstallPluginRequest>(c);
         const storeId = c.get("storeId")!;
         const installation = await kernel(c).install({
             storeId,
-            releaseId: stringField(body, "release_id"),
-            trustHash: stringField(body, "trust_hash"),
-            grantedCapabilities: stringArrayField(
-                body,
+            releaseId: requiredString(body.release_id, "release_id"),
+            trustHash: requiredString(body.trust_hash, "trust_hash"),
+            grantedCapabilities: requiredStringArray(
+                body.granted_capabilities,
                 "granted_capabilities"
             ),
             actorId: c.get("session")?.user.id,
@@ -181,28 +220,11 @@ router.patch(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonLimited(c);
-        if (!isRecord(body)) {
-            throw new CommerceError(
-                "invalid_data",
-                "Request body must be an object"
-            );
-        }
-        const settings = body.settings;
-        if (
-            typeof settings !== "object" ||
-            settings === null ||
-            Array.isArray(settings)
-        ) {
-            throw new CommerceError(
-                "invalid_data",
-                "settings must be an object"
-            );
-        }
+        const body = await readJsonLimited<UpdatePluginSettingsRequest>(c);
         const installation = await kernel(c).updateSettings(
             c.get("storeId")!,
             c.req.param("id"),
-            settings,
+            requiredSettings(body.settings, "settings"),
             c.get("session")?.user.id
         );
         return c.json({ plugin_installation: installation });
@@ -238,7 +260,7 @@ router.get(
             limit
         );
         return c.json({
-            plugin_invocations: invocations as PluginInvocationDTO[],
+            plugin_invocations: invocations,
         });
     }
 );

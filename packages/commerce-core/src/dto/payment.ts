@@ -6,12 +6,13 @@ import type {
   paymentSession,
   paymentWebhookEvent,
   refund,
-} from "../schema/payment";
+} from "../schemas/payment";
 import type {
   PaymentCollectionStatus,
   PaymentSessionStatus,
   RefundStatus,
-} from "../schema/payment";
+} from "../schemas/payment";
+import type { Metadata } from "../common/metadata";
 
 export type PaymentCollectionRow = InferSelectModel<
   typeof paymentCollection
@@ -30,7 +31,7 @@ export interface CaptureDTO {
   amount: number;
   reference: string | null;
   idempotency_key: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
 }
 
@@ -42,7 +43,7 @@ export interface RefundDTO {
   idempotency_key: string | null;
   status: RefundStatus;
   error: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
 }
 
@@ -53,8 +54,8 @@ export interface PaymentDTO {
   amount: number;
   currency_code: string;
   provider_id: string;
-  data: Record<string, unknown>;
-  metadata: Record<string, unknown>;
+  data: Metadata;
+  metadata: Metadata;
   captured_at: string | null;
   canceled_at: string | null;
   captures: CaptureDTO[];
@@ -69,11 +70,11 @@ export interface PaymentSessionDTO {
   currency_code: string;
   amount: number;
   provider_id: string;
-  data: Record<string, unknown>;
-  context: Record<string, unknown>;
+  data: Metadata;
+  context: Metadata;
   status: PaymentSessionStatus;
   authorized_at: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -89,7 +90,7 @@ export interface PaymentCollectionDTO {
   refunded_amount: number;
   completed_at: string | null;
   status: PaymentCollectionStatus;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   sessions: PaymentSessionDTO[];
   payments: PaymentDTO[];
   created_at: string;

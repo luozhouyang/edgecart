@@ -15,7 +15,10 @@ import {
   parseMerchantRuleDocument,
   parseMerchantRuleList,
   type MerchantRule,
+  type MerchantRuleDocumentInput,
+  type MerchantRuleInput,
 } from "../../packages/merchant-rules/src/index.ts";
+import type { MetadataValue } from "../../packages/commerce/src/index.ts";
 
 const CURRENCY = "usd";
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -27,14 +30,15 @@ function line(
     quantity: number;
   }
 ): CartLineItemDTO {
-  const subtotal = overrides.unit_price * overrides.quantity;
+  const { id, unit_price, quantity, ...rest } = overrides;
+  const subtotal = unit_price * quantity;
   return {
-    id: overrides.id,
+    id,
     cart_id: "cart_test",
     title: "Test item",
     subtitle: null,
     thumbnail: null,
-    quantity: overrides.quantity,
+    quantity,
     variant_id: "variant_a",
     product_id: "product_a",
     product_title: "Test product",
@@ -54,7 +58,7 @@ function line(
     is_tax_inclusive: false,
     is_custom_price: false,
     compare_at_unit_price: null,
-    unit_price: overrides.unit_price,
+    unit_price,
     subtotal,
     discount_total: 0,
     tax_total: 0,
@@ -67,7 +71,7 @@ function line(
     metadata: {},
     created_at: NOW,
     updated_at: NOW,
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -128,18 +132,30 @@ function rule(overrides: Partial<MerchantRule> = {}): MerchantRule {
   };
 }
 
-function parse(rules: unknown): MerchantRule[] {
-  return parseMerchantRuleList({ rules });
+/**
+ * The parser validates an untrusted JSON body, so tests feed it arbitrary
+ * `MetadataValue` shapes. The single assertion mirrors the HTTP
+ * request-body boundary, where the parsed body is cast to the declared
+ * request shape before the strict runtime validation.
+ */
+function untrustedRuleInput(
+  value: MetadataValue
+): MerchantRuleDocumentInput | MerchantRuleInput[] {
+  return value as MerchantRuleDocumentInput | MerchantRuleInput[];
 }
 
-function isInvalidData(error: unknown): boolean {
+function parse(rules: MetadataValue): MerchantRule[] {
+  return parseMerchantRuleList(untrustedRuleInput(rules));
+}
+
+function isInvalidDataError(error: Error): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";
 }
 
-function assertInvalid(input: unknown, contains?: string): void {
+function assertInvalid(input: MetadataValue, contains?: string): void {
   assert.throws(
-    () => parseMerchantRuleList(input),
-    (error: unknown) => {
+    () => parseMerchantRuleList(untrustedRuleInput(input)),
+    (error) => {
       assert.ok(error instanceof MerchantRuleError, "expected MerchantRuleError");
       assert.equal(error.type, "invalid_data");
       assert.equal(error.code, "merchant_rules_invalid");
@@ -261,7 +277,7 @@ describe("merchant rule parsing", () => {
   });
 
   test("rejects invalid percents, amounts and bounds", () => {
-    const percentAction = (percent: unknown) => [
+    const percentAction = (percent: MetadataValue) => [
       { id: "r", when: {}, then: { type: "order_discount_percent", percent } },
     ];
     for (const percent of [0, -1, 100.01, Number.NaN, Infinity, "10"]) {
@@ -653,9 +669,10 @@ describe("merchant rule evaluation", () => {
             amount: { currency: "usd", minorUnits: 1 },
           },
         ]),
-      (error: unknown) =>
-        isInvalidData(error) &&
-        (error as CommerceError).message.includes("exceeds")
+      (error) =>
+        error instanceof Error &&
+        isInvalidDataError(error) &&
+        error.message.includes("exceeds")
     );
   });
 

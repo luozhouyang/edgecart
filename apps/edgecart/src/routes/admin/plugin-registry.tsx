@@ -27,7 +27,7 @@ export const Route = createFileRoute("/admin/plugin-registry")({
   component: PluginRegistryPage,
 });
 
-function ErrorPanel({ error }: { error: unknown }) {
+function ErrorPanel({ error }: { error: Error | null | undefined }) {
   if (!error) return null;
   return (
     <div
@@ -96,7 +96,7 @@ function KeyCreator({
   const actions = usePluginRegistryActions();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [error, setError] = useState<Error | null>(null);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -111,7 +111,7 @@ function KeyCreator({
       onCreated(created.key, created.publisher_key.name, publisher.name);
       setName("");
     } catch (cause) {
-      setError(cause);
+      setError(cause instanceof Error ? cause : new Error(String(cause)));
     } finally {
       setBusy(false);
     }
@@ -151,7 +151,7 @@ function PublisherSection() {
   const [homepage, setHomepage] = useState("");
   const [publicKey, setPublicKey] = useState("");
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<Error | null>(null);
   const [rawKey, setRawKey] = useState<{
     key: string;
     keyName: string;
@@ -176,7 +176,7 @@ function PublisherSection() {
       setPublicKey("");
       await mutate();
     } catch (cause) {
-      setActionError(cause);
+      setActionError(cause instanceof Error ? cause : new Error(String(cause)));
     } finally {
       setBusy(false);
     }
@@ -188,7 +188,7 @@ function PublisherSection() {
       await actions.suspendPublisher(publisher.id);
       await mutate();
     } catch (cause) {
-      setActionError(cause);
+      setActionError(cause instanceof Error ? cause : new Error(String(cause)));
     }
   }
 
@@ -198,7 +198,7 @@ function PublisherSection() {
       await actions.revokePublisherKey(publisher.id, keyId);
       await mutate();
     } catch (cause) {
-      setActionError(cause);
+      setActionError(cause instanceof Error ? cause : new Error(String(cause)));
     }
   }
 
@@ -403,21 +403,21 @@ function ReleaseRow({
   onChanged,
 }: {
   release: RegistryRelease;
-  onChanged: () => Promise<unknown>;
+  onChanged: () => Promise<void>;
 }) {
   const actions = usePluginRegistryActions();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [error, setError] = useState<Error | null>(null);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run<T>(action: () => Promise<T>) {
     setBusy(true);
     setError(null);
     try {
       await action();
       await onChanged();
     } catch (cause) {
-      setError(cause);
+      setError(cause instanceof Error ? cause : new Error(String(cause)));
     } finally {
       setBusy(false);
     }
@@ -578,7 +578,9 @@ function ReleaseSection() {
               <ReleaseRow
                 key={release.id}
                 release={release}
-                onChanged={() => mutate()}
+                onChanged={async () => {
+                  await mutate();
+                }}
               />
             ))}
           </ul>

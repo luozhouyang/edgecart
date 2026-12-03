@@ -7,6 +7,8 @@ import {
   order,
   orderItem,
   orderLineItem,
+  type FulfillmentDTO,
+  type FulfillmentLabelDTO,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -109,14 +111,19 @@ beforeEach(async () => {
   } as never);
 });
 
-function adminRequest(path: string, init: RequestInit = {}): Promise<Response> {
+async function adminRequest(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("cookie", cookie);
   headers.set("x-store-id", storeId);
   if (init.body !== undefined) {
     headers.set("Content-Type", "application/json");
   }
-  return app.request(`http://localhost/api${path}`, { ...init, headers });
+  // Pass the real bindings: the drain route reads the queue producer from
+  // `c.env` directly instead of falling back to the worker global.
+  return await app.request(`http://localhost/api${path}`, { ...init, headers }, env);
 }
 
 describe("admin authorization", () => {
@@ -199,7 +206,7 @@ describe("admin fulfillment routes", () => {
     const list = await adminRequest("/orders/ord_admin_http/fulfillments");
     expect(list.status).toBe(200);
     const listBody = (await list.json()) as {
-      fulfillments: unknown[];
+      fulfillments: FulfillmentDTO[];
     };
     expect(listBody.fulfillments).toHaveLength(1);
 
@@ -209,7 +216,10 @@ describe("admin fulfillment routes", () => {
     });
     expect(shipped.status).toBe(200);
     const shippedBody = (await shipped.json()) as {
-      fulfillment: { shipped_at: string | null; labels: unknown[] };
+      fulfillment: {
+        shipped_at: string | null;
+        labels: FulfillmentLabelDTO[];
+      };
     };
     expect(shippedBody.fulfillment.shipped_at).not.toBeNull();
     expect(shippedBody.fulfillment.labels).toHaveLength(1);
@@ -309,7 +319,9 @@ describe("admin idempotency", () => {
     expect(replayBody.fulfillment.id).toBe(firstBody.fulfillment.id);
 
     const list = await adminRequest("/orders/ord_admin_http/fulfillments");
-    const listBody = (await list.json()) as { fulfillments: unknown[] };
+    const listBody = (await list.json()) as {
+      fulfillments: FulfillmentDTO[];
+    };
     expect(listBody.fulfillments).toHaveLength(1);
   });
 

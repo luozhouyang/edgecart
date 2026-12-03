@@ -9,7 +9,6 @@ import {
   inventoryLevel,
   reservationItem,
   inChunks,
-  expectObject,
   requiredString,
   optionalMetadata,
   optionalString,
@@ -23,6 +22,8 @@ import type {
 } from "@edgecart/commerce-core";
 import { eq, isNull, like, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import { assertRequestObject } from "../_request";
 
 export interface StockLocationListResult {
   stockLocations: StockLocationDTO[];
@@ -123,7 +124,7 @@ export async function getStockLocationById(
 export async function createStockLocationForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateStockLocationRequest
 ): Promise<StockLocationDTO> {
   const input = parseCreateStockLocationInput(body);
   const locationId = newId(ID_PREFIX.stockLocation);
@@ -131,7 +132,7 @@ export async function createStockLocationForStore(
     ? newId(ID_PREFIX.stockLocationAddress)
     : undefined;
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (input.address && addressId) {
     statements.push(
@@ -160,7 +161,8 @@ export async function createStockLocationForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  await db.batch([firstStatement, ...restStatements]);
 
   return await getStockLocationById(db, storeId, locationId);
 }
@@ -169,18 +171,18 @@ export async function updateStockLocationForStore(
   db: CommerceDatabase,
   storeId: string,
   locationId: string,
-  body: unknown
+  body: UpdateStockLocationRequest
 ): Promise<StockLocationDTO> {
   const current = await getStockLocationById(db, storeId, locationId);
   const input = parseUpdateStockLocationInput(body);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof stockLocation.$inferInsert> = {};
   if (input.name !== undefined) set.name = input.name;
   if (input.metadata !== undefined) {
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
   let nextAddressId: string | null | undefined;
 
   if (input.address === null) {
@@ -190,7 +192,7 @@ export async function updateStockLocationForStore(
       statements.push(
         db
           .update(stockLocationAddress)
-          .set(input.address as never)
+          .set(input.address)
           .where(
             and(
               eq(stockLocationAddress.id, current.address_id),
@@ -204,8 +206,8 @@ export async function updateStockLocationForStore(
         db.insert(stockLocationAddress).values({
           id: nextAddressId,
           storeId,
-          ...(input.address as object),
-        } as never)
+          ...input.address,
+        })
       );
     }
   }
@@ -218,7 +220,7 @@ export async function updateStockLocationForStore(
     statements.push(
       db
         .update(stockLocation)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(stockLocation.id, locationId),
@@ -229,7 +231,8 @@ export async function updateStockLocationForStore(
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   }
 
   return await getStockLocationById(db, storeId, locationId);
@@ -326,6 +329,32 @@ async function loadAddresses(
 // parsers
 // ---------------------------------------------------------------------------
 
+/** Nested `address` object on stock location create/update. */
+export interface StockLocationAddressRequest {
+  company?: string;
+  address_1?: string;
+  address_2?: string;
+  city?: string;
+  country_code?: string;
+  province?: string;
+  postal_code?: string;
+  phone?: string;
+}
+
+/** API body of `POST /stock-locations`. Untrusted fields, all optional. */
+export interface CreateStockLocationRequest {
+  name?: string;
+  address?: StockLocationAddressRequest | null;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /stock-locations/:id`. Untrusted fields, all optional. */
+export interface UpdateStockLocationRequest {
+  name?: string;
+  address?: StockLocationAddressRequest | null;
+  metadata?: Metadata;
+}
+
 interface AddressInput {
   company?: string;
   address1?: string;
@@ -350,12 +379,12 @@ interface UpdateStockLocationInput {
 }
 
 function parseCreateStockLocationInput(
-  input: unknown
+  input: CreateStockLocationRequest
 ): CreateStockLocationInput {
-  const body = expectObject(input);
-  const name = requiredString(body, "name", { maxLength: 200 });
-  const address = parseAddress(body.address);
-  const metadata = optionalMetadata(body);
+  assertRequestObject(input);
+  const name = requiredString(input, "name", { maxLength: 200 });
+  const address = parseAddress(input.address);
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     name,
@@ -365,12 +394,12 @@ function parseCreateStockLocationInput(
 }
 
 function parseUpdateStockLocationInput(
-  input: unknown
+  input: UpdateStockLocationRequest
 ): UpdateStockLocationInput {
-  const body = expectObject(input);
+  assertRequestObject(input);
   const result: UpdateStockLocationInput = {};
 
-  const name = optionalString(body, "name", { maxLength: 200 });
+  const name = optionalString(input, "name", { maxLength: 200 });
   if (name !== undefined) {
     if (name === "") {
       throw new CommerceError(
@@ -381,26 +410,34 @@ function parseUpdateStockLocationInput(
     result.name = name;
   }
 
-  if (body.address !== undefined) {
-    result.address = body.address === null ? null : parseAddress(body.address) ?? {};
+  if (input.address !== undefined) {
+    result.address =
+      input.address === null ? null : (parseAddress(input.address) ?? {});
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
   return result;
 }
 
-function parseAddress(value: unknown): AddressInput | undefined {
+function parseAddress(
+  value: StockLocationAddressRequest | null | undefined
+): AddressInput | undefined {
   if (value === undefined || value === null) {
     return undefined;
   }
-  const body = expectObject(value, "address");
+  assertRequestObject(value, "address");
+  const body = value;
   const hash: AddressInput = {};
 
-  const mappings: [keyof AddressInput, string, number | undefined][] = [
+  const mappings: [
+    keyof AddressInput,
+    keyof StockLocationAddressRequest,
+    number | undefined,
+  ][] = [
     ["company", "company", 200],
     ["address1", "address_1", 500],
     ["address2", "address_2", 500],
@@ -412,9 +449,10 @@ function parseAddress(value: unknown): AddressInput | undefined {
   ];
 
   for (const [key, field, maxLength] of mappings) {
-    const value = optionalString(body, field, { maxLength });
-    if (value !== undefined && value !== "") {
-      hash[key] = key === "countryCode" ? value.toUpperCase() : value;
+    const fieldValue = optionalString(body, field, { maxLength });
+    if (fieldValue !== undefined && fieldValue !== "") {
+      hash[key] =
+        key === "countryCode" ? fieldValue.toUpperCase() : fieldValue;
     }
   }
 

@@ -5,6 +5,8 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
     createCustomerAddress,
     createCustomerForStore,
+    type CreateCustomerRequest,
+    type CustomerAddressRequest,
     deletedResponse,
     deleteCustomerAddress,
     deleteCustomerForStore,
@@ -14,6 +16,7 @@ import {
     listCustomersForStore,
     listResponse,
     parseListParams,
+    type UpdateCustomerRequest,
     updateCustomerAddress,
     updateCustomerForStore,
 } from "@edgecart/commerce";
@@ -68,7 +71,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateCustomerRequest>(c);
         const customer = await createCustomerForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -98,7 +101,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateCustomerRequest>(c);
         const customer = await updateCustomerForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -128,7 +131,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CustomerAddressRequest>(c);
         const address = await createCustomerAddress(
             c.get("db"),
             c.get("storeId")!,
@@ -159,7 +162,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CustomerAddressRequest>(c);
         const address = await updateCustomerAddress(
             c.get("db"),
             c.get("storeId")!,

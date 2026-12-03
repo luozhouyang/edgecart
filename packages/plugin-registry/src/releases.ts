@@ -15,6 +15,7 @@ import {
   withPluginStoreLock,
   type CommerceDatabase,
   type PluginPublisherDTO,
+  type PluginManifestDocument,
   type PluginReleaseDTO,
   type PluginReleaseRow,
   type PluginReviewDTO,
@@ -61,7 +62,7 @@ function assertBundleKey(bundleKey: string): void {
   }
 }
 
-function normalizeNote(note: unknown): string | null {
+function normalizeNote(note: string | null | undefined): string | null {
   if (note === undefined || note === null || note === "") return null;
   if (typeof note !== "string") {
     throw new CommerceError("invalid_data", "note must be a string");
@@ -77,7 +78,9 @@ function normalizeNote(note: unknown): string | null {
   return trimmed;
 }
 
-function normalizeReviewerId(value: unknown): string | null {
+function normalizeReviewerId(
+  value: string | null | undefined
+): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || value.length === 0) {
     throw new CommerceError("invalid_data", "reviewer_id must be a string");
@@ -108,7 +111,7 @@ export async function getPluginReleaseRow(
 
 export interface PublishRegistryReleaseInput {
   db: CommerceDatabase;
-  manifest: unknown;
+  manifest: PluginManifestDocument;
   bundleKey: string;
   bundleHash: string;
   publisherId: string;
@@ -209,7 +212,7 @@ export async function publishRegistryRelease(
         id: releaseId,
         pluginId: manifest.id,
         version: manifest.version,
-        manifest: manifest as unknown as Record<string, unknown>,
+        manifest,
         trustHash,
         bundleKey: input.bundleKey,
         bundleHash: input.bundleHash,
@@ -273,7 +276,7 @@ export async function submitPluginReleaseForReview(
       )
     )
     .toSQL();
-  const client = (db as unknown as { $client: D1Database }).$client;
+  const client = db.$client;
   const [updateResult, insertResult] = await client.batch([
     client.prepare(update.sql).bind(...update.params),
     client
@@ -347,7 +350,7 @@ async function decideReview(
       )
     )
     .toSQL();
-  const client = (db as unknown as { $client: D1Database }).$client;
+  const client = db.$client;
   const [updateResult, insertResult] = await client.batch([
     client.prepare(update.sql).bind(...update.params),
     client

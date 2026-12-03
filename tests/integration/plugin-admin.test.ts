@@ -10,7 +10,9 @@ import {
 } from "../../packages/commerce-core/src/index.ts";
 import {
   parsePluginManifest,
+  type PluginHookResultValue,
   type PluginManifest,
+  type PluginSettings,
 } from "../../packages/plugin-sdk/src/index.ts";
 import {
   REDACTED_SETTING_VALUE,
@@ -117,23 +119,24 @@ describe("admin console interactions", () => {
     }, undefined, TOKEN_SECRET);
 
     let captured: Parameters<PluginRunner["run"]>[0] | null = null;
+    const blocks: PluginHookResultValue[] = [
+      { type: "header", text: "Overview" },
+      {
+        type: "table",
+        columns: [
+          { key: "id", label: "Job" },
+          { key: "status", label: "Status", format: "badge" },
+        ],
+        rows: [{ id: "job_1", status: "ok" }],
+      },
+    ];
     const runner: PluginRunner = {
       async run(input) {
         captured = input;
         return {
           ok: true,
           value: {
-            blocks: [
-              { type: "header", text: "Overview" },
-              {
-                type: "table",
-                columns: [
-                  { key: "id", label: "Job" },
-                  { key: "status", label: "Status", format: "badge" },
-                ],
-                rows: [{ id: "job_1", status: "ok" }],
-              },
-            ],
+            blocks,
             toast: { type: "info", message: "Loaded" },
           },
         };
@@ -402,7 +405,7 @@ describe("admin console interactions", () => {
       (await getPluginInstallation(db, storeId, installation.id)).settings
     ).toEqual({ mode: "live" });
 
-    let config: unknown;
+    let config: PluginSettings | undefined;
     await invokeAdminInteraction({
       db,
       storeId,

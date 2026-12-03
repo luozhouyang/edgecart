@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Buyer identity. Deliberately separate from Better Auth's `user`: `user` is a
@@ -34,7 +35,7 @@ export const customer = sqliteTable(
      */
     authUserId: text("auth_user_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -66,7 +67,7 @@ export const customerGroup = sqliteTable(
       .references(() => store.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -143,7 +144,7 @@ export const customerAddress = sqliteTable(
     postalCode: text("postal_code"),
     phone: text("phone"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

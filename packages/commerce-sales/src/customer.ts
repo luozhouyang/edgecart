@@ -11,6 +11,7 @@ import {
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   inChunks,
   CommerceError,
@@ -18,7 +19,6 @@ import {
   ID_PREFIX,
   newId,
   mergeMetadata,
-  expectObject,
   optionalBoolean,
   optionalMetadata,
   optionalString,
@@ -35,10 +35,55 @@ import type {
   CustomerAddressRow,
   CustomerDTO,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface CustomerListResult {
   customers: CustomerDTO[];
   count: number;
+}
+
+/** Raw customer address payload; untrusted, so every field is optional. */
+export interface CustomerAddressRequest {
+  address_name?: string | null;
+  is_default_shipping?: boolean;
+  is_default_billing?: boolean;
+  company?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  address_1?: string | null;
+  address_2?: string | null;
+  city?: string | null;
+  country_code?: string | null;
+  province?: string | null;
+  postal_code?: string | null;
+  phone?: string | null;
+  metadata?: Metadata;
+}
+
+/** Raw customer create payload; untrusted, so every field is optional. */
+export interface CreateCustomerRequest {
+  company_name?: string;
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  phone?: string;
+  has_account?: boolean;
+  created_by?: string;
+  auth_user_id?: string;
+  metadata?: Metadata;
+  addresses?: CustomerAddressRequest[];
+}
+
+/** Raw customer update payload; untrusted, so every field is optional. */
+export interface UpdateCustomerRequest {
+  company_name?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  has_account?: boolean;
+  auth_user_id?: string | null;
+  metadata?: Metadata;
 }
 
 /**
@@ -128,7 +173,7 @@ export async function ensureCustomerForAuthUser(
       db,
       storeId,
       {
-        email,
+        email: email ?? undefined,
         has_account: true,
         auth_user_id: input.authUserId,
         ...(input.firstName ? { first_name: input.firstName } : {}),
@@ -249,7 +294,7 @@ export async function getCustomerById(
 export async function createCustomerForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown,
+  body: CreateCustomerRequest,
   createdBy?: string
 ): Promise<CustomerDTO> {
   const input = parseCreateCustomerInput(body, createdBy);
@@ -264,7 +309,7 @@ export async function createCustomerForStore(
   const customerId = newId(ID_PREFIX.customer);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(customer).values({
         id: customerId,
         storeId,
@@ -304,7 +349,10 @@ export async function createCustomerForStore(
       );
     }
 
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -322,11 +370,11 @@ export async function updateCustomerForStore(
   db: CommerceDatabase,
   storeId: string,
   customerId: string,
-  body: unknown
+  body: UpdateCustomerRequest
 ): Promise<CustomerDTO> {
   const current = await getCustomerById(db, storeId, customerId);
   const input = parseUpdateCustomerInput(body);
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof customer.$inferInsert> = {};
 
   if (input.email !== undefined) {
     const email = normalizeEmail(input.email);
@@ -350,7 +398,7 @@ export async function updateCustomerForStore(
     try {
       await db
         .update(customer)
-        .set(set as never)
+        .set(set)
         .where(
           and(eq(customer.id, customerId), eq(customer.storeId, storeId))
         );
@@ -390,7 +438,7 @@ export async function deleteCustomerForStore(
       .update(customer)
       .set({ deletedAt: now })
       .where(and(eq(customer.id, customerId), eq(customer.storeId, storeId))),
-  ] as never);
+  ]);
 
   return customerId;
 }
@@ -403,13 +451,13 @@ export async function createCustomerAddress(
   db: CommerceDatabase,
   storeId: string,
   customerId: string,
-  body: unknown
+  body: CustomerAddressRequest
 ): Promise<CustomerAddressDTO> {
   await getCustomerById(db, storeId, customerId);
   const input = parseAddressInput(body, true);
 
   const addressId = newId(ID_PREFIX.customerAddress);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (input.isDefaultShipping) {
     statements.push(
@@ -445,11 +493,27 @@ export async function createCustomerAddress(
       id: addressId,
       storeId,
       customerId,
-      ...(input as object),
-    } as never)
+      addressName: input.addressName ?? null,
+      isDefaultShipping: input.isDefaultShipping ?? false,
+      isDefaultBilling: input.isDefaultBilling ?? false,
+      company: input.company ?? null,
+      firstName: input.firstName ?? null,
+      lastName: input.lastName ?? null,
+      address1: input.address1 ?? null,
+      address2: input.address2 ?? null,
+      city: input.city ?? null,
+      countryCode: input.countryCode ?? null,
+      province: input.province ?? null,
+      postalCode: input.postalCode ?? null,
+      phone: input.phone ?? null,
+      metadata: input.metadata ?? null,
+    })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   return await getCustomerAddressById(
     db,
@@ -464,12 +528,12 @@ export async function updateCustomerAddress(
   storeId: string,
   customerId: string,
   addressId: string,
-  body: unknown
+  body: CustomerAddressRequest
 ): Promise<CustomerAddressDTO> {
   await getCustomerAddressById(db, storeId, customerId, addressId);
   const input = parseAddressInput(body, false);
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (input.isDefaultShipping === true) {
     statements.push(
@@ -506,7 +570,7 @@ export async function updateCustomerAddress(
     statements.push(
       db
         .update(customerAddress)
-        .set(input as never)
+        .set(input)
         .where(
           and(
             eq(customerAddress.id, addressId),
@@ -518,7 +582,10 @@ export async function updateCustomerAddress(
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   }
 
   return await getCustomerAddressById(db, storeId, customerId, addressId);
@@ -698,71 +765,75 @@ interface UpdateCustomerInput {
 }
 
 function parseCreateCustomerInput(
-  input: unknown,
+  input: CreateCustomerRequest,
   createdBy?: string
 ): CreateCustomerInput {
-  const body = expectObject(input);
-  const email = optionalString(body, "email", { maxLength: 320 });
-  const metadata = optionalMetadata(body);
-  const hasAccount = optionalBoolean(body, "has_account") ?? false;
+  assertRequestObject(input);
+  const email = optionalString(input, "email", { maxLength: 320 });
+  const metadata = optionalMetadata(input, "metadata");
+  const hasAccount = optionalBoolean(input, "has_account") ?? false;
+  const companyName = optionalString(input, "company_name", { maxLength: 200 });
+  const firstName = optionalString(input, "first_name", { maxLength: 100 });
+  const lastName = optionalString(input, "last_name", { maxLength: 100 });
+  const phone = optionalString(input, "phone", { maxLength: 32 });
+  const requestedCreatedBy = optionalString(input, "created_by", {
+    maxLength: 64,
+  });
+  const authUserId = optionalString(input, "auth_user_id", { maxLength: 64 });
 
   return {
-    ...(optionalString(body, "company_name", { maxLength: 200 }) !== undefined
-      ? {
-          companyName: optionalString(body, "company_name", { maxLength: 200 }),
-        }
-      : {}),
-    ...(optionalString(body, "first_name", { maxLength: 100 }) !== undefined
-      ? { firstName: optionalString(body, "first_name", { maxLength: 100 }) }
-      : {}),
-    ...(optionalString(body, "last_name", { maxLength: 100 }) !== undefined
-      ? { lastName: optionalString(body, "last_name", { maxLength: 100 }) }
-      : {}),
+    ...(companyName !== undefined ? { companyName } : {}),
+    ...(firstName !== undefined ? { firstName } : {}),
+    ...(lastName !== undefined ? { lastName } : {}),
     ...(email !== undefined ? { email } : {}),
-    ...(optionalString(body, "phone", { maxLength: 32 }) !== undefined
-      ? { phone: optionalString(body, "phone", { maxLength: 32 }) }
-      : {}),
+    ...(phone !== undefined ? { phone } : {}),
     hasAccount,
-    ...(optionalString(body, "created_by", { maxLength: 64 }) !== undefined
-      ? { createdBy: optionalString(body, "created_by", { maxLength: 64 }) }
+    ...(requestedCreatedBy !== undefined
+      ? { createdBy: requestedCreatedBy }
       : createdBy !== undefined
         ? { createdBy }
         : {}),
-    ...(optionalString(body, "auth_user_id", { maxLength: 64 }) !== undefined
-      ? {
-          authUserId: optionalString(body, "auth_user_id", { maxLength: 64 }),
-        }
-      : {}),
+    ...(authUserId !== undefined ? { authUserId } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
-    addresses: parseAddresses(body.addresses),
+    addresses: parseAddresses(input.addresses),
   };
 }
 
-function parseUpdateCustomerInput(input: unknown): UpdateCustomerInput {
-  const body = expectObject(input);
+type NullableCustomerStringField =
+  | "companyName"
+  | "firstName"
+  | "lastName"
+  | "email"
+  | "phone"
+  | "authUserId";
+
+function parseUpdateCustomerInput(input: UpdateCustomerRequest): UpdateCustomerInput {
+  assertRequestObject(input);
   const result: UpdateCustomerInput = {};
 
-  assignNullable(result, "companyName", body, "company_name", 200);
-  assignNullable(result, "firstName", body, "first_name", 100);
-  assignNullable(result, "lastName", body, "last_name", 100);
-  assignNullable(result, "email", body, "email", 320);
-  assignNullable(result, "phone", body, "phone", 32);
-  assignNullable(result, "authUserId", body, "auth_user_id", 64);
+  assignNullable(result, "companyName", input, "company_name", 200);
+  assignNullable(result, "firstName", input, "first_name", 100);
+  assignNullable(result, "lastName", input, "last_name", 100);
+  assignNullable(result, "email", input, "email", 320);
+  assignNullable(result, "phone", input, "phone", 32);
+  assignNullable(result, "authUserId", input, "auth_user_id", 64);
 
-  if (body.has_account !== undefined) {
-    result.hasAccount = optionalBoolean(body, "has_account");
+  if (input.has_account !== undefined) {
+    result.hasAccount = optionalBoolean(input, "has_account");
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
   return result;
 }
 
-function parseAddresses(value: unknown): ParsedAddress[] {
-  if (value === undefined || value === null) {
+function parseAddresses(
+  value: CustomerAddressRequest[] | undefined
+): ParsedAddress[] {
+  if (value == null) {
     return [];
   }
   if (!Array.isArray(value)) {
@@ -771,8 +842,12 @@ function parseAddresses(value: unknown): ParsedAddress[] {
   return value.map((item) => parseAddressInput(item, true));
 }
 
-function parseAddressInput(value: unknown, create: boolean): ParsedAddress {
-  const body = expectObject(value, "address");
+function parseAddressInput(
+  value: CustomerAddressRequest,
+  create: boolean
+): ParsedAddress {
+  assertRequestObject(value, "address");
+  const body = value;
   const result: ParsedAddress = {};
 
   if (create || body.is_default_shipping !== undefined) {
@@ -784,42 +859,24 @@ function parseAddressInput(value: unknown, create: boolean): ParsedAddress {
       optionalBoolean(body, "is_default_billing") ?? false;
   }
 
-  const nullable = (
-    key: keyof ParsedAddress,
-    field: string,
-    maxLength?: number
-  ) => {
-    if (!create && body[field] === undefined) {
-      return;
-    }
-    if (body[field] === null || body[field] === "") {
-      (result as Record<string, unknown>)[key] = null;
-      return;
-    }
-    const parsed = optionalString(body, field, { maxLength });
-    if (parsed !== undefined) {
-      (result as Record<string, unknown>)[key] = parsed;
-    }
-  };
-
-  nullable("addressName", "address_name", 200);
-  nullable("company", "company", 200);
-  nullable("firstName", "first_name", 100);
-  nullable("lastName", "last_name", 100);
-  nullable("address1", "address_1", 500);
-  nullable("address2", "address_2", 500);
-  nullable("city", "city", 100);
-  nullable("countryCode", "country_code", 2);
-  nullable("province", "province", 100);
-  nullable("postalCode", "postal_code", 32);
-  nullable("phone", "phone", 32);
+  assignAddressField(result, "addressName", body, "address_name", create, 200);
+  assignAddressField(result, "company", body, "company", create, 200);
+  assignAddressField(result, "firstName", body, "first_name", create, 100);
+  assignAddressField(result, "lastName", body, "last_name", create, 100);
+  assignAddressField(result, "address1", body, "address_1", create, 500);
+  assignAddressField(result, "address2", body, "address_2", create, 500);
+  assignAddressField(result, "city", body, "city", create, 100);
+  assignAddressField(result, "countryCode", body, "country_code", create, 2);
+  assignAddressField(result, "province", body, "province", create, 100);
+  assignAddressField(result, "postalCode", body, "postal_code", create, 32);
+  assignAddressField(result, "phone", body, "phone", create, 32);
 
   if (typeof result.countryCode === "string") {
     result.countryCode = result.countryCode.toUpperCase();
   }
 
   if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+    const metadata = optionalMetadata(body, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
@@ -855,20 +912,55 @@ function normalizeEmail(value: string | null | undefined): string | null {
   return email;
 }
 
-function assignNullable(
-  target: object,
-  key: string,
-  body: Record<string, unknown>,
-  field: string,
+function assignNullable<K extends NullableCustomerStringField>(
+  target: UpdateCustomerInput,
+  key: K,
+  body: UpdateCustomerRequest,
+  field: keyof UpdateCustomerRequest & string,
   maxLength?: number
 ): void {
-  if (body[field] === undefined) {
+  const raw = body[field];
+  if (raw === undefined) {
     return;
   }
-  const store = target as Record<string, unknown>;
-  if (body[field] === null || body[field] === "") {
-    store[key] = null;
+  if (raw === null || raw === "") {
+    target[key] = null;
     return;
   }
-  store[key] = optionalString(body, field, { maxLength }) ?? null;
+  target[key] = optionalString(body, field, { maxLength }) ?? null;
+}
+
+type NullableAddressStringField =
+  | "addressName"
+  | "company"
+  | "firstName"
+  | "lastName"
+  | "address1"
+  | "address2"
+  | "city"
+  | "countryCode"
+  | "province"
+  | "postalCode"
+  | "phone";
+
+function assignAddressField<K extends NullableAddressStringField>(
+  result: ParsedAddress,
+  key: K,
+  body: CustomerAddressRequest,
+  field: keyof CustomerAddressRequest & string,
+  create: boolean,
+  maxLength?: number
+): void {
+  const raw = body[field];
+  if (!create && raw === undefined) {
+    return;
+  }
+  if (raw === null || raw === "") {
+    result[key] = null;
+    return;
+  }
+  const parsed = optionalString(body, field, { maxLength });
+  if (parsed !== undefined) {
+    result[key] = parsed;
+  }
 }

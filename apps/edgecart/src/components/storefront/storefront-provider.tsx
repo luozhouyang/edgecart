@@ -32,7 +32,7 @@ export function useStorefront(): StorefrontContextValue {
   return value;
 }
 
-export function errorMessage(error: unknown): string {
+export function errorMessage<T>(error: T): string {
   if (error instanceof StorefrontApiError) {
     return error.message;
   }

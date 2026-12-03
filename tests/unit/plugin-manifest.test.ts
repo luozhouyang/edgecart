@@ -7,8 +7,9 @@ import {
   parsePluginManifest,
   pluginTrustContract,
 } from "../../packages/plugin-sdk/src/index.ts";
+import type { PluginManifestInput } from "../../packages/plugin-sdk/src/index.ts";
 
-function base(overrides: Record<string, unknown> = {}) {
+function base(overrides: PluginManifestInput = {}) {
   return {
     schemaVersion: 1,
     id: "acme.loyalty",
@@ -37,7 +38,11 @@ describe("plugin manifest", () => {
   });
 
   test("rejects unknown fields, ids, versions and hooks", () => {
-    expect(() => parsePluginManifest(base({ extra: true }))).toThrow(
+    // An unknown top-level key is not expressible in the input type, so it is
+    // added through a spread (a non-fresh object) exactly as a JSON body would
+    // arrive at the parser.
+    const withExtraField = { ...base(), extra: true };
+    expect(() => parsePluginManifest(withExtraField)).toThrow(
       PluginManifestError
     );
     expect(() => parsePluginManifest(base({ id: "Acme" }))).toThrow(

@@ -15,20 +15,14 @@ interface ConsoleSearch {
   direction?: "asc" | "desc";
 }
 
-function validateConsoleSearch(
-  search: Record<string, unknown>
-): ConsoleSearch {
-  return {
+export const Route = createFileRoute("/admin/plugins_/$installId/$page")({
+  validateSearch: (search): ConsoleSearch => ({
     ...(typeof search.cursor === "string" ? { cursor: search.cursor } : {}),
     ...(typeof search.sort === "string" ? { sort: search.sort } : {}),
     ...(search.direction === "asc" || search.direction === "desc"
       ? { direction: search.direction }
       : {}),
-  };
-}
-
-export const Route = createFileRoute("/admin/plugins_/$installId/$page")({
-  validateSearch: validateConsoleSearch,
+  }),
   head: () => ({ meta: [{ title: "Plugin console — EdgeCart" }] }),
   component: PluginConsoleRoute,
 });

@@ -4,6 +4,12 @@ import type {
   FormField,
   PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
+import type {
+  PluginHookResultObject,
+  PluginHookResultValue,
+  PluginSettings,
+  PluginSettingsValue,
+} from "@edgecart/plugin-sdk";
 
 /**
  * Types and pure helpers shared by the storefront plugin UI route and the
@@ -22,7 +28,7 @@ export interface StorefrontPluginUiResponse {
 }
 
 export interface StorefrontPluginFormResponse {
-  result: unknown;
+  result: PluginHookResultValue | undefined;
 }
 
 /** One response must stay small enough for a CDN-cached storefront call. */
@@ -46,12 +52,18 @@ export type PluginFormValidation =
   | { ok: false; errors: string[] };
 
 export type StorefrontActionOutcome =
-  | { status: "ok"; value: unknown }
-  | { status: "unavailable" }
-  | { status: "failed" }
+  | { status: "ok"; value: PluginHookResultValue | undefined }
   | { status: "rejected"; message: string };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isSettingsRecord(
+  value: PluginSettingsValue | undefined
+): value is PluginSettings {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isResultRecord(
+  value: PluginHookResultValue | undefined
+): value is PluginHookResultObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -138,7 +150,7 @@ export function findPluginFormBlock(
 
 function isMissing(
   field: FormField,
-  value: unknown
+  value: PluginSettingsValue | undefined
 ): boolean {
   if (value === undefined || value === null) return true;
   if (field.type === "checkbox") return value === false;
@@ -152,9 +164,9 @@ function isMissing(
  */
 export function validatePluginFormValues(
   fields: FormField[],
-  input: unknown
+  input: PluginSettingsValue | undefined
 ): PluginFormValidation {
-  if (!isRecord(input)) {
+  if (!isSettingsRecord(input)) {
     return { ok: false, errors: ["values must be an object"] };
   }
   if (jsonByteLength(JSON.stringify(input)) > MAX_PLUGIN_FORM_BYTES) {
@@ -267,33 +279,18 @@ export function validatePluginFormValues(
 }
 
 /**
- * Reads the kernel's per-install result. The kernel returns a `results` array
- * (one entry per invoked installation); an installation that is no longer
- * active yields no entry. A plugin's own `{ ok: false, message }` value is
- * surfaced as a rejection with a bounded, safe message.
+ * Reads the plugin-defined value returned by `storefront:action`. The kernel
+ * carries it as JSON because the value's shape belongs to the plugin; a
+ * plugin's own `{ ok: false, message }` is surfaced as a rejection with a
+ * bounded, safe message.
  */
 export function readStorefrontActionOutcome(
-  result: unknown,
-  installId: string
+  valueJson: string | null
 ): StorefrontActionOutcome {
-  let value: unknown;
+  const value: PluginHookResultValue =
+    valueJson === null ? null : JSON.parse(valueJson);
 
-  if (isRecord(result) && Array.isArray(result.results)) {
-    const entry = result.results.find(
-      (candidate) =>
-        isRecord(candidate) && candidate.installId === installId
-    ) as Record<string, unknown> | undefined;
-    if (!entry) return { status: "unavailable" };
-    if (entry.ok !== true) return { status: "failed" };
-    value = entry.value;
-  } else if (isRecord(result) && "value" in result) {
-    // Tolerates a plain `{ value }` envelope (test doubles, future kernels).
-    value = result.value;
-  } else {
-    value = result;
-  }
-
-  if (isRecord(value) && value.ok === false) {
+  if (isResultRecord(value) && value.ok === false) {
     const message =
       typeof value.message === "string"
         ? value.message.trim().slice(0, MAX_ACTION_MESSAGE_LENGTH)

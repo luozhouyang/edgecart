@@ -7,6 +7,7 @@ import {
     deleteTranslationForStore,
     entityResponse,
     listTranslationsForStore,
+    type TranslationRequest,
     upsertTranslationsForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -39,7 +40,7 @@ router.post(
         const translations = await upsertTranslationsForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<TranslationRequest>(c)
         );
         return c.json(entityResponse("translations", translations), 201);
     }

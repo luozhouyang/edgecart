@@ -8,7 +8,10 @@ import type {
   cartShippingMethod,
   cartShippingMethodAdjustment,
   cartShippingMethodTaxLine,
-} from "../schema/cart";
+} from "../schemas/cart";
+import type { VariantOptionValue } from "../common/data";
+import type { Metadata } from "../common/metadata";
+import type { TotalsSnapshot } from "../common/totals";
 
 export type CartRow = InferSelectModel<typeof cart>;
 export type CartLineItemRow = InferSelectModel<typeof cartLineItem>;
@@ -46,27 +49,7 @@ export interface CartTaxLineDTO {
   tax_rate_id: string | null;
 }
 
-export interface CartTotalsDTO {
-  item_total: number;
-  item_subtotal: number;
-  item_tax_total: number;
-  original_item_total: number;
-  original_item_subtotal: number;
-  original_item_tax_total: number;
-  shipping_total: number;
-  shipping_subtotal: number;
-  shipping_tax_total: number;
-  original_shipping_total: number;
-  original_shipping_subtotal: number;
-  original_shipping_tax_total: number;
-  discount_total: number;
-  discount_tax_total: number;
-  gift_card_total: number;
-  gift_card_tax_total: number;
-  total: number;
-  subtotal: number;
-  tax_total: number;
-}
+export type CartTotalsDTO = TotalsSnapshot;
 
 export interface CartLineItemTotals {
   subtotal: number;
@@ -107,7 +90,7 @@ export interface CartLineItemDTO extends CartLineItemTotals {
   variant_sku: string | null;
   variant_barcode: string | null;
   variant_title: string | null;
-  variant_option_values: unknown[];
+  variant_option_values: VariantOptionValue[];
   requires_shipping: boolean;
   is_discountable: boolean;
   is_giftcard: boolean;
@@ -117,7 +100,7 @@ export interface CartLineItemDTO extends CartLineItemTotals {
   unit_price: number;
   adjustments: CartAdjustmentDTO[];
   tax_lines: CartTaxLineDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -130,10 +113,10 @@ export interface CartShippingMethodDTO extends CartShippingMethodTotals {
   amount: number;
   is_tax_inclusive: boolean;
   shipping_option_id: string | null;
-  data: Record<string, unknown>;
+  data: Metadata;
   adjustments: CartAdjustmentDTO[];
   tax_lines: CartTaxLineDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }
@@ -151,7 +134,7 @@ export interface CartAddressDTO {
   province: string | null;
   postal_code: string | null;
   phone: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface CartPromotionDTO {
@@ -176,7 +159,7 @@ export interface CartDTO extends CartTotalsDTO {
   items: CartLineItemDTO[];
   shipping_methods: CartShippingMethodDTO[];
   promotions: CartPromotionDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

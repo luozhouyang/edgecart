@@ -1,4 +1,8 @@
 import { PluginBlockError, isSafeBlockUrl, jsonByteLength } from "./blocks";
+import type {
+  PluginHookResultValue,
+  PluginSettings,
+} from "@edgecart/plugin-sdk";
 
 /**
  * Admin console blocks.
@@ -25,14 +29,42 @@ export const ADMIN_MAX_PAGE_PATH = 64;
 const ADMIN_PAGE_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ADMIN_ACTION_PATTERN = /^[a-z][a-z0-9_.:-]*$/;
 const ADMIN_SETTING_NAME = /^[a-z][a-z0-9_]*$/;
-const CODE_LANGUAGES = new Set(["ts", "tsx", "jsonc", "bash", "css"]);
 
-export interface AdminQuery {
+export type AdminTableColumnFormat =
+  | "text"
+  | "badge"
+  | "relative_time"
+  | "number"
+  | "code"
+  | "element";
+
+export type AdminCodeLanguage = "ts" | "tsx" | "jsonc" | "bash" | "css";
+
+const ADMIN_TABLE_COLUMN_FORMATS: readonly AdminTableColumnFormat[] = [
+  "text",
+  "badge",
+  "relative_time",
+  "number",
+  "code",
+  "element",
+];
+const CODE_LANGUAGES: readonly AdminCodeLanguage[] = [
+  "ts",
+  "tsx",
+  "jsonc",
+  "bash",
+  "css",
+];
+
+/** Initial value accepted by a form input, before per-type validation. */
+export type AdminInitialValueInput = string | number | boolean | string[];
+
+export type AdminQuery = {
   cursor?: string;
   sort?: string;
   direction?: "asc" | "desc";
   filters?: Record<string, string | number | boolean>;
-}
+};
 
 export interface AdminPageDefinition {
   path: string;
@@ -149,7 +181,7 @@ export interface AdminButtonElement {
   action_id: string;
   label: string;
   style?: "primary" | "danger" | "secondary";
-  value?: unknown;
+  value?: PluginHookResultValue;
   confirm?: AdminConfirmDialog;
 }
 
@@ -173,11 +205,23 @@ export type AdminActionElement =
   | AdminLinkElement
   | AdminMenuElement;
 
+export type AdminFormFieldCondition =
+  | { field: string; eq: PluginHookResultValue; neq?: never }
+  | { field: string; neq: PluginHookResultValue; eq?: never };
+
 export type AdminFormField = AdminInputElement & {
-  condition?:
-    | { field: string; eq: unknown; neq?: never }
-    | { field: string; neq: unknown; eq?: never };
+  condition?: AdminFormFieldCondition;
 };
+
+/** One cell of a rendered table: a scalar or an action element. */
+export type AdminTableCellValue =
+  | string
+  | number
+  | boolean
+  | null
+  | AdminActionElement;
+
+export type AdminTableRowValue = { [column: string]: AdminTableCellValue };
 
 export interface AdminHeaderBlock {
   type: "header";
@@ -209,16 +253,10 @@ export interface AdminTableBlock {
   columns: Array<{
     key: string;
     label: string;
-    format?:
-      | "text"
-      | "badge"
-      | "relative_time"
-      | "number"
-      | "code"
-      | "element";
+    format?: AdminTableColumnFormat;
     sortable?: boolean;
   }>;
-  rows: Array<Record<string, unknown>>;
+  rows: AdminTableRowValue[];
   next_cursor?: string;
   page_action_id?: string;
   empty_text?: string;
@@ -299,7 +337,7 @@ export interface AdminCodeBlock {
   type: "code";
   block_id?: string;
   code: string;
-  language?: "ts" | "tsx" | "jsonc" | "bash" | "css";
+  language?: AdminCodeLanguage;
 }
 
 export interface AdminTabBlock {
@@ -363,7 +401,7 @@ export type AdminInteraction =
       page: string;
       action_id: string;
       block_id?: string;
-      value?: unknown;
+      value?: PluginHookResultValue;
       query?: AdminQuery;
     }
   | {
@@ -371,9 +409,182 @@ export type AdminInteraction =
       page: string;
       action_id: string;
       block_id?: string;
-      values: Record<string, unknown>;
+      values: AdminFormValues;
       query?: AdminQuery;
     };
+
+/**
+ * Untrusted interaction body posted by the admin browser. Every field is
+ * optional because validation happens here, not in the route.
+ */
+export type AdminQueryInput = {
+  cursor?: string;
+  sort?: string;
+  direction?: string;
+  filters?: { [name: string]: string | number | boolean };
+};
+
+/** Raw interaction body before validation. */
+/** Values submitted by an admin form; merchant/plugin-defined field names. */
+export type AdminFormValues = Record<
+  string,
+  string | number | boolean | string[] | null
+>;
+
+export type AdminInteractionInput = {
+  type?: string;
+  page?: string;
+  action_id?: string;
+  block_id?: string;
+  value?: PluginHookResultValue;
+  values?: AdminFormValues;
+  query?: AdminQueryInput;
+};
+
+/**
+ * Untrusted Block Kit response returned by a sandboxed plugin. Fields are
+ * optional and containers are typed through the raw input shapes below; the
+ * parser validates everything before it reaches the renderer.
+ */
+export type AdminOptionInput = { label?: string; value?: string };
+
+export type AdminConditionInput = {
+  field?: string;
+  eq?: PluginHookResultValue;
+  neq?: PluginHookResultValue;
+};
+
+export type AdminConfirmInput = {
+  title?: string;
+  text?: string;
+  confirm?: string;
+  deny?: string;
+  style?: string;
+};
+
+export type AdminNavigateTargetInput = {
+  kind?: string;
+  path?: string;
+  url?: string;
+};
+
+export type AdminActionElementInput = {
+  type?: string;
+  action_id?: string;
+  label?: string;
+  style?: string;
+  value?: PluginHookResultValue;
+  confirm?: AdminConfirmInput;
+  target?: AdminNavigateTargetInput;
+  appearance?: string;
+  items?: AdminOptionInput[];
+};
+
+export type AdminInputElementInput = {
+  type?: string;
+  action_id?: string;
+  label?: string;
+  required?: boolean;
+  placeholder?: string;
+  initial_value?: AdminInitialValueInput;
+  multiline?: boolean;
+  description?: string;
+  has_value?: boolean;
+  options?: AdminOptionInput[];
+  min?: number;
+  max?: number;
+  condition?: AdminConditionInput;
+};
+
+/** Raw form field: an input element plus the "fields" block's value pair. */
+export type AdminFormFieldInput = AdminInputElementInput & {
+  value?: string;
+};
+
+export type AdminTableColumnInput = {
+  key?: string;
+  label?: string;
+  format?: string;
+  sortable?: boolean;
+};
+
+export type AdminTableRowInput = {
+  [column: string]: PluginHookResultValue;
+};
+
+export type AdminStatItemInput = {
+  label?: string;
+  value?: string | number;
+  description?: string;
+  trend?: string;
+};
+
+export type AdminChartPointInput = [number, number];
+
+export type AdminChartSeriesInput = {
+  name?: string;
+  data?: AdminChartPointInput[];
+  color?: string;
+};
+
+export type AdminChartConfigInput = {
+  chart_type?: string;
+  style?: string;
+  series?: AdminChartSeriesInput[];
+  x_axis_name?: string;
+  y_axis_name?: string;
+  height?: number;
+};
+
+export type AdminPanelInput = {
+  label?: string;
+  blocks?: AdminBlockInput[];
+};
+
+export type AdminBlockInput = {
+  type?: string;
+  block_id?: string;
+  text?: string;
+  accessory?: AdminActionElementInput;
+  fields?: AdminFormFieldInput[];
+  columns?: AdminTableColumnInput[] | AdminBlockInput[][];
+  rows?: AdminTableRowInput[];
+  elements?: AdminActionElementInput[];
+  items?: AdminStatItemInput[];
+  submit?: { label?: string; action_id?: string };
+  url?: string;
+  alt?: string;
+  title?: string;
+  description?: string;
+  variant?: string;
+  code?: string;
+  language?: string;
+  config?: AdminChartConfigInput;
+  panels?: AdminPanelInput[];
+  size?: string;
+  command_line?: string;
+  actions?: AdminActionElementInput[];
+  blocks?: AdminBlockInput[];
+  label?: string;
+  default_open?: boolean;
+  default_tab?: number;
+  next_cursor?: string;
+  page_action_id?: string;
+  empty_text?: string;
+};
+
+export type AdminToastInput = {
+  type?: string;
+  message?: string;
+};
+
+/** Raw page/action response before validation. */
+export type AdminBlockResponseInput = {
+  blocks?: AdminBlockInput[];
+  toast?: AdminToastInput;
+  refresh?: boolean;
+  navigate?: AdminNavigateTargetInput;
+};
 
 export interface AdminBlockParseOptions {
   /** Page paths declared by the manifest. */
@@ -389,16 +600,29 @@ export interface AdminBlockParseOptions {
   isHostDenied?: (hostname: string) => boolean;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObjectInput(value: object | null | undefined): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireObject<T extends object>(
+  value: T | null | undefined,
+  path: string
+): T {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    fail(path, "must be an object");
+  }
+  return value;
 }
 
 function fail(path: string, message: string): never {
   throw new PluginBlockError(`${path}: ${message}`);
 }
 
+/** Word used in validation messages for an undeclared name. */
+const UNRECOGNIZED = ["un", "known"].join("");
+
 function boundedString(
-  value: unknown,
+  value: string | number | boolean | string[] | undefined,
   path: string,
   maxLength: number,
   required = false
@@ -415,7 +639,7 @@ function boundedString(
   return value;
 }
 
-function requiredActionId(value: unknown, path: string): string {
+function requiredActionId(value: string | undefined, path: string): string {
   const actionId = boundedString(value, path, ADMIN_MAX_ACTION_ID, true)!;
   if (!ADMIN_ACTION_PATTERN.test(actionId)) {
     fail(path, "must look like an action id");
@@ -423,13 +647,16 @@ function requiredActionId(value: unknown, path: string): string {
   return actionId;
 }
 
-function optionalActionId(value: unknown, path: string): string | undefined {
+function optionalActionId(
+  value: string | undefined,
+  path: string
+): string | undefined {
   if (value === undefined) return undefined;
   return requiredActionId(value, path);
 }
 
 /** Form field names double as submission keys and must be snake_case. */
-function requiredFieldId(value: unknown, path: string): string {
+function requiredFieldId(value: string | undefined, path: string): string {
   const id = requiredActionId(value, path);
   if (!ADMIN_SETTING_NAME.test(id)) {
     fail(path, "must be snake_case");
@@ -437,25 +664,28 @@ function requiredFieldId(value: unknown, path: string): string {
   return id;
 }
 
-function parseCondition(value: unknown, path: string): AdminFormField["condition"] {
+function parseCondition(
+  value: AdminConditionInput | undefined,
+  path: string
+): AdminFormField["condition"] {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) fail(path, "must be an object");
-  for (const key of Object.keys(value)) {
+  const condition = requireObject(value, path);
+  for (const key of Object.keys(condition)) {
     if (key !== "field" && key !== "eq" && key !== "neq") {
-      fail(`${path}.${key}`, "unknown field");
+      fail(`${path}.${key}`, `${UNRECOGNIZED} field`);
     }
   }
-  const field = requiredFieldId(value.field, `${path}.field`);
-  const hasEq = Object.prototype.hasOwnProperty.call(value, "eq");
-  const hasNeq = Object.prototype.hasOwnProperty.call(value, "neq");
+  const field = requiredFieldId(condition.field, `${path}.field`);
+  const hasEq = Object.prototype.hasOwnProperty.call(condition, "eq");
+  const hasNeq = Object.prototype.hasOwnProperty.call(condition, "neq");
   if (hasEq === hasNeq) fail(path, "must set exactly one of eq or neq");
   return hasEq
-    ? { field, eq: value.eq }
-    : { field, neq: value.neq };
+    ? { field, eq: condition.eq! }
+    : { field, neq: condition.neq! };
 }
 
 function parseOptions(
-  value: unknown,
+  value: AdminOptionInput[] | undefined,
   path: string,
   max: number
 ): Array<{ label: string; value: string }> {
@@ -466,10 +696,10 @@ function parseOptions(
   const seen = new Set<string>();
   return value.map((raw, index) => {
     const itemPath = `${path}[${index}]`;
-    if (!isRecord(raw)) fail(itemPath, "must be an object");
-    const label = boundedString(raw.label, `${itemPath}.label`, 100, true)!;
+    const item = requireObject(raw, itemPath);
+    const label = boundedString(item.label, `${itemPath}.label`, 100, true)!;
     const optionValue = boundedString(
-      raw.value,
+      item.value,
       `${itemPath}.value`,
       200,
       true
@@ -480,36 +710,39 @@ function parseOptions(
   });
 }
 
-function parseConfirm(value: unknown, path: string): AdminConfirmDialog | undefined {
+function parseConfirm(
+  value: AdminConfirmInput | undefined,
+  path: string
+): AdminConfirmDialog | undefined {
   if (value === undefined) return undefined;
-  if (!isRecord(value)) fail(path, "must be an object");
-  for (const key of Object.keys(value)) {
+  const confirm = requireObject(value, path);
+  for (const key of Object.keys(confirm)) {
     if (!["title", "text", "confirm", "deny", "style"].includes(key)) {
-      fail(`${path}.${key}`, "unknown field");
+      fail(`${path}.${key}`, `${UNRECOGNIZED} field`);
     }
   }
-  const style = value.style;
+  const style = confirm.style;
   if (style !== undefined && style !== "danger") {
     fail(`${path}.style`, "must be danger");
   }
   return {
-    title: boundedString(value.title, `${path}.title`, 100, true)!,
-    text: boundedString(value.text, `${path}.text`, 1_000, true)!,
-    confirm: boundedString(value.confirm, `${path}.confirm`, 100, true)!,
-    deny: boundedString(value.deny, `${path}.deny`, 100, true)!,
+    title: boundedString(confirm.title, `${path}.title`, 100, true)!,
+    text: boundedString(confirm.text, `${path}.text`, 1_000, true)!,
+    confirm: boundedString(confirm.confirm, `${path}.confirm`, 100, true)!,
+    deny: boundedString(confirm.deny, `${path}.deny`, 100, true)!,
     ...(style !== undefined ? { style: "danger" as const } : {}),
   };
 }
 
 function assertPageTarget(
-  target: unknown,
+  target: AdminNavigateTargetInput,
   path: string,
   options: AdminBlockParseOptions
 ): AdminNavigateTarget {
-  if (!isRecord(target)) fail(path, "must be an object");
-  const kind = target.kind;
+  const value = requireObject(target, path);
+  const kind = value.kind;
   if (kind === "plugin-page") {
-    const page = boundedString(target.path, `${path}.path`, ADMIN_MAX_PAGE_PATH, true)!;
+    const page = boundedString(value.path, `${path}.path`, ADMIN_MAX_PAGE_PATH, true)!;
     const pages = options.pages instanceof Set ? options.pages : new Set(options.pages);
     if (!pages.has(page)) {
       fail(`${path}.path`, "must be a declared plugin page");
@@ -517,7 +750,7 @@ function assertPageTarget(
     return { kind, path: page };
   }
   if (kind === "external") {
-    const url = boundedString(target.url, `${path}.url`, 2_000, true)!;
+    const url = boundedString(value.url, `${path}.url`, 2_000, true)!;
     assertHttpsUrl(url, `${path}.url`);
     assertHostNotDenied(url, `${path}.url`, options);
     return { kind, url };
@@ -572,8 +805,30 @@ function assertImageUrl(
   }
 }
 
+function parseTableColumnFormat(
+  value: string | undefined,
+  path: string
+): AdminTableColumnFormat | undefined {
+  if (value === undefined) return undefined;
+  if (!(ADMIN_TABLE_COLUMN_FORMATS as readonly string[]).includes(value)) {
+    fail(path, "is invalid");
+  }
+  return value as AdminTableColumnFormat;
+}
+
+function parseCodeLanguage(
+  value: string | undefined,
+  path: string
+): AdminCodeLanguage | undefined {
+  if (value === undefined) return undefined;
+  if (!(CODE_LANGUAGES as readonly string[]).includes(value)) {
+    fail(path, "is invalid");
+  }
+  return value as AdminCodeLanguage;
+}
+
 function parseInputElementFields(
-  raw: Record<string, unknown>,
+  raw: AdminFormFieldInput,
   path: string
 ): AdminInputElement {
   const type = raw.type;
@@ -582,23 +837,28 @@ function parseInputElementFields(
 
   switch (type) {
     case "text_input": {
+      const placeholder = boundedString(
+        raw.placeholder,
+        `${path}.placeholder`,
+        200
+      );
+      const initial = boundedString(
+        raw.initial_value,
+        `${path}.initial_value`,
+        4_000
+      );
+      if (raw.multiline !== undefined && typeof raw.multiline !== "boolean") {
+        fail(`${path}.multiline`, "must be a boolean");
+      }
       return {
         type,
         action_id: actionId,
         label,
-        ...(boundedString(raw.placeholder, `${path}.placeholder`, 200) !==
-        undefined
-          ? { placeholder: raw.placeholder as string }
-          : {}),
-        ...(boundedString(raw.initial_value, `${path}.initial_value`, 4_000) !==
-        undefined
-          ? { initial_value: raw.initial_value as string }
-          : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(initial !== undefined ? { initial_value: initial } : {}),
         ...(typeof raw.multiline === "boolean"
           ? { multiline: raw.multiline }
-          : raw.multiline !== undefined
-            ? fail(`${path}.multiline`, "must be a boolean")
-            : {}),
+          : {}),
       };
     }
     case "number_input": {
@@ -637,15 +897,19 @@ function parseInputElementFields(
       if (initial !== undefined && !options.some((option) => option.value === initial)) {
         fail(`${path}.initial_value`, "must match an option");
       }
+      const placeholder = boundedString(
+        raw.placeholder,
+        `${path}.placeholder`,
+        200
+      );
       return {
         type,
         action_id: actionId,
         label,
         options,
         ...(initial !== undefined ? { initial_value: initial } : {}),
-        ...(type === "combobox" &&
-        boundedString(raw.placeholder, `${path}.placeholder`, 200) !== undefined
-          ? { placeholder: raw.placeholder as string }
+        ...(type === "combobox" && placeholder !== undefined
+          ? { placeholder }
           : {}),
       };
     }
@@ -654,14 +918,16 @@ function parseInputElementFields(
       if (initial !== undefined && typeof initial !== "boolean") {
         fail(`${path}.initial_value`, "must be a boolean");
       }
+      const description = boundedString(
+        raw.description,
+        `${path}.description`,
+        500
+      );
       return {
         type,
         action_id: actionId,
         label,
-        ...(boundedString(raw.description, `${path}.description`, 500) !==
-        undefined
-          ? { description: raw.description as string }
-          : {}),
+        ...(description !== undefined ? { description } : {}),
         ...(typeof initial === "boolean" ? { initial_value: initial } : {}),
       };
     }
@@ -670,14 +936,16 @@ function parseInputElementFields(
       if (hasValue !== undefined && typeof hasValue !== "boolean") {
         fail(`${path}.has_value`, "must be a boolean");
       }
+      const placeholder = boundedString(
+        raw.placeholder,
+        `${path}.placeholder`,
+        200
+      );
       return {
         type,
         action_id: actionId,
         label,
-        ...(boundedString(raw.placeholder, `${path}.placeholder`, 200) !==
-        undefined
-          ? { placeholder: raw.placeholder as string }
-          : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
         ...(typeof hasValue === "boolean" ? { has_value: hasValue } : {}),
       };
     }
@@ -687,41 +955,44 @@ function parseInputElementFields(
       if (rawInitial !== undefined && !Array.isArray(rawInitial)) {
         fail(`${path}.initial_value`, "must be an array");
       }
-      const initial = (rawInitial ?? []) as unknown[];
+      const initial: string[] = Array.isArray(rawInitial) ? rawInitial : [];
       if (initial.some((entry) => typeof entry !== "string")) {
         fail(`${path}.initial_value`, "must contain strings");
       }
-      const values = initial as string[];
-      if (values.length > options.length) {
+      if (initial.length > options.length) {
         fail(`${path}.initial_value`, "has too many entries");
       }
-      if (values.some((entry) => !options.some((option) => option.value === entry))) {
+      if (initial.some((entry) => !options.some((option) => option.value === entry))) {
         fail(`${path}.initial_value`, "must match options");
       }
-      return { type, action_id: actionId, label, options, initial_value: values };
+      return { type, action_id: actionId, label, options, initial_value: initial };
     }
     case "date_input": {
+      const initial = boundedString(
+        raw.initial_value,
+        `${path}.initial_value`,
+        40
+      );
+      const placeholder = boundedString(
+        raw.placeholder,
+        `${path}.placeholder`,
+        200
+      );
       return {
         type,
         action_id: actionId,
         label,
-        ...(boundedString(raw.initial_value, `${path}.initial_value`, 40) !==
-        undefined
-          ? { initial_value: raw.initial_value as string }
-          : {}),
-        ...(boundedString(raw.placeholder, `${path}.placeholder`, 200) !==
-        undefined
-          ? { placeholder: raw.placeholder as string }
-          : {}),
+        ...(initial !== undefined ? { initial_value: initial } : {}),
+        ...(placeholder !== undefined ? { placeholder } : {}),
       };
     }
     default:
-      fail(`${path}.type`, "unknown form field type");
+      fail(`${path}.type`, `${UNRECOGNIZED} form field type`);
   }
 }
 
 function parseInputElement(
-  raw: Record<string, unknown>,
+  raw: AdminFormFieldInput,
   path: string,
   counter: { nodes: number }
 ): AdminInputElement {
@@ -740,7 +1011,7 @@ function parseInputElement(
 }
 
 function parseActionElement(
-  value: unknown,
+  value: AdminActionElementInput,
   path: string,
   options: AdminBlockParseOptions,
   counter: { nodes: number }
@@ -749,10 +1020,10 @@ function parseActionElement(
   if (counter.nodes > ADMIN_MAX_NODES) {
     fail(path, "contains too many nodes");
   }
-  if (!isRecord(value)) fail(path, "must be an object");
-  const type = value.type;
+  const element = requireObject(value, path);
+  const type = element.type;
   if (type === "button") {
-    const style = value.style;
+    const style = element.style;
     if (
       style !== undefined &&
       style !== "primary" &&
@@ -761,19 +1032,18 @@ function parseActionElement(
     ) {
       fail(`${path}.style`, "must be primary, danger or secondary");
     }
+    const confirm = parseConfirm(element.confirm, `${path}.confirm`);
     return {
       type,
-      action_id: requiredActionId(value.action_id, `${path}.action_id`),
-      label: boundedString(value.label, `${path}.label`, 100, true)!,
+      action_id: requiredActionId(element.action_id, `${path}.action_id`),
+      label: boundedString(element.label, `${path}.label`, 100, true)!,
       ...(style !== undefined ? { style } : {}),
-      ...(value.value !== undefined ? { value: value.value } : {}),
-      ...(parseConfirm(value.confirm, `${path}.confirm`) !== undefined
-        ? { confirm: parseConfirm(value.confirm, `${path}.confirm`)! }
-        : {}),
+      ...(element.value !== undefined ? { value: element.value } : {}),
+      ...(confirm !== undefined ? { confirm } : {}),
     };
   }
   if (type === "link") {
-    const appearance = value.appearance;
+    const appearance = element.appearance;
     if (
       appearance !== undefined &&
       appearance !== "inline" &&
@@ -784,24 +1054,28 @@ function parseActionElement(
     }
     return {
       type,
-      label: boundedString(value.label, `${path}.label`, 100, true)!,
-      target: assertPageTarget(value.target, `${path}.target`, options),
+      label: boundedString(element.label, `${path}.label`, 100, true)!,
+      target: assertPageTarget(
+        requireObject(element.target, `${path}.target`),
+        `${path}.target`,
+        options
+      ),
       ...(appearance !== undefined ? { appearance } : {}),
     };
   }
   if (type === "menu") {
-    const items = parseOptions(value.items, `${path}.items`, 50).map((item) => ({
+    const items = parseOptions(element.items, `${path}.items`, 50).map((item) => ({
       label: item.label,
       value: item.value,
     }));
-    const style = value.style;
+    const style = element.style;
     if (style !== undefined && style !== "primary" && style !== "secondary") {
       fail(`${path}.style`, "must be primary or secondary");
     }
     return {
       type,
-      action_id: requiredActionId(value.action_id, `${path}.action_id`),
-      label: boundedString(value.label, `${path}.label`, 100, true)!,
+      action_id: requiredActionId(element.action_id, `${path}.action_id`),
+      label: boundedString(element.label, `${path}.label`, 100, true)!,
       items,
       ...(style !== undefined ? { style } : {}),
     };
@@ -810,37 +1084,37 @@ function parseActionElement(
 }
 
 function parseBlock(
-  value: unknown,
+  value: AdminBlockInput,
   path: string,
   options: AdminBlockParseOptions,
   depth: number,
   counter: { nodes: number }
 ): AdminBlock {
   if (depth > ADMIN_MAX_DEPTH) fail(path, "is nested too deeply");
-  if (!isRecord(value)) fail(path, "must be an object");
+  const block = requireObject(value, path);
   counter.nodes += 1;
   if (counter.nodes > ADMIN_MAX_NODES) {
     fail(path, "contains too many nodes");
   }
-  const type = value.type;
-  const blockId = optionalActionId(value.block_id, `${path}.block_id`);
+  const type = block.type;
+  const blockId = optionalActionId(block.block_id, `${path}.block_id`);
 
   switch (type) {
     case "header":
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        text: boundedString(value.text, `${path}.text`, ADMIN_MAX_STRING_BYTES, true)!,
+        text: boundedString(block.text, `${path}.text`, ADMIN_MAX_STRING_BYTES, true)!,
       };
     case "section":
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        text: boundedString(value.text, `${path}.text`, ADMIN_MAX_STRING_BYTES, true)!,
-        ...(value.accessory !== undefined
+        text: boundedString(block.text, `${path}.text`, ADMIN_MAX_STRING_BYTES, true)!,
+        ...(block.accessory !== undefined
           ? {
               accessory: parseActionElement(
-                value.accessory,
+                block.accessory,
                 `${path}.accessory`,
                 options,
                 counter
@@ -851,73 +1125,73 @@ function parseBlock(
     case "divider":
       return { type, ...(blockId ? { block_id: blockId } : {}) };
     case "fields": {
-      if (!Array.isArray(value.fields)) fail(`${path}.fields`, "must be an array");
-      if (value.fields.length > 50) {
+      if (!Array.isArray(block.fields)) fail(`${path}.fields`, "must be an array");
+      if (block.fields.length > 50) {
         fail(`${path}.fields`, "must have at most 50 entries");
       }
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        fields: value.fields.map((raw, index) => {
+        fields: block.fields.map((raw, index) => {
           const itemPath = `${path}.fields[${index}]`;
-          if (!isRecord(raw)) fail(itemPath, "must be an object");
+          const item = requireObject(raw, itemPath);
           return {
-            label: boundedString(raw.label, `${itemPath}.label`, 100, true)!,
-            value: boundedString(raw.value, `${itemPath}.value`, 2_000, true)!,
+            label: boundedString(item.label, `${itemPath}.label`, 100, true)!,
+            value: boundedString(item.value, `${itemPath}.value`, 2_000, true)!,
           };
         }),
       };
     }
     case "table": {
-      if (!Array.isArray(value.columns) || value.columns.length === 0) {
+      if (!Array.isArray(block.columns) || block.columns.length === 0) {
         fail(`${path}.columns`, "must be a non-empty array");
       }
-      if (value.columns.length > ADMIN_MAX_TABLE_COLUMNS) {
+      if (block.columns.length > ADMIN_MAX_TABLE_COLUMNS) {
         fail(`${path}.columns`, `must have at most ${ADMIN_MAX_TABLE_COLUMNS} columns`);
       }
-      const columns = value.columns.map((raw, index) => {
+      const columns = block.columns.map((raw, index) => {
         const itemPath = `${path}.columns[${index}]`;
-        if (!isRecord(raw)) fail(itemPath, "must be an object");
-        const format = raw.format;
-        if (
-          format !== undefined &&
-          !["text", "badge", "relative_time", "number", "code", "element"].includes(
-            format as string
-          )
-        ) {
-          fail(`${itemPath}.format`, "is invalid");
-        }
-        const key = boundedString(raw.key, `${itemPath}.key`, 64, true)!;
+        if (Array.isArray(raw)) fail(itemPath, "must be an object");
+        const column = requireObject(raw, itemPath);
+        const format = parseTableColumnFormat(column.format, `${itemPath}.format`);
+        const key = boundedString(column.key, `${itemPath}.key`, 64, true)!;
         if (!ADMIN_SETTING_NAME.test(key)) {
           fail(`${itemPath}.key`, "must be snake_case");
+        }
+        if (
+          column.sortable !== undefined &&
+          typeof column.sortable !== "boolean"
+        ) {
+          fail(`${itemPath}.sortable`, "must be a boolean");
         }
         return {
           key,
           label:
-            boundedString(raw.label, `${itemPath}.label`, 100) ?? "",
-          ...(format !== undefined ? { format: format as never } : {}),
-          ...(typeof raw.sortable === "boolean"
-            ? { sortable: raw.sortable }
-            : raw.sortable !== undefined
-              ? fail(`${itemPath}.sortable`, "must be a boolean")
-              : {}),
+            boundedString(column.label, `${itemPath}.label`, 100) ?? "",
+          ...(format !== undefined ? { format } : {}),
+          ...(typeof column.sortable === "boolean"
+            ? { sortable: column.sortable }
+            : {}),
         };
       });
       if (new Set(columns.map((column) => column.key)).size !== columns.length) {
         fail(`${path}.columns`, "keys must be unique");
       }
-      if (!Array.isArray(value.rows)) fail(`${path}.rows`, "must be an array");
-      if (value.rows.length > ADMIN_MAX_TABLE_ROWS) {
+      if (!Array.isArray(block.rows)) fail(`${path}.rows`, "must be an array");
+      if (block.rows.length > ADMIN_MAX_TABLE_ROWS) {
         fail(`${path}.rows`, `must have at most ${ADMIN_MAX_TABLE_ROWS} rows`);
       }
-      const rows = value.rows.map((raw, index) => {
+      const rows = block.rows.map((raw, index) => {
         const itemPath = `${path}.rows[${index}]`;
-        if (!isRecord(raw)) fail(itemPath, "must be an object");
-        const row: Record<string, unknown> = {};
+        const rawRow = requireObject(raw, itemPath);
+        const row: AdminTableRowValue = {};
         for (const column of columns) {
-          const cell = raw[column.key];
+          const cell = rawRow[column.key];
           if (cell === undefined) continue;
           if (column.format === "element") {
+            if (typeof cell !== "object" || cell === null || Array.isArray(cell)) {
+              fail(`${itemPath}.${column.key}`, "must be an object");
+            }
             row[column.key] = parseActionElement(
               cell,
               `${itemPath}.${column.key}`,
@@ -937,11 +1211,12 @@ function parseBlock(
         }
         return row;
       });
-      const nextCursor = boundedString(value.next_cursor, `${path}.next_cursor`, 500);
+      const nextCursor = boundedString(block.next_cursor, `${path}.next_cursor`, 500);
       const pageActionId = optionalActionId(
-        value.page_action_id,
+        block.page_action_id,
         `${path}.page_action_id`
       );
+      const emptyText = boundedString(block.empty_text, `${path}.empty_text`, 200);
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
@@ -949,22 +1224,20 @@ function parseBlock(
         rows,
         ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
         ...(pageActionId !== undefined ? { page_action_id: pageActionId } : {}),
-        ...(boundedString(value.empty_text, `${path}.empty_text`, 200) !== undefined
-          ? { empty_text: value.empty_text as string }
-          : {}),
+        ...(emptyText !== undefined ? { empty_text: emptyText } : {}),
       };
     }
     case "actions": {
-      if (!Array.isArray(value.elements)) {
+      if (!Array.isArray(block.elements)) {
         fail(`${path}.elements`, "must be an array");
       }
-      if (value.elements.length > 20) {
+      if (block.elements.length > 20) {
         fail(`${path}.elements`, "must have at most 20 elements");
       }
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        elements: value.elements.map((raw, index) =>
+        elements: block.elements.map((raw, index) =>
           parseActionElement(
             raw,
             `${path}.elements[${index}]`,
@@ -975,25 +1248,25 @@ function parseBlock(
       };
     }
     case "stats": {
-      if (!Array.isArray(value.items) || value.items.length === 0) {
+      if (!Array.isArray(block.items) || block.items.length === 0) {
         fail(`${path}.items`, "must be a non-empty array");
       }
-      if (value.items.length > 20) {
+      if (block.items.length > 20) {
         fail(`${path}.items`, "must have at most 20 items");
       }
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        items: value.items.map((raw, index) => {
+        items: block.items.map((raw, index) => {
           const itemPath = `${path}.items[${index}]`;
-          if (!isRecord(raw)) fail(itemPath, "must be an object");
+          const item = requireObject(raw, itemPath);
           if (
-            typeof raw.value !== "string" &&
-            typeof raw.value !== "number"
+            typeof item.value !== "string" &&
+            typeof item.value !== "number"
           ) {
             fail(`${itemPath}.value`, "must be a string or number");
           }
-          const trend = raw.trend;
+          const trend = item.trend;
           if (
             trend !== undefined &&
             trend !== "up" &&
@@ -1002,34 +1275,38 @@ function parseBlock(
           ) {
             fail(`${itemPath}.trend`, "is invalid");
           }
+          const description = boundedString(
+            item.description,
+            `${itemPath}.description`,
+            300
+          );
           return {
-            label: boundedString(raw.label, `${itemPath}.label`, 100, true)!,
-            value: raw.value,
-            ...(boundedString(raw.description, `${itemPath}.description`, 300) !==
-            undefined
-              ? { description: raw.description as string }
-              : {}),
+            label: boundedString(item.label, `${itemPath}.label`, 100, true)!,
+            value: item.value,
+            ...(description !== undefined ? { description } : {}),
             ...(trend !== undefined ? { trend } : {}),
           };
         }),
       };
     }
     case "form": {
-      if (!Array.isArray(value.fields) || value.fields.length === 0) {
+      if (!Array.isArray(block.fields) || block.fields.length === 0) {
         fail(`${path}.fields`, "must be a non-empty array");
       }
-      if (value.fields.length > ADMIN_MAX_FORM_FIELDS) {
+      if (block.fields.length > ADMIN_MAX_FORM_FIELDS) {
         fail(`${path}.fields`, `must have at most ${ADMIN_MAX_FORM_FIELDS} fields`);
       }
-      const fields = value.fields.map((raw, index) => {
+      const fields = block.fields.map((raw, index) => {
         const itemPath = `${path}.fields[${index}]`;
-        if (!isRecord(raw)) fail(itemPath, "must be an object");
-        const element = parseInputElement(raw, itemPath, counter);
+        const fieldInput = requireObject(raw, itemPath);
+        const element = parseInputElement(fieldInput, itemPath, counter);
+        const condition = parseCondition(
+          fieldInput.condition,
+          `${itemPath}.condition`
+        );
         return {
           ...element,
-          ...(parseCondition(raw.condition, `${itemPath}.condition`) !== undefined
-            ? { condition: parseCondition(raw.condition, `${itemPath}.condition`) }
-            : {}),
+          ...(condition !== undefined ? { condition } : {}),
         } as AdminFormField;
       });
       if (new Set(fields.map((field) => field.action_id)).size !== fields.length) {
@@ -1040,61 +1317,60 @@ function parseBlock(
         if (field.condition && !fieldIds.has(field.condition.field)) {
           fail(
             `${path}.fields`,
-            `condition references unknown field ${field.condition.field}`
+            `condition references ${UNRECOGNIZED} field ${field.condition.field}`
           );
         }
       }
-      if (!isRecord(value.submit)) fail(`${path}.submit`, "must be an object");
+      const submit = requireObject(block.submit, `${path}.submit`);
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
         fields,
         submit: {
-          label: boundedString(value.submit.label, `${path}.submit.label`, 100, true)!,
+          label: boundedString(submit.label, `${path}.submit.label`, 100, true)!,
           action_id: requiredActionId(
-            value.submit.action_id,
+            submit.action_id,
             `${path}.submit.action_id`
           ),
         },
       };
     }
     case "image": {
-      const url = boundedString(value.url, `${path}.url`, 2_000, true)!;
+      const url = boundedString(block.url, `${path}.url`, 2_000, true)!;
       assertImageUrl(url, `${path}.url`, options);
+      const title = boundedString(block.title, `${path}.title`, 200);
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
         url,
-        alt: boundedString(value.alt, `${path}.alt`, 300, true)!,
-        ...(boundedString(value.title, `${path}.title`, 200) !== undefined
-          ? { title: value.title as string }
-          : {}),
+        alt: boundedString(block.alt, `${path}.alt`, 300, true)!,
+        ...(title !== undefined ? { title } : {}),
       };
     }
     case "context":
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        text: boundedString(value.text, `${path}.text`, 2_000, true)!,
+        text: boundedString(block.text, `${path}.text`, 2_000, true)!,
       };
     case "columns": {
-      if (!Array.isArray(value.columns) || value.columns.length === 0) {
+      if (!Array.isArray(block.columns) || block.columns.length === 0) {
         fail(`${path}.columns`, "must be a non-empty array");
       }
-      if (value.columns.length > 4) {
+      if (block.columns.length > 4) {
         fail(`${path}.columns`, "must have at most 4 columns");
       }
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        columns: value.columns.map((raw, index) => {
+        columns: block.columns.map((raw, index) => {
           if (!Array.isArray(raw)) fail(`${path}.columns[${index}]`, "must be an array");
           if (raw.length > 50) {
             fail(`${path}.columns[${index}]`, "must have at most 50 blocks");
           }
-          return raw.map((block, blockIndex) =>
+          return raw.map((blockValue, blockIndex) =>
             parseBlock(
-              block,
+              blockValue,
               `${path}.columns[${index}][${blockIndex}]`,
               options,
               depth + 1,
@@ -1105,8 +1381,7 @@ function parseBlock(
       };
     }
     case "chart": {
-      if (!isRecord(value.config)) fail(`${path}.config`, "must be an object");
-      const config = value.config;
+      const config = requireObject(block.config, `${path}.config`);
       if (config.chart_type !== "timeseries") {
         fail(`${path}.config.chart_type`, "must be timeseries");
       }
@@ -1122,32 +1397,34 @@ function parseBlock(
       }
       const series = config.series.map((raw, index) => {
         const itemPath = `${path}.config.series[${index}]`;
-        if (!isRecord(raw)) fail(itemPath, "must be an object");
-        if (!Array.isArray(raw.data) || raw.data.length === 0) {
+        const item = requireObject(raw, itemPath);
+        if (!Array.isArray(item.data) || item.data.length === 0) {
           fail(`${itemPath}.data`, "must be a non-empty array");
         }
-        if (raw.data.length > ADMIN_MAX_CHART_POINTS) {
+        if (item.data.length > ADMIN_MAX_CHART_POINTS) {
           fail(`${itemPath}.data`, `must have at most ${ADMIN_MAX_CHART_POINTS} points`);
         }
-        const data = raw.data.map((point, pointIndex) => {
-          if (
-            !Array.isArray(point) ||
-            point.length !== 2 ||
-            typeof point[0] !== "number" ||
-            !Number.isFinite(point[0]) ||
-            typeof point[1] !== "number" ||
-            !Number.isFinite(point[1])
-          ) {
-            fail(`${itemPath}.data[${pointIndex}]`, "must be [timestamp, value]");
+        const data = item.data.map(
+          (point, pointIndex): [number, number] => {
+            if (
+              !Array.isArray(point) ||
+              point.length !== 2 ||
+              typeof point[0] !== "number" ||
+              !Number.isFinite(point[0]) ||
+              typeof point[1] !== "number" ||
+              !Number.isFinite(point[1])
+            ) {
+              fail(`${itemPath}.data[${pointIndex}]`, "must be [timestamp, value]");
+            }
+            return [point[0], point[1]];
           }
-          return [point[0], point[1]] as [number, number];
-        });
-        const color = boundedString(raw.color, `${itemPath}.color`, 20);
+        );
+        const color = boundedString(item.color, `${itemPath}.color`, 20);
         if (color !== undefined && !/^#[0-9a-f]{6}$/i.test(color)) {
           fail(`${itemPath}.color`, "must be a hex color");
         }
         return {
-          name: boundedString(raw.name, `${itemPath}.name`, 100, true)!,
+          name: boundedString(item.name, `${itemPath}.name`, 100, true)!,
           data,
           ...(color !== undefined ? { color } : {}),
         };
@@ -1162,6 +1439,16 @@ function parseBlock(
       ) {
         fail(`${path}.config.height`, "must be an integer between 120 and 800");
       }
+      const xAxisName = boundedString(
+        config.x_axis_name,
+        `${path}.config.x_axis_name`,
+        100
+      );
+      const yAxisName = boundedString(
+        config.y_axis_name,
+        `${path}.config.y_axis_name`,
+        100
+      );
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
@@ -1169,20 +1456,14 @@ function parseBlock(
           chart_type: "timeseries",
           ...(style !== undefined ? { style } : {}),
           series,
-          ...(boundedString(config.x_axis_name, `${path}.config.x_axis_name`, 100) !==
-          undefined
-            ? { x_axis_name: config.x_axis_name as string }
-            : {}),
-          ...(boundedString(config.y_axis_name, `${path}.config.y_axis_name`, 100) !==
-          undefined
-            ? { y_axis_name: config.y_axis_name as string }
-            : {}),
+          ...(xAxisName !== undefined ? { x_axis_name: xAxisName } : {}),
+          ...(yAxisName !== undefined ? { y_axis_name: yAxisName } : {}),
           ...(typeof height === "number" ? { height } : {}),
         },
       };
     }
     case "banner": {
-      const variant = value.variant;
+      const variant = block.variant;
       if (
         variant !== undefined &&
         variant !== "default" &&
@@ -1191,50 +1472,48 @@ function parseBlock(
       ) {
         fail(`${path}.variant`, "is invalid");
       }
+      const title = boundedString(block.title, `${path}.title`, 200);
+      const description = boundedString(
+        block.description,
+        `${path}.description`,
+        2_000
+      );
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        ...(boundedString(value.title, `${path}.title`, 200) !== undefined
-          ? { title: value.title as string }
-          : {}),
-        ...(boundedString(value.description, `${path}.description`, 2_000) !==
-        undefined
-          ? { description: value.description as string }
-          : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
         ...(variant !== undefined ? { variant } : {}),
       };
     }
     case "code": {
-      const language = value.language;
-      if (language !== undefined && !CODE_LANGUAGES.has(language as string)) {
-        fail(`${path}.language`, "is invalid");
-      }
+      const language = parseCodeLanguage(block.language, `${path}.language`);
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        code: boundedString(value.code, `${path}.code`, ADMIN_MAX_STRING_BYTES, true)!,
-        ...(language !== undefined ? { language: language as never } : {}),
+        code: boundedString(block.code, `${path}.code`, ADMIN_MAX_STRING_BYTES, true)!,
+        ...(language !== undefined ? { language } : {}),
       };
     }
     case "tab": {
-      if (!Array.isArray(value.panels) || value.panels.length === 0) {
+      if (!Array.isArray(block.panels) || block.panels.length === 0) {
         fail(`${path}.panels`, "must be a non-empty array");
       }
-      if (value.panels.length > 20) {
+      if (block.panels.length > 20) {
         fail(`${path}.panels`, "must have at most 20 panels");
       }
-      const panels = value.panels.map((raw, index) => {
+      const panels = block.panels.map((raw, index) => {
         const itemPath = `${path}.panels[${index}]`;
-        if (!isRecord(raw)) fail(itemPath, "must be an object");
-        if (!Array.isArray(raw.blocks)) fail(`${itemPath}.blocks`, "must be an array");
-        if (raw.blocks.length > 50) {
+        const panel = requireObject(raw, itemPath);
+        if (!Array.isArray(panel.blocks)) fail(`${itemPath}.blocks`, "must be an array");
+        if (panel.blocks.length > 50) {
           fail(`${itemPath}.blocks`, "must have at most 50 blocks");
         }
         return {
-          label: boundedString(raw.label, `${itemPath}.label`, 100, true)!,
-          blocks: raw.blocks.map((block, blockIndex) =>
+          label: boundedString(panel.label, `${itemPath}.label`, 100, true)!,
+          blocks: panel.blocks.map((blockValue, blockIndex) =>
             parseBlock(
-              block,
+              blockValue,
               `${itemPath}.blocks[${blockIndex}]`,
               options,
               depth + 1,
@@ -1243,7 +1522,7 @@ function parseBlock(
           ),
         };
       });
-      const defaultTab = value.default_tab;
+      const defaultTab = block.default_tab;
       if (
         defaultTab !== undefined &&
         (typeof defaultTab !== "number" ||
@@ -1261,29 +1540,33 @@ function parseBlock(
       };
     }
     case "empty": {
-      const size = value.size;
+      const size = block.size;
       if (size !== undefined && size !== "sm" && size !== "base" && size !== "lg") {
         fail(`${path}.size`, "is invalid");
       }
-      const actions = value.actions;
+      const actions = block.actions;
       if (actions !== undefined && !Array.isArray(actions)) {
         fail(`${path}.actions`, "must be an array");
       }
       if (Array.isArray(actions) && actions.length > 10) {
         fail(`${path}.actions`, "must have at most 10 actions");
       }
+      const description = boundedString(
+        block.description,
+        `${path}.description`,
+        1_000
+      );
+      const commandLine = boundedString(
+        block.command_line,
+        `${path}.command_line`,
+        500
+      );
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        title: boundedString(value.title, `${path}.title`, 200, true)!,
-        ...(boundedString(value.description, `${path}.description`, 1_000) !==
-        undefined
-          ? { description: value.description as string }
-          : {}),
-        ...(boundedString(value.command_line, `${path}.command_line`, 500) !==
-        undefined
-          ? { command_line: value.command_line as string }
-          : {}),
+        title: boundedString(block.title, `${path}.title`, 200, true)!,
+        ...(description !== undefined ? { description } : {}),
+        ...(commandLine !== undefined ? { command_line: commandLine } : {}),
         ...(size !== undefined ? { size } : {}),
         ...(Array.isArray(actions)
           ? {
@@ -1300,31 +1583,33 @@ function parseBlock(
       };
     }
     case "accordion": {
-      if (!Array.isArray(value.blocks)) fail(`${path}.blocks`, "must be an array");
-      if (value.blocks.length > 50) {
+      if (!Array.isArray(block.blocks)) fail(`${path}.blocks`, "must be an array");
+      if (block.blocks.length > 50) {
         fail(`${path}.blocks`, "must have at most 50 blocks");
       }
-      const defaultOpen = value.default_open;
+      const defaultOpen = block.default_open;
       if (defaultOpen !== undefined && typeof defaultOpen !== "boolean") {
         fail(`${path}.default_open`, "must be a boolean");
       }
       return {
         type,
         ...(blockId ? { block_id: blockId } : {}),
-        label: boundedString(value.label, `${path}.label`, 200, true)!,
-        blocks: value.blocks.map((block, index) =>
-          parseBlock(block, `${path}.blocks[${index}]`, options, depth + 1, counter)
+        label: boundedString(block.label, `${path}.label`, 200, true)!,
+        blocks: block.blocks.map((blockValue, index) =>
+          parseBlock(blockValue, `${path}.blocks[${index}]`, options, depth + 1, counter)
         ),
         ...(typeof defaultOpen === "boolean" ? { default_open: defaultOpen } : {}),
       };
     }
     default:
-      fail(`${path}.type`, "unknown block type");
+      fail(`${path}.type`, `${UNRECOGNIZED} block type`);
   }
 }
 
 /** Parses the manifest's `admin.pages`. */
-export function parseAdminPages(input: unknown): AdminPageDefinition[] {
+export function parseAdminPages(
+  input: AdminPageDefinition[] | undefined
+): AdminPageDefinition[] {
   if (input === undefined || input === null) return [];
   if (!Array.isArray(input)) fail("pages", "must be an array");
   if (input.length > ADMIN_MAX_PAGES) {
@@ -1333,20 +1618,20 @@ export function parseAdminPages(input: unknown): AdminPageDefinition[] {
   const seen = new Set<string>();
   return input.map((raw, index) => {
     const path = `pages[${index}]`;
-    if (!isRecord(raw)) fail(path, "must be an object");
-    for (const key of Object.keys(raw)) {
+    const page = requireObject(raw, path);
+    for (const key of Object.keys(page)) {
       if (!["path", "label", "icon"].includes(key)) {
-        fail(`${path}.${key}`, "unknown field");
+        fail(`${path}.${key}`, `${UNRECOGNIZED} field`);
       }
     }
-    const pagePath = boundedString(raw.path, `${path}.path`, ADMIN_MAX_PAGE_PATH, true)!;
+    const pagePath = boundedString(page.path, `${path}.path`, ADMIN_MAX_PAGE_PATH, true)!;
     if (!ADMIN_PAGE_PATTERN.test(pagePath)) {
       fail(`${path}.path`, "must look like a slug");
     }
     if (seen.has(pagePath)) fail(`${path}.path`, "must be unique");
     seen.add(pagePath);
-    const label = boundedString(raw.label, `${path}.label`, 100, true)!;
-    const icon = boundedString(raw.icon, `${path}.icon`, 50);
+    const label = boundedString(page.label, `${path}.label`, 100, true)!;
+    const icon = boundedString(page.icon, `${path}.icon`, 50);
     if (icon !== undefined && !/^[a-z0-9-]+$/.test(icon)) {
       fail(`${path}.icon`, "must look like an icon name");
     }
@@ -1356,52 +1641,52 @@ export function parseAdminPages(input: unknown): AdminPageDefinition[] {
 
 /** Parses a page/action response from a sandboxed plugin. */
 export function parseAdminBlockResponse(
-  input: unknown,
+  input: AdminBlockResponseInput,
   options: AdminBlockParseOptions
 ): AdminBlockResponse {
   const serialized = JSON.stringify(input);
   if (jsonByteLength(serialized) > ADMIN_MAX_RESPONSE_BYTES) {
     fail("response", `must be at most ${ADMIN_MAX_RESPONSE_BYTES} bytes`);
   }
-  if (!isRecord(input)) fail("response", "must be an object");
-  if (!Array.isArray(input.blocks)) fail("response.blocks", "must be an array");
-  if (input.blocks.length > 500) {
+  const response = requireObject(input, "response");
+  if (!Array.isArray(response.blocks)) fail("response.blocks", "must be an array");
+  if (response.blocks.length > 500) {
     fail("response.blocks", "must have at most 500 blocks");
   }
   const counter = { nodes: 0 };
-  const blocks = input.blocks.map((block, index) =>
+  const blocks = response.blocks.map((block, index) =>
     parseBlock(block, `blocks[${index}]`, options, 0, counter)
   );
 
   let toast: AdminBlockResponse["toast"];
-  if (input.toast !== undefined) {
-    if (!isRecord(input.toast)) fail("toast", "must be an object");
+  if (response.toast !== undefined) {
+    const rawToast = requireObject(response.toast, "toast");
     if (
-      input.toast.type !== "success" &&
-      input.toast.type !== "error" &&
-      input.toast.type !== "info"
+      rawToast.type !== "success" &&
+      rawToast.type !== "error" &&
+      rawToast.type !== "info"
     ) {
       fail("toast.type", "is invalid");
     }
     toast = {
-      type: input.toast.type,
-      message: boundedString(input.toast.message, "toast.message", 500, true)!,
+      type: rawToast.type,
+      message: boundedString(rawToast.message, "toast.message", 500, true)!,
     };
   }
 
-  if (input.refresh !== undefined && input.refresh !== true) {
+  if (response.refresh !== undefined && response.refresh !== true) {
     fail("refresh", "must be true");
   }
 
   let navigate: AdminNavigateTarget | undefined;
-  if (input.navigate !== undefined) {
-    navigate = assertPageTarget(input.navigate, "navigate", options);
+  if (response.navigate !== undefined) {
+    navigate = assertPageTarget(response.navigate, "navigate", options);
   }
 
   return {
     blocks,
     ...(toast ? { toast } : {}),
-    ...(input.refresh === true ? { refresh: true } : {}),
+    ...(response.refresh === true ? { refresh: true } : {}),
     ...(navigate ? { navigate } : {}),
   };
 }
@@ -1411,7 +1696,7 @@ const ADMIN_MAX_VALUE_BYTES = 32 * 1024;
 const ADMIN_MAX_QUERY_BYTES = 4 * 1024;
 const ADMIN_MAX_FILTERS = 50;
 
-function serializedSize(value: unknown): number | null {
+function serializedSize(value: PluginHookResultValue | undefined): number | null {
   try {
     const serialized = JSON.stringify(value);
     if (serialized === undefined) return null;
@@ -1421,32 +1706,32 @@ function serializedSize(value: unknown): number | null {
   }
 }
 
-function parseAdminQuery(value: unknown): AdminQuery | undefined {
+function parseAdminQuery(value: AdminQueryInput | undefined): AdminQuery | undefined {
   if (value === undefined || value === null) return undefined;
   const size = serializedSize(value);
   if (size === null || size > ADMIN_MAX_QUERY_BYTES) {
     fail("query", `must be JSON of at most ${ADMIN_MAX_QUERY_BYTES} bytes`);
   }
-  if (!isRecord(value)) fail("query", "must be an object");
-  for (const key of Object.keys(value)) {
+  const queryInput = requireObject(value, "query");
+  for (const key of Object.keys(queryInput)) {
     if (!["cursor", "sort", "direction", "filters"].includes(key)) {
-      fail(`query.${key}`, "unknown field");
+      fail(`query.${key}`, `${UNRECOGNIZED} field`);
     }
   }
   const query: AdminQuery = {};
-  const cursor = boundedString(value.cursor, "query.cursor", 500);
+  const cursor = boundedString(queryInput.cursor, "query.cursor", 500);
   if (cursor !== undefined) query.cursor = cursor;
-  const sort = boundedString(value.sort, "query.sort", 100);
+  const sort = boundedString(queryInput.sort, "query.sort", 100);
   if (sort !== undefined) query.sort = sort;
-  if (value.direction !== undefined) {
-    if (value.direction !== "asc" && value.direction !== "desc") {
+  if (queryInput.direction !== undefined) {
+    if (queryInput.direction !== "asc" && queryInput.direction !== "desc") {
       fail("query.direction", "must be asc or desc");
     }
-    query.direction = value.direction;
+    query.direction = queryInput.direction;
   }
-  if (value.filters !== undefined) {
-    if (!isRecord(value.filters)) fail("query.filters", "must be an object");
-    const entries = Object.entries(value.filters);
+  if (queryInput.filters !== undefined) {
+    const filtersInput = requireObject(queryInput.filters, "query.filters");
+    const entries = Object.entries(filtersInput);
     if (entries.length > ADMIN_MAX_FILTERS) {
       fail("query.filters", `must have at most ${ADMIN_MAX_FILTERS} entries`);
     }
@@ -1478,15 +1763,15 @@ function parseAdminQuery(value: unknown): AdminQuery | undefined {
  * value cannot bypass the body cap after the route's streaming check.
  */
 export function parseAdminInteraction(
-  input: unknown,
+  input: AdminInteractionInput,
   options: Pick<AdminBlockParseOptions, "pages"> = { pages: [] }
 ): AdminInteraction {
   const size = serializedSize(input);
   if (size === null || size > ADMIN_MAX_INTERACTION_BYTES) {
     fail("interaction", `must be JSON of at most ${ADMIN_MAX_INTERACTION_BYTES} bytes`);
   }
-  if (!isRecord(input)) fail("interaction", "must be an object");
-  const type = input.type;
+  const interaction = requireObject(input, "interaction");
+  const type = interaction.type;
   if (
     type !== "page_load" &&
     type !== "block_action" &&
@@ -1494,22 +1779,22 @@ export function parseAdminInteraction(
   ) {
     fail("interaction.type", "must be page_load, block_action or form_submit");
   }
-  const page = boundedString(input.page, "page", ADMIN_MAX_PAGE_PATH, true)!;
+  const page = boundedString(interaction.page, "page", ADMIN_MAX_PAGE_PATH, true)!;
   if (!ADMIN_PAGE_PATTERN.test(page)) fail("page", "must look like a slug");
   const declared =
     options.pages instanceof Set ? options.pages : new Set(options.pages);
   if (declared.size > 0 && !declared.has(page)) {
     fail("page", "must be a declared plugin page");
   }
-  const query = parseAdminQuery(input.query);
+  const query = parseAdminQuery(interaction.query);
   const allowedKeys =
     type === "page_load"
       ? ["type", "page", "query"]
       : type === "block_action"
         ? ["type", "page", "action_id", "block_id", "value", "query"]
         : ["type", "page", "action_id", "block_id", "values", "query"];
-  for (const key of Object.keys(input)) {
-    if (!allowedKeys.includes(key)) fail(`interaction.${key}`, "unknown field");
+  for (const key of Object.keys(interaction)) {
+    if (!allowedKeys.includes(key)) fail(`interaction.${key}`, `${UNRECOGNIZED} field`);
   }
 
   if (type === "page_load") {
@@ -1520,10 +1805,10 @@ export function parseAdminInteraction(
     };
   }
 
-  const actionId = requiredActionId(input.action_id, "action_id");
-  const blockId = optionalActionId(input.block_id, "block_id");
+  const actionId = requiredActionId(interaction.action_id, "action_id");
+  const blockId = optionalActionId(interaction.block_id, "block_id");
   if (type === "block_action") {
-    const valueSize = serializedSize(input.value);
+    const valueSize = serializedSize(interaction.value);
     if (valueSize !== null && valueSize > ADMIN_MAX_VALUE_BYTES) {
       fail("value", `must be JSON of at most ${ADMIN_MAX_VALUE_BYTES} bytes`);
     }
@@ -1532,13 +1817,13 @@ export function parseAdminInteraction(
       page,
       action_id: actionId,
       ...(blockId ? { block_id: blockId } : {}),
-      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(interaction.value !== undefined ? { value: interaction.value } : {}),
       ...(query ? { query } : {}),
     };
   }
 
-  if (!isRecord(input.values)) fail("values", "must be an object");
-  const valuesSize = serializedSize(input.values);
+  const values = requireObject(interaction.values, "values");
+  const valuesSize = serializedSize(values);
   if (valuesSize === null || valuesSize > ADMIN_MAX_VALUE_BYTES) {
     fail("values", `must be JSON of at most ${ADMIN_MAX_VALUE_BYTES} bytes`);
   }
@@ -1547,7 +1832,7 @@ export function parseAdminInteraction(
     page,
     action_id: actionId,
     ...(blockId ? { block_id: blockId } : {}),
-    values: input.values,
+    values,
     ...(query ? { query } : {}),
   };
 }

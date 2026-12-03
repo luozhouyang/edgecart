@@ -10,9 +10,9 @@ export const requireSession = createMiddleware<HonoRuntimeContext>(
 
         let session: BetterAuthSession | null = null;
         try {
-            session = (await auth.api.getSession({
+            session = await auth.api.getSession({
                 headers: c.req.raw.headers,
-            })) as BetterAuthSession | null;
+            });
         } catch (error) {
             console.error("Error getting session:", error);
         }

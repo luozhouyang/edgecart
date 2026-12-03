@@ -7,17 +7,18 @@ import {
   payment,
   order,
   isUniqueViolation,
-  expectObject,
   optionalString,
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
   PaymentProviderOptions,
   PaymentCollectionDTO,
+  ProviderData,
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, sql, or } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   getPaymentRow,
   getCollectionRow,
@@ -27,13 +28,18 @@ import {
   resolveOrderId,
   orderPaymentStatusSql,
 } from "./_shared";
+import type { AmountRequest } from "./_shared";
 import { getPaymentCollectionForStore } from "./sessions";
+
+export interface CapturePaymentRequest extends AmountRequest {
+  idempotency_key?: string;
+}
 
 export async function capturePaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   paymentId: string,
-  body: unknown,
+  body: CapturePaymentRequest,
   options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const paymentRow = await getPaymentRow(db, storeId, paymentId);
@@ -156,7 +162,7 @@ export async function capturePaymentForStore(
   const captureId = newId(ID_PREFIX.capture);
 
   let reference = captureId;
-  let providerMetadata: Record<string, unknown> | null = null;
+  let providerMetadata: ProviderData | null = null;
 
   if (provider.external) {
     if (!provider.capture) {
@@ -184,7 +190,7 @@ export async function capturePaymentForStore(
 
   const now = new Date();
   const completed = capturedSoFar + captureAmount >= collection.amount;
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(capture).values({
       id: captureId,
       storeId,
@@ -266,7 +272,10 @@ export async function capturePaymentForStore(
   }
 
   try {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       const [replayed] = await db
@@ -299,9 +308,11 @@ export async function capturePaymentForStore(
   return await getPaymentCollectionForStore(db, storeId, collection.id);
 }
 
-function parseCaptureIdempotencyKey(input: unknown): string | null {
-  const body = expectObject(input);
+function parseCaptureIdempotencyKey(input: CapturePaymentRequest): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
   return (
-    optionalString(body, "idempotency_key", { maxLength: 255 }) ?? null
+    optionalString(input, "idempotency_key", { maxLength: 255 }) ?? null
   );
 }

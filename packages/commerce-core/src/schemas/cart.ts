@@ -7,11 +7,18 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { product, productVariant } from "./catalog";
+import type {
+  CartAdjustmentData,
+  ShippingMethodData,
+  TaxLineData,
+  VariantOptionValue,
+} from "../common/data";
 import { currency } from "./currency";
 import { customer } from "./customer";
 import { region } from "./region";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Cart is open while `completed_at` is null. Totals are computed on read,
@@ -41,7 +48,7 @@ export const cart = sqliteTable(
       .references(() => currency.code),
     locale: text("locale"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
     shippingAddressId: text("shipping_address_id"),
@@ -94,7 +101,7 @@ export const cartLineItem = sqliteTable(
     variantBarcode: text("variant_barcode"),
     variantTitle: text("variant_title"),
     variantOptionValues: text("variant_option_values", { mode: "json" }).$type<
-      unknown[]
+      VariantOptionValue[]
     >(),
     requiresShipping: integer("requires_shipping", { mode: "boolean" })
       .default(true)
@@ -114,7 +121,7 @@ export const cartLineItem = sqliteTable(
     compareAtUnitPrice: integer("compare_at_unit_price"),
     unitPrice: integer("unit_price").notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -153,7 +160,7 @@ export const cartAddress = sqliteTable(
     postalCode: text("postal_code"),
     phone: text("phone"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -187,9 +194,9 @@ export const cartShippingMethod = sqliteTable(
       .default(false)
       .notNull(),
     shippingOptionId: text("shipping_option_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<ShippingMethodData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -228,7 +235,7 @@ export const cartLineItemAdjustment = sqliteTable(
     description: text("description"),
     providerId: text("provider_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -261,9 +268,9 @@ export const cartLineItemTaxLine = sqliteTable(
     rate: real("rate").default(0).notNull(),
     providerId: text("provider_id"),
     taxRateId: text("tax_rate_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<TaxLineData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -298,7 +305,7 @@ export const cartShippingMethodAdjustment = sqliteTable(
     description: text("description"),
     providerId: text("provider_id"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -333,9 +340,9 @@ export const cartShippingMethodTaxLine = sqliteTable(
     rate: real("rate").default(0).notNull(),
     providerId: text("provider_id"),
     taxRateId: text("tax_rate_id"),
-    data: text("data", { mode: "json" }).$type<Record<string, unknown>>(),
+    data: text("data", { mode: "json" }).$type<TaxLineData>(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

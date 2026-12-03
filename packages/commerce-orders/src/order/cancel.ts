@@ -27,6 +27,7 @@ import type {
 } from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { readOrderAllocations } from "./_checkout";
 import { getOrderById } from "./reads";
 
@@ -56,7 +57,7 @@ export async function cancelOrderForStore(
   }
 
   const now = new Date();
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   // ------------------------------------------------------------------
   // Payments: captured money must be refunded first; authorize-only money
@@ -546,7 +547,10 @@ export async function cancelOrderForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
   return await getOrderById(db, storeId, orderId);
 }
 

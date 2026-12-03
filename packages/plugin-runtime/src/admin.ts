@@ -7,6 +7,7 @@ import {
   type AdminBlockResponse,
   type AdminInteraction,
 } from "@edgecart/plugin-blocks";
+import { isPluginHookResultObject } from "@edgecart/plugin-sdk";
 import { invokePluginHook, type PluginRunner } from "./dispatch";
 import { getReleaseManifest } from "./manifest-cache";
 import { isDeniedHostname } from "./url-policy";
@@ -162,6 +163,9 @@ export async function invokeAdminInteraction(
   }
 
   try {
+    if (!isPluginHookResultObject(call.value)) {
+      throw new PluginBlockError("response: must be an object");
+    }
     return parseAdminBlockResponse(call.value, {
       pages,
       allowedHosts: manifest.allowedHosts ?? [],

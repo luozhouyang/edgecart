@@ -1,5 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { auditLog, outboxEvent } from "../schema/observability";
+import type { auditLog, outboxEvent } from "../schemas/observability";
+import type { Metadata } from "../common/metadata";
 
 export type AuditLogRow = InferSelectModel<typeof auditLog>;
 export type OutboxEventRow = InferSelectModel<typeof outboxEvent>;
@@ -17,7 +18,7 @@ export interface AuditLogDTO {
   request_id: string | null;
   ip: string | null;
   user_agent: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
 }
 
@@ -27,13 +28,13 @@ export interface OutboxEventDTO {
   event_type: string;
   aggregate_type: string;
   aggregate_id: string;
-  payload: Record<string, unknown>;
+  payload: Metadata;
   status: string;
   attempts: number;
   available_at: string;
   processed_at: string | null;
   error: string | null;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

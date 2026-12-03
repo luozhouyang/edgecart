@@ -1,3 +1,4 @@
+export * from "./data";
 export * from "./manifest";
 export * from "./plugin";
 export * from "./semver";

@@ -3,12 +3,18 @@ import {
   orderLineItem,
   order,
   inventoryLevel,
+  reservationItem,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, OrderFulfillmentStatus } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  Metadata,
+  MetadataValue,
+  OrderFulfillmentStatus,
+} from "@edgecart/commerce-core";
 import { and, eq, isNull } from "drizzle-orm";
 
-export interface InventoryAllocation {
+export type InventoryAllocation = {
   item_id: string;
   inventory_item_id: string;
   location_id: string;
@@ -17,21 +23,10 @@ export interface InventoryAllocation {
   allow_backorder?: boolean;
   /** Component units required per ordered unit at fulfillment time. */
   required_quantity?: number;
-}
+};
 
-export interface ReservationRow {
-  id: string;
-  inventoryItemId: string;
-  lineItemId: string | null;
-  locationId: string;
-  quantity: number;
-  allowBackorder: boolean;
-  rawQuantity: Record<string, unknown> | null;
-  externalId: string | null;
-  description: string | null;
-  createdBy: string | null;
-  metadata: Record<string, unknown> | null;
-}
+/** Row shape of `reservation_item`, inferred from the Drizzle table. */
+export type ReservationRow = typeof reservationItem.$inferSelect;
 
 export function latestItemsByLine(
   rows: (typeof orderItem.$inferSelect)[]
@@ -198,7 +193,21 @@ export async function assertStockForConsumption(
   }
 }
 
-export function readAllocations(data: Record<string, unknown> | null): InventoryAllocation[] {
+function isInventoryAllocation(
+  entry: MetadataValue
+): entry is InventoryAllocation {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    !Array.isArray(entry) &&
+    typeof entry.item_id === "string" &&
+    typeof entry.inventory_item_id === "string" &&
+    typeof entry.location_id === "string" &&
+    typeof entry.quantity === "number"
+  );
+}
+
+export function readAllocations(data: Metadata | null): InventoryAllocation[] {
   if (!data) {
     return [];
   }
@@ -206,13 +215,5 @@ export function readAllocations(data: Record<string, unknown> | null): Inventory
   if (!Array.isArray(value)) {
     return [];
   }
-  return value.filter(
-    (entry): entry is InventoryAllocation =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as InventoryAllocation).item_id === "string" &&
-      typeof (entry as InventoryAllocation).inventory_item_id === "string" &&
-      typeof (entry as InventoryAllocation).location_id === "string" &&
-      typeof (entry as InventoryAllocation).quantity === "number"
-  );
+  return value.filter(isInventoryAllocation);
 }

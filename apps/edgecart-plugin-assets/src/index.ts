@@ -1,9 +1,10 @@
+/**
+ * Bindings the asset Worker reads. This is the generated `Env` narrowed to the
+ * bindings actually used, so the handlers and their unit tests cannot depend
+ * on host-app bindings by accident.
+ */
 export interface PluginAssetsEnv {
   ASSETS: R2Bucket;
-  /**
-   * Comma-separated origins allowed to frame plugin HTML assets. Defaults to
-   * `'self'`; a wildcard is never accepted.
-   */
   STOREFRONT_ORIGINS?: string;
 }
 

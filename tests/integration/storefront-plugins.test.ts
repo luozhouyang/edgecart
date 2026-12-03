@@ -8,15 +8,19 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { pluginInstallation, pluginRelease } from "../../packages/commerce-core/src/index.ts";
+import type { Block } from "../../packages/plugin-blocks/src/index.ts";
 import {
   computePluginTrustHash,
   parsePluginManifest,
   type PluginManifest,
+  type PluginSettingsValue,
 } from "../../packages/plugin-sdk/src/index.ts";
 import {
   installPluginRelease,
   publishPluginRelease,
   setPluginInstallationEnabled,
+  type StorefrontActionInvocationInput,
+  type StorefrontActionRpcResult,
 } from "../../packages/plugin-runtime/src/index.ts";
 import { router as storefrontPluginsRouter } from "../../apps/edgecart/src/server/storefront-plugins.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
@@ -162,7 +166,7 @@ interface UiBody {
     install_id: string;
     plugin_id: string;
     version: string;
-    slots: Record<string, unknown[]>;
+    slots: Record<string, Block[]>;
   }[];
 }
 
@@ -297,35 +301,36 @@ interface FormBody {
   code?: string;
 }
 
-interface KernelCall {
-  storeId: string;
-  installId?: string;
-  hook: string;
-  payload: unknown;
-  context: {
-    actor?: { type: string; id?: string };
-    currency?: string;
-  };
-}
+type KernelCall = StorefrontActionInvocationInput;
+
+type FakeKernel = Env["PLUGIN_KERNEL"] & { calls: KernelCall[] };
 
 function fakeKernel(
-  respond: (call: KernelCall) => unknown
-): { calls: KernelCall[]; invokeHook: (call: KernelCall) => Promise<unknown> } {
+  respond: (call: KernelCall) => StorefrontActionRpcResult
+): FakeKernel {
   const calls: KernelCall[] = [];
-  return {
+  const kernel: {
+    calls: KernelCall[];
+    invokeStorefrontAction(
+      call: KernelCall
+    ): Promise<StorefrontActionRpcResult>;
+  } = {
     calls,
-    async invokeHook(call) {
+    async invokeStorefrontAction(call) {
       calls.push(call);
-      return await respond(call);
+      return respond(call);
     },
   };
+  // The app only calls `invokeStorefrontAction`; the rest of the Service
+  // surface is never exercised by this test double.
+  return kernel as FakeKernel;
 }
 
 async function postForm(
   installId: string,
   formId: string,
-  values: unknown,
-  bindings: Record<string, unknown> = {},
+  values: PluginSettingsValue | undefined,
+  bindings: Partial<Env> = {},
   rawBody?: string
 ): Promise<Response> {
   return await app.request(
@@ -338,7 +343,7 @@ async function postForm(
       },
       body: rawBody ?? JSON.stringify({ values }),
     },
-    bindings as CloudflareEnv
+    bindings as Env
   );
 }
 
@@ -375,13 +380,13 @@ describe("POST /api/store/plugins/forms/:installId/:formId", () => {
     expect(missingBody.code).toBe("plugin_form_invalid");
     expect(missingBody.message).toContain("Message is required");
 
-    const unknown = await postForm(
+    const unknownField = await postForm(
       installId,
       "feedback",
       { message: "Hi", rating: 5, admin: true },
       { PLUGIN_KERNEL: kernel }
     );
-    expect(unknown.status).toBe(400);
+    expect(unknownField.status).toBe(400);
 
     const wrongType = await postForm(
       installId,
@@ -442,20 +447,9 @@ describe("POST /api/store/plugins/forms/:installId/:formId", () => {
 
   test("invokes the sandboxed plugin and returns its value", async () => {
     const { installId } = await installManifest(manifest());
-    const kernel = fakeKernel((call) => ({
-      hook: "storefront:action",
-      results: [
-        {
-          installId: call.installId,
-          pluginId: "acme.reviews",
-          pluginVersion: "1.0.0",
-          ok: true,
-          value: { accepted: true, ticket: "T-1" },
-          durationMs: 1,
-        },
-      ],
-      value: [{ accepted: true, ticket: "T-1" }],
-      errors: [],
+    const kernel = fakeKernel(() => ({
+      status: "ok",
+      valueJson: JSON.stringify({ accepted: true, ticket: "T-1" }),
     }));
 
     const response = await postForm(
@@ -473,7 +467,6 @@ describe("POST /api/store/plugins/forms/:installId/:formId", () => {
     expect(kernel.calls[0]).toMatchObject({
       storeId,
       installId,
-      hook: "storefront:action",
       payload: {
         form_id: "feedback",
         values: { message: "Great", rating: 5 },
@@ -484,20 +477,9 @@ describe("POST /api/store/plugins/forms/:installId/:formId", () => {
 
   test("turns a plugin rejection into a safe 400", async () => {
     const { installId } = await installManifest(manifest());
-    const kernel = fakeKernel((call) => ({
-      hook: "storefront:action",
-      results: [
-        {
-          installId: call.installId,
-          pluginId: "acme.reviews",
-          pluginVersion: "1.0.0",
-          ok: true,
-          value: { ok: false, message: "Orders are paused" },
-          durationMs: 1,
-        },
-      ],
-      value: [{ ok: false, message: "Orders are paused" }],
-      errors: [],
+    const kernel = fakeKernel(() => ({
+      status: "ok",
+      valueJson: JSON.stringify({ ok: false, message: "Orders are paused" }),
     }));
 
     const response = await postForm(

@@ -7,7 +7,6 @@ import {
   newId,
   mergeMetadata,
   slugify,
-  expectObject,
   optionalMetadata,
   optionalString,
   requiredString,
@@ -20,6 +19,7 @@ import type {
   CommerceDatabase,
   ProductCollectionDTO,
 } from "@edgecart/commerce-core";
+import { assertRequestObject } from "./_request";
 
 export interface CollectionListResult {
   collections: ProductCollectionDTO[];
@@ -112,7 +112,7 @@ export async function getCollectionById(
 export async function createCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateCollectionRequest
 ): Promise<ProductCollectionDTO> {
   const { title, handle: requestedHandle, externalId, metadata } =
     parseCreateCollectionInput(body);
@@ -150,7 +150,7 @@ export async function updateCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
   collectionId: string,
-  body: unknown
+  body: UpdateCollectionRequest
 ): Promise<ProductCollectionDTO> {
   const current = await getCollectionById(db, storeId, collectionId);
   const input = parseUpdateCollectionInput(body);
@@ -177,7 +177,7 @@ export async function updateCollectionForStore(
     }
   }
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof productCollection.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;
   if (input.handle !== undefined) set.handle = input.handle;
   if (input.externalId !== undefined) set.externalId = input.externalId;
@@ -189,7 +189,7 @@ export async function updateCollectionForStore(
     try {
       await db
         .update(productCollection)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(productCollection.id, collectionId),
@@ -264,19 +264,35 @@ async function resolveCollectionHandle(
   return handle;
 }
 
-function parseCreateCollectionInput(input: unknown): {
+/** API body of `POST /collections`. All fields are untrusted and optional. */
+export interface CreateCollectionRequest {
+  title?: string;
+  handle?: string;
+  external_id?: string;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /collections/:id`. All fields are untrusted and optional. */
+export interface UpdateCollectionRequest {
+  title?: string;
+  handle?: string;
+  external_id?: string | null;
+  metadata?: Metadata;
+}
+
+function parseCreateCollectionInput(input: CreateCollectionRequest): {
   title: string;
   handle?: string;
   externalId?: string;
   metadata?: Metadata;
 } {
-  const body = expectObject(input);
-  const title = requiredString(body, "title", { maxLength: 200 });
+  assertRequestObject(input);
+  const title = requiredString(input, "title", { maxLength: 200 });
   const handle = normalizeHandle(
-    optionalString(body, "handle", { maxLength: 80 })
+    optionalString(input, "handle", { maxLength: 80 })
   );
-  const externalId = optionalString(body, "external_id", { maxLength: 100 });
-  const metadata = optionalMetadata(body);
+  const externalId = optionalString(input, "external_id", { maxLength: 100 });
+  const metadata = optionalMetadata(input, "metadata");
 
   return {
     title,
@@ -286,13 +302,13 @@ function parseCreateCollectionInput(input: unknown): {
   };
 }
 
-function parseUpdateCollectionInput(input: unknown): {
+function parseUpdateCollectionInput(input: UpdateCollectionRequest): {
   title?: string;
   handle?: string;
   externalId?: string | null;
   metadata?: Metadata;
 } {
-  const body = expectObject(input);
+  assertRequestObject(input);
   const result: {
     title?: string;
     handle?: string;
@@ -300,7 +316,7 @@ function parseUpdateCollectionInput(input: unknown): {
     metadata?: Metadata;
   } = {};
 
-  const title = optionalString(body, "title", { maxLength: 200 });
+  const title = optionalString(input, "title", { maxLength: 200 });
   if (title !== undefined) {
     if (title === "") {
       throw new CommerceError(
@@ -312,19 +328,19 @@ function parseUpdateCollectionInput(input: unknown): {
   }
 
   const handle = normalizeHandle(
-    optionalString(body, "handle", { maxLength: 80 })
+    optionalString(input, "handle", { maxLength: 80 })
   );
   if (handle !== undefined) result.handle = handle;
 
-  if (body.external_id !== undefined) {
+  if (input.external_id !== undefined) {
     result.externalId =
-      body.external_id === null || body.external_id === ""
+      input.external_id === null || input.external_id === ""
         ? null
-        : (optionalString(body, "external_id", { maxLength: 100 }) ?? null);
+        : (optionalString(input, "external_id", { maxLength: 100 }) ?? null);
   }
 
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 

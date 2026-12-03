@@ -1,8 +1,9 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
-import type { CartDTO } from "@edgecart/commerce";
-import type {
-  StorefrontCartResponse,
-  StorefrontRequest,
+import type { CartDTO, UpdateCartRequest } from "@edgecart/commerce";
+import {
+  StorefrontApiError,
+  type StorefrontCartResponse,
+  type StorefrontRequest,
 } from "@/lib/storefront/api";
 import {
   clearStoredCartId,
@@ -40,8 +41,7 @@ async function loadStoredCart(
   } catch (error) {
     // A stale id (cart deleted, different deployment data) must not wedge the
     // storefront; forget it and start fresh on the next add-to-cart.
-    const status = (error as { status?: number } | null)?.status;
-    if (status === 404) {
+    if (error instanceof StorefrontApiError && error.status === 404) {
       clearStoredCartId(storeHandle);
       return { cart: null, cartId: null };
     }
@@ -146,7 +146,7 @@ export function useStorefrontCart() {
   );
 
   const updateCart = useCallback(
-    async (body: Record<string, unknown>) => {
+    async (body: UpdateCartRequest) => {
       return mutateCart(async (cartId) => {
         const response = await request<StorefrontCartResponse>(
           `/store/carts/${cartId}`,

@@ -11,7 +11,6 @@ import {
   reservationItem,
   productVariantInventoryItem,
   toInventoryLevelDTO,
-  expectObject,
   optionalString,
   optionalMetadata,
   optionalNumber,
@@ -27,7 +26,9 @@ import type {
 } from "@edgecart/commerce-core";
 import { eq, isNull, or, like, and, inArray, count, asc, desc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadLevelsByItemIds, assertLocations, parseQuantity } from "./_shared";
+import { assertRequestObject } from "../_request";
 
 export interface InventoryItemListResult {
   inventoryItems: InventoryItemDTO[];
@@ -152,7 +153,7 @@ export async function getInventoryItemById(
 export async function createInventoryItemForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: unknown
+  body: CreateInventoryItemRequest
 ): Promise<InventoryItemDTO> {
   const input = parseCreateInventoryItemInput(body);
 
@@ -170,7 +171,7 @@ export async function createInventoryItemForStore(
   const itemId = newId(ID_PREFIX.inventoryItem);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(inventoryItem).values({
         id: itemId,
         storeId,
@@ -205,7 +206,8 @@ export async function createInventoryItemForStore(
       );
     }
 
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -223,12 +225,12 @@ export async function updateInventoryItemForStore(
   db: CommerceDatabase,
   storeId: string,
   itemId: string,
-  body: unknown
+  body: UpdateInventoryItemRequest
 ): Promise<InventoryItemDTO> {
   const current = await getInventoryItemById(db, storeId, itemId);
   const input = parseUpdateInventoryItemInput(body);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof inventoryItem.$inferInsert> = {};
   if (input.sku !== undefined) set.sku = input.sku;
   if (input.originCountry !== undefined)
     set.originCountry = input.originCountry;
@@ -254,7 +256,7 @@ export async function updateInventoryItemForStore(
     try {
       await db
         .update(inventoryItem)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(inventoryItem.id, itemId),
@@ -322,7 +324,7 @@ export async function deleteInventoryItemForStore(
       .where(
         and(eq(inventoryItem.id, itemId), eq(inventoryItem.storeId, storeId))
       ),
-  ] as never);
+  ]);
 
   return itemId;
 }
@@ -335,7 +337,7 @@ export async function setInventoryLevelForItem(
   db: CommerceDatabase,
   storeId: string,
   itemId: string,
-  body: unknown
+  body: InventoryLevelRequest
 ): Promise<InventoryLevelDTO> {
   const input = parseInventoryLevelInput(body);
 
@@ -384,7 +386,7 @@ export async function setInventoryLevelForItem(
       );
     }
 
-    const set: Record<string, unknown> = {};
+    const set: Partial<typeof inventoryLevel.$inferInsert> = {};
     if (input.stockedQuantity !== undefined)
       set.stockedQuantity = input.stockedQuantity;
     if (input.incomingQuantity !== undefined)
@@ -395,7 +397,7 @@ export async function setInventoryLevelForItem(
 
     await db
       .update(inventoryLevel)
-      .set(set as never)
+      .set(set)
       .where(eq(inventoryLevel.id, existing.id));
 
     const [updated] = await db
@@ -436,6 +438,61 @@ export async function setInventoryLevelForItem(
     .limit(1);
 
   return toInventoryLevelDTO(created!);
+}
+
+/** One entry of `location_levels` on inventory item create. */
+export interface InventoryLevelCreateRequest {
+  location_id?: string;
+  stocked_quantity?: number;
+  incoming_quantity?: number;
+}
+
+/** API body of `POST /inventory-items`. Untrusted fields, all optional. */
+export interface CreateInventoryItemRequest {
+  sku?: string;
+  origin_country?: string;
+  hs_code?: string;
+  mid_code?: string;
+  material?: string;
+  unit_of_measure?: string;
+  weight?: number;
+  length?: number;
+  height?: number;
+  width?: number;
+  requires_shipping?: boolean;
+  description?: string;
+  title?: string;
+  thumbnail?: string;
+  metadata?: Metadata;
+  location_levels?: InventoryLevelCreateRequest[] | null;
+}
+
+/** API body of `POST /inventory-items/:id`. Untrusted fields, all optional. */
+export interface UpdateInventoryItemRequest {
+  sku?: string | null;
+  origin_country?: string | null;
+  hs_code?: string | null;
+  mid_code?: string | null;
+  material?: string | null;
+  unit_of_measure?: string | null;
+  weight?: number | null;
+  length?: number | null;
+  height?: number | null;
+  width?: number | null;
+  requires_shipping?: boolean;
+  description?: string | null;
+  title?: string | null;
+  thumbnail?: string | null;
+  metadata?: Metadata;
+}
+
+/** API body of `POST /inventory-items/:id/location-levels/:locationId`. */
+export interface InventoryLevelRequest {
+  location_id?: string;
+  stocked_quantity?: number;
+  reserved_quantity?: number;
+  incoming_quantity?: number;
+  metadata?: Metadata;
 }
 
 interface CreateInventoryItemInput {
@@ -488,25 +545,29 @@ interface InventoryLevelInput {
 }
 
 function parseCreateInventoryItemInput(
-  input: unknown
+  input: CreateInventoryItemRequest
 ): CreateInventoryItemInput {
-  const body = expectObject(input);
-  const title = optionalString(body, "title", { maxLength: 200 });
-  const sku = optionalString(body, "sku", { maxLength: 100 });
-  const description = optionalString(body, "description");
-  const thumbnail = optionalString(body, "thumbnail", { maxLength: 500 });
-  const originCountry = optionalString(body, "origin_country", {
+  assertRequestObject(input);
+  const title = optionalString(input, "title", { maxLength: 200 });
+  const sku = optionalString(input, "sku", { maxLength: 100 });
+  const description = optionalString(input, "description");
+  const thumbnail = optionalString(input, "thumbnail", { maxLength: 500 });
+  const originCountry = optionalString(input, "origin_country", {
     maxLength: 2,
   });
-  const hsCode = optionalString(body, "hs_code", { maxLength: 32 });
-  const midCode = optionalString(body, "mid_code", { maxLength: 32 });
-  const material = optionalString(body, "material", { maxLength: 100 });
-  const unitOfMeasure = optionalString(body, "unit_of_measure", {
+  const hsCode = optionalString(input, "hs_code", { maxLength: 32 });
+  const midCode = optionalString(input, "mid_code", { maxLength: 32 });
+  const material = optionalString(input, "material", { maxLength: 100 });
+  const unitOfMeasure = optionalString(input, "unit_of_measure", {
     maxLength: 32,
   });
-  const metadata = optionalMetadata(body);
+  const metadata = optionalMetadata(input, "metadata");
+  const weight = optionalNumber(input, "weight");
+  const length = optionalNumber(input, "length");
+  const height = optionalNumber(input, "height");
+  const width = optionalNumber(input, "width");
 
-  const levels = parseLevelsInput(body.location_levels);
+  const levels = parseLevelsInput(input.location_levels);
 
   return {
     ...(sku !== undefined ? { sku } : {}),
@@ -517,19 +578,11 @@ function parseCreateInventoryItemInput(
     ...(midCode !== undefined ? { midCode } : {}),
     ...(material !== undefined ? { material } : {}),
     ...(unitOfMeasure !== undefined ? { unitOfMeasure } : {}),
-    ...(optionalNumber(body, "weight") !== undefined
-      ? { weight: optionalNumber(body, "weight") }
-      : {}),
-    ...(optionalNumber(body, "length") !== undefined
-      ? { length: optionalNumber(body, "length") }
-      : {}),
-    ...(optionalNumber(body, "height") !== undefined
-      ? { height: optionalNumber(body, "height") }
-      : {}),
-    ...(optionalNumber(body, "width") !== undefined
-      ? { width: optionalNumber(body, "width") }
-      : {}),
-    requiresShipping: optionalBoolean(body, "requires_shipping") ?? true,
+    ...(weight !== undefined ? { weight } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(width !== undefined ? { width } : {}),
+    requiresShipping: optionalBoolean(input, "requires_shipping") ?? true,
     ...(description !== undefined ? { description } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(thumbnail !== undefined ? { thumbnail } : {}),
@@ -539,38 +592,48 @@ function parseCreateInventoryItemInput(
 }
 
 function parseUpdateInventoryItemInput(
-  input: unknown
+  input: UpdateInventoryItemRequest
 ): UpdateInventoryItemInput {
-  const body = expectObject(input);
+  assertRequestObject(input);
   const result: UpdateInventoryItemInput = {};
 
-  assignNullable(result, "sku", body, "sku", 100);
-  assignNullable(result, "originCountry", body, "origin_country", 2);
-  assignNullable(result, "hsCode", body, "hs_code", 32);
-  assignNullable(result, "midCode", body, "mid_code", 32);
-  assignNullable(result, "material", body, "material", 100);
-  assignNullable(result, "unitOfMeasure", body, "unit_of_measure", 32);
-  assignNullable(result, "description", body, "description");
-  assignNullable(result, "title", body, "title", 200);
-  assignNullable(result, "thumbnail", body, "thumbnail", 500);
+  assignNullable(result, "sku", input.sku, "sku", 100);
+  assignNullable(
+    result,
+    "originCountry",
+    input.origin_country,
+    "origin_country",
+    2
+  );
+  assignNullable(result, "hsCode", input.hs_code, "hs_code", 32);
+  assignNullable(result, "midCode", input.mid_code, "mid_code", 32);
+  assignNullable(result, "material", input.material, "material", 100);
+  assignNullable(
+    result,
+    "unitOfMeasure",
+    input.unit_of_measure,
+    "unit_of_measure",
+    32
+  );
+  assignNullable(result, "description", input.description, "description");
+  assignNullable(result, "title", input.title, "title", 200);
+  assignNullable(result, "thumbnail", input.thumbnail, "thumbnail", 500);
 
-  for (const [field, key] of [
-    ["weight", "weight"],
-    ["length", "length"],
-    ["height", "height"],
-    ["width", "width"],
-  ] as const) {
-    if (body[field] !== undefined) {
-      result[key] = optionalNumber(body, field) ?? null;
-    }
+  if (input.weight !== undefined)
+    result.weight = optionalNumber(input, "weight") ?? null;
+  if (input.length !== undefined)
+    result.length = optionalNumber(input, "length") ?? null;
+  if (input.height !== undefined)
+    result.height = optionalNumber(input, "height") ?? null;
+  if (input.width !== undefined)
+    result.width = optionalNumber(input, "width") ?? null;
+
+  if (input.requires_shipping !== undefined) {
+    result.requiresShipping = optionalBoolean(input, "requires_shipping");
   }
 
-  if (body.requires_shipping !== undefined) {
-    result.requiresShipping = optionalBoolean(body, "requires_shipping");
-  }
-
-  if (body.metadata !== undefined) {
-    const metadata = optionalMetadata(body);
+  if (input.metadata !== undefined) {
+    const metadata = optionalMetadata(input, "metadata");
     if (metadata !== undefined) result.metadata = metadata;
   }
 
@@ -578,7 +641,7 @@ function parseUpdateInventoryItemInput(
 }
 
 function parseLevelsInput(
-  value: unknown
+  value: InventoryLevelCreateRequest[] | null | undefined
 ): {
   locationId: string;
   stockedQuantity?: number;
@@ -592,22 +655,22 @@ function parseLevelsInput(
   }
 
   return value.map((item, index) => {
-    const body = expectObject(item, `location_levels[${index}]`);
+    assertRequestObject(item, `location_levels[${index}]`);
     return {
-      locationId: requiredString(body, "location_id", { maxLength: 64 }),
-      ...(body.stocked_quantity !== undefined
+      locationId: requiredString(item, "location_id", { maxLength: 64 }),
+      ...(item.stocked_quantity !== undefined
         ? {
             stockedQuantity: parseQuantity(
-              body,
+              item,
               "stocked_quantity",
               false
             ) as number,
           }
         : {}),
-      ...(body.incoming_quantity !== undefined
+      ...(item.incoming_quantity !== undefined
         ? {
             incomingQuantity: parseQuantity(
-              body,
+              item,
               "incoming_quantity",
               false
             ) as number,
@@ -617,46 +680,58 @@ function parseLevelsInput(
   });
 }
 
-function parseInventoryLevelInput(input: unknown): InventoryLevelInput {
-  const body = expectObject(input);
+function parseInventoryLevelInput(
+  input: InventoryLevelRequest
+): InventoryLevelInput {
+  assertRequestObject(input);
   return {
-    locationId: requiredString(body, "location_id", { maxLength: 64 }),
-    ...(body.stocked_quantity !== undefined
-      ? { stockedQuantity: parseQuantity(body, "stocked_quantity", false) }
+    locationId: requiredString(input, "location_id", { maxLength: 64 }),
+    ...(input.stocked_quantity !== undefined
+      ? { stockedQuantity: parseQuantity(input, "stocked_quantity", false) }
       : {}),
-    ...(body.reserved_quantity !== undefined
+    ...(input.reserved_quantity !== undefined
       ? {
-          reservedQuantity: parseQuantity(
-            body,
-            "reserved_quantity",
-            false
-          ),
+          reservedQuantity: parseQuantity(input, "reserved_quantity", false),
         }
       : {}),
-    ...(body.incoming_quantity !== undefined
-      ? { incomingQuantity: parseQuantity(body, "incoming_quantity", false) }
+    ...(input.incoming_quantity !== undefined
+      ? { incomingQuantity: parseQuantity(input, "incoming_quantity", false) }
       : {}),
     ...(() => {
-      const metadata = optionalMetadata(body);
+      const metadata = optionalMetadata(input, "metadata");
       return metadata !== undefined ? { metadata } : {};
     })(),
   };
 }
 
-function assignNullable(
-  target: object,
-  key: string,
-  body: Record<string, unknown>,
+/**
+ * Assigns an optional, nullable string field during an update. `undefined`
+ * keeps the field untouched, `null` and `""` clear it, and any other value is
+ * trimmed and length-checked exactly like `optionalString`.
+ */
+function assignNullable<K extends string>(
+  target: Partial<Record<K, string | null>>,
+  key: K,
+  value: string | null | undefined,
   field: string,
   maxLength?: number
 ): void {
-  if (body[field] === undefined) {
+  if (value === undefined) {
     return;
   }
-  const store = target as Record<string, unknown>;
-  if (body[field] === null || body[field] === "") {
-    store[key] = null;
+  if (value === null || value === "") {
+    target[key] = null;
     return;
   }
-  store[key] = optionalString(body, field, { maxLength }) ?? null;
+  if (typeof value !== "string") {
+    throw new CommerceError("invalid_data", `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (maxLength && trimmed.length > maxLength) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must be at most ${maxLength} characters`
+    );
+  }
+  target[key] = trimmed;
 }

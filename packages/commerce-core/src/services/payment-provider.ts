@@ -1,3 +1,5 @@
+import type { ProviderData, PaymentWebhookData } from "../common/data";
+import type { Metadata } from "../common/metadata";
 /**
  * Payment provider boundary.
  *
@@ -11,11 +13,11 @@ export interface PaymentSessionProviderContext {
   sessionId: string;
   amount: number;
   currencyCode: string;
-  metadata: Record<string, unknown> | null;
+  metadata: Metadata | null;
 }
 
 export interface PaymentSessionProviderResult {
-  data: Record<string, unknown>;
+  data: ProviderData;
   status?: "pending_authorization" | "requires_more";
 }
 
@@ -25,12 +27,12 @@ export interface PaymentAuthorizationProviderContext {
   sessionId: string;
   amount: number;
   currencyCode: string;
-  sessionData: Record<string, unknown> | null;
+  sessionData: ProviderData | null;
 }
 
 export interface PaymentAuthorizationProviderResult {
   status: "authorized" | "captured" | "requires_action" | "failed";
-  data?: Record<string, unknown>;
+  data?: ProviderData;
   /**
    * Provider reference for the money movement. Required when `captured` is
    * true so the service can store the capture reference.
@@ -51,7 +53,7 @@ export interface PaymentCaptureProviderContext {
   captureId: string;
   amount: number;
   currencyCode: string;
-  paymentData: Record<string, unknown> | null;
+  paymentData: ProviderData | null;
   idempotencyKey: string;
 }
 
@@ -62,9 +64,9 @@ export interface PaymentRefundProviderContext {
   refundId: string;
   amount: number;
   currencyCode: string;
-  paymentData: Record<string, unknown> | null;
+  paymentData: ProviderData | null;
   idempotencyKey: string;
-  metadata: Record<string, unknown> | null;
+  metadata: Metadata | null;
 }
 
 export interface PaymentCancelProviderContext {
@@ -72,12 +74,12 @@ export interface PaymentCancelProviderContext {
   collectionId: string;
   paymentId: string | null;
   sessionId: string | null;
-  data: Record<string, unknown> | null;
+  data: ProviderData | null;
 }
 
 export interface PaymentProviderOperationResult {
   reference: string;
-  data?: Record<string, unknown>;
+  data?: ProviderData;
 }
 
 export interface PaymentWebhookVerificationInput {
@@ -88,11 +90,8 @@ export interface PaymentWebhookVerificationInput {
 export interface PaymentWebhookEvent {
   id: string;
   type: string;
-  data: {
-    object: Record<string, unknown>;
-    [key: string]: unknown;
-  };
-  raw: Record<string, unknown>;
+  data: PaymentWebhookData;
+  raw: Metadata;
 }
 
 export interface PaymentProvider {

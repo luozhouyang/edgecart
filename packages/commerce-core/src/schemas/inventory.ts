@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { productVariant } from "./catalog";
 import { store } from "./store";
+import type { Metadata } from "../common/metadata";
 
 /**
  * Inventory module (Medusa v2 field semantics).
@@ -35,7 +36,7 @@ export const stockLocationAddress = sqliteTable(
     postalCode: text("postal_code"),
     phone: text("phone"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -62,7 +63,7 @@ export const stockLocation = sqliteTable(
       onDelete: "set null",
     }),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -103,7 +104,7 @@ export const inventoryItem = sqliteTable(
     title: text("title"),
     thumbnail: text("thumbnail"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -140,7 +141,7 @@ export const inventoryLevel = sqliteTable(
     reservedQuantity: integer("reserved_quantity").default(0).notNull(),
     incomingQuantity: integer("incoming_quantity").default(0).notNull(),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
@@ -179,7 +180,7 @@ export const reservationItem = sqliteTable(
       .default(false)
       .notNull(),
     rawQuantity: text("raw_quantity", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     externalId: text("external_id"),
     description: text("description"),
@@ -192,7 +193,7 @@ export const reservationItem = sqliteTable(
      */
     splitFrom: text("split_from"),
     metadata: text("metadata", { mode: "json" }).$type<
-      Record<string, unknown>
+      Metadata
     >(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)

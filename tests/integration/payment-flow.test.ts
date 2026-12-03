@@ -32,6 +32,7 @@ import {
   seedPaymentCollection,
   seedPricedVariant,
 } from "./helpers";
+import type { Metadata } from "../../packages/commerce/src/index.ts";
 
 beforeEach(async () => {
   await resetDatabase();
@@ -1181,7 +1182,7 @@ describe("stripe webhook reconciliation", () => {
     const send = async (
       eventId: string,
       type: string,
-      object: Record<string, unknown>
+      object: Metadata
     ) => {
       await handlePaymentWebhookEvent(db, "stripe", {
         id: eventId,

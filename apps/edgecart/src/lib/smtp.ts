@@ -15,7 +15,7 @@ async function sendEmail({ to, subject, html, text }: {
     subject: string,
     html: string,
     text: string,
-}, env: CloudflareEnv) {
+}, env: Env) {
     const transport = createEmailTransportFromEnv(env);
 
     if (!transport) {
@@ -38,7 +38,7 @@ const sendEmailForPasswordReset = async (data: {
     user: User,
     url: string,
     token: string
-}, env: CloudflareEnv) => {
+}, env: Env) => {
     const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
             <h2 style="color: #333; text-align: center;">Reset your password</h2>
@@ -60,7 +60,7 @@ const sendEmailForPasswordReset = async (data: {
 
 const sendEmailForVerification = async (
     data: { user: User, url: string, token: string },
-    env: CloudflareEnv
+    env: Env
 ) => {
     // Better Auth already builds this URL with the token and callbackURL.
     const verificationUrl = data.url;

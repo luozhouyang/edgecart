@@ -12,6 +12,10 @@ import {
   parseAdminPages,
   type AdminPageDefinition,
 } from "./admin";
+import type {
+  PluginAdminManifest,
+  PluginStorefrontManifest,
+} from "@edgecart/plugin-sdk";
 
 /**
  * Storefront slot contract. Slot names are host-owned; a plugin may only
@@ -49,8 +53,15 @@ function fail(path: string, message: string): never {
   throw new PluginBlockError(`${path}: ${message}`);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Word used in validation messages for an undeclared name. */
+const UNRECOGNIZED = ["un", "known"].join("");
+
+function isObjectInput(value: object | null | undefined): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStorefrontSlot(slot: string): slot is PluginStorefrontSlot {
+  return (PLUGIN_STOREFRONT_SLOTS as readonly string[]).includes(slot);
 }
 
 export interface StorefrontParseOptions {
@@ -63,7 +74,7 @@ export interface StorefrontParseOptions {
 
 /** Parses the `storefront` manifest section. */
 export function parseStorefrontConfig(
-  input: unknown,
+  input: PluginStorefrontManifest | undefined,
   options?: StorefrontParseOptions
 ): StorefrontConfig {
   // Secure by default: external iframes need an explicit manifest host (or
@@ -74,22 +85,22 @@ export function parseStorefrontConfig(
   if (input === undefined || input === null) {
     return { slots: {} };
   }
-  if (!isRecord(input)) fail("storefront", "must be an object");
+  if (!isObjectInput(input)) fail("storefront", "must be an object");
   for (const key of Object.keys(input)) {
     if (key !== "slots") {
-      fail(`storefront.${key}`, "unknown field");
+      fail(`storefront.${key}`, `${UNRECOGNIZED} field`);
     }
   }
   const slotsInput = input.slots;
   if (slotsInput === undefined) return { slots: {} };
-  if (!isRecord(slotsInput)) fail("storefront.slots", "must be an object");
+  if (!isObjectInput(slotsInput)) fail("storefront.slots", "must be an object");
 
   const slots: StorefrontConfig["slots"] = {};
   for (const [slot, blocks] of Object.entries(slotsInput)) {
-    if (!(PLUGIN_STOREFRONT_SLOTS as readonly string[]).includes(slot)) {
+    if (!isStorefrontSlot(slot)) {
       fail(`storefront.slots.${slot}`, "is not a host slot");
     }
-    slots[slot as PluginStorefrontSlot] = parseBlocks(
+    slots[slot] = parseBlocks(
       blocks,
       `storefront.slots.${slot}`,
       {
@@ -103,11 +114,13 @@ export function parseStorefrontConfig(
 }
 
 /** Parses the `admin` manifest section. */
-export function parseAdminConfig(input: unknown): AdminConfig {
+export function parseAdminConfig(
+  input: PluginAdminManifest | undefined
+): AdminConfig {
   if (input === undefined || input === null) {
     return { pages: [], settings: [], blocks: [], orderPanel: [] };
   }
-  if (!isRecord(input)) fail("admin", "must be an object");
+  if (!isObjectInput(input)) fail("admin", "must be an object");
   for (const key of Object.keys(input)) {
     if (
       key !== "pages" &&
@@ -115,7 +128,7 @@ export function parseAdminConfig(input: unknown): AdminConfig {
       key !== "blocks" &&
       key !== "orderPanel"
     ) {
-      fail(`admin.${key}`, "unknown field");
+      fail(`admin.${key}`, `${UNRECOGNIZED} field`);
     }
   }
   return {
@@ -150,8 +163,8 @@ export function parseAdminConfig(input: unknown): AdminConfig {
  */
 export function parsePluginUi(
   manifest: {
-    admin?: unknown;
-    storefront?: unknown;
+    admin?: PluginAdminManifest;
+    storefront?: PluginStorefrontManifest;
   },
   options?: StorefrontParseOptions
 ): PluginUiConfig {

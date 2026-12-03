@@ -1,8 +1,8 @@
+import { uploadsBucket } from "@/server/bindings";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { CommerceError } from "@edgecart/commerce";
-import { env as workerEnv } from "cloudflare:workers";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
@@ -99,13 +99,8 @@ async function readUploadBytes(
     return bytes;
 }
 
-function bucket(env: Cloudflare.Env | undefined): R2Bucket {
-    // `app.request()` in tests does not populate `c.env`; the Workers module
-    // scope exposes the same bindings there.
-    const uploads =
-        (env as (Cloudflare.Env & { UPLOADS?: R2Bucket }) | undefined)
-            ?.UPLOADS ??
-        (workerEnv as unknown as { UPLOADS?: R2Bucket }).UPLOADS;
+function bucket(env: Env | undefined): R2Bucket {
+    const uploads = uploadsBucket(env);
     if (!uploads) {
         throw new CommerceError(
             "not_allowed",

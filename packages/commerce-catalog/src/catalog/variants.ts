@@ -10,15 +10,17 @@ import {
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ProductVariantDTO } from "@edgecart/commerce-core";
 import { eq, and } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadProductOptionRecords, loadVariantDTO, getVariantRow } from "./_hydrate";
 import { parseVariantInput } from "./_inputs";
+import type { VariantRequest } from "./_inputs";
 import { getProductById } from "./products";
 
 export async function createVariantForStore(
   db: CommerceDatabase,
   storeId: string,
   productId: string,
-  body: unknown
+  body: VariantRequest
 ): Promise<ProductVariantDTO> {
   const input = parseVariantInput(body, true);
   await getProductById(db, storeId, productId);
@@ -73,12 +75,12 @@ export async function createVariantForStore(
   const variantId = newId(ID_PREFIX.productVariant);
 
   try {
-    const statements: unknown[] = [
+    const statements: BatchItem<"sqlite">[] = [
       db.insert(productVariant).values({
         id: variantId,
         storeId,
         productId,
-        title: input.title!,
+        title: input.title,
         sku: input.sku ?? null,
         barcode: input.barcode ?? null,
         ean: input.ean ?? null,
@@ -120,7 +122,8 @@ export async function createVariantForStore(
       );
     }
 
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
 
     const [row] = await db
       .select()
@@ -145,13 +148,13 @@ export async function updateVariantForStore(
   storeId: string,
   productId: string,
   variantId: string,
-  body: unknown
+  body: VariantRequest
 ): Promise<ProductVariantDTO> {
   await getProductById(db, storeId, productId);
   const current = await getVariantRow(db, storeId, productId, variantId);
   const input = parseVariantInput(body, false);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof productVariant.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;
   if (input.sku !== undefined) set.sku = input.sku;
   if (input.barcode !== undefined) set.barcode = input.barcode;
@@ -176,13 +179,13 @@ export async function updateVariantForStore(
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (Object.keys(set).length > 0) {
     statements.push(
       db
         .update(productVariant)
-        .set(set as never)
+        .set(set)
         .where(
           and(
             eq(productVariant.id, variantId),
@@ -270,7 +273,8 @@ export async function updateVariantForStore(
 
   try {
     if (statements.length > 0) {
-      await db.batch(statements as never);
+      const [firstStatement, ...restStatements] = statements;
+      await db.batch([firstStatement, ...restStatements]);
     }
   } catch (error) {
     if (isUniqueViolation(error)) {

@@ -1,5 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { region, regionCountry } from "../schema/region";
+import type { region, regionCountry } from "../schemas/region";
+import type { Metadata } from "../common/metadata";
 
 export type RegionRow = InferSelectModel<typeof region>;
 export type RegionCountryRow = InferSelectModel<typeof regionCountry>;
@@ -11,7 +12,7 @@ export interface RegionCountryDTO {
   num_code: string;
   name: string;
   display_name: string;
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
 }
 
 export interface RegionDTO {
@@ -20,7 +21,7 @@ export interface RegionDTO {
   currency_code: string;
   automatic_taxes: boolean;
   countries: RegionCountryDTO[];
-  metadata: Record<string, unknown>;
+  metadata: Metadata;
   created_at: string;
   updated_at: string;
 }

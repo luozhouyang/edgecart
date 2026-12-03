@@ -88,12 +88,10 @@ export async function assertInventoryItem(
   }
 }
 
-export function parseQuantity(
-  body: Record<string, unknown>,
-  field: string,
-  required: boolean,
-  minimum = 0
-): number | undefined {
+export function parseQuantity<
+  T extends object,
+  K extends keyof T & string,
+>(body: T, field: K, required: boolean, minimum = 0): number | undefined {
   const value = body[field];
   if (value === undefined || value === null) {
     if (required) {

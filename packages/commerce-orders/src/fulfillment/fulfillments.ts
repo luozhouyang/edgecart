@@ -19,16 +19,21 @@ import {
   productVariantInventoryItem,
   inventoryItem,
   order,
-  expectObject,
   requiredString,
   optionalNumber,
   optionalString,
   optionalBoolean,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type { FulfillmentDTO, CommerceDatabase } from "@edgecart/commerce-core";
+import type {
+  FulfillmentDTO,
+  CommerceDatabase,
+  FulfillmentData,
+  Metadata,
+} from "@edgecart/commerce-core";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, isNull, inArray, asc, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   latestItemsByLine,
   assertStockForConsumption,
@@ -41,9 +46,70 @@ export interface FulfillmentListResult {
   fulfillments: FulfillmentDTO[];
 }
 
-interface FulfillmentInputItem {
+type FulfillmentInputItem = {
   id: string;
   quantity: number;
+};
+
+/** One `items[]` entry as accepted by the create-fulfillment API. */
+export interface FulfillmentItemRequest {
+  id?: string;
+  quantity?: number;
+}
+
+/** One `labels[]` entry as accepted by the fulfillment APIs. */
+export interface FulfillmentLabelRequest {
+  tracking_number?: string;
+  tracking_url?: string;
+  label_url?: string;
+}
+
+/** Raw `delivery_address` object as accepted by the create API. */
+export interface FulfillmentAddressRequest {
+  company?: string;
+  first_name?: string;
+  last_name?: string;
+  address_1?: string;
+  address_2?: string;
+  city?: string;
+  country_code?: string;
+  province?: string;
+  postal_code?: string;
+  phone?: string;
+}
+
+/** Raw body of `POST /orders/:id/fulfillments`. */
+export interface CreateFulfillmentRequest {
+  items?: FulfillmentItemRequest[];
+  labels?: FulfillmentLabelRequest[];
+  location_id?: string;
+  shipping_option_id?: string;
+  provider_id?: string;
+  requires_shipping?: boolean;
+  data?: FulfillmentData;
+  metadata?: Metadata;
+  delivery_address?: FulfillmentAddressRequest;
+}
+
+/** Raw body of `POST /fulfillments/:id/ship`. */
+export interface ShipFulfillmentRequest {
+  labels?: FulfillmentLabelRequest[];
+  tracking_numbers?: string[];
+  marked_shipped_by?: string;
+}
+
+/** Mapped delivery address used when inserting `fulfillment_address`. */
+interface DeliveryAddressInput {
+  company?: string;
+  firstName?: string;
+  lastName?: string;
+  address1?: string;
+  address2?: string;
+  city?: string;
+  countryCode?: string;
+  province?: string;
+  postalCode?: string;
+  phone?: string;
 }
 
 interface VariantInventoryInfo {
@@ -59,7 +125,7 @@ export async function createFulfillmentForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: unknown,
+  body: CreateFulfillmentRequest,
   actorId?: string
 ): Promise<FulfillmentDTO> {
   const input = parseCreateFulfillmentInput(body);
@@ -155,8 +221,8 @@ export async function createFulfillmentForStore(
   const fulfillmentId = newId(ID_PREFIX.fulfillment);
   const now = new Date();
   const allocations: InventoryAllocation[] = [];
-  const headerStatements: unknown[] = [];
-  const statements: unknown[] = [];
+  const headerStatements: BatchItem<"sqlite">[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   let deliveryAddressId: string | null = null;
   const addressSource = input.deliveryAddress ?? null;
@@ -211,7 +277,7 @@ export async function createFulfillmentForStore(
   }
 
   const lineIds = input.items.map((item) => item.id);
-  const reservations = (await inChunks(lineIds, (part) =>
+  const reservations = await inChunks(lineIds, (part) =>
     db
       .select()
       .from(reservationItem)
@@ -223,7 +289,7 @@ export async function createFulfillmentForStore(
         )
       )
       .orderBy(asc(reservationItem.createdAt))
-  )) as unknown as ReservationRow[];
+  );
 
   const reservationsByLine = new Map<string, ReservationRow[]>();
   for (const reservation of reservations) {
@@ -361,7 +427,7 @@ export async function createFulfillmentForStore(
     allocations[0]?.location_id ??
     null;
 
-  const fulfillmentStatements: unknown[] = [
+  const fulfillmentStatements: BatchItem<"sqlite">[] = [
     db.insert(fulfillment).values({
       id: fulfillmentId,
       storeId,
@@ -437,11 +503,15 @@ export async function createFulfillmentForStore(
     );
   }
 
-  await db.batch([
+  const allStatements = [
     ...headerStatements,
     ...fulfillmentStatements,
     ...statements,
-  ] as never);
+  ];
+  const [firstStatement, ...restStatements] = allStatements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   await refreshOrderFulfillmentStatus(db, storeId, orderId);
 
@@ -484,7 +554,7 @@ export async function shipFulfillmentForStore(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  body: unknown,
+  body: ShipFulfillmentRequest,
   actorId?: string
 ): Promise<FulfillmentDTO> {
   const row = await getFulfillmentRow(db, storeId, id);
@@ -500,7 +570,7 @@ export async function shipFulfillmentForStore(
   const itemRows = await loadFulfillmentItems(db, storeId, id);
   const orderItemRows = await loadOrderItemRows(db, storeId, row.orderId);
   const latestByLine = latestItemsByLine(orderItemRows);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   for (const item of itemRows) {
     const current = latestByLine.get(item.itemId);
@@ -554,7 +624,10 @@ export async function shipFulfillmentForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
@@ -583,7 +656,7 @@ export async function deliverFulfillmentForStore(
   const itemRows = await loadFulfillmentItems(db, storeId, id);
   const orderItemRows = await loadOrderItemRows(db, storeId, row.orderId);
   const latestByLine = latestItemsByLine(orderItemRows);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   for (const item of itemRows) {
     const current = latestByLine.get(item.itemId);
@@ -617,7 +690,10 @@ export async function deliverFulfillmentForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
@@ -644,7 +720,7 @@ export async function cancelFulfillmentForStore(
   const orderItemRows = await loadOrderItemRows(db, storeId, row.orderId);
   const latestByLine = latestItemsByLine(orderItemRows);
   const allocations = readAllocations(row.data);
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   for (const allocation of allocations) {
     statements.push(
@@ -720,7 +796,10 @@ export async function cancelFulfillmentForStore(
     })
   );
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
 
   await refreshOrderFulfillmentStatus(db, storeId, row.orderId);
 
@@ -956,7 +1035,7 @@ async function getOrderRow(
   return row;
 }
 
-function parseCreateFulfillmentInput(input: unknown): {
+function parseCreateFulfillmentInput(input: CreateFulfillmentRequest): {
   items: FulfillmentInputItem[];
   labels: {
     trackingNumber: string;
@@ -967,12 +1046,15 @@ function parseCreateFulfillmentInput(input: unknown): {
   shippingOptionId?: string;
   providerId?: string;
   requiresShipping: boolean;
-  data?: Record<string, unknown>;
-  metadata?: Record<string, unknown>;
-  deliveryAddress?: Record<string, string | undefined>;
+  data?: FulfillmentData;
+  metadata?: Metadata;
+  deliveryAddress?: DeliveryAddressInput;
 } {
-  const body = expectObject(input);
-  if (!Array.isArray(body.items) || body.items.length === 0) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
+  const rawItems = input.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new CommerceError(
       "invalid_data",
       "items must be a non-empty array"
@@ -980,8 +1062,13 @@ function parseCreateFulfillmentInput(input: unknown): {
   }
 
   const seen = new Set<string>();
-  const items = body.items.map((raw, index) => {
-    const item = expectObject(raw, `items[${index}]`);
+  const items = rawItems.map((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new CommerceError(
+        "invalid_data",
+        `items[${index}] must be an object`
+      );
+    }
     const id = requiredString(item, "id", { maxLength: 64 });
     const quantity = optionalNumber(item, "quantity");
     if (
@@ -1006,36 +1093,40 @@ function parseCreateFulfillmentInput(input: unknown): {
     trackingUrl?: string;
     labelUrl?: string;
   }[] = [];
-  if (body.labels !== undefined) {
-    if (!Array.isArray(body.labels)) {
+  if (input.labels !== undefined) {
+    if (!Array.isArray(input.labels)) {
       throw new CommerceError("invalid_data", "labels must be an array");
     }
-    for (const [index, raw] of body.labels.entries()) {
-      const label = expectObject(raw, `labels[${index}]`);
+    for (const [index, label] of input.labels.entries()) {
+      if (typeof label !== "object" || label === null || Array.isArray(label)) {
+        throw new CommerceError(
+          "invalid_data",
+          `labels[${index}] must be an object`
+        );
+      }
+      const trackingUrl = optionalString(label, "tracking_url", {
+        maxLength: 500,
+      });
+      const labelUrl = optionalString(label, "label_url", { maxLength: 500 });
       labels.push({
         trackingNumber: requiredString(label, "tracking_number", {
           maxLength: 200,
         }),
-        ...(optionalString(label, "tracking_url", { maxLength: 500 }) !==
-        undefined
-          ? {
-              trackingUrl: optionalString(label, "tracking_url", {
-                maxLength: 500,
-              }),
-            }
-          : {}),
-        ...(optionalString(label, "label_url", { maxLength: 500 }) !== undefined
-          ? {
-              labelUrl: optionalString(label, "label_url", { maxLength: 500 }),
-            }
-          : {}),
+        ...(trackingUrl !== undefined ? { trackingUrl } : {}),
+        ...(labelUrl !== undefined ? { labelUrl } : {}),
       });
     }
   }
 
-  let deliveryAddress: Record<string, string | undefined> | undefined;
-  if (body.delivery_address !== undefined) {
-    const raw = expectObject(body.delivery_address, "delivery_address");
+  let deliveryAddress: DeliveryAddressInput | undefined;
+  if (input.delivery_address !== undefined) {
+    const raw = input.delivery_address;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new CommerceError(
+        "invalid_data",
+        "delivery_address must be an object"
+      );
+    }
     deliveryAddress = {
       company: optionalString(raw, "company", { maxLength: 120 }),
       firstName: optionalString(raw, "first_name", { maxLength: 120 }),
@@ -1050,35 +1141,39 @@ function parseCreateFulfillmentInput(input: unknown): {
     };
   }
 
+  let data: FulfillmentData | undefined;
+  if (input.data !== undefined) {
+    if (
+      typeof input.data !== "object" ||
+      input.data === null ||
+      Array.isArray(input.data)
+    ) {
+      throw new CommerceError("invalid_data", "data must be an object");
+    }
+    data = input.data;
+  }
+
+  const locationId = optionalString(input, "location_id", { maxLength: 64 });
+  const shippingOptionId = optionalString(input, "shipping_option_id", {
+    maxLength: 64,
+  });
+  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
+  const metadata = optionalMetadata(input, "metadata");
+
   return {
     items,
     labels,
-    ...(optionalString(body, "location_id", { maxLength: 64 }) !== undefined
-      ? { locationId: optionalString(body, "location_id", { maxLength: 64 }) }
-      : {}),
-    ...(optionalString(body, "shipping_option_id", { maxLength: 64 }) !==
-    undefined
-      ? {
-          shippingOptionId: optionalString(body, "shipping_option_id", {
-            maxLength: 64,
-          }),
-        }
-      : {}),
-    ...(optionalString(body, "provider_id", { maxLength: 64 }) !== undefined
-      ? { providerId: optionalString(body, "provider_id", { maxLength: 64 }) }
-      : {}),
-    requiresShipping: optionalBoolean(body, "requires_shipping") ?? true,
-    ...(body.data !== undefined
-      ? { data: expectObject(body.data, "data") }
-      : {}),
-    ...(optionalMetadata(body) !== undefined
-      ? { metadata: optionalMetadata(body) }
-      : {}),
+    ...(locationId !== undefined ? { locationId } : {}),
+    ...(shippingOptionId !== undefined ? { shippingOptionId } : {}),
+    ...(providerId !== undefined ? { providerId } : {}),
+    requiresShipping: optionalBoolean(input, "requires_shipping") ?? true,
+    ...(data !== undefined ? { data } : {}),
+    ...(metadata !== undefined ? { metadata } : {}),
     ...(deliveryAddress !== undefined ? { deliveryAddress } : {}),
   };
 }
 
-function parseShipInput(input: unknown): {
+function parseShipInput(input: ShipFulfillmentRequest): {
   labels: {
     trackingNumber: string;
     trackingUrl?: string;
@@ -1086,49 +1181,49 @@ function parseShipInput(input: unknown): {
   }[];
   markedShippedBy?: string;
 } {
-  const body = expectObject(input);
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new CommerceError("invalid_data", "body must be an object");
+  }
   const labels: {
     trackingNumber: string;
     trackingUrl?: string;
     labelUrl?: string;
   }[] = [];
 
-  if (body.labels !== undefined) {
-    if (!Array.isArray(body.labels)) {
+  if (input.labels !== undefined) {
+    if (!Array.isArray(input.labels)) {
       throw new CommerceError("invalid_data", "labels must be an array");
     }
-    for (const [index, raw] of body.labels.entries()) {
-      const label = expectObject(raw, `labels[${index}]`);
+    for (const [index, label] of input.labels.entries()) {
+      if (typeof label !== "object" || label === null || Array.isArray(label)) {
+        throw new CommerceError(
+          "invalid_data",
+          `labels[${index}] must be an object`
+        );
+      }
+      const trackingUrl = optionalString(label, "tracking_url", {
+        maxLength: 500,
+      });
+      const labelUrl = optionalString(label, "label_url", { maxLength: 500 });
       labels.push({
         trackingNumber: requiredString(label, "tracking_number", {
           maxLength: 200,
         }),
-        ...(optionalString(label, "tracking_url", { maxLength: 500 }) !==
-        undefined
-          ? {
-              trackingUrl: optionalString(label, "tracking_url", {
-                maxLength: 500,
-              }),
-            }
-          : {}),
-        ...(optionalString(label, "label_url", { maxLength: 500 }) !== undefined
-          ? {
-              labelUrl: optionalString(label, "label_url", { maxLength: 500 }),
-            }
-          : {}),
+        ...(trackingUrl !== undefined ? { trackingUrl } : {}),
+        ...(labelUrl !== undefined ? { labelUrl } : {}),
       });
     }
-  } else if (body.tracking_numbers !== undefined) {
+  } else if (input.tracking_numbers !== undefined) {
     if (
-      !Array.isArray(body.tracking_numbers) ||
-      body.tracking_numbers.some((value) => typeof value !== "string")
+      !Array.isArray(input.tracking_numbers) ||
+      input.tracking_numbers.some((value) => typeof value !== "string")
     ) {
       throw new CommerceError(
         "invalid_data",
         "tracking_numbers must be an array of strings"
       );
     }
-    for (const trackingNumber of body.tracking_numbers) {
+    for (const trackingNumber of input.tracking_numbers) {
       labels.push({ trackingNumber: trackingNumber.trim() });
     }
   }
@@ -1140,15 +1235,12 @@ function parseShipInput(input: unknown): {
     );
   }
 
+  const markedShippedBy = optionalString(input, "marked_shipped_by", {
+    maxLength: 120,
+  });
+
   return {
     labels,
-    ...(optionalString(body, "marked_shipped_by", { maxLength: 120 }) !==
-    undefined
-      ? {
-          markedShippedBy: optionalString(body, "marked_shipped_by", {
-            maxLength: 120,
-          }),
-        }
-      : {}),
+    ...(markedShippedBy !== undefined ? { markedShippedBy } : {}),
   };
 }

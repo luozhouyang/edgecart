@@ -10,6 +10,7 @@ import type {
   AdminFormBlock,
   AdminQuery,
   AdminTabBlock,
+  AdminFormValues,
 } from "@edgecart/plugin-blocks";
 import { isSafeBlockUrl } from "@edgecart/plugin-blocks";
 import { useState } from "react";
@@ -24,7 +25,7 @@ import { AdminTableView, type AdminTableContext } from "./admin-table";
 export interface AdminBlockContext extends AdminElementContext {
   query: AdminQuery | undefined;
   onQueryChange: (query: AdminQuery) => void;
-  onFormSubmit: (block: AdminFormBlock, values: Record<string, unknown>) => void;
+  onFormSubmit: (block: AdminFormBlock, values: AdminFormValues) => void;
 }
 
 function TabsView({

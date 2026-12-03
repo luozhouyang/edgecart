@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   useMerchantRules,
+  type MerchantRuleDocumentRequest,
   type MerchantSimulationResponse,
   type MerchantTotals,
 } from "@/hooks/use-merchant-rules";
@@ -23,13 +24,13 @@ export const Route = createFileRoute("/admin/merchant-rules")({
   component: MerchantRulesPage,
 });
 
-function formatDocument(rules: unknown[]): string {
+function formatDocument(rules: MerchantRuleSetDTO["rules"]): string {
   return JSON.stringify({ rules }, null, 2);
 }
 
-function parseEditor(text: string): unknown {
+function parseEditor(text: string): MerchantRuleDocumentRequest {
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(text) as MerchantRuleDocumentRequest;
   } catch (error) {
     throw new Error(
       `Invalid JSON: ${error instanceof Error ? error.message : "parse failed"}`
@@ -312,7 +313,7 @@ function MerchantRulesPage() {
 
   const busy = pendingAction !== null;
 
-  function readEditor(): unknown {
+  function readEditor(): MerchantRuleDocumentRequest | undefined {
     setParseError(null);
     try {
       return parseEditor(text);
@@ -395,7 +396,7 @@ function MerchantRulesPage() {
     }
     try {
       const result = await simulate({
-        rules: document,
+        rules: Array.isArray(document) ? document : (document.rules ?? []),
         cart_id: cartId.trim(),
       });
       setSimulation(result);

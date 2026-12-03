@@ -11,17 +11,19 @@ import {
   priceRule,
   toPriceDTO,
   inChunks,
-  expectObject,
   requiredString,
   optionalString,
 } from "@edgecart/commerce-core";
 import type { PriceDTO, CommerceDatabase, ListParams } from "@edgecart/commerce-core";
 import { eq, and, isNull, asc, like, count, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadPriceRules, parseOptionalInteger } from "./_shared";
 import type { ParsedRule } from "./_shared";
 import { getPriceListById } from "./price-lists";
 import { parsePriceRules } from "./rules";
+import type { PriceRuleRequest } from "./rules";
+import { assertRequestObject } from "../_request";
 
 export interface PriceListResult {
   prices: PriceDTO[];
@@ -58,7 +60,7 @@ export async function ensurePriceSetForVariant(
       db
         .insert(productVariantPriceSet)
         .values({ variantId, priceSetId }),
-    ] as never);
+    ]);
     return priceSetId;
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -80,7 +82,7 @@ export async function addPriceForVariant(
   storeId: string,
   productId: string,
   variantId: string,
-  body: unknown
+  body: CreatePriceRequest
 ): Promise<PriceDTO> {
   const [variant] = await db
     .select({ id: productVariant.id })
@@ -109,7 +111,7 @@ export async function addPriceForVariant(
   const priceSetId = await ensurePriceSetForVariant(db, storeId, variantId);
   const priceId = newId(ID_PREFIX.price);
 
-  const statements: unknown[] = [
+  const statements: BatchItem<"sqlite">[] = [
     db.insert(price).values({
       id: priceId,
       storeId,
@@ -138,7 +140,8 @@ export async function addPriceForVariant(
     );
   }
 
-  await db.batch(statements as never);
+  const [firstStatement, ...restStatements] = statements;
+  await db.batch([firstStatement, ...restStatements]);
 
   return await getPriceById(db, storeId, priceId);
 }
@@ -147,12 +150,12 @@ export async function updatePriceForStore(
   db: CommerceDatabase,
   storeId: string,
   priceId: string,
-  body: unknown
+  body: UpdatePriceRequest
 ): Promise<PriceDTO> {
   await getPriceById(db, storeId, priceId);
   const input = parseUpdatePriceInput(body);
 
-  const set: Record<string, unknown> = {};
+  const set: Partial<typeof price.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;
   if (input.minQuantity !== undefined) set.minQuantity = input.minQuantity;
   if (input.maxQuantity !== undefined) set.maxQuantity = input.maxQuantity;
@@ -167,13 +170,13 @@ export async function updatePriceForStore(
   }
   if (input.amount !== undefined) set.amount = input.amount;
 
-  const statements: unknown[] = [];
+  const statements: BatchItem<"sqlite">[] = [];
 
   if (Object.keys(set).length > 0) {
     statements.push(
       db
         .update(price)
-        .set(set as never)
+        .set(set)
         .where(and(eq(price.id, priceId), eq(price.storeId, storeId)))
     );
   }
@@ -206,7 +209,8 @@ export async function updatePriceForStore(
   }
 
   if (statements.length > 0) {
-    await db.batch(statements as never);
+    const [firstStatement, ...restStatements] = statements;
+    await db.batch([firstStatement, ...restStatements]);
   }
 
   return await getPriceById(db, storeId, priceId);
@@ -229,7 +233,7 @@ export async function deletePriceForStore(
       .update(price)
       .set({ deletedAt: now })
       .where(and(eq(price.id, priceId), eq(price.storeId, storeId))),
-  ] as never);
+  ]);
 
   return priceId;
 }
@@ -397,6 +401,28 @@ export async function loadPricesForVariantIds(
   return result;
 }
 
+/** API body of `POST /variants/:id/prices`. Untrusted fields, all optional. */
+export interface CreatePriceRequest {
+  currency_code?: string;
+  amount?: number;
+  title?: string;
+  price_list_id?: string;
+  min_quantity?: number;
+  max_quantity?: number;
+  rules?: PriceRuleRequest[] | null;
+}
+
+/** API body of `POST /prices/:id`. Untrusted fields, all optional. */
+export interface UpdatePriceRequest {
+  currency_code?: string;
+  amount?: number;
+  title?: string | null;
+  price_list_id?: string | null;
+  min_quantity?: number | null;
+  max_quantity?: number | null;
+  rules?: PriceRuleRequest[] | null;
+}
+
 interface CreatePriceInput {
   currencyCode: string;
   amount: number;
@@ -417,20 +443,20 @@ interface UpdatePriceInput {
   rules?: ParsedRule[];
 }
 
-function parseCreatePriceInput(input: unknown): CreatePriceInput {
-  const body = expectObject(input);
-  const currencyCode = requiredString(body, "currency_code", {
+function parseCreatePriceInput(input: CreatePriceRequest): CreatePriceInput {
+  assertRequestObject(input);
+  const currencyCode = requiredString(input, "currency_code", {
     maxLength: 3,
   }).toLowerCase();
-  const amount = parseAmount(body, "amount", true) as number;
-  const title = optionalString(body, "title", { maxLength: 200 });
-  const priceListId = optionalString(body, "price_list_id", {
+  const amount = parseAmount(input, "amount", true);
+  const title = optionalString(input, "title", { maxLength: 200 });
+  const priceListId = optionalString(input, "price_list_id", {
     maxLength: 64,
   });
-  const minQuantity = parseOptionalInteger(body, "min_quantity");
-  const maxQuantity = parseOptionalInteger(body, "max_quantity");
+  const minQuantity = parseOptionalInteger(input, "min_quantity");
+  const maxQuantity = parseOptionalInteger(input, "max_quantity");
   assertQuantityRange(minQuantity, maxQuantity);
-  const rules = parsePriceRules(body.rules);
+  const rules = parsePriceRules(input.rules);
 
   return {
     currencyCode,
@@ -443,48 +469,60 @@ function parseCreatePriceInput(input: unknown): CreatePriceInput {
   };
 }
 
-function parseUpdatePriceInput(input: unknown): UpdatePriceInput {
-  const body = expectObject(input);
+function parseUpdatePriceInput(input: UpdatePriceRequest): UpdatePriceInput {
+  assertRequestObject(input);
   const result: UpdatePriceInput = {};
 
-  const currencyCode = optionalString(body, "currency_code", { maxLength: 3 });
+  const currencyCode = optionalString(input, "currency_code", { maxLength: 3 });
   if (currencyCode !== undefined) result.currencyCode = currencyCode.toLowerCase();
 
-  if (body.amount !== undefined) {
-    result.amount = parseAmount(body, "amount", true) as number;
+  if (input.amount !== undefined) {
+    result.amount = parseAmount(input, "amount", true);
   }
 
-  if (body.title !== undefined) {
+  if (input.title !== undefined) {
     result.title =
-      body.title === null || body.title === ""
+      input.title === null || input.title === ""
         ? null
-        : (optionalString(body, "title", { maxLength: 200 }) ?? null);
+        : (optionalString(input, "title", { maxLength: 200 }) ?? null);
   }
 
-  if (body.price_list_id !== undefined) {
+  if (input.price_list_id !== undefined) {
     result.priceListId =
-      body.price_list_id === null || body.price_list_id === ""
+      input.price_list_id === null || input.price_list_id === ""
         ? null
-        : (optionalString(body, "price_list_id", { maxLength: 64 }) ?? null);
+        : (optionalString(input, "price_list_id", { maxLength: 64 }) ?? null);
   }
 
-  if (body.min_quantity !== undefined) {
-    result.minQuantity = parseOptionalInteger(body, "min_quantity") ?? null;
+  if (input.min_quantity !== undefined) {
+    result.minQuantity =
+      parseOptionalInteger(input, "min_quantity") ?? null;
   }
-  if (body.max_quantity !== undefined) {
-    result.maxQuantity = parseOptionalInteger(body, "max_quantity") ?? null;
+  if (input.max_quantity !== undefined) {
+    result.maxQuantity =
+      parseOptionalInteger(input, "max_quantity") ?? null;
   }
 
-  if (body.rules !== undefined) {
-    result.rules = parsePriceRules(body.rules);
+  if (input.rules !== undefined) {
+    result.rules = parsePriceRules(input.rules);
   }
 
   return result;
 }
 
-function parseAmount(
-  body: Record<string, unknown>,
-  field: string,
+function parseAmount<T extends object, K extends keyof T & string>(
+  body: T,
+  field: K,
+  required: true
+): number;
+function parseAmount<T extends object, K extends keyof T & string>(
+  body: T,
+  field: K,
+  required: false
+): number | undefined;
+function parseAmount<T extends object, K extends keyof T & string>(
+  body: T,
+  field: K,
   required: boolean
 ): number | undefined {
   const value = body[field];

@@ -3,7 +3,7 @@ import type {
   emailDelivery,
   EmailDeliveryStatus,
   EmailTemplate,
-} from "../schema/email";
+} from "../schemas/email";
 
 export type EmailDeliveryRow = InferSelectModel<typeof emailDelivery>;
 

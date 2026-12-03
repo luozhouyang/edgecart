@@ -13,7 +13,7 @@ import { username } from "better-auth/plugins";
 import Database from "better-sqlite3";
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import Stripe from "stripe";
-import * as schema from './src/db/schemas';
+import * as schema from '../../packages/commerce-core/src/schemas';
 
 const sqlite = new Database(":memory:");
 const db = drizzle(sqlite, { schema });

@@ -1,11 +1,12 @@
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { CommerceError } from "../common/errors";
+import { appliedRowCount } from "../common/rows";
 import type { CommerceDatabase } from "../db";
 import type { PaymentCollectionRow } from "../dto/payment";
 import {
   paymentSession,
   type PaymentSessionStatus,
-} from "../schema/payment";
+} from "../schemas/payment";
 import type { PaymentProviderOptions } from "./payment-provider";
 
 const ACTIVE_SESSION_STATUSES: PaymentSessionStatus[] = [
@@ -119,7 +120,7 @@ export async function cancelActivePaymentSessionsForAmountChange(
       });
     }
 
-    const updated = (await db
+    const updated = await db
       .update(paymentSession)
       .set({ status: "canceled" })
       .where(
@@ -128,10 +129,10 @@ export async function cancelActivePaymentSessionsForAmountChange(
           eq(paymentSession.id, session.id),
           inArray(paymentSession.status, ACTIVE_SESSION_STATUSES)
         )
-      )) as { meta?: { changes?: number } } | undefined;
-    // D1 reports `meta.changes`; other sqlite drivers return no metadata, in
-    // which case the CAS above is the only guard and we count the attempt.
-    if (updated?.meta === undefined || (updated.meta.changes ?? 0) > 0) {
+      );
+    // The CAS predicate decides whether a row was still active; D1 reports
+    // the applied row count in `meta.changes`.
+    if (appliedRowCount(updated) > 0) {
       canceled += 1;
     }
   }

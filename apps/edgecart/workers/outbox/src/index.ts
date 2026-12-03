@@ -1,7 +1,6 @@
-/// <reference types="@cloudflare/workers-types" />
-
 import {
   CommerceError,
+  createCommerceDatabase,
   deliverPendingEmailDeliveries,
   deliverPendingWebhookDeliveries,
   drainAllPendingOutbox,
@@ -37,6 +36,8 @@ import {
   purgePluginDeliveries,
   purgePluginHistory,
   PluginDeliveryTransportError,
+  type ActionHookInvocationInput,
+  type ActionHookRpcResult,
   type PluginDeliveryInvocation,
   type PluginDeliveryOutcome,
 } from "@edgecart/plugin-runtime";
@@ -46,7 +47,7 @@ import {
   type EmailTransportEnv,
 } from "../../../src/lib/emails/transport";
 import type { EmailTransport } from "../../../src/lib/emails/types";
-import { drizzle } from "drizzle-orm/d1";
+import type { Metadata, MetadataValue } from "@edgecart/commerce";
 
 /**
  * Transactional-outbox delivery worker.
@@ -64,49 +65,43 @@ import { drizzle } from "drizzle-orm/d1";
  * duplicate log lines but no duplicate side effects.
  */
 
-interface OutboxProducer {
-  send(body: unknown, options?: { contentType?: "json" }): Promise<unknown>;
+/**
+ * Generated Worker bindings plus the SMTP secrets `wrangler types` cannot
+ * infer. `PLUGIN_KERNEL` is typed from the kernel Worker's entrypoint because
+ * type generation reads both `wrangler.jsonc` files.
+ */
+/**
+ * The slice of the kernel RPC used by outbox delivery. The generated
+ * `Env["PLUGIN_KERNEL"]` stub is assignable to it; tests provide a plain
+ * implementation without emulating the RPC stub's callable-object surface.
+ */
+export interface PluginKernelClient {
+  invokeActionHook(
+    input: ActionHookInvocationInput
+  ): Promise<ActionHookRpcResult>;
 }
 
-/** RPC surface of the plugin kernel used for async action hooks. */
-interface PluginKernelInvoker {
-  invokeHook(input: {
-    storeId: string;
-    hook: string;
-    payload: unknown;
-    installId?: string;
-    context: {
-      requestId: string;
-      actor?: { type: "admin" | "customer" | "system"; id?: string };
-    };
-  }): Promise<{
-    results?: Array<{
-      installId: string;
-      ok: boolean;
-      error?: { code: string; message?: string };
-    }>;
-  }>;
-}
-
-export interface OutboxWorkerEnv extends EmailTransportEnv {
-  DB: D1Database;
-  OUTBOX_QUEUE: OutboxProducer;
-  /** Optional: async plugin action hooks are skipped when unbound. */
-  PLUGIN_KERNEL?: PluginKernelInvoker;
-  /**
-   * Public storefront origin used to build order links in email. Falls back
-   * to the store's `domain` when unset.
-   */
-  STOREFRONT_URL?: string;
-}
+export type OutboxWorkerEnv = Omit<Env, "PLUGIN_KERNEL"> &
+  EmailTransportEnv & {
+    /**
+     * Public storefront origin used to build order links in email. Falls back
+     * to the store's `domain` when unset.
+     */
+    STOREFRONT_URL?: string;
+    PLUGIN_KERNEL?: PluginKernelClient;
+  };
 
 type ValidatedOutboxMessage = OutboxEventDTO;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/**
+ * Queue messages are produced from `OutboxEventDTO` but arrive as untrusted
+ * JSON, so every routing field is read defensively from metadata values.
+ */
+function isRecord(value: MetadataValue | undefined): value is Metadata {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function nonEmptyString(value: unknown): string | null {
+function nonEmptyString(value: MetadataValue | undefined): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
@@ -117,7 +112,9 @@ function nonEmptyString(value: unknown): string | null {
  * compatibility: a producer rolling out a new event type must not poison the
  * queue for existing consumers.
  */
-function validateOutboxMessage(body: unknown): ValidatedOutboxMessage | null {
+function validateOutboxMessage(
+  body: MetadataValue
+): ValidatedOutboxMessage | null {
   if (!isRecord(body)) {
     return null;
   }
@@ -165,7 +162,7 @@ export default {
     env: OutboxWorkerEnv,
     _ctx: ExecutionContext
   ): Promise<void> {
-    const db = drizzle(env.DB) as unknown as CommerceDatabase;
+    const db = createCommerceDatabase(env.DB);
     let webhookDeliveries = 0;
     let emailDeliveries = 0;
     let pluginDeliveries = 0;
@@ -438,7 +435,7 @@ export default {
    * same batch are acked explicitly before the throw.
    */
   async queue(
-    batch: MessageBatch<unknown>,
+    batch: MessageBatch<MetadataValue>,
     _env: OutboxWorkerEnv,
     _ctx: ExecutionContext
   ): Promise<void> {
@@ -487,20 +484,18 @@ export default {
  * fan-out: that is permanent, so the row is skipped instead of retried.
  */
 async function invokePluginDelivery(
-  kernel: PluginKernelInvoker,
+  kernel: PluginKernelClient,
   invocation: PluginDeliveryInvocation
 ): Promise<PluginDeliveryOutcome> {
-  let result: Awaited<ReturnType<PluginKernelInvoker["invokeHook"]>>;
+  let result: Awaited<ReturnType<typeof kernel.invokeActionHook>>;
   try {
-    result = await kernel.invokeHook({
+    result = await kernel.invokeActionHook({
       storeId: invocation.storeId,
       installId: invocation.installId,
       hook: invocation.hook,
-      payload: invocation.payload,
-      context: {
-        requestId: `plugin-delivery:${invocation.deliveryId}`,
-        actor: { type: "system" },
-      },
+      eventId: invocation.eventId,
+      requestId: `plugin-delivery:${invocation.deliveryId}`,
+      payloadJson: JSON.stringify(invocation.payload),
     });
   } catch (error) {
     // Kernel/service failures are infrastructure: retry without consuming a
@@ -509,23 +504,17 @@ async function invokePluginDelivery(
       error instanceof Error ? error.message : String(error)
     );
   }
-  const entry = (result.results ?? []).find(
-    (candidate) => candidate.installId === invocation.installId
-  );
-  if (!entry) {
+  if (result.status === "inactive") {
     return {
       ok: false,
       permanent: true,
       error: "Plugin installation is not active",
     };
   }
-  if (entry.ok) {
+  if (result.status === "ok") {
     return { ok: true };
   }
-  return {
-    ok: false,
-    error: entry.error?.message ?? entry.error?.code ?? "PLUGIN_ERROR",
-  };
+  return { ok: false, error: result.error };
 }
 
 /**

@@ -30,6 +30,17 @@ import {
     listStoreShippingOptionsForStore,
     parseListParams,
     shipFulfillmentForStore,
+    type CreateFulfillmentRequest,
+    type CreateFulfillmentSetRequest,
+    type CreateServiceZoneRequest,
+    type CreateShippingOptionTypeRequest,
+    type CreateShippingProfileRequest,
+    type FulfillmentAddressRequest,
+    type FulfillmentItemRequest,
+    type FulfillmentLabelRequest,
+    type ShipFulfillmentRequest,
+    type ShippingOptionPriceRequest,
+    type ShippingOptionRequest,
     updateShippingOptionForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
@@ -57,7 +68,7 @@ router.post(
         const set = await createFulfillmentSetForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<CreateFulfillmentSetRequest>(c)
         );
         return c.json(entityResponse("fulfillment_set", set), 201);
     }
@@ -99,7 +110,7 @@ router.post(
         const zone = await createServiceZoneForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<CreateServiceZoneRequest>(c)
         );
         return c.json(entityResponse("service_zone", zone), 201);
     }
@@ -140,7 +151,7 @@ router.post(
         const profile = await createShippingProfileForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<CreateShippingProfileRequest>(c)
         );
         return c.json(entityResponse("shipping_profile", profile), 201);
     }
@@ -181,7 +192,7 @@ router.post(
         const type = await createShippingOptionTypeForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<CreateShippingOptionTypeRequest>(c)
         );
         return c.json(entityResponse("shipping_option_type", type), 201);
     }
@@ -230,7 +241,7 @@ router.post(
         const option = await createShippingOptionForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson(c)
+            await readJson<ShippingOptionRequest>(c)
         );
         return c.json(entityResponse("shipping_option", option), 201);
     }
@@ -259,7 +270,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c)
+            await readJson<ShippingOptionRequest>(c)
         );
         return c.json(entityResponse("shipping_option", option));
     }
@@ -321,7 +332,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c),
+            await readJson<CreateFulfillmentRequest>(c),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("fulfillment", fulfillment), 201);
@@ -351,7 +362,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson(c),
+            await readJson<ShipFulfillmentRequest>(c),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("fulfillment", fulfillment));

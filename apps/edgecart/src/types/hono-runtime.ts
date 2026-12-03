@@ -28,5 +28,5 @@ export type HonoRuntimeVariables = {
 
 export type HonoRuntimeContext = {
     Variables: HonoRuntimeVariables;
-    Bindings: CloudflareEnv;
+    Bindings: Env;
 };

@@ -1,13 +1,16 @@
 import {
   CommerceError,
-  expectObject,
   requiredString,
   optionalEnum,
   PRICE_RULE_OPERATORS,
 } from "@edgecart/commerce-core";
-import type { PriceRuleOperator } from "@edgecart/commerce-core";
+import type {
+  MetadataValue,
+  PriceRuleOperator,
+} from "@edgecart/commerce-core";
 import { parseOptionalInteger } from "./_shared";
 import type { ParsedRule, ParsedPriceListRule } from "./_shared";
+import { assertRequestObject } from "../_request";
 
 /**
  * Attributes supported by Medusa-compatible price rules. Unknown attributes
@@ -43,6 +46,31 @@ export interface PriceRuleInput {
 export interface PriceListRuleInput {
   attribute: string;
   value: string;
+}
+
+/** One entry of a price `rules` payload. All fields are untrusted/optional. */
+export interface PriceRuleRequest {
+  attribute?: string;
+  value?: string;
+  operator?: PriceRuleOperator;
+  priority?: number;
+}
+
+/** One entry of a price-list `rules` array payload. */
+export interface PriceListRuleRequest {
+  attribute?: string;
+  value?: string | string[];
+}
+
+/**
+ * Price-list `rules` may also be an object keyed by supported attribute. The
+ * supported set is closed, so the object form has a concrete shape.
+ */
+export interface PriceListRulesObjectRequest {
+  "region.id"?: string | string[];
+  currency_code?: string | string[];
+  "customer.id"?: string | string[];
+  "customer.groups.id"?: string | string[];
 }
 
 /**
@@ -174,7 +202,7 @@ export function evaluatePriceRules(
  */
 export function parsePriceListRuleValues(value: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(value);
+    const parsed: MetadataValue = JSON.parse(value);
     if (Array.isArray(parsed)) {
       return parsed.filter(
         (item): item is string => typeof item === "string"
@@ -239,7 +267,9 @@ export function evaluatePriceListRules(
  * Validates a price create/update `rules` payload. Exported so the
  * write-time attribute rejection can be exercised without D1.
  */
-export function parsePriceRules(value: unknown): ParsedRule[] {
+export function parsePriceRules(
+  value: PriceRuleRequest[] | null | undefined
+): ParsedRule[] {
   if (value === undefined || value === null) {
     return [];
   }
@@ -248,16 +278,15 @@ export function parsePriceRules(value: unknown): ParsedRule[] {
   }
 
   return value.map((item, index) => {
-    const rule = expectObject(item, `rules[${index}]`);
-    const attribute = requiredString(rule, "attribute", { maxLength: 100 });
+    assertRequestObject(item, `rules[${index}]`);
+    const attribute = requiredString(item, "attribute", { maxLength: 100 });
     assertSupportedRuleAttribute(attribute);
-    const operator =
-      optionalEnum(rule, "operator", PRICE_RULE_OPERATORS) ?? "eq";
-    const priority = parseOptionalInteger(rule, "priority") ?? 0;
+    const operator = optionalEnum(item, "operator", PRICE_RULE_OPERATORS) ?? "eq";
+    const priority = parseOptionalInteger(item, "priority") ?? 0;
 
     return {
       attribute,
-      value: requiredString(rule, "value", { maxLength: 200 }),
+      value: requiredString(item, "value", { maxLength: 200 }),
       operator,
       priority,
     };
@@ -268,17 +297,23 @@ export function parsePriceRules(value: unknown): ParsedRule[] {
  * Validates a price-list create/update `rules` payload. Exported so the
  * write-time attribute rejection can be exercised without D1.
  */
-export function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
+export function parsePriceListRules(
+  value:
+    | PriceListRuleRequest[]
+    | PriceListRulesObjectRequest
+    | null
+    | undefined
+): ParsedPriceListRule[] {
   if (value === undefined || value === null) {
     return [];
   }
 
   if (Array.isArray(value)) {
     return value.map((item, index) => {
-      const rule = expectObject(item, `rules[${index}]`);
-      const attribute = requiredString(rule, "attribute", { maxLength: 100 });
+      assertRequestObject(item, `rules[${index}]`);
+      const attribute = requiredString(item, "attribute", { maxLength: 100 });
       assertSupportedRuleAttribute(attribute);
-      const raw = rule.value;
+      const raw = item.value;
       const values = Array.isArray(raw)
         ? raw.map((entry, entryIndex) => {
             if (typeof entry !== "string" || entry.trim() === "") {
@@ -289,27 +324,49 @@ export function parsePriceListRules(value: unknown): ParsedPriceListRule[] {
             }
             return entry.trim();
           })
-        : [requiredString(rule, "value", { maxLength: 200 })];
+        : [requiredString(item, "value", { maxLength: 200 })];
 
       return { attribute, value: values };
     });
   }
 
-  const object = expectObject(value, "rules");
-  return Object.entries(object).map(([attribute, raw]) => {
+  assertRequestObject(value, "rules");
+  const object = value;
+  const parsed: ParsedPriceListRule[] = [];
+
+  for (const attribute of Object.keys(object)) {
     assertSupportedRuleAttribute(attribute);
+    const raw = priceListRuleObjectValue(object, attribute);
     if (typeof raw === "string") {
-      return { attribute, value: [raw] };
+      parsed.push({ attribute, value: [raw] });
+      continue;
     }
-    if (
-      !Array.isArray(raw) ||
-      raw.some((item) => typeof item !== "string")
-    ) {
+    if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
       throw new CommerceError(
         "invalid_data",
         `rules.${attribute} must be a string or an array of strings`
       );
     }
-    return { attribute, value: raw as string[] };
-  });
+    parsed.push({ attribute, value: raw });
+  }
+
+  return parsed;
+}
+
+function priceListRuleObjectValue(
+  object: PriceListRulesObjectRequest,
+  attribute: string
+): string | string[] | undefined {
+  switch (attribute) {
+    case "region.id":
+      return object["region.id"];
+    case "currency_code":
+      return object.currency_code;
+    case "customer.id":
+      return object["customer.id"];
+    case "customer.groups.id":
+      return object["customer.groups.id"];
+    default:
+      return undefined;
+  }
 }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
 import app from "../../apps/edgecart/src/server/app.ts";
-import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import type { CommerceDatabase, PluginPublisherDTO } from "../../packages/commerce-core/src/index.ts";
 import {
   parsePluginManifest,
   type PluginManifest,
@@ -10,8 +10,14 @@ import {
 import {
   installPluginRelease,
   publishPluginRelease,
+  type AdminInteractionRpcInput,
 } from "../../packages/plugin-runtime/src/index.ts";
+import type {
+  AdminBlockResponse,
+  AdminInteraction,
+} from "../../packages/plugin-blocks/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
+import type { MetadataValue } from "../../packages/commerce/src/index.ts";
 
 const PASSWORD = "{{SECRET_eadminhttp}}";
 const OWNER_EMAIL = "plugin-admin-owner@example.com";
@@ -113,21 +119,27 @@ beforeEach(async () => {
   installId = installation.id;
 });
 
+type KernelCall = AdminInteractionRpcInput & { interaction: AdminInteraction };
+
 interface FakeKernel {
-  calls: unknown[];
-  invokeAdminInteraction: (input: unknown) => Promise<unknown>;
+  calls: KernelCall[];
+  invokeAdminInteraction(input: AdminInteractionRpcInput): Promise<string>;
 }
 
 function fakeKernel(): FakeKernel {
-  const calls: unknown[] = [];
+  const calls: KernelCall[] = [];
   return {
     calls,
     async invokeAdminInteraction(input) {
-      calls.push(input);
-      return {
+      // The route serializes the validated interaction; the kernel parses it,
+      // so the fake records the parsed form for assertions.
+      const interaction: AdminInteraction = JSON.parse(input.interactionJson);
+      calls.push({ ...input, interaction });
+      const response: AdminBlockResponse = {
         blocks: [{ type: "header", text: "Console" }],
         toast: { type: "success", message: "Loaded" },
       };
+      return JSON.stringify(response);
     },
   };
 }
@@ -135,9 +147,11 @@ function fakeKernel(): FakeKernel {
 function bindings(
   kernel: FakeKernel,
   platformAdminEmails?: string
-): CloudflareEnv {
+): Env {
   return {
-    ...(env as unknown as CloudflareEnv),
+    ...env,
+    // The app only calls `invokeAdminInteraction`; the rest of the kernel
+    // Service surface is never exercised by this test double.
     PLUGIN_KERNEL: kernel as never,
     ...(platformAdminEmails === undefined
       ? {}
@@ -145,9 +159,9 @@ function bindings(
   };
 }
 
-function postAdmin(
+async function postAdmin(
   path: string,
-  body: unknown,
+  body: MetadataValue,
   options: {
     kernel?: FakeKernel;
     cookie?: string;
@@ -161,7 +175,7 @@ function postAdmin(
     "x-store-id": storeId,
   });
   if (options.origin) headers.set("Origin", options.origin);
-  return app.request(
+  return await app.request(
     `http://localhost/api${path}`,
     {
       method: "POST",
@@ -205,7 +219,7 @@ describe("plugin admin console HTTP API", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = (await response.json()) as {
-      plugin_admin: { blocks: unknown[]; toast: unknown };
+      plugin_admin: AdminBlockResponse;
     };
     expect(body.plugin_admin.blocks).toHaveLength(1);
     expect(body.plugin_admin.toast).toEqual({
@@ -332,7 +346,7 @@ describe("plugin admin console HTTP API", () => {
         body: JSON.stringify({ type: "page_load", page: "overview" }),
       },
       {
-        ...(env as unknown as CloudflareEnv),
+        ...env,
         PLUGIN_KERNEL: undefined,
       }
     );
@@ -358,7 +372,7 @@ describe("plugin admin console HTTP API", () => {
       bindings(fakeKernel(), OWNER_EMAIL)
     );
     expect(allowed.status).toBe(200);
-    const body = (await allowed.json()) as { publishers: unknown[] };
+    const body = (await allowed.json()) as { publishers: PluginPublisherDTO[] };
     expect(body.publishers).toEqual([]);
   });
 });

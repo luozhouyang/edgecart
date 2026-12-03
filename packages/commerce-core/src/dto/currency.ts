@@ -1,5 +1,5 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { currency } from "../schema/currency";
+import type { currency } from "../schemas/currency";
 
 export type CurrencyRow = InferSelectModel<typeof currency>;
 

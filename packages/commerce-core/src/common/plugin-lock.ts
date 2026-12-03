@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { CommerceDatabase } from "../db";
 import { CommerceError } from "./errors";
 import { appliedRowCount } from "./rows";
-import { pluginStoreLock } from "../schema/plugin";
+import { pluginStoreLock } from "../schemas/plugin";
 
 const LOCK_LEASE_MS = 60_000;
 const LOCK_RENEW_MS = 20_000;

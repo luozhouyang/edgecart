@@ -23,7 +23,7 @@ function CartPage() {
   const [promoCode, setPromoCode] = useState("");
   const [promoPending, setPromoPending] = useState(false);
 
-  async function run(action: () => Promise<unknown>, lineId?: string) {
+  async function run<T>(action: () => Promise<T>, lineId?: string) {
     setError("");
     setPendingLine(lineId ?? "cart");
     try {

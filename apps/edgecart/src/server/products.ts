@@ -8,6 +8,7 @@ import {
     buildFilterConditions,
     createProductForStore,
     createVariantForStore,
+    type CreateProductRequest,
     deletedResponse,
     deleteProductForStore,
     deleteVariantForStore,
@@ -20,6 +21,8 @@ import {
     updateProductForStore,
     updateVariantForStore,
     type ProductStatus,
+    type UpdateProductRequest,
+    type VariantRequest,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -103,7 +106,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<CreateProductRequest>(c);
         const product = await createProductForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -132,7 +135,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<UpdateProductRequest>(c);
         const product = await updateProductForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -162,7 +165,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<VariantRequest>(c);
         const variant = await createVariantForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -178,7 +181,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson(c);
+        const body = await readJson<VariantRequest>(c);
         const variant = await updateVariantForStore(
             c.get("db"),
             c.get("storeId")!,

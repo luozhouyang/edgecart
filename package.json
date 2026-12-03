@@ -10,27 +10,36 @@
     "build": "pnpm --filter edgecart build",
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
-    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" --filter \"./packages/merchant-*\" --filter \"./packages/*-api\" --filter \"./packages/marketplace-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter @edgecart/plugin-assets typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
+    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" --filter \"./packages/merchant-*\" --filter \"./packages/*-api\" --filter \"./packages/marketplace-*\" --filter \"./packages/contract\" --filter \"./packages/api-schemas\" --filter \"./packages/infra\" --filter \"./packages/theme-sdk\" --filter \"./packages/theme-package\" --filter \"./packages/theme-renderer\" --filter \"./packages/theme-runtime\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter @edgecart/plugin-assets typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
     "test": "vitest run --config vitest.unit.config.mts",
-    "test:cli": "pnpm --filter @edgecart/plugin-cli test",
+    "test:cli": "pnpm --filter @edgecart/plugin-cli test && pnpm --filter @edgecart/theme-cli test",
     "test:integration": "vitest run --config vitest.workers.config.mts",
-    "test:all": "pnpm test && pnpm test:cli && pnpm test:integration",
+    "test:boundaries": "node scripts/check-package-boundaries.mjs",
+    "test:all": "pnpm test && pnpm test:cli && pnpm test:integration && pnpm test:boundaries",
     "ba:generate": "pnpm --filter edgecart ba:generate",
     "stripe:listen": "stripe listen --events payment_intent.amount_capturable_updated,payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.created,refund.updated,refund.failed --forward-to http://localhost:3000/api/payments/webhooks/stripe",
     "db:generate": "pnpm --filter edgecart db:generate",
     "db:migrate:local": "pnpm --filter edgecart db:migrate:local",
     "db:migrate:remote": "pnpm --filter edgecart db:migrate:remote",
+    "theme:validate": "node --experimental-strip-types packages/theme-cli/bin/edgecart-theme.mjs validate",
+    "theme:pack": "node --experimental-strip-types packages/theme-cli/bin/edgecart-theme.mjs pack",
     "plugin:dev": "pnpm --filter @edgecart/plugin-kernel dev",
     "plugin:dry-run": "pnpm --filter @edgecart/plugin-kernel dry-run",
     "plugin-assets:dev": "pnpm --filter @edgecart/plugin-assets dev",
-    "plugin-assets:dry-run": "pnpm --filter @edgecart/plugin-assets dry-run"
+    "plugin-assets:dry-run": "pnpm --filter @edgecart/plugin-assets dry-run",
+    "typecheck:tests": "tsc --noEmit -p tests/tsconfig.json"
   },
   "keywords": [],
   "author": "",
   "license": "",
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.9.2",
-    "drizzle-orm": "^0.44.6",
-    "vitest": "^4.1.12"
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.2.0",
+    "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.2",
+    "react": "^19.2.0",
+    "vitest": "^4.1.12",
+    "typescript": "^5"
   }
 }

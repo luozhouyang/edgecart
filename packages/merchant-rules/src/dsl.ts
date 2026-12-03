@@ -1,5 +1,25 @@
-import { CommerceError, type CartDTO, type CartLineItemDTO } from "@edgecart/commerce-core";
+import {
+  CommerceError,
+  type CartDTO,
+  type CartLineItemDTO,
+  type LineDiscountPercentAction,
+  type MerchantRule,
+  type MerchantRuleAction,
+  type MerchantRuleConditions,
+  type MerchantRuleDocument,
+} from "@edgecart/commerce-core";
 import type { HostCartAdjustment } from "@edgecart/commerce-cart";
+
+export type {
+  BlockCheckoutAction,
+  LineDiscountPercentAction,
+  MerchantRule,
+  MerchantRuleAction,
+  MerchantRuleConditions,
+  MerchantRuleDocument,
+  OrderDiscountAmountAction,
+  OrderDiscountPercentAction,
+} from "@edgecart/commerce-core";
 
 /**
  * Merchant rule DSL (P5).
@@ -27,7 +47,31 @@ export class MerchantRuleError extends CommerceError {
   }
 }
 
-export interface MerchantRuleConditions {
+export interface ParsedMerchantRuleDocument extends MerchantRuleDocument {
+  /** Canonical `{rules: [...]}` JSON used for the 32KB size bound. */
+  serialized: string;
+}
+
+/**
+ * Untrusted rule document input. Every field is optional because the body is
+ * validated at runtime; objects are otherwise shaped like {@link
+ * MerchantRuleDocument}.
+ */
+export interface MerchantRuleDocumentInput {
+  rules?: MerchantRuleInput[];
+}
+
+/** Untrusted rule input; every field is optional. */
+export interface MerchantRuleInput {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  when?: MerchantRuleConditionsInput;
+  then?: MerchantRuleActionInput;
+}
+
+/** Untrusted `when` input; every field is optional. */
+export interface MerchantRuleConditionsInput {
   currency_code?: string;
   subtotal_min?: number;
   subtotal_max?: number;
@@ -37,53 +81,15 @@ export interface MerchantRuleConditions {
   variant_ids?: string[];
 }
 
-export interface OrderDiscountPercentAction {
-  type: "order_discount_percent";
-  percent: number;
+/** Untrusted `then` input; every field is optional. */
+export interface MerchantRuleActionInput {
+  type?: string;
+  percent?: number;
+  amount_minor?: number;
   code?: string;
-}
-
-export interface OrderDiscountAmountAction {
-  type: "order_discount_amount";
-  amount_minor: number;
-  code?: string;
-}
-
-export interface LineDiscountPercentAction {
-  type: "line_discount_percent";
-  percent: number;
   product_ids?: string[];
   variant_ids?: string[];
-  code?: string;
-}
-
-export interface BlockCheckoutAction {
-  type: "block_checkout";
-  reason: string;
-}
-
-export type MerchantRuleAction =
-  | OrderDiscountPercentAction
-  | OrderDiscountAmountAction
-  | LineDiscountPercentAction
-  | BlockCheckoutAction;
-
-export interface MerchantRule {
-  id: string;
-  name?: string;
-  /** Normalized at parse time; defaults to true. */
-  enabled: boolean;
-  when: MerchantRuleConditions;
-  then: MerchantRuleAction;
-}
-
-export interface MerchantRuleDocument {
-  rules: MerchantRule[];
-}
-
-export interface ParsedMerchantRuleDocument extends MerchantRuleDocument {
-  /** Canonical `{rules: [...]}` JSON used for the 32KB size bound. */
-  serialized: string;
+  reason?: string;
 }
 
 export interface MerchantRuleDrop {
@@ -134,15 +140,15 @@ function fail(path: string, message: string): never {
   throw new MerchantRuleError(`${path} ${message}`);
 }
 
-function objectAt(value: unknown, path: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+function objectAt<T extends object>(value: T, path: string): T {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
     fail(path, "must be an object");
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function assertKnownKeys(
-  value: Record<string, unknown>,
+  value: object,
   allowed: Set<string>,
   path: string
 ): void {
@@ -157,9 +163,9 @@ function charLength(value: string): number {
   return [...value].length;
 }
 
-function readString(
-  value: Record<string, unknown>,
-  field: string,
+function readString<T extends object, K extends keyof T & string>(
+  value: T,
+  field: K,
   path: string,
   maxChars: number,
   minChars = 0
@@ -181,9 +187,9 @@ function readString(
   return raw;
 }
 
-function readNonNegativeInteger(
-  value: Record<string, unknown>,
-  field: string,
+function readNonNegativeInteger<T extends object, K extends keyof T & string>(
+  value: T,
+  field: K,
   path: string
 ): number | undefined {
   const raw = value[field];
@@ -200,9 +206,9 @@ function readNonNegativeInteger(
   return raw;
 }
 
-function readPositiveInteger(
-  value: Record<string, unknown>,
-  field: string,
+function readPositiveInteger<T extends object, K extends keyof T & string>(
+  value: T,
+  field: K,
   path: string
 ): number {
   const raw = value[field];
@@ -216,8 +222,8 @@ function readPositiveInteger(
   return raw;
 }
 
-function readPercent(
-  value: Record<string, unknown>,
+function readPercent<T extends { percent?: number }>(
+  value: T,
   path: string
 ): number {
   const raw = value.percent;
@@ -232,9 +238,9 @@ function readPercent(
   return raw;
 }
 
-function readStringArray(
-  value: Record<string, unknown>,
-  field: string,
+function readStringArray<T extends object, K extends keyof T & string>(
+  value: T,
+  field: K,
   path: string
 ): string[] | undefined {
   const raw = value[field];
@@ -247,16 +253,21 @@ function readStringArray(
   if (raw.length > 50) {
     fail(`${path}.${field}`, "must contain at most 50 entries");
   }
+  const entries: string[] = [];
   for (let index = 0; index < raw.length; index += 1) {
     const entry = raw[index];
     if (typeof entry !== "string" || entry.length === 0) {
       fail(`${path}.${field}[${index}]`, "must be a non-empty string");
     }
+    entries.push(entry);
   }
-  return [...(raw as string[])];
+  return entries;
 }
 
-function parseConditions(value: unknown, path: string): MerchantRuleConditions {
+function parseConditions(
+  value: MerchantRuleConditionsInput,
+  path: string
+): MerchantRuleConditions {
   const raw = objectAt(value, path);
   assertKnownKeys(raw, WHEN_KEYS, path);
 
@@ -305,16 +316,23 @@ function parseConditions(value: unknown, path: string): MerchantRuleConditions {
   return conditions;
 }
 
-function parseAction(value: unknown, path: string): MerchantRuleAction {
+function isActionType(value: string): value is MerchantRuleAction["type"] {
+  return Object.prototype.hasOwnProperty.call(ACTION_KEYS, value);
+}
+
+function parseAction(
+  value: MerchantRuleActionInput,
+  path: string
+): MerchantRuleAction {
   const raw = objectAt(value, path);
   const type = raw.type;
   if (typeof type !== "string") {
     fail(`${path}.type`, "must be a string");
   }
-  if (!Object.prototype.hasOwnProperty.call(ACTION_KEYS, type)) {
+  if (!isActionType(type)) {
     fail(`${path}.type`, `must be one of: ${Object.keys(ACTION_KEYS).join(", ")}`);
   }
-  const actionType = type as MerchantRuleAction["type"];
+  const actionType = type;
   assertKnownKeys(raw, ACTION_KEYS[actionType], path);
 
   switch (actionType) {
@@ -359,7 +377,7 @@ function parseAction(value: unknown, path: string): MerchantRuleAction {
   }
 }
 
-function parseRule(value: unknown, path: string): MerchantRule {
+function parseRule(value: MerchantRuleInput, path: string): MerchantRule {
   const raw = objectAt(value, path);
   assertKnownKeys(raw, RULE_KEYS, path);
 
@@ -409,7 +427,7 @@ function parseRule(value: unknown, path: string): MerchantRule {
  * malformed discriminants all raise {@link MerchantRuleError}.
  */
 export function parseMerchantRuleDocument(
-  input: unknown
+  input: MerchantRuleDocumentInput
 ): ParsedMerchantRuleDocument {
   const raw = objectAt(input, "document");
   assertKnownKeys(raw, new Set(["rules"]), "document");
@@ -451,7 +469,9 @@ export function parseMerchantRuleDocument(
  * Accepts either the full document or a bare rule array at API boundaries.
  * Both shapes are normalized through the same strict parser.
  */
-export function parseMerchantRuleList(input: unknown): MerchantRule[] {
+export function parseMerchantRuleList(
+  input: MerchantRuleDocumentInput | MerchantRuleInput[]
+): MerchantRule[] {
   return parseMerchantRuleDocument(
     Array.isArray(input) ? { rules: input } : input
   ).rules;

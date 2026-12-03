@@ -17,6 +17,14 @@
       "migrations_dir": "drizzle/migrations"
     }
   ],
+  // Product image uploads. Create the bucket before deploying:
+  // `wrangler r2 bucket create edgecart-uploads`.
+  "r2_buckets": [
+    {
+      "binding": "UPLOADS",
+      "bucket_name": "edgecart-uploads"
+    }
+  ],
   // Producer only: the cron/consumer lives in workers/outbox so queue
   // processing does not compete with request traffic. The queue and DLQ must
   // exist before a remote deploy; local dev emulates them.

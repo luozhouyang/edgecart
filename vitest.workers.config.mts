@@ -48,6 +48,8 @@ export default defineConfig({
           // Mirrors wrangler.jsonc so queue producer/consumer code paths can be
           // exercised with the real binding shape.
           queueProducers: { OUTBOX_QUEUE: "edgecart-outbox" },
+          // Product image uploads (the routes fail closed when unbound).
+          r2Buckets: { UPLOADS: "edgecart-uploads" },
           // Email Sending is emulated locally: the outbox worker's confirmation
           // emails are captured instead of delivered.
           email: {

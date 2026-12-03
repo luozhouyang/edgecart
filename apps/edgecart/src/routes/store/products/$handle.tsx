@@ -35,7 +35,7 @@ function variantPrice(
 
 function ProductDetailPage() {
   const { handle } = Route.useParams();
-  const { config, request, currencyCode } = useStorefront();
+  const { config, request, currencyCode, locale } = useStorefront();
   const { addItem } = useStorefrontCart();
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
     null
@@ -48,7 +48,7 @@ function ProductDetailPage() {
   const regionId = config.default_region?.id;
 
   const { data, error: loadError, isLoading } = useSWR<StorefrontProductList>(
-    ["storefront-product", handle, regionId],
+    ["storefront-product", handle, regionId, locale],
     () => {
       const query = new URLSearchParams({ handle, limit: "1" });
       if (regionId) {

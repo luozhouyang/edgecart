@@ -1,15 +1,16 @@
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { Link, Outlet } from "@tanstack/react-router";
-import { ShoppingBag, Store } from "lucide-react";
+import { ShoppingBag, Store, UserRound } from "lucide-react";
 
 /**
  * Shared storefront chrome. Cart count comes from the same SWR key the cart
  * page reads, so updating a quantity anywhere refreshes the badge.
  */
 export function StorefrontShell() {
-  const { config } = useStorefront();
+  const { config, locale, setLocale } = useStorefront();
   const { cart } = useStorefrontCart();
+  const locales = config.supported_locales ?? [];
   const itemCount =
     cart?.items.reduce((total, item) => total + item.quantity, 0) ?? 0;
 
@@ -30,12 +31,33 @@ export function StorefrontShell() {
             <span>{config.store.name}</span>
           </Link>
 
-          <nav className="flex items-center gap-5 text-sm">
+          <nav className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 text-sm">
+            {locales.length > 1 && (
+              <select
+                value={locale ?? locales[0]}
+                onChange={(event) => setLocale(event.target.value)}
+                aria-label="Language"
+                className="h-8 rounded-md border bg-transparent px-2 text-xs text-muted-foreground"
+              >
+                {locales.map((code) => (
+                  <option key={code} value={code}>
+                    {code.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            )}
             <Link
               to="/store"
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
               Products
+            </Link>
+            <Link
+              to="/store/account"
+              className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <UserRound className="h-4 w-4" />
+              Account
             </Link>
             <Link
               to="/store/cart"

@@ -228,6 +228,7 @@
     "EmailDeliveryStatus",
     "EmailTemplate",
     "enqueueOrderConfirmationEmail",
+    "ensureCustomerForAuthUser",
     "ensureDefaultSalesChannel",
     "ensurePriceSetForVariant",
     "entityResponse",

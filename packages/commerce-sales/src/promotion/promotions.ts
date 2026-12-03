@@ -23,6 +23,7 @@ import {
   APPLICATION_TARGET_TYPES,
   APPLICATION_ALLOCATIONS,
   PROMOTION_RULE_OPERATORS,
+  outboxEvent,
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
@@ -111,6 +112,23 @@ export async function createPromotionForStore(
       })
     );
   }
+
+  statements.push(
+    db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId,
+      eventType: "promotion.created",
+      aggregateType: "promotion",
+      aggregateId: id,
+      payload: {
+        id,
+        code: input.code ?? null,
+        status: input.status,
+        is_automatic: input.isAutomatic,
+        campaign_id: input.campaignId ?? null,
+      },
+    })
+  );
 
   try {
     await db.batch(statements as never);
@@ -289,6 +307,26 @@ export async function updatePromotionForStore(
       ),
   ];
 
+  statements.push(
+    db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId,
+      eventType: "promotion.updated",
+      aggregateType: "promotion",
+      aggregateId: id,
+      payload: {
+        id,
+        code: input.code !== undefined ? input.code : existing.code,
+        status: input.status ?? existing.status,
+        is_automatic: input.isAutomatic ?? existing.is_automatic,
+        campaign_id:
+          input.campaignId !== undefined
+            ? input.campaignId
+            : existing.campaign_id,
+      },
+    })
+  );
+
   if (input.applicationMethod) {
     const method =
       existing.application_method &&
@@ -349,10 +387,20 @@ export async function deletePromotionForStore(
   id: string
 ): Promise<void> {
   await getPromotionForStore(db, storeId, id);
-  await db
-    .update(promotion)
-    .set({ deletedAt: new Date() })
-    .where(and(eq(promotion.id, id), eq(promotion.storeId, storeId)));
+  await db.batch([
+    db
+      .update(promotion)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(promotion.id, id), eq(promotion.storeId, storeId))),
+    db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId,
+      eventType: "promotion.deleted",
+      aggregateType: "promotion",
+      aggregateId: id,
+      payload: { id },
+    }),
+  ] as never);
 }
 
 export async function createPromotionRuleForStore(

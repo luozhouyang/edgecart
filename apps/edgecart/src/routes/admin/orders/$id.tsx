@@ -1,4 +1,5 @@
 import { FulfillmentPanel } from "@/components/admin/fulfillment-panel";
+import { OrderChangesPanel } from "@/components/admin/order-changes-panel";
 import {
   PluginBlocks,
   readPluginAdmin,
@@ -219,6 +220,7 @@ function OrderDetailPage() {
             onChanged={refresh}
           />
           <FulfillmentPanel order={order} onChanged={refresh} />
+          <OrderChangesPanel order={order} onChanged={refresh} />
         </section>
       </div>
 

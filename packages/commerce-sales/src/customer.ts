@@ -66,6 +66,92 @@ export async function getCustomerIdByAuthUserForStore(
   return row?.id ?? null;
 }
 
+/**
+ * Resolve or create the buyer record for a signed-in Better Auth user.
+ *
+ * A customer created by an admin before the buyer signed up is linked by
+ * email when it has no auth user yet. An existing link to another auth user
+ * is never overwritten.
+ */
+export async function ensureCustomerForAuthUser(
+  db: CommerceDatabase,
+  storeId: string,
+  input: {
+    authUserId: string;
+    email?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+  }
+): Promise<CustomerDTO> {
+  const existingId = await getCustomerIdByAuthUserForStore(
+    db,
+    storeId,
+    input.authUserId
+  );
+  if (existingId) {
+    return await getCustomerById(db, storeId, existingId);
+  }
+
+  const email = normalizeEmail(input.email ?? undefined);
+  if (email) {
+    const [byEmail] = await db
+      .select({ id: customer.id, authUserId: customer.authUserId })
+      .from(customer)
+      .where(
+        and(
+          eq(customer.storeId, storeId),
+          eq(customer.email, email),
+          isNull(customer.deletedAt)
+        )
+      )
+      .limit(1);
+
+    if (byEmail) {
+      if (byEmail.authUserId && byEmail.authUserId !== input.authUserId) {
+        throw new CommerceError(
+          "conflict",
+          "This email is linked to another account",
+          "customer_email_linked"
+        );
+      }
+      return await updateCustomerForStore(db, storeId, byEmail.id, {
+        auth_user_id: input.authUserId,
+        has_account: true,
+        ...(input.firstName ? { first_name: input.firstName } : {}),
+        ...(input.lastName ? { last_name: input.lastName } : {}),
+      });
+    }
+  }
+
+  try {
+    return await createCustomerForStore(
+      db,
+      storeId,
+      {
+        email,
+        has_account: true,
+        auth_user_id: input.authUserId,
+        ...(input.firstName ? { first_name: input.firstName } : {}),
+        ...(input.lastName ? { last_name: input.lastName } : {}),
+      },
+      input.authUserId
+    );
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      // A concurrent request created the same buyer link first.
+      const racedId = await getCustomerIdByAuthUserForStore(
+        db,
+        storeId,
+        input.authUserId
+      );
+      if (racedId) {
+        return await getCustomerById(db, storeId, racedId);
+      }
+    }
+    throw error;
+  }
+}
+
 export async function listCustomersForStore(
   db: CommerceDatabase,
   storeId: string,

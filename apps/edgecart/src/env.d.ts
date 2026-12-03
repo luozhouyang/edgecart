@@ -105,6 +105,8 @@ interface PluginKernelBinding {
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    /** Product image uploads. Missing binding disables the upload routes. */
+    UPLOADS?: R2Bucket;
     BETTER_AUTH_SECRET: string;
     BETTER_AUTH_URL: string;
     /** Comma-separated browser origins allowed to call the API (CORS + Better Auth). */

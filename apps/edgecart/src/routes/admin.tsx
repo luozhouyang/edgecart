@@ -8,13 +8,18 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import {
+  BadgePercent,
+  FolderTree,
   KeyRound,
   LayoutDashboard,
+  Package,
   Puzzle,
   ShoppingBag,
   SlidersHorizontal,
   Store,
   ReceiptText,
+  Truck,
+  Users,
 } from "lucide-react";
 
 export const Route = createFileRoute("/admin")({
@@ -40,7 +45,7 @@ function AdminLayout() {
           <StoreSelector />
         </div>
 
-        <nav className="flex-1 space-y-1 p-4">
+        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
           <Link
             to="/admin"
             activeOptions={{ exact: true }}
@@ -57,6 +62,46 @@ function AdminLayout() {
           >
             <ReceiptText className="h-4 w-4" />
             Orders
+          </Link>
+          <Link
+            to="/admin/products"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Package className="h-4 w-4" />
+            Products
+          </Link>
+          <Link
+            to="/admin/categories"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <FolderTree className="h-4 w-4" />
+            Catalog
+          </Link>
+          <Link
+            to="/admin/customers"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Users className="h-4 w-4" />
+            Customers
+          </Link>
+          <Link
+            to="/admin/promotions"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <BadgePercent className="h-4 w-4" />
+            Promotions
+          </Link>
+          <Link
+            to="/admin/fulfillment"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Truck className="h-4 w-4" />
+            Shipping &amp; tax
           </Link>
           <Link
             to="/admin/plugins"

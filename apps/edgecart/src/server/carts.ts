@@ -1,5 +1,8 @@
 import { readJson } from "@/server/http";
-import { resolveCustomer } from "@/server/middlewares/customer";
+import {
+    resolveCustomer,
+    resolveOrCreateCustomer,
+} from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import {
@@ -72,13 +75,23 @@ router.use("/store/carts/*", requirePublishableKey);
 router.use("/store/carts", requirePublishableKey);
 router.use("/store/orders/*", requirePublishableKey);
 
-router.post("/store/carts", async (c) => {
+router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
     const body = await readJson(c);
+    const customerId = c.get("customerId");
+    // A signed-in buyer's cart is linked at creation so checkout copies the
+    // customer onto the order. The session decides the identity.
+    const input =
+        customerId &&
+        body &&
+        typeof body === "object" &&
+        !Array.isArray(body)
+            ? { ...(body as Record<string, unknown>), customer_id: customerId }
+            : body;
     const cart = await createCartForStore(
         c.get("db"),
         c.get("storeId")!,
         c.get("salesChannelIds")!,
-        body
+        input
     );
     return cartResponse(c, cart, 201);
 });
@@ -205,7 +218,7 @@ router.post(
     }
 );
 
-router.post("/store/carts/:id/complete", async (c) => {
+router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
     const storeId = c.get("storeId")!;
     const actor = (() => {
         const customerId = c.get("customerId");
@@ -227,14 +240,28 @@ router.post("/store/carts/:id/complete", async (c) => {
             requestPath: c.req.path,
             requestMethod: "POST",
             actorId: c.get("apiKeyId"),
-            prepareCart: (cart) =>
-                applyPluginCartHooks(c.env, {
+            prepareCart: async (cart) => {
+                let prepared = cart;
+                const customerId = c.get("customerId");
+                // Carts started as a guest (or before sign-in) are claimed by
+                // the signed-in buyer at completion. Never move a cart that
+                // already belongs to another customer.
+                if (customerId && !prepared.customer_id) {
+                    prepared = await setCartCustomer(
+                        c.get("db"),
+                        storeId,
+                        prepared.id,
+                        { customer_id: customerId }
+                    );
+                }
+                return applyPluginCartHooks(c.env, {
                     db: c.get("db"),
                     storeId,
                     requestId: c.get("requestId"),
                     actor,
-                    cart,
-                }),
+                    cart: prepared,
+                });
+            },
             validateCheckout: async ({ cart }) => {
                 // Merchant policy runs before plugin policy and both are
                 // fail-closed; a block stops the checkout before any write.

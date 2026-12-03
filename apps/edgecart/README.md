@@ -4,11 +4,13 @@ Single Cloudflare Worker application built with **TanStack Start**, **shadcn/ui 
 
 It serves both surfaces:
 
-- `/` — landing page; `/store/*` — storefront (products, cart, Stripe
-  checkout, guest order page); the shell renders on the server and the data
-  loads client-side over the storefront API
-- `/admin` — authenticated admin dashboard (dashboard, orders with
-  capture/refund, stores)
+- `/` — landing page; `/store/*` — storefront (search, categories and
+  collections, products, cart, Stripe checkout, customer account and guest
+  order page); the shell renders on the server and the data loads
+  client-side over the storefront API
+- `/admin` — authenticated admin dashboard (live metrics, orders with
+  capture/refund and returns, products and images, catalog structure,
+  customers, promotions, shipping/tax, stores)
 - `/api/*` — Hono commerce API and Better Auth routes
 
 ## Quick start
@@ -187,6 +189,9 @@ POST                /api/order-changes/:id/cancel
 GET/POST            /api/translations
 DELETE              /api/translations/:id
 GET                 /api/health
+GET                 /api/dashboard
+POST                /api/uploads
+GET                 /api/uploads/:storeId/:file
 GET                 /api/audit-logs
 GET                 /api/outbox-events
 POST                /api/outbox-events/drain
@@ -197,6 +202,10 @@ GET                 /api/store/categories
 GET                 /api/store/collections
 GET                 /api/store/regions
 GET                 /api/store/storefront
+POST/GET            /api/store/customer
+GET                 /api/store/customer/orders
+POST                /api/store/customer/addresses
+POST/DELETE         /api/store/customer/addresses/:id
 GET                 /api/orders
 GET/DELETE          /api/orders/:id
 POST                /api/orders/:id/cancel
@@ -235,6 +244,23 @@ Product responses include `options`, `images`, `tags`, `categories`,
 filtered out; every unique index is partial on `deleted_at is null`, so
 handles/SKUs can be reused.
 
+Product lists accept `q` for full-text search. The query is normalized to
+safe FTS5 terms, matched with the porter stemmer (so "boot" finds "boots")
+and the last token is a prefix, so incremental typing works. Admin and
+storefront lists share the same index, which covers title, subtitle,
+description and handle. D1 applies the FTS5 migration; existing products are
+backfilled and the triggers maintain the index for inserts, updates, soft
+deletes and restores.
+
+Product images can be uploaded through `POST /api/uploads` (admin session and
+`x-store-id`, raw binary body, PNG/JPEG/GIF/WebP/AVIF, 5 MiB maximum). The
+route checks the declared content type against the file signature, stores the
+object in the `UPLOADS` R2 bucket and returns a public
+`/api/uploads/:storeId/:file` URL with immutable caching. A deployment without
+the R2 binding returns `uploads_unavailable` instead of failing the product
+editor. Create the bucket once per account with
+`wrangler r2 bucket create edgecart-uploads`.
+
 GET responses support a Medusa-style `fields` selector:
 `fields=id,title`, `fields=id,variants.prices`, `fields=*variants`, or
 `fields=-metadata`. Unknown fields are dropped, and `count/offset/limit` are
@@ -244,7 +270,10 @@ always kept. Product and order lists accept filter operators such as
 and repeated `field[]` values). Storefront product reads apply translations
 when `x-medusa-locale` or `locale` is present; create them with
 `POST /api/translations` (`product` title/subtitle/description/handle or
-`product_variant` title).
+`product_variant` title). `/api/storefront-config` also returns the store's
+`supported_locales` (from `store_locale`), and the storefront renders a
+switcher that sends `x-medusa-locale` on catalog requests when more than one
+locale is configured.
 
 Inventory reservations are guarded in SQLite: `reservation_item` triggers
 reject inserts when `stocked_quantity - reserved_quantity` is insufficient
@@ -368,9 +397,9 @@ For local Stripe testing, put test-mode `STRIPE_SECRET_KEY`,
 second terminal. The script forwards payment-intent and refund events to
 `/api/payments/webhooks/stripe`. **Both keys must come from the same test
 sandbox**; a mismatched pair makes Payment Element fail with
-`client_secret does not match any associated PaymentIntent`. Integration notes
-are in `docs/plans/stripe-integration-plan.md` (the deployment model is one
-self-hosted store per Stripe account, so Connect/Invoicing are not used).
+`client_secret does not match any associated PaymentIntent`. The deployment
+model is one self-hosted store per Stripe account, so Connect/Invoicing are
+not used.
 
 ### Storefront checkout
 
@@ -386,6 +415,12 @@ the webhook for a moment if the intent is still processing, and then calls
 payment methods resume from `sessionStorage` when Stripe returns to
 `/store/checkout?payment_intent=...`. Guest orders are readable at
 `/store/order/:id` only with the `guest_token` from the completion response.
+
+Checkout also requires a shipping method whenever any line item is shippable
+(`requires_shipping`, snapshotted from the inventory item). A physical cart
+without a shipping method is rejected with `invalid_data`; digital-only carts
+and gift cards complete without one. This matches Medusa v2.23.1 and prevents
+a zero-shipping order for goods that need delivery.
 
 `/admin/orders` lists orders with status/payment/fulfillment filters and opens
 an order with its payment collection: capture (full or partial) and refund
@@ -459,6 +494,29 @@ strategy` accepts Medusa's `most_expensive_first` (default) or
 unfilled slots move to other eligible lines. The calculation is line-level, so
 large quantities do not allocate per-unit objects; cart lines are capped at
 10,000 units.
+
+Creating, updating or deleting a promotion, and creating or deleting a
+campaign, writes `promotion.created|updated|deleted` /
+`campaign.created|deleted` to the same outbox batch as the state change
+(Medusa v2.22.7 parity), so webhook subscribers observe discount changes
+without polling.
+
+`GET /api/dashboard` powers the admin overview: order and revenue counts for
+the current and previous 30 days, customer/product totals, a 14-day revenue
+series and recent orders. Order counts include every currency; revenue is
+summed from the current `order_summary` version in the store's default
+currency only, so canceled orders are excluded and mixed-currency amounts are
+never added together.
+
+Buyers can create a storefront account with the existing Better Auth flow.
+`POST /api/store/customer` links the signed-in auth user to a customer row in
+the publishable key's store (or claims an admin-created record with the same
+email); `GET /api/store/customer/orders` and the address endpoints are scoped
+to that customer. The storefront exposes this as `/store/account`. Carts
+created or completed by a signed-in buyer are linked to their customer
+automatically, so the resulting orders appear in the account; a signed-in
+buyer can also claim a guest order through `POST /api/store/orders/:id/claim`
+(the storefront UI does not call it yet).
 
 Returns, claims, and exchanges are staged as `order_change` records. Creating
 one stores the requested items and leaves the order untouched; confirming via
@@ -585,6 +643,17 @@ token, CORS surface or asset origin is required.
 
 Admin pages:
 
+- `/admin` — live dashboard (revenue/orders/customers/products, 14-day series,
+  recent orders).
+- `/admin/orders` — order list and detail with payment capture/refund,
+  fulfillment, and staged returns/claims/exchanges.
+- `/admin/products` and `/admin/products/<id>` — product list/editor, image
+  upload, variants and variant prices.
+- `/admin/categories` — categories and collections.
+- `/admin/customers` — customers and customer groups.
+- `/admin/promotions` — promotions and campaigns.
+- `/admin/fulfillment` — fulfillment sets, service zones, shipping options,
+  tax regions and rates.
 - `/admin/plugins` — install with a full-capability consent dialog, enable or
   disable, edit schema-driven settings, uninstall, view invocation logs, and
   open a plugin's console.
@@ -738,17 +807,18 @@ cannot answer fails `cart:calculate`/`checkout:validate` closed, as their hook
 contracts require.
 
 Remote deployment needs the Workers Paid plan for Dynamic Workers, R2 buckets
-`edgecart-plugin-bundles` and `edgecart-plugin-assets`, the `TOKEN_SECRET`
-secret on the kernel, `PLUGIN_ASSETS_ORIGIN` and `PLATFORM_ADMIN_EMAILS` on the
-app, `STOREFRONT_ORIGINS` on the assets Worker, and the remote D1 migration
-before deploying `edgecart-plugins` and `edgecart-plugin-assets`, then the
+`edgecart-plugin-bundles`, `edgecart-plugin-assets` and `edgecart-uploads`
+(product images), the `TOKEN_SECRET` secret on the kernel,
+`PLUGIN_ASSETS_ORIGIN` and `PLATFORM_ADMIN_EMAILS` on the app,
+`STOREFRONT_ORIGINS` on the assets Worker, and the remote D1 migration before
+deploying `edgecart-plugins` and `edgecart-plugin-assets`, then the
 app/outbox. Optionally set `PLUGIN_ENCRYPTION_KEY` on the kernel to decouple
 settings encryption from the token secret; during a rotation also set
 `PLUGIN_ENCRYPTION_KEY_PREVIOUS` to the old key(s) until stored settings are
 re-encrypted.
 Publishing a release verifies the R2 object's size and SHA-256 before it
-becomes installable. See `docs/plans/plugin-platform-operations.md` for the
-runbook and security invariants.
+becomes installable. The plugin platform runbook and its security invariants
+are maintained as local operator notes.
 
 ## Known limitations
 
@@ -769,6 +839,28 @@ runbook and security invariants.
 - Cart line prices are snapshotted when the line is added or updated, and when
   the cart customer or region changes. Other catalog or price-list changes do
   not retroactively reprice existing lines.
+- Product full-text search indexes the base title/subtitle/description/handle.
+  Storefront reads apply locale translations after the match, so a query in a
+  translated language only finds products whose base fields contain that
+  language; translated search is future work.
+- The admin dashboard's revenue headline is computed for the store's default
+  currency. Orders in other currencies are still counted in order totals but
+  are excluded from that revenue number, so it is never a mixed-currency sum.
+- Store locales are configured on the store record (one is set at creation);
+  the first configured locale is the storefront default, and there is no admin
+  page yet for adding or removing locales, so the storefront switcher appears
+  only when additional `store_locale` rows exist.
+- The admin catalog, customer and promotion pages cover list/create/delete;
+  editing those records (other than products) is still API-only.
+- The admin product editor creates prices and links existing inventory items;
+  creating inventory items/stock locations and editing stock levels still use
+  the commerce API (`/api/inventory-items`, `/api/stock-locations`).
+- Product images uploaded to R2 use a random UUID key and are served with
+  immutable caching. Replacing a product image does not delete the old object;
+  storage cleanup for orphaned uploads is not implemented.
+- Draft orders and arbitrary admin order editing are not implemented. Orders
+  are created by checkout; returns, claims and exchanges are managed as staged
+  order changes from the order page.
 - Storefront product pricing only resolves customer/group rules when the
   request carries a signed-in customer session; guest reads fail those rules
   closed.
@@ -792,23 +884,28 @@ runbook and security invariants.
   (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as
   `STRIPE_SECRET_KEY`; without both, order creation is blocked by the payment
   gate (zero-total carts still complete).
-- The admin order page covers payment capture/refund/cancellation and
+- The admin order page covers payment capture/refund/cancellation,
   fulfillment (create → ship with a tracking number → deliver, plus cancel
-  before shipping). Partial and repeated fulfillments are supported; the UI
-  offers "fulfill all open items".
+  before shipping) and staged returns/claims/exchanges. Partial and repeated
+  fulfillments are supported; the UI offers "fulfill all open items". Return
+  refunds from that panel record bookkeeping only; money is moved from the
+  payment panel with an explicit capture/refund.
 - Plugin registry operations are intentionally self-hosted/single-operator:
   store admins act as registry operators, so in a multi-store deployment any
   store admin can review/yank releases used by all stores. A public
   marketplace, per-publisher billing, percentage canaries and a separate
   platform-admin role are not implemented. Upgrades and rollbacks are
   consented full-release transitions; the kill switch is release yank.
-- Plugin `secret` settings are stored in the app D1 (at-rest encryption is not
-  implemented yet). They are write-only in the admin API and are never
-  serialized into an invocation. A plugin console can read its non-secret
+- Plugin `secret` settings are encrypted at rest in the app D1 (AES-256-GCM
+  with key ids; `PLUGIN_ENCRYPTION_KEY` with a `TOKEN_SECRET` fallback, plus a
+  previous-key ring for rotation). They are write-only in the admin API and
+  are never serialized into an invocation. A plugin console reads non-secret
   settings through the `settings` bridge; secrets come back as a redaction
   sentinel plus `secret_configured`, and an omitted/sentinel value preserves
-  the stored secret. Host-side egress injection for secret settings is future
-  work, so plugins never receive the stored secret value.
+  the stored secret. `ctx.http.fetch` can map a `secret_headers` name to a
+  secret setting for a declared `egressHosts` host; the host injects the
+  decrypted value into that outbound header only, so plugins never receive the
+  stored plaintext.
 - Plugin `httpFetch` rejects private, loopback, link-local, metadata, unique-
   local and IPv4-mapped destinations by URL literal. DNS rebinding cannot be
   detected inside Workers, so `allowedHosts` must still name hosts you trust.

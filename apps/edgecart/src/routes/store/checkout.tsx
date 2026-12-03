@@ -293,13 +293,17 @@ function CheckoutPage() {
         },
       });
 
-      const needsShipping = updated.items.some((item) => item.requires_shipping);
+      const needsShipping = updated.items.some(
+        (item) => item.requires_shipping && !item.is_giftcard
+      );
       if (needsShipping && updated.shipping_address) {
         const options = await loadShippingOptions(updated.id);
         if (options.length > 0) {
           setStep("shipping");
           return;
         }
+        setError("No shipping methods are available for this address.");
+        return;
       }
       await preparePayment(updated);
     } catch (err) {

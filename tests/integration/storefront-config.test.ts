@@ -9,6 +9,7 @@ import {
   resolveStorefrontConfig,
   store,
   storeCurrency,
+  storeLocale,
   storeMember,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
@@ -58,6 +59,28 @@ describe("resolveStorefrontConfig", () => {
     // The raw token is stored separately so later reads keep working.
     const second = await resolveStorefrontConfig(db);
     expect(second.publishable_key).toBe(config.publishable_key);
+  });
+
+  test("returns the store's configured locales for the switcher", async () => {
+    const { db, storeId } = await seedStorefront();
+    // Primary locale first: creation order must win over alphabetical order.
+    await db.insert(storeLocale).values([
+      {
+        id: "sloc_fr",
+        storeId,
+        localeCode: "fr-FR",
+        createdAt: new Date("2024-01-01T00:00:00Z"),
+      },
+      {
+        id: "sloc_en",
+        storeId,
+        localeCode: "en-US",
+        createdAt: new Date("2024-02-01T00:00:00Z"),
+      },
+    ]);
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.supported_locales).toEqual(["fr-FR", "en-US"]);
   });
 
   test("reports the store's default currency when no region exists", async () => {

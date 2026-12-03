@@ -1,0 +1,104 @@
+import { beforeEach, describe, expect, test } from "vitest";
+import { and, eq } from "drizzle-orm";
+
+import {
+  createCampaignForStore,
+  createPromotionForStore,
+  deleteCampaignForStore,
+  deletePromotionForStore,
+  outboxEvent,
+  store,
+  updatePromotionForStore,
+  type CommerceDatabase,
+} from "../../packages/commerce/src/index.ts";
+import { resetDatabase, testDb } from "./helpers";
+
+let db: CommerceDatabase;
+let storeId = "";
+
+beforeEach(async () => {
+  await resetDatabase();
+  db = testDb();
+  storeId = "str_promo_events";
+  await db.insert(store).values({
+    id: storeId,
+    name: "Promotion events",
+    handle: "promotion-events",
+  });
+});
+
+async function eventTypes(): Promise<string[]> {
+  const rows = await db
+    .select({ eventType: outboxEvent.eventType, aggregateId: outboxEvent.aggregateId })
+    .from(outboxEvent)
+    .where(eq(outboxEvent.storeId, storeId));
+  return rows.map((row) => row.eventType);
+}
+
+describe("promotion and campaign outbox events", () => {
+  test("records create, update and delete transitions", async () => {
+    const campaign = await createCampaignForStore(db, storeId, {
+      name: "Autumn",
+    });
+    const promotion = await createPromotionForStore(db, storeId, {
+      code: "SAVE10",
+      status: "active",
+      campaign_id: campaign.id,
+      application_method: {
+        type: "percentage",
+        target_type: "order",
+        value: 10,
+      },
+    });
+
+    await updatePromotionForStore(db, storeId, promotion.id, {
+      status: "inactive",
+    });
+    await deletePromotionForStore(db, storeId, promotion.id);
+    await deleteCampaignForStore(db, storeId, campaign.id);
+
+    expect(await eventTypes()).toEqual([
+      "campaign.created",
+      "promotion.created",
+      "promotion.updated",
+      "promotion.deleted",
+      "campaign.deleted",
+    ]);
+
+    const [updated] = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "promotion.updated")
+        )
+      );
+    expect(updated.aggregateId).toBe(promotion.id);
+    expect(updated.payload).toMatchObject({
+      id: promotion.id,
+      code: "SAVE10",
+      status: "inactive",
+      is_automatic: false,
+      campaign_id: campaign.id,
+    });
+  });
+
+  test("rolls the event back with a duplicate promotion code", async () => {
+    const body = {
+      code: "DUP",
+      application_method: {
+        type: "percentage",
+        target_type: "order",
+        value: 5,
+      },
+    };
+    await createPromotionForStore(db, storeId, body);
+    await expect(createPromotionForStore(db, storeId, body)).rejects.toMatchObject(
+      { type: "duplicate_error" }
+    );
+
+    const events = await eventTypes();
+    expect(events).toEqual(["promotion.created"]);
+  });
+});

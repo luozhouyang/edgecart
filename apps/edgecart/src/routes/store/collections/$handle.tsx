@@ -1,0 +1,86 @@
+import { ProductCard } from "@/components/storefront/product-card";
+import { useStorefront } from "@/components/storefront/storefront-provider";
+import type { StorefrontProductList } from "@/lib/storefront/api";
+import type { ProductCollectionDTO } from "@edgecart/commerce";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeft, PackageSearch } from "lucide-react";
+import useSWR from "swr";
+
+export const Route = createFileRoute("/store/collections/$handle")({
+  head: () => ({ meta: [{ title: "Collection" }] }),
+  component: CollectionPage,
+});
+
+function CollectionPage() {
+  const { handle } = Route.useParams();
+  const { config, request, locale } = useStorefront();
+  const regionId = config.default_region?.id;
+
+  const { data: collectionData } = useSWR<{
+    collections: ProductCollectionDTO[];
+  }>(
+    ["storefront-collections", locale],
+    () =>
+      request<{ collections: ProductCollectionDTO[] }>(
+        "/store/collections?limit=100"
+      ),
+    { revalidateOnFocus: false }
+  );
+  const collection =
+    collectionData?.collections.find((entry) => entry.handle === handle) ??
+    null;
+
+  const { data, error, isLoading } = useSWR<StorefrontProductList>(
+    collection
+      ? ["storefront-collection-products", collection.id, regionId, locale]
+      : null,
+    () => {
+      const query = new URLSearchParams({ limit: "48", offset: "0" });
+      if (regionId) query.set("region_id", regionId);
+      query.set("collection_id", collection!.id);
+      return request<StorefrontProductList>(
+        `/store/products?${query.toString()}`
+      );
+    },
+    { revalidateOnFocus: false }
+  );
+
+  return (
+    <div className="space-y-6">
+      <Link
+        to="/store"
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" /> All products
+      </Link>
+      <h1 className="text-2xl font-semibold tracking-tight">
+        {collection?.title ?? handle}
+      </h1>
+
+      {error && (
+        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+          Could not load this collection.
+        </div>
+      )}
+
+      {isLoading ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, index) => (
+            <div key={index} className="h-72 animate-pulse rounded-xl bg-muted" />
+          ))}
+        </div>
+      ) : !data || data.products.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed py-16 text-muted-foreground">
+          <PackageSearch className="h-8 w-8" />
+          <p className="text-sm">No products in this collection yet.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {data.products.map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

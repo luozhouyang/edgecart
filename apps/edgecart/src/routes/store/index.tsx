@@ -1,8 +1,12 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import type { StorefrontProductList } from "@/lib/storefront/api";
-import { createFileRoute } from "@tanstack/react-router";
-import { PackageSearch } from "lucide-react";
+import type {
+  ProductCategoryDTO,
+  ProductCollectionDTO,
+} from "@edgecart/commerce";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { PackageSearch, Search } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 
@@ -14,12 +18,14 @@ export const Route = createFileRoute("/store/")({
 const PAGE_SIZE = 24;
 
 function ProductListPage() {
-  const { config, request } = useStorefront();
+  const { config, request, locale } = useStorefront();
   const [page, setPage] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
   const regionId = config.default_region?.id;
 
   const { data, error, isLoading } = useSWR<StorefrontProductList>(
-    ["storefront-products", regionId, page],
+    ["storefront-products", regionId, page, search, locale],
     () => {
       const query = new URLSearchParams({
         limit: String(PAGE_SIZE),
@@ -28,10 +34,31 @@ function ProductListPage() {
       if (regionId) {
         query.set("region_id", regionId);
       }
+      if (search) {
+        query.set("q", search);
+      }
       return request<StorefrontProductList>(
         `/store/products?${query.toString()}`
       );
     },
+    { revalidateOnFocus: false }
+  );
+
+  const { data: categoryData } = useSWR<{
+    categories: ProductCategoryDTO[];
+  }>(
+    ["storefront-categories", locale],
+    () => request<{ categories: ProductCategoryDTO[] }>("/store/categories?limit=100"),
+    { revalidateOnFocus: false }
+  );
+  const { data: collectionData } = useSWR<{
+    collections: ProductCollectionDTO[];
+  }>(
+    ["storefront-collections", locale],
+    () =>
+      request<{ collections: ProductCollectionDTO[] }>(
+        "/store/collections?limit=100"
+      ),
     { revalidateOnFocus: false }
   );
 
@@ -40,14 +67,66 @@ function ProductListPage() {
 
   return (
     <div className="space-y-8">
-      <section>
-        <h1 className="text-2xl font-semibold tracking-tight">Products</h1>
-        {config.store.description && (
-          <p className="mt-1 max-w-2xl text-muted-foreground">
-            {config.store.description}
-          </p>
-        )}
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Products</h1>
+          {config.store.description && (
+            <p className="mt-1 max-w-2xl text-muted-foreground">
+              {config.store.description}
+            </p>
+          )}
+        </div>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSearch(searchInput.trim());
+            setPage(0);
+          }}
+          className="flex w-full max-w-sm items-center gap-2"
+        >
+          <label className="relative flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="Search products"
+              className="h-9 w-full rounded-md border bg-background pl-8 pr-3 text-sm"
+            />
+          </label>
+          <button
+            type="submit"
+            className="h-9 rounded-md border px-3 text-sm font-medium"
+          >
+            Search
+          </button>
+        </form>
       </section>
+
+      {((categoryData?.categories.length ?? 0) > 0 ||
+        (collectionData?.collections.length ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {(categoryData?.categories ?? []).map((category) => (
+            <Link
+              key={category.id}
+              to="/store/categories/$handle"
+              params={{ handle: category.handle }}
+              className="rounded-full border px-3 py-1 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {category.name}
+            </Link>
+          ))}
+          {(collectionData?.collections ?? []).map((collection) => (
+            <Link
+              key={collection.id}
+              to="/store/collections/$handle"
+              params={{ handle: collection.handle }}
+              className="rounded-full border px-3 py-1 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {collection.title}
+            </Link>
+          ))}
+        </div>
+      )}
 
       {isLoading && (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
@@ -70,7 +149,9 @@ function ProductListPage() {
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed py-16 text-muted-foreground">
           <PackageSearch className="h-8 w-8" />
           <p className="text-sm">
-            No products are published yet.
+            {search
+              ? `No products match "${search}".`
+              : "No products are published yet."}
           </p>
         </div>
       )}

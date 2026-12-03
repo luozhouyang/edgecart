@@ -4,6 +4,7 @@ import {
   apiKey,
   store,
   storeCurrency,
+  storeLocale,
   storeMember,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, RegionDTO } from "@edgecart/commerce-core";
@@ -25,6 +26,11 @@ export interface StorefrontConfig {
    * so a fresh store priced in EUR is not formatted as USD.
    */
   default_currency_code: string | null;
+  /**
+   * Locale codes configured for the store. Empty means the storefront has no
+   * locale switcher and reads translations only when a locale header is sent.
+   */
+  supported_locales: string[];
   /**
    * The store's publishable API key. Publishable keys are public by design
    * (they identify the sales channels a storefront may read), so returning
@@ -106,6 +112,12 @@ export async function resolveStorefrontConfig(
     regions.regions[0] ??
     null;
 
+  const locales = await db
+    .select({ localeCode: storeLocale.localeCode })
+    .from(storeLocale)
+    .where(eq(storeLocale.storeId, row.id))
+    .orderBy(asc(storeLocale.createdAt), asc(storeLocale.localeCode));
+
   return {
     store: {
       id: row.id,
@@ -116,6 +128,7 @@ export async function resolveStorefrontConfig(
     },
     default_region: defaultRegion,
     default_currency_code: await findDefaultCurrencyCode(db, row.id),
+    supported_locales: locales.map((entry) => entry.localeCode),
     publishable_key: publicToken,
   };
 }

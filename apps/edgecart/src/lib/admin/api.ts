@@ -89,3 +89,33 @@ export function adminErrorMessage(error: unknown): string {
   }
   return "Something went wrong. Please try again.";
 }
+
+export interface UploadedImage {
+  key: string;
+  url: string;
+  content_type: string;
+  size: number;
+}
+
+/**
+ * Uploads a product image as a raw binary body. The endpoint validates the
+ * content type and magic bytes, and caps the file at 5 MiB.
+ */
+export async function uploadAdminImage(
+  storeId: string,
+  file: File
+): Promise<UploadedImage> {
+  const response = await fetch("/api/uploads", {
+    method: "POST",
+    headers: {
+      "x-store-id": storeId,
+      "Content-Type": file.type,
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+  const body = (await response.json()) as { upload: UploadedImage };
+  return body.upload;
+}

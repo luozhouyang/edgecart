@@ -5,13 +5,21 @@ import {
   type StorefrontConfig,
   type StorefrontRequest,
 } from "@/lib/storefront/api";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import useSWR from "swr";
 
 interface StorefrontContextValue {
   config: StorefrontConfig;
   request: StorefrontRequest;
   currencyCode: string;
+  locale: string | null;
+  setLocale: (locale: string | null) => void;
 }
 
 const StorefrontContext = createContext<StorefrontContextValue | null>(null);
@@ -46,19 +54,53 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
 
+  const [localeChoice, setLocaleChoice] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem("edgecart.locale");
+  });
+
+  // Resolve synchronously from config so the first catalog request already
+  // carries the locale: no effect-driven second render (and refetch).
+  const supportedLocales = data?.supported_locales ?? [];
+  const locale =
+    localeChoice && supportedLocales.includes(localeChoice)
+      ? localeChoice
+      : supportedLocales[0] ?? null;
+
+  function setLocale(next: string | null) {
+    setLocaleChoice(next);
+    if (typeof window === "undefined") return;
+    if (next) {
+      window.localStorage.setItem("edgecart.locale", next);
+    } else {
+      window.localStorage.removeItem("edgecart.locale");
+    }
+  }
+
   const value = useMemo<StorefrontContextValue | null>(() => {
     if (!data || !data.publishable_key) {
       return null;
     }
+    const baseRequest = createStorefrontRequest(data.publishable_key);
+    const request: StorefrontRequest = (path, options = {}) =>
+      baseRequest(path, {
+        ...options,
+        headers: {
+          ...(options.headers ?? {}),
+          ...(locale ? { "x-medusa-locale": locale } : {}),
+        },
+      });
     return {
       config: data,
-      request: createStorefrontRequest(data.publishable_key),
+      request,
       currencyCode:
         data.default_region?.currency_code ??
         data.default_currency_code ??
         "usd",
+      locale,
+      setLocale,
     };
-  }, [data]);
+  }, [data, locale]);
 
   if (isLoading) {
     return (

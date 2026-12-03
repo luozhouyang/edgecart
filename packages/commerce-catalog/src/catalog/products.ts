@@ -27,7 +27,6 @@ import {
   eq,
   isNull,
   or,
-  like,
   inArray,
   and,
   count,
@@ -86,6 +85,28 @@ function productOrderColumn(field: string | undefined) {
   }
 }
 
+/**
+ * Turn free text into a safe FTS5 MATCH expression. Only letters, numbers and
+ * underscores survive, so FTS operators and quotes in user input cannot
+ * change the query shape. The last token is a prefix match ("shir" finds
+ * "shirt") for incremental search as the shopper types.
+ */
+function toFtsMatchQuery(value: string): string | null {
+  const tokens = (value.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])
+    .slice(0, 10)
+    .map((token) => token.slice(0, 64));
+  if (tokens.length === 0) {
+    return null;
+  }
+  return tokens
+    .map((token, index) =>
+      index === tokens.length - 1 && token.length >= 2
+        ? `"${token}"*`
+        : `"${token}"`
+    )
+    .join(" AND ");
+}
+
 export async function listProductsForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -99,15 +120,21 @@ export async function listProductsForStore(
   ];
 
   if (params.q) {
-    const pattern = `%${params.q}%`;
-    const filter = or(
-      like(product.title, pattern),
-      like(product.handle, pattern),
-      like(product.subtitle, pattern),
-      like(product.externalId, pattern)
-    );
-    if (filter) {
-      conditions.push(filter);
+    const match = toFtsMatchQuery(params.q);
+    if (!match) {
+      conditions.push(sql`1 = 0`);
+    } else {
+      // A correlated subquery keeps all matches visible to count/pagination
+      // and binds only the match expression and store id, well below D1's
+      // bound-parameter ceiling.
+      conditions.push(sql`${product.id} IN (
+        SELECT p.id
+        FROM product_search
+        JOIN product p ON p.rowid = product_search.rowid
+        WHERE product_search MATCH ${match}
+          AND p.store_id = ${storeId}
+          AND p.deleted_at IS NULL
+      )`);
     }
   }
 

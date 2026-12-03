@@ -11,6 +11,7 @@ import {
   requiredString,
   optionalEnum,
   optionalNumber,
+  outboxEvent,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, CampaignDTO } from "@edgecart/commerce-core";
 import { and, eq, isNull, asc } from "drizzle-orm";
@@ -28,18 +29,35 @@ export async function createCampaignForStore(
   const id = newId(ID_PREFIX.campaign);
 
   try {
-    await db.insert(campaign).values({
-      id,
-      storeId,
-      name: input.name,
-      description: input.description ?? null,
-      campaignIdentifier: input.campaignIdentifier ?? null,
-      startsAt: input.startsAt ?? null,
-      endsAt: input.endsAt ?? null,
-      budgetType: input.budget?.type ?? null,
-      budgetLimit: input.budget?.limit ?? null,
-      metadata: input.metadata ?? null,
-    });
+    await db.batch([
+      db.insert(campaign).values({
+        id,
+        storeId,
+        name: input.name,
+        description: input.description ?? null,
+        campaignIdentifier: input.campaignIdentifier ?? null,
+        startsAt: input.startsAt ?? null,
+        endsAt: input.endsAt ?? null,
+        budgetType: input.budget?.type ?? null,
+        budgetLimit: input.budget?.limit ?? null,
+        metadata: input.metadata ?? null,
+      }),
+      // Medusa parity (v2.22.7): promotion and campaign changes are
+      // observable by subscribers. The event shares the write batch so a
+      // committed campaign always has a delivery trigger.
+      db.insert(outboxEvent).values({
+        id: newId(ID_PREFIX.outboxEvent),
+        storeId,
+        eventType: "campaign.created",
+        aggregateType: "campaign",
+        aggregateId: id,
+        payload: {
+          id,
+          name: input.name,
+          campaign_identifier: input.campaignIdentifier ?? null,
+        },
+      }),
+    ] as never);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -96,10 +114,20 @@ export async function deleteCampaignForStore(
   id: string
 ): Promise<void> {
   await getCampaignForStore(db, storeId, id);
-  await db
-    .update(campaign)
-    .set({ deletedAt: new Date() })
-    .where(and(eq(campaign.id, id), eq(campaign.storeId, storeId)));
+  await db.batch([
+    db
+      .update(campaign)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(campaign.id, id), eq(campaign.storeId, storeId))),
+    db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId,
+      eventType: "campaign.deleted",
+      aggregateType: "campaign",
+      aggregateId: id,
+      payload: { id },
+    }),
+  ] as never);
 }
 
 // ---------------------------------------------------------------------------

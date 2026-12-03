@@ -64,6 +64,7 @@ describe("GET /api/storefront-config", () => {
       "default_region",
       "publishable_key",
       "store",
+      "supported_locales",
     ]);
     expect(body.publishable_key).toMatch(/^pk_/);
 

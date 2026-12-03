@@ -25,6 +25,8 @@ export interface StorefrontConfig {
   default_region: RegionDTO | null;
   /** Store currency used before any region exists. */
   default_currency_code: string | null;
+  /** Locale codes configured for this store; empty disables the switcher. */
+  supported_locales?: string[];
   publishable_key: string | null;
 }
 

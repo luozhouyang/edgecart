@@ -13,6 +13,15 @@ import {
     parseMerchantRuleList,
     type MerchantRuleEvaluation,
 } from "@edgecart/merchant-rules";
+import { env as workerEnv } from "cloudflare:workers";
+
+/**
+ * `app.request()` in tests does not populate `c.env`; the Workers module
+ * scope exposes the same bindings there.
+ */
+function bindings(env: CloudflareEnv | undefined): CloudflareEnv {
+    return env ?? (workerEnv as unknown as CloudflareEnv);
+}
 
 interface PluginHookValue {
     adjustments?: unknown;
@@ -172,7 +181,7 @@ export async function validateMerchantCheckout(
  * plugin Worker.
  */
 export async function applyPluginCartHooks(
-    env: CloudflareEnv,
+    env: CloudflareEnv | undefined,
     input: {
         db: CommerceDatabase;
         storeId: string;
@@ -185,10 +194,11 @@ export async function applyPluginCartHooks(
         storeId: input.storeId,
         cart: input.cart,
     });
-    if (!env.PLUGIN_KERNEL) {
+    const runtime = bindings(env);
+    if (!runtime.PLUGIN_KERNEL) {
         return cart;
     }
-    const result = await env.PLUGIN_KERNEL.invokeHook({
+    const result = await runtime.PLUGIN_KERNEL.invokeHook({
         storeId: input.storeId,
         hook: "cart:calculate",
         payload: cartHookPayload(cart),
@@ -229,7 +239,7 @@ export async function applyPluginCartHooks(
  * checkout rather than silently allowing it.
  */
 export async function validatePluginCheckout(
-    env: CloudflareEnv,
+    env: CloudflareEnv | undefined,
     input: {
         storeId: string;
         requestId?: string;
@@ -237,10 +247,11 @@ export async function validatePluginCheckout(
         cart: CartDTO;
     }
 ): Promise<void> {
-    if (!env.PLUGIN_KERNEL) {
+    const runtime = bindings(env);
+    if (!runtime.PLUGIN_KERNEL) {
         return;
     }
-    const result = await env.PLUGIN_KERNEL.invokeHook({
+    const result = await runtime.PLUGIN_KERNEL.invokeHook({
         storeId: input.storeId,
         hook: "checkout:validate",
         payload: cartHookPayload(input.cart),

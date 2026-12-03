@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import {
   CommerceError,
+  addCartShippingMethod,
   addLineItemToCart,
   completeCartForStore,
   createCartForStore,
@@ -80,6 +81,10 @@ async function openCart(quantity = 2): Promise<CartDTO> {
       city: "Testville",
       country_code: "US",
     },
+  });
+  await addCartShippingMethod(db, storeId, cart.id, {
+    name: "Standard",
+    amount: 0,
   });
   return await addLineItemToCart(db, storeId, cart.id, {
     variant_id: variantId,

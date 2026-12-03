@@ -4,6 +4,7 @@ import { eq, sql } from "drizzle-orm";
 
 import {
   addLineItemToCart,
+  addCartShippingMethod,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   capturePaymentForStore,
@@ -1488,6 +1489,12 @@ describe("checkout payment gate", () => {
         country_code: "US",
       },
     });
+    await addCartShippingMethod(
+      seeded.db,
+      seeded.storeId,
+      cart.id,
+      { name: "Standard", amount: 0 }
+    );
     const added = await addLineItemToCart(
       seeded.db,
       seeded.storeId,
@@ -1765,6 +1772,10 @@ describe("payment collection amount changes", () => {
         country_code: "US",
       },
     });
+    await addCartShippingMethod(db, storeId, cart.id, {
+      name: "Standard",
+      amount: 0,
+    });
     const added = await addLineItemToCart(db, storeId, cart.id, {
       variant_id: variantId,
       quantity: 1,
@@ -2017,6 +2028,10 @@ describe("checkout retries and capture caps", () => {
         city: "Testville",
         country_code: "US",
       },
+    });
+    await addCartShippingMethod(db, storeId, cart.id, {
+      name: "Standard",
+      amount: 0,
     });
     await addLineItemToCart(db, storeId, cart.id, {
       variant_id: variantId,

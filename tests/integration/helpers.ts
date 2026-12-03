@@ -36,16 +36,28 @@ export function testDb(): CommerceDatabase {
  */
 export async function resetDatabase(): Promise<void> {
   const { results } = await env.DB.prepare(
-    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations'"
+    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations' and name not like 'product_search_%'"
   ).all<{ name: string }>();
 
+  const tables = results.filter(({ name }) => name !== "product_search");
   const statements = [
     env.DB.prepare("PRAGMA defer_foreign_keys = ON"),
-    ...results.map(({ name }) =>
+    ...tables.map(({ name }) =>
       env.DB.prepare(`DELETE FROM "${name.replaceAll('"', '""')}"`)
     ),
   ];
   await env.DB.batch(statements);
+
+  // `product_search` is a contentless FTS5 table. Deleting the product rows
+  // above runs the maintenance triggers against a populated index; the
+  // documented `delete-all` command then clears anything left over. Running
+  // it before the product deletes would make those triggers delete missing
+  // documents, which corrupts the FTS index.
+  if (results.some(({ name }) => name === "product_search")) {
+    await env.DB.prepare(
+      "INSERT INTO product_search(product_search) VALUES('delete-all')"
+    ).run();
+  }
 }
 
 export interface SeededCollection {

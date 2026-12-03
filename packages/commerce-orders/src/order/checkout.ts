@@ -198,11 +198,21 @@ async function performCheckout(
   }
   const email = cart.email;
 
-  const requiresShipping = cart.items.some((item) => item.requires_shipping);
+  const requiresShipping = cart.items.some(
+    (item) => item.requires_shipping && !item.is_giftcard
+  );
   if (requiresShipping && !cart.shipping_address) {
     throw new CommerceError(
       "invalid_data",
       "Cart shipping address is required before checkout"
+    );
+  }
+  // Medusa parity (v2.23.1): a cart with shippable line items cannot complete
+  // without a shipping method. Digital-only carts are exempt.
+  if (requiresShipping && cart.shipping_methods.length === 0) {
+    throw new CommerceError(
+      "invalid_data",
+      "A shipping method is required before checkout"
     );
   }
 

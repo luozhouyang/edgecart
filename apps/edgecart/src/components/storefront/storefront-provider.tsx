@@ -111,10 +111,19 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
   }
 
   if (error) {
+    const notConfigured =
+      error instanceof StorefrontApiError &&
+      error.code === "store_not_configured";
+
     return (
       <StorefrontNotice
-        title="Storefront unavailable"
-        body={errorMessage(error)}
+        title={notConfigured ? "Storefront not set up" : "Storefront unavailable"}
+        body={
+          notConfigured
+            ? "This deployment has no store yet. Sign in to the admin to create one."
+            : errorMessage(error)
+        }
+        adminLink={notConfigured}
       />
     );
   }

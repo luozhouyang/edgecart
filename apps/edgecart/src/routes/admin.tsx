@@ -1,5 +1,17 @@
-import { StoreSelector } from "@/components/store/store-selector";
+import { StoreIdentity } from "@/components/store/store-identity";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { UserAvatar } from "@/components/user/user-avatar";
+import {
+  AdminBootstrapError,
+  useAdminBootstrap,
+} from "@/hooks/use-admin-bootstrap";
 import { getSession } from "@/server/session";
 import {
   Link,
@@ -14,10 +26,10 @@ import {
   LayoutDashboard,
   Package,
   Puzzle,
+  ReceiptText,
+  Settings,
   ShoppingBag,
   SlidersHorizontal,
-  Store,
-  ReceiptText,
   Truck,
   Users,
 } from "lucide-react";
@@ -38,11 +50,28 @@ const navClass =
   "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground";
 
 function AdminLayout() {
+  const { ready, error, retry } = useAdminBootstrap();
+
+  if (error) {
+    return (
+      <AdminBootstrapFailure
+        error={error}
+        onRetry={() => {
+          void retry();
+        }}
+      />
+    );
+  }
+
+  if (!ready) {
+    return <AdminBootstrapLoading />;
+  }
+
   return (
     <div className="min-h-screen bg-muted/20">
       <aside className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r bg-background">
         <div className="border-b p-4">
-          <StoreSelector />
+          <StoreIdentity />
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto p-4">
@@ -128,12 +157,12 @@ function AdminLayout() {
             Merchant rules
           </Link>
           <Link
-            to="/admin/stores"
+            to="/admin/settings/store"
             activeProps={{ className: "bg-accent text-accent-foreground" }}
             className={navClass}
           >
-            <Store className="h-4 w-4" />
-            Stores
+            <Settings className="h-4 w-4" />
+            Store settings
           </Link>
           <Link to="/store" className={navClass}>
             <ShoppingBag className="h-4 w-4" />
@@ -149,6 +178,60 @@ function AdminLayout() {
       <main className="ml-64">
         <Outlet />
       </main>
+    </div>
+  );
+}
+
+function AdminBootstrapLoading() {
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-foreground" />
+    </div>
+  );
+}
+
+function AdminBootstrapFailure({
+  error,
+  onRetry,
+}: {
+  error: unknown;
+  onRetry: () => void;
+}) {
+  const membershipRequired =
+    error instanceof AdminBootstrapError &&
+    error.code === "store_membership_required";
+
+  return (
+    <div className="flex min-h-screen items-center justify-center px-4">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>
+            {membershipRequired ? "Store access required" : "Admin unavailable"}
+          </CardTitle>
+          <CardDescription>
+            {membershipRequired
+              ? "This deployment already has a store. Ask its owner to add you as a member."
+              : error instanceof Error
+                ? error.message
+                : "The admin could not be loaded. Please try again."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onRetry}>Try again</Button>
+            {membershipRequired ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  window.location.assign("/login");
+                }}
+              >
+                Switch account
+              </Button>
+            ) : null}
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

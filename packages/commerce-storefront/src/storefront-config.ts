@@ -1,4 +1,12 @@
-import { and, asc, desc, eq, isNull, isNotNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  isNull,
+  isNotNull,
+  type SQL,
+} from "drizzle-orm";
 import {
   CommerceError,
   apiKey,
@@ -40,6 +48,41 @@ export interface StorefrontConfig {
   publishable_key: string | null;
 }
 
+export type DeploymentStoreRow = typeof store.$inferSelect;
+
+/**
+ * Resolves the deployment's store. A single-store deployment has no tenant
+ * configuration: the oldest non-deleted store is the deployment store, and
+ * the storefront only serves it while it is active.
+ *
+ * `handle` remains supported for API clients that address a store directly.
+ */
+export async function findDeploymentStore(
+  db: CommerceDatabase,
+  options: { activeOnly?: boolean; handle?: string } = {}
+): Promise<DeploymentStoreRow | null> {
+  const conditions: SQL[] = [isNull(store.deletedAt)];
+  if (options.activeOnly) {
+    conditions.push(eq(store.status, "active"));
+  }
+
+  const handle = options.handle?.trim().toLowerCase();
+  if (handle) {
+    conditions.push(eq(store.handle, handle));
+  }
+
+  const [row] = await db
+    .select()
+    .from(store)
+    .where(and(...conditions))
+    // `created_at` has second resolution, so ties are broken by id to keep
+    // "the deployment's store" stable across concurrent requests.
+    .orderBy(store.createdAt, store.id)
+    .limit(1);
+
+  return row ?? null;
+}
+
 /**
  * Bootstrap data for a storefront deployment. Resolves the store by handle
  * when one is given; otherwise it uses the deployment's oldest active store,
@@ -56,19 +99,7 @@ export async function resolveStorefrontConfig(
   db: CommerceDatabase,
   handle?: string
 ): Promise<StorefrontConfig> {
-  const conditions = [isNull(store.deletedAt), eq(store.status, "active")];
-  if (handle) {
-    conditions.push(eq(store.handle, handle.trim().toLowerCase()));
-  }
-
-  const [row] = await db
-    .select()
-    .from(store)
-    .where(and(...conditions))
-    // `created_at` has second resolution, so ties are broken by id to keep
-    // "the deployment's store" stable across concurrent requests.
-    .orderBy(store.createdAt, store.id)
-    .limit(1);
+  const row = await findDeploymentStore(db, { activeOnly: true, handle });
 
   if (!row) {
     throw new CommerceError("not_found", "Store not found");

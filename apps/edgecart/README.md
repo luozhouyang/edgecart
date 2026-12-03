@@ -10,8 +10,23 @@ It serves both surfaces:
   client-side over the storefront API
 - `/admin` — authenticated admin dashboard (live metrics, orders with
   capture/refund and returns, products and images, catalog structure,
-  customers, promotions, shipping/tax, stores)
+  customers, promotions, shipping/tax, store settings)
 - `/api/*` — Hono commerce API and Better Auth routes
+
+## Single-store admin
+
+The admin is single-store by default. The first signed-in user to open
+`/admin` becomes the owner of the deployment's store, created as
+“My Store” with USD, en-US and UTC defaults. The admin has no store picker;
+`/admin/settings/store` edits that store's identity and storefront details.
+`/admin/stores` redirects there.
+
+The data model remains multi-store: every commerce row is still scoped by
+`store_id`, `store_member` still carries roles, and admin API clients still
+send `x-store-id`. The admin bootstrap picks the oldest non-deleted store as
+the deployment store, matching the storefront's oldest-active selection.
+Users who are not members of that store get a membership-required message
+instead of silently creating a second store.
 
 ## Quick start
 

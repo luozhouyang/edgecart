@@ -52,6 +52,15 @@ async function seedStore(options: { owner?: boolean; defaultRegion?: boolean } =
 }
 
 describe("GET /api/storefront-config", () => {
+  test("reports a dedicated code when the deployment has no store", async () => {
+    const res = await app.request("http://localhost/api/storefront-config");
+
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { type: string; code?: string };
+    expect(body.type).toBe("not_found");
+    expect(body.code).toBe("store_not_configured");
+  });
+
   test("needs no key and returns only public store data", async () => {
     await seedStore();
 

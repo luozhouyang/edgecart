@@ -1,16 +1,17 @@
-import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import { Store } from '@/types/store';
+import { create } from "zustand";
+import type { Store, StoreRole } from "@/types/store";
 
 interface StoreStore {
   // State
   currentStore: Store | null;
+  currentRole: StoreRole | null;
   stores: Store[];
   isLoading: boolean;
   error: string | null;
 
   // Actions
   setCurrentStore: (store: Store | null) => void;
+  setCurrentRole: (role: StoreRole | null) => void;
   setStores: (stores: Store[]) => void;
   addStore: (store: Store) => void;
   updateStore: (storeId: string, updates: Partial<Store>) => void;
@@ -18,88 +19,86 @@ interface StoreStore {
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   clearError: () => void;
-  
+
   // Computed
   getCurrentStoreId: () => string | null;
   getStoreById: (id: string) => Store | undefined;
 }
 
-export const useStoreStore = create<StoreStore>()(
-  persist(
-    (set, get) => ({
-      // Initial state
-      currentStore: null,
-      stores: [],
-      isLoading: false,
+/**
+ * The server is the source of truth for the deployment's store; this state is
+ * deliberately memory-only so a stale persisted store id cannot outlive a
+ * reset, re-deploy, or admin session switch.
+ */
+export const useStoreStore = create<StoreStore>()((set, get) => ({
+  // Initial state
+  currentStore: null,
+  currentRole: null,
+  stores: [],
+  isLoading: false,
+  error: null,
+
+  // Actions
+  setCurrentStore: (store) => {
+    set({ currentStore: store, error: null });
+  },
+
+  setCurrentRole: (role) => {
+    set({ currentRole: role });
+  },
+
+  setStores: (stores) => {
+    set({ stores, error: null });
+  },
+
+  addStore: (store) => {
+    set((state) => ({
+      stores: [...state.stores, store],
       error: null,
+    }));
+  },
 
-      // Actions
-      setCurrentStore: (store) => {
-        set({ currentStore: store, error: null });
-      },
+  updateStore: (storeId, updates) => {
+    set((state) => ({
+      stores: state.stores.map((store) =>
+        store.id === storeId ? { ...store, ...updates } : store
+      ),
+      currentStore:
+        state.currentStore?.id === storeId
+          ? { ...state.currentStore, ...updates }
+          : state.currentStore,
+      error: null,
+    }));
+  },
 
-      setStores: (stores) => {
-        set({ stores, error: null });
-      },
+  removeStore: (storeId) => {
+    set((state) => ({
+      stores: state.stores.filter((store) => store.id !== storeId),
+      currentStore:
+        state.currentStore?.id === storeId ? null : state.currentStore,
+      currentRole: state.currentStore?.id === storeId ? null : state.currentRole,
+      error: null,
+    }));
+  },
 
-      addStore: (store) => {
-        set((state) => ({
-          stores: [...state.stores, store],
-          error: null,
-        }));
-      },
+  setLoading: (loading) => {
+    set({ isLoading: loading });
+  },
 
-      updateStore: (storeId, updates) => {
-        set((state) => ({
-          stores: state.stores.map((store) =>
-            store.id === storeId ? { ...store, ...updates } : store
-          ),
-          currentStore:
-            state.currentStore?.id === storeId
-              ? { ...state.currentStore, ...updates }
-              : state.currentStore,
-          error: null,
-        }));
-      },
+  setError: (error) => {
+    set({ error, isLoading: false });
+  },
 
-      removeStore: (storeId) => {
-        set((state) => ({
-          stores: state.stores.filter((store) => store.id !== storeId),
-          currentStore:
-            state.currentStore?.id === storeId ? null : state.currentStore,
-          error: null,
-        }));
-      },
+  clearError: () => {
+    set({ error: null });
+  },
 
-      setLoading: (loading) => {
-        set({ isLoading: loading });
-      },
+  // Computed getters
+  getCurrentStoreId: () => {
+    return get().currentStore?.id || null;
+  },
 
-      setError: (error) => {
-        set({ error, isLoading: false });
-      },
-
-      clearError: () => {
-        set({ error: null });
-      },
-
-      // Computed getters
-      getCurrentStoreId: () => {
-        return get().currentStore?.id || null;
-      },
-
-      getStoreById: (id) => {
-        return get().stores.find((store) => store.id === id);
-      },
-    }),
-    {
-      name: 'edgecart-store-storage',
-      storage: createJSONStorage(() => localStorage),
-      // Only persist essential data
-      partialize: (state) => ({
-        currentStore: state.currentStore,
-        stores: state.stores,
-      }),
-    }
-  )
-);
+  getStoreById: (id) => {
+    return get().stores.find((store) => store.id === id);
+  },
+}));

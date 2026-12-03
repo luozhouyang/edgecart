@@ -22,7 +22,8 @@ router.get("/storefront-config", async (c) => {
         if (error instanceof CommerceError && error.type === "not_found") {
             throw new CommerceError(
                 "not_found",
-                "No active store is available for this deployment"
+                "No active store is available for this deployment",
+                "store_not_configured"
             );
         }
         throw error;

@@ -1,12 +1,15 @@
 import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
+import { ensureDeploymentStoreForUser } from "@/server/store-bootstrap";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
+    CommerceError,
     createStoreForUser,
     deletedResponse,
     deleteStoreForUser,
     entityResponse,
+    errorBody,
     getStoreById,
     listResponse,
     listStoresForUser,
@@ -53,6 +56,35 @@ router.post("/stores", requireSession, async (c) => {
         body
     );
     return c.json(entityResponse("store", store), 201);
+});
+
+/**
+ * Single-store admin bootstrap. Returns the deployment store and creates it
+ * on the first visit. Registered before `/stores/:id` so "bootstrap" is not
+ * parsed as a store id.
+ */
+router.post("/stores/bootstrap", requireSession, async (c) => {
+    try {
+        const result = await ensureDeploymentStoreForUser(
+            c.get("db"),
+            c.get("session")!.user.id
+        );
+        return c.json(result);
+    } catch (error) {
+        // `not_allowed` maps to 400 in the shared error table, but this state
+        // is an authorization failure: the store exists and the user is not a
+        // member. Keep the code stable for the admin UI.
+        if (
+            error instanceof CommerceError &&
+            error.code === "store_membership_required"
+        ) {
+            return c.json(
+                errorBody("not_allowed", error.message, error.code),
+                403
+            );
+        }
+        throw error;
+    }
 });
 
 router.post(

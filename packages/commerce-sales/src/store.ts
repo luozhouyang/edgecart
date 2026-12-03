@@ -413,7 +413,16 @@ export function parseUpdateStoreInput(input: unknown): UpdateStoreInput {
   const rawHandle = optionalString(body, "handle", { maxLength: 80 });
   const handle = rawHandle ? normalizeHandle(rawHandle) : undefined;
 
-  const domain = normalizeDomain(optionalString(body, "domain", { maxLength: 253 }));
+  const rawDomain = optionalString(body, "domain", { maxLength: 253 });
+  // An explicit empty string clears the domain; an absent field leaves it
+  // untouched. `normalizeDomain` collapses empty input to `undefined`, so the
+  // two cases have to be distinguished before it runs.
+  const domain =
+    rawDomain === undefined
+      ? undefined
+      : rawDomain === ""
+        ? ""
+        : normalizeDomain(rawDomain);
   const description = optionalString(body, "description", { maxLength: 2000 });
   const logoUrl = optionalString(body, "logo_url", { maxLength: 500 });
   const status = optionalEnum(body, "status", STORE_STATUSES);

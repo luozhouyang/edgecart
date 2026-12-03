@@ -1,4 +1,4 @@
-import { StoreInfoCard } from "@/components/store/store-selector";
+import { StoreInfoCard } from "@/components/store/store-info-card";
 import {
   Card,
   CardContent,
@@ -96,7 +96,7 @@ function DashboardPage() {
         <div>
           <h2 className="text-2xl font-bold">Dashboard</h2>
           <p className="text-sm text-muted-foreground">
-            Select a store to view its performance.
+            The deployment store could not be loaded.
           </p>
         </div>
         <StoreInfoCard className="max-w-md" />

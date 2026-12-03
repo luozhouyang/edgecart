@@ -1,4 +1,5 @@
 export type StoreStatus = "active" | "inactive" | "suspended";
+export type StoreRole = "owner" | "admin" | "member" | "viewer";
 
 export interface StoreCurrency {
   id: string;
@@ -62,6 +63,13 @@ export interface StoreListResponse {
   count: number;
   offset: number;
   limit: number;
+}
+
+/** Response from `POST /api/stores/bootstrap`. */
+export interface AdminBootstrapResponse {
+  store: Store;
+  role: StoreRole;
+  created: boolean;
 }
 
 /** @deprecated use StoreListResponse */

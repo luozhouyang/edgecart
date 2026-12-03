@@ -7,7 +7,7 @@ import { LogOut, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/account")({
+export const Route = createFileRoute("/_storefront/account")({
   head: () => ({ meta: [{ title: "Account" }] }),
   component: AccountPage,
 });
@@ -85,7 +85,7 @@ function AccountPage() {
             {!data || data.orders.orders.length === 0 ? (
               <p className="mt-3 text-sm text-muted-foreground">
                 No orders yet.{" "}
-                <Link to="/store" className="underline underline-offset-4">
+                <Link to="/" className="underline underline-offset-4">
                   Browse products
                 </Link>
               </p>
@@ -94,7 +94,7 @@ function AccountPage() {
                 {data.orders.orders.map((order) => (
                   <Link
                     key={order.id}
-                    to="/store/order/$id"
+                    to="/order/$id"
                     params={{ id: order.id }}
                     className="flex items-center justify-between py-2.5 text-sm hover:bg-muted/40"
                   >
@@ -292,7 +292,7 @@ function SignInPanel() {
           ) {
             window.location.href = `/verify-email?email=${encodeURIComponent(
               email
-            )}`;
+            )}&redirect=/account`;
             return;
           }
           setError(result.error.message || "Sign in failed");
@@ -300,7 +300,12 @@ function SignInPanel() {
           window.location.reload();
         }
       } else {
-        const result = await signUp.email({ email, password, name });
+        const result = await signUp.email({
+          email,
+          password,
+          name,
+          callbackURL: "/account",
+        });
         if (result.error) {
           setError(result.error.message || "Sign up failed");
         } else {

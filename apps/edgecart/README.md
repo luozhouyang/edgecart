@@ -2,9 +2,9 @@
 
 Single Cloudflare Worker application built with **TanStack Start**, **shadcn/ui (Base UI)** and **Tailwind CSS 4**.
 
-It serves both surfaces:
+It serves these surfaces:
 
-- `/` — landing page; `/store/*` — storefront (search, categories and
+- `/` — storefront (search, categories and
   collections, products, cart, Stripe checkout, customer account and guest
   order page); the shell renders on the server and the data loads
   client-side over the storefront API
@@ -432,7 +432,7 @@ not used.
 
 ### Storefront checkout
 
-`/store` renders published products for the deployment's store and keeps the
+`/` renders published products for the deployment's store and keeps the
 guest cart id in `sessionStorage`. Checkout collects contact and address,
 loads `GET /api/store/shipping-options?cart_id=...`, creates or refreshes the
 payment collection, then mounts Stripe Payment Element with the session's
@@ -442,8 +442,8 @@ the checkout calls `POST /api/store/payment-sessions/:id/authorize`, follows
 the webhook for a moment if the intent is still processing, and then calls
 `POST /api/store/carts/:id/complete` with a stable `Idempotency-Key`. Redirect
 payment methods resume from `sessionStorage` when Stripe returns to
-`/store/checkout?payment_intent=...`. Guest orders are readable at
-`/store/order/:id` only with the `guest_token` from the completion response.
+`/checkout?payment_intent=...`. Guest orders are readable at
+`/order/:id` only with the `guest_token` from the completion response.
 
 Checkout also requires a shipping method whenever any line item is shippable
 (`requires_shipping`, snapshotted from the inventory item). A physical cart
@@ -541,7 +541,7 @@ Buyers can create a storefront account with the existing Better Auth flow.
 `POST /api/store/customer` links the signed-in auth user to a customer row in
 the publishable key's store (or claims an admin-created record with the same
 email); `GET /api/store/customer/orders` and the address endpoints are scoped
-to that customer. The storefront exposes this as `/store/account`. Carts
+to that customer. The storefront exposes this as `/account`. Carts
 created or completed by a signed-in buyer are linked to their customer
 automatically, so the resulting orders appear in the account; a signed-in
 buyer can also claim a guest order through `POST /api/store/orders/:id/claim`
@@ -634,7 +634,7 @@ without an email, orders with `no_notification`, and orders deleted before
 the send are marked `skipped` instead of retried; after five failed attempts
 the row is marked `failed`. Sent/failed/skipped rows older than 30 days are
 purged; pending rows are kept. The email includes the order lines, totals,
-shipping address, and a link to `/store/order/:id` (guest tokens travel in
+shipping address, and a link to `/order/:id` (guest tokens travel in
 the URL fragment, which never reaches the server).
 
 Transport selection happens once per tick:

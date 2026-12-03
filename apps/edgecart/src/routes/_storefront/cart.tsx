@@ -9,7 +9,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ImageOff, ShoppingBag, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-export const Route = createFileRoute("/store/cart")({
+export const Route = createFileRoute("/_storefront/cart")({
   head: () => ({ meta: [{ title: "Cart" }] }),
   component: CartPage,
 });
@@ -61,7 +61,7 @@ function CartPage() {
         <ShoppingBag className="h-8 w-8" />
         <p className="text-sm">Your cart is empty.</p>
         <Link
-          to="/store"
+          to="/"
           className="text-sm font-medium text-foreground underline underline-offset-4"
         >
           Browse products
@@ -246,13 +246,13 @@ function CartPage() {
         </dl>
 
         <Link
-          to="/store/checkout"
+          to="/checkout"
           className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
         >
           Checkout
         </Link>
         <Link
-          to="/store"
+          to="/"
           className="block text-center text-sm text-muted-foreground hover:text-foreground"
         >
           Continue shopping

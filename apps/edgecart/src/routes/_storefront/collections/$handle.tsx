@@ -6,7 +6,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/collections/$handle")({
+export const Route = createFileRoute("/_storefront/collections/$handle")({
   head: () => ({ meta: [{ title: "Collection" }] }),
   component: CollectionPage,
 });
@@ -48,7 +48,7 @@ function CollectionPage() {
   return (
     <div className="space-y-6">
       <Link
-        to="/store"
+        to="/"
         className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="h-4 w-4" /> All products

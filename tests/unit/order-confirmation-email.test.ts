@@ -47,7 +47,7 @@ test("renders subject, items, totals and escaping", () => {
   const email = renderOrderConfirmationEmail({
     storeName: "Test store",
     orderNumber: "1001",
-    orderUrl: "https://shop.example.com/store/order/order_1#token=abc",
+    orderUrl: "https://shop.example.com/order/order_1#token=abc",
     order: buildOrder(),
   });
 
@@ -59,7 +59,7 @@ test("renders subject, items, totals and escaping", () => {
   );
   expect(email.html).not.toContain("<b>\"pro\"</b>");
   expect(email.html).toContain("1 Analytical Way");
-  expect(email.html).toContain("https://shop.example.com/store/order/order_1#token=abc");
+  expect(email.html).toContain("https://shop.example.com/order/order_1#token=abc");
 
   expect(email.text).toContain("Order #1001 confirmed");
   expect(email.text).toContain(

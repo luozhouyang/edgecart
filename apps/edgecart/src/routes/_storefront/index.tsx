@@ -10,7 +10,7 @@ import { PackageSearch, Search } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/")({
+export const Route = createFileRoute("/_storefront/")({
   head: () => ({ meta: [{ title: "Products" }] }),
   component: ProductListPage,
 });
@@ -108,7 +108,7 @@ function ProductListPage() {
           {(categoryData?.categories ?? []).map((category) => (
             <Link
               key={category.id}
-              to="/store/categories/$handle"
+              to="/categories/$handle"
               params={{ handle: category.handle }}
               className="rounded-full border px-3 py-1 text-muted-foreground transition-colors hover:text-foreground"
             >
@@ -118,7 +118,7 @@ function ProductListPage() {
           {(collectionData?.collections ?? []).map((collection) => (
             <Link
               key={collection.id}
-              to="/store/collections/$handle"
+              to="/collections/$handle"
               params={{ handle: collection.handle }}
               className="rounded-full border px-3 py-1 text-muted-foreground transition-colors hover:text-foreground"
             >

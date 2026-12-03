@@ -37,7 +37,7 @@ export function ProductCard({ product }: { product: ProductDTO }) {
 
   return (
     <Link
-      to="/store/products/$handle"
+      to="/products/$handle"
       params={{ handle: product.handle }}
       className="group flex flex-col overflow-hidden rounded-xl border bg-card transition-shadow hover:shadow-md"
     >

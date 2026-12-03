@@ -16,7 +16,7 @@ import { CheckCircle2, Package, Receipt } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/order/$id")({
+export const Route = createFileRoute("/_storefront/order/$id")({
   head: () => ({ meta: [{ title: "Order confirmation" }] }),
   component: OrderPage,
 });
@@ -96,7 +96,7 @@ function OrderPage() {
             : "Guest orders can only be viewed in the browser tab that placed them. Contact the store if you need a copy of this order."}
         </p>
         <Link
-          to="/store"
+          to="/"
           className="text-sm font-medium underline underline-offset-4"
         >
           Back to the store
@@ -205,7 +205,7 @@ function OrderPage() {
 
       <div className="text-center">
         <Link
-          to="/store"
+          to="/"
           className="text-sm font-medium underline underline-offset-4"
         >
           Continue shopping

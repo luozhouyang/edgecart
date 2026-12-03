@@ -164,7 +164,7 @@ function AdminLayout() {
             <Settings className="h-4 w-4" />
             Store settings
           </Link>
-          <Link to="/store" className={navClass}>
+          <Link to="/" className={navClass}>
             <ShoppingBag className="h-4 w-4" />
             Storefront
           </Link>

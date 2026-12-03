@@ -30,13 +30,14 @@ export function SignupForm() {
                 email,
                 password,
                 name,
+                callbackURL: '/admin',
             });
 
             if (result.error) {
                 setError(result.error.message || 'Signup failed');
             } else {
                 // Redirect to email verification page with email as query parameter
-                window.location.href = `/verify-email?email=${encodeURIComponent(email)}&source=signup`;
+                window.location.href = `/verify-email?email=${encodeURIComponent(email)}&source=signup&redirect=/admin`;
             }
         } catch (err) {
             setError('An unexpected error occurred');

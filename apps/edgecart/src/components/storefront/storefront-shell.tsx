@@ -18,7 +18,7 @@ export function StorefrontShell() {
     <div className="flex min-h-screen flex-col bg-background">
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4">
-          <Link to="/store" className="flex items-center gap-2 font-semibold">
+          <Link to="/" className="flex items-center gap-2 font-semibold">
             {config.store.logo_url ? (
               <img
                 src={config.store.logo_url}
@@ -47,20 +47,20 @@ export function StorefrontShell() {
               </select>
             )}
             <Link
-              to="/store"
+              to="/"
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
               Products
             </Link>
             <Link
-              to="/store/account"
+              to="/account"
               className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
             >
               <UserRound className="h-4 w-4" />
               Account
             </Link>
             <Link
-              to="/store/cart"
+              to="/cart"
               className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
             >
               <ShoppingBag className="h-4 w-4" />

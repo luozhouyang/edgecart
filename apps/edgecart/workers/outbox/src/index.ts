@@ -628,7 +628,7 @@ export function buildOrderUrl(
     return null;
   }
 
-  const url = `${base}/store/order/${encodeURIComponent(order.id)}`;
+  const url = `${base}/order/${encodeURIComponent(order.id)}`;
   return guestToken
     ? `${url}#token=${encodeURIComponent(guestToken)}`
     : url;

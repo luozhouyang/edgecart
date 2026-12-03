@@ -62,12 +62,14 @@ const sendEmailForVerification = async (
     data: { user: User, url: string, token: string },
     env: CloudflareEnv
 ) => {
+    // Better Auth already builds this URL with the token and callbackURL.
+    const verificationUrl = data.url;
     const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
             <h2 style="color: #333; text-align: center;">Verify your email</h2>
             <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px; text-align: center; margin: 20px 0;">
                 <p style="font-size: 16px; color: #666; margin-bottom: 10px;">Click the button below to verify your email:</p>
-                <a href="${data.url}?token=${data.token}" style="display: inline-block; padding: 10px 20px; background-color: #007bff; color: #fff; text-decoration: none; border-radius: 5px;">Verify Email</a>
+                <a href="${verificationUrl}" style="display: inline-block; padding: 10px 20px; background-color: #007bff; color: #fff; text-decoration: none; border-radius: 5px;">Verify Email</a>
             </div>
             <p style="color: #666; font-size: 14px; text-align: center;">This link will expire in 15 minutes.</p>
         </div>

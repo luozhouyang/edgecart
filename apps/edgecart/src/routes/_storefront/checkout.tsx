@@ -36,7 +36,7 @@ import { ChevronLeft, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/checkout")({
+export const Route = createFileRoute("/_storefront/checkout")({
   head: () => ({ meta: [{ title: "Checkout" }] }),
   component: CheckoutPage,
 });
@@ -111,7 +111,7 @@ function CheckoutPage() {
   const resumed = useRef(false);
 
   useEffect(() => {
-    setReturnUrl(`${window.location.origin}/store/checkout`);
+    setReturnUrl(`${window.location.origin}/checkout`);
   }, []);
 
   const { data: providers } = useSWR<StorefrontProviders>(
@@ -243,7 +243,7 @@ function CheckoutPage() {
       clearCheckoutIdempotencyKey(params.cartIdToUse);
       clearCheckoutState(params.cartIdToUse);
       clearStoredCartId(storeHandle);
-      window.location.assign(`/store/order/${order.order.id}`);
+      window.location.assign(`/order/${order.order.id}`);
     },
     [cart?.total, request, storeHandle]
   );
@@ -488,7 +488,7 @@ function CheckoutPage() {
       <div className="space-y-3 py-16 text-center">
         <p className="text-muted-foreground">Your cart is empty.</p>
         <Link
-          to="/store"
+          to="/"
           className="text-sm font-medium underline underline-offset-4"
         >
           Browse products
@@ -501,7 +501,7 @@ function CheckoutPage() {
     <div className="mx-auto grid max-w-5xl gap-8 lg:grid-cols-[1.4fr_1fr]">
       <div className="space-y-6">
         <Link
-          to="/store/cart"
+          to="/cart"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ChevronLeft className="h-4 w-4" />

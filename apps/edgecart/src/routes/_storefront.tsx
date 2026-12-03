@@ -3,7 +3,7 @@ import { StorefrontProvider } from "@/components/storefront/storefront-provider"
 import { StorefrontShell } from "@/components/storefront/storefront-shell";
 import { createFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/store")({
+export const Route = createFileRoute("/_storefront")({
   head: () => ({ meta: [{ title: "Shop" }] }),
   component: StorefrontLayout,
 });

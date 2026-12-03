@@ -12,7 +12,7 @@ import { Check, ChevronLeft, ImageOff, ShoppingBag } from "lucide-react";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
 
-export const Route = createFileRoute("/store/products/$handle")({
+export const Route = createFileRoute("/_storefront/products/$handle")({
   head: ({ params }) => ({
     meta: [{ title: `${params.handle} — Shop` }],
   }),
@@ -110,7 +110,7 @@ function ProductDetailPage() {
       <div className="space-y-4 py-16 text-center">
         <p className="text-muted-foreground">This product is not available.</p>
         <Link
-          to="/store"
+          to="/"
           className="inline-flex items-center gap-1 text-sm font-medium underline underline-offset-4"
         >
           <ChevronLeft className="h-4 w-4" />
@@ -123,7 +123,7 @@ function ProductDetailPage() {
   return (
     <div className="space-y-8">
       <Link
-        to="/store"
+        to="/"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
         <ChevronLeft className="h-4 w-4" />
@@ -234,7 +234,7 @@ function ProductDetailPage() {
               )}
             </button>
             <Link
-              to="/store/cart"
+              to="/cart"
               className="text-sm font-medium underline underline-offset-4"
             >
               View cart

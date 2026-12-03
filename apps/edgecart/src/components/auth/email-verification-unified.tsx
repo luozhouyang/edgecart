@@ -6,13 +6,33 @@ import { Button } from '@/components/ui/button';
 import { CheckCircle, XCircle, Loader2, Mail, RefreshCw } from 'lucide-react';
 import { Link, useSearch } from '@tanstack/react-router';
 
+function safeRedirectPath(value: string | undefined, fallback: string): string {
+  if (
+    !value ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\')
+  ) {
+    return fallback;
+  }
+  return value;
+}
+
 export function EmailVerificationUnified() {
-  const search = useSearch({ strict: false }) as { token?: string; email?: string; source?: string };
-  
+  const search = useSearch({ strict: false }) as {
+    token?: string;
+    email?: string;
+    source?: string;
+    redirect?: string;
+  };
+
   // Get parameters from URL
   const token = search.token;
   const email = search.email;
   const source = search.source;
+  // Admin flows pass /admin; storefront customer flows pass /account. A
+  // legacy link without a redirect lands on the storefront root.
+  const redirectTo = safeRedirectPath(search.redirect, '/');
   
   // State for token verification (when token is present)
   const [verificationStatus, setVerificationStatus] = useState<'loading' | 'success' | 'error'>('loading');
@@ -47,7 +67,7 @@ export function EmailVerificationUnified() {
           setVerificationStatus('success');
           // Auto-redirect after successful verification
           setTimeout(() => {
-            window.location.href = '/admin';
+            window.location.href = redirectTo;
           }, 3000);
         }
       } catch (err) {
@@ -57,7 +77,7 @@ export function EmailVerificationUnified() {
     };
 
     verifyToken();
-  }, [token, isTokenMode]);
+  }, [token, isTokenMode, redirectTo]);
 
   // Helper functions for email guide mode
   const showMessage = (text: string, type: 'success' | 'error') => {
@@ -92,7 +112,7 @@ export function EmailVerificationUnified() {
     try {
       const result = await sendVerificationEmail({
         email: email,
-        callbackURL: "/verify-email",
+        callbackURL: redirectTo,
       });
 
       if (result.error) {
@@ -130,14 +150,14 @@ export function EmailVerificationUnified() {
               Email Verified Successfully!
             </h3>
             <p className="text-sm text-muted-foreground">
-              Your email has been verified. You will be redirected to the dashboard in a few seconds.
+              Your email has been verified. You will be redirected in a few seconds.
             </p>
           </div>
-          <Button 
-            onClick={() => window.location.href = '/admin'}
+          <Button
+            onClick={() => window.location.href = redirectTo}
             className="w-full"
           >
-            Continue to Dashboard
+            Continue
           </Button>
         </div>
       );
@@ -159,9 +179,13 @@ export function EmailVerificationUnified() {
             </p>
           </div>
           <div className="flex gap-2">
-            <Button 
+            <Button
               variant="outline"
-              onClick={() => window.location.href = '/verify-email'}
+              onClick={() => {
+                window.location.href = email
+                  ? `/verify-email?email=${encodeURIComponent(email)}&redirect=${encodeURIComponent(redirectTo)}`
+                  : '/login';
+              }}
               className="flex-1"
             >
               Request New Link
@@ -216,7 +240,7 @@ export function EmailVerificationUnified() {
           <ol className="text-sm text-blue-700 space-y-1 list-decimal list-inside">
             <li>Check your email inbox (and spam folder)</li>
             <li>Click the verification link in the email</li>
-            <li>You'll be automatically redirected back here</li>
+            <li>You'll be automatically redirected after verification</li>
           </ol>
         </div>
 

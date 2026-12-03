@@ -28,7 +28,7 @@ export function LoginForm() {
                 if (result.error.message === 'EMAIL_NOT_VERIFIED' || 
                     result.error.code === 'EMAIL_NOT_VERIFIED') {
                     // Redirect to email verification page
-                    window.location.href = `/verify-email?email=${encodeURIComponent(email)}`;
+                    window.location.href = `/verify-email?email=${encodeURIComponent(email)}&redirect=/admin`;
                     return;
                 }
                 setError(result.error.message || 'Login failed');
@@ -46,7 +46,7 @@ export function LoginForm() {
         try {
             await signIn.social({
                 provider,
-                callbackURL: '/dashboard',
+                callbackURL: '/admin',
             });
         } catch (err) {
             setError(`Failed to login with ${provider}`);

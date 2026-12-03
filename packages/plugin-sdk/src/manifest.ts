@@ -1,3 +1,5 @@
+import { isValidSemverRange } from "./semver.ts";
+
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_API_VERSION = 1 as const;
 
@@ -379,6 +381,21 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   if (engines !== undefined && !isRecord(engines)) {
     fail("engines", "must be an object");
   }
+  if (isRecord(engines)) {
+    for (const key of Object.keys(engines)) {
+      if (key !== "edgecart") {
+        fail(`engines.${key}`, "unknown engine");
+      }
+    }
+    if (engines.edgecart !== undefined) {
+      if (
+        typeof engines.edgecart !== "string" ||
+        !isValidSemverRange(engines.edgecart)
+      ) {
+        fail("engines.edgecart", "must be a valid SemVer range");
+      }
+    }
+  }
 
   const routes = input.routes;
   if (routes !== undefined && !isRecord(routes)) {
@@ -425,7 +442,7 @@ export function parsePluginManifest(input: unknown): PluginManifest {
   };
 }
 
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value);
   }
@@ -475,6 +492,25 @@ export async function computePluginTrustHash(
   manifest: PluginManifest
 ): Promise<string> {
   const canonical = stableStringify(pluginTrustContract(manifest));
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(canonical)
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * SHA-256 over the full parsed manifest. The trust hash deliberately covers
+ * only the install contract; this hash pins the remaining metadata (name,
+ * description, version, publisher) so a marketplace attestation cannot pair
+ * one manifest's trust contract with another manifest's display data.
+ */
+export async function computePluginManifestHash(
+  manifest: PluginManifest
+): Promise<string> {
+  const canonical = stableStringify(manifest);
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(canonical)

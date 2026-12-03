@@ -10,7 +10,7 @@
     "build": "pnpm --filter edgecart build",
     "preview": "pnpm --filter edgecart preview",
     "deploy": "pnpm --filter edgecart deploy",
-    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" --filter \"./packages/merchant-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter @edgecart/plugin-assets typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
+    "typecheck": "pnpm -r --filter \"./packages/commerce*\" --filter \"./packages/plugin-*\" --filter \"./packages/merchant-*\" --filter \"./packages/*-api\" --filter \"./packages/marketplace-*\" exec tsc --noEmit && pnpm --filter @edgecart/plugin-kernel typecheck && pnpm --filter @edgecart/plugin-assets typecheck && pnpm --filter edgecart typecheck && pnpm --filter edgecart exec tsc --noEmit -p workers/outbox/tsconfig.json",
     "test": "vitest run --config vitest.unit.config.mts",
     "test:cli": "pnpm --filter @edgecart/plugin-cli test",
     "test:integration": "vitest run --config vitest.workers.config.mts",

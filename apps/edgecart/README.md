@@ -87,6 +87,20 @@ and sales; `orders` on cart and observability; `payments` on orders; and
 package entrypoint, and the facade export surface is snapshotted by
 `packages/commerce/scripts/check-exports.mjs`.
 
+Client packages:
+
+```text
+admin-api             framework-agnostic Admin API request client + image upload
+store-api             storefront request client + config bootstrap
+marketplace-contract  manifest/trust/signature, attestation and revocation contract
+marketplace-api       marketplace instance API client built on the contract
+```
+
+`src/lib/admin/api.ts` and `src/lib/storefront/api.ts` are compatibility
+re-exports of the first two packages, so existing call sites can move to the
+package entrypoints incrementally. The marketplace packages are groundwork for
+the public marketplace plan.
+
 ```text
 GET/POST            /api/stores
 GET/POST            /api/products

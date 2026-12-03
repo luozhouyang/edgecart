@@ -29,6 +29,9 @@ importers:
       '@better-auth/stripe':
         specifier: ^1.7.28
         version: 1.7.28(@better-auth/core@1.7.28(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.2.18)(kysely@0.29.9)(nanostores@1.5.5))(better-auth@1.7.28(@prisma/client@5.22.0(prisma@5.22.0))(@tanstack/react-start@1.169.7(@types/react@19.2.2)(esbuild@0.25.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.19)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))(drizzle-kit@0.31.5)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0))(pg@8.16.3)(prisma@5.22.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.25.4)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1))))(better-call@1.4.6(zod@4.6.7))(stripe@23.2.0(@types/node@22.20.5))
+      '@edgecart/admin-api':
+        specifier: workspace:*
+        version: link:../../packages/admin-api
       '@edgecart/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
@@ -47,6 +50,9 @@ importers:
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@edgecart/store-api':
+        specifier: workspace:*
+        version: link:../../packages/store-api
       '@react-email/render':
         specifier: ^1.4.0
         version: 1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -193,6 +199,15 @@ importers:
       wrangler:
         specifier: ^4.167.0
         version: 4.167.0(@cloudflare/workers-types@5.20261124.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
+
+  packages/admin-api:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
 
   packages/commerce:
     dependencies:
@@ -417,6 +432,32 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  packages/marketplace-api:
+    dependencies:
+      '@edgecart/marketplace-contract':
+        specifier: workspace:*
+        version: link:../marketplace-contract
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
+  packages/marketplace-contract:
+    dependencies:
+      '@edgecart/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   packages/merchant-rules:
     dependencies:
       '@edgecart/commerce-cart':
@@ -510,6 +551,19 @@ importers:
         version: 5.9.3
 
   packages/plugin-sdk:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
+  packages/store-api:
+    dependencies:
+      '@edgecart/commerce-core':
+        specifier: workspace:*
+        version: link:../commerce-core
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261123.1

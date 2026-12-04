@@ -22,11 +22,11 @@ const order = await api.orders.get(orders[0].id);
 const fulfillment = await api.orders.fulfillments.create(order.id, {
   items: [{ id: order.items[0].id, quantity: 1 }],
 });
-await api.fulfillments.ship(fulfillment.id, { tracking_numbers: ["TRACK"] });
+await api.fulfillments.ship(fulfillment.id, { trackingNumbers: ["TRACK"] });
 
-const collections = await api.paymentCollections.list({ order_id: order.id });
+const collections = await api.paymentCollections.list({ orderId: order.id });
 await api.payments.capture(
-  collections.payment_collections[0].payments[0].id,
+  collections.paymentCollections[0].payments[0].id,
   { amount: 1000 },
   { idempotencyKey: crypto.randomUUID() }
 );

@@ -264,12 +264,12 @@ scope returns nothing (fail closed). Adding a line item re-checks the variant's
 channel visibility.
 
 Storefront product responses expose only published products and include
-`variants[].calculated_price` (region/currency + quantity aware) and
-`variants[].inventory_quantity`. Pass `region_id` or `currency_code`, plus
+`variants[].calculatedPrice` (region/currency + quantity aware) and
+`variants[].inventoryQuantity`. Pass `regionId` or `currencyCode`, plus
 optional `quantity`, to control pricing.
 
 Product responses include `options`, `images`, `tags`, `categories`,
-`variants[].prices` and `variants[].inventory_items`. Soft-deleted rows are
+`variants[].prices` and `variants[].inventoryItems`. Soft-deleted rows are
 filtered out; every unique index is partial on `deleted_at is null`, so
 handles/SKUs can be reused.
 
@@ -295,12 +295,12 @@ GET responses support a Medusa-style `fields` selector:
 `fields=-metadata`. Unknown fields are dropped, and `count/offset/limit` are
 always kept. Product and order lists accept filter operators such as
 `status[$in]=published,draft`, `title[$like]=tee`, and
-`created_at[$gte]=2026-01-01T00:00:00Z` (also `$eq/$ne/$nin/$gt/$gte/$lt/$lte/$ilike`
+`createdAt[$gte]=2026-01-01T00:00:00Z` (also `$eq/$ne/$nin/$gt/$gte/$lt/$lte/$ilike`
 and repeated `field[]` values). Storefront product reads apply translations
 when `x-medusa-locale` or `locale` is present; create them with
 `POST /api/translations` (`product` title/subtitle/description/handle or
 `product_variant` title). `/api/storefront-config` also returns the store's
-`supported_locales` (from `store_locale`), and the storefront renders a
+`supportedLocales` (from `store_locale`), and the storefront renders a
 switcher that sends `x-medusa-locale` on catalog requests when more than one
 locale is configured.
 
@@ -343,7 +343,7 @@ cart_id)` is unique, so concurrent/repeated completions return the same order.
 Pass `Idempotency-Key` to replay the exact stored response; the key row is
 removed if checkout fails so it can be retried. `display_id` is allocated per
 store from `store_sequence`, starting at 1. Guest checkouts return a
-`guest_token` in the completion response; `GET /api/store/orders/:id` requires
+`guestToken` in the completion response; `GET /api/store/orders/:id` requires
 either an `x-guest-token` matching that value or a signed-in customer whose
 `auth_user_id` maps to the order's customer. The token is never exposed on
 admin reads. Checkout also links an existing cart payment collection to the
@@ -361,24 +361,24 @@ must be refunded first. Completed or canceled orders can be archived with
 soft-delete terminal orders with `DELETE /api/orders/:id` (only
 `canceled`/`archived`, and only when no inventory reservations remain); deleted
 orders disappear from lists and reads unless an admin passes
-`with_deleted=true`.
+`withDeleted=true`.
 
 Payments support `manual` and `stripe` providers. `POST
-/api/store/payment-collections` with `order_id` (or `cart_id`) creates a
-collection; add a session with `{"provider_id":"manual"}` or
-`{"provider_id":"stripe"}` and authorize it. `GET
+/api/store/payment-collections` with `orderId` (or `cartId`) creates a
+collection; add a session with `{"providerId":"manual"}` or
+`{"providerId":"stripe"}` and authorize it. `GET
 /api/store/payment-providers` lists configured providers. Only one active
 session is allowed per collection and it is sized to the remaining
 unauthorized amount. Admin capture/refund accept an optional integer `amount`
 in minor units; capture is cumulative for manual payments, refund cannot
 exceed captured minus refunded. Capture and refund endpoints accept
-`idempotency_key` (or `Idempotency-Key`); the key is unique per payment and
+`idempotencyKey` (or `Idempotency-Key`); the key is unique per payment and
 replays never move money twice. A key is required for refunds through an
 external provider: amount-derived keys would collapse two legitimate
 same-amount refunds into one. Return/claim/exchange refunds default to a
 business key (`return:<id>`, `claim:<id>`, `exchange:<id>`), so retries replay
 and different business objects remain independent; pass an explicit key for
-additional partial refunds on the same object. The order's `payment_status`
+additional partial refunds on the same object. The order's `paymentStatus`
 tracks
 `authorized/partially_captured/captured/partially_refunded/refunded`, and a
 fully captured collection marks the order `completed`.
@@ -396,8 +396,8 @@ refunds also apply any linked return/claim/exchange bookkeeping from the
 refund metadata. Refund rows carry a provider `status`: only `succeeded` rows
 move the collection and order-change counters. `pending` refunds wait for a
 later webhook, and a succeeded refund that later reports `failed`/`canceled`
-is reversed — the collection amount, order `payment_status`, and linked
-return/claim/exchange `refund_amount` are recomputed from the remaining
+is reversed — the collection amount, order `paymentStatus`, and linked
+return/claim/exchange `refundAmount` are recomputed from the remaining
 succeeded refunds, and a `payment.refund_reversed` (or `payment.refund_failed`
 for an attempt that never succeeded) event is written to the outbox. Replays
 of the same failure are no-ops. Canceling an order voids uncaptured Stripe
@@ -434,19 +434,19 @@ not used.
 
 `/` renders published products for the deployment's store and keeps the
 guest cart id in `sessionStorage`. Checkout collects contact and address,
-loads `GET /api/store/shipping-options?cart_id=...`, creates or refreshes the
+loads `GET /api/store/shipping-options?cartId=...`, creates or refreshes the
 payment collection, then mounts Stripe Payment Element with the session's
 `client_secret`. Orders are only created after the collection is authorized
-(`authorized_amount >= cart.total`, Medusa parity; zero-total carts exempt) —
+(`authorizedAmount >= cart.total`, Medusa parity; zero-total carts exempt) —
 the checkout calls `POST /api/store/payment-sessions/:id/authorize`, follows
 the webhook for a moment if the intent is still processing, and then calls
 `POST /api/store/carts/:id/complete` with a stable `Idempotency-Key`. Redirect
 payment methods resume from `sessionStorage` when Stripe returns to
 `/checkout?payment_intent=...`. Guest orders are readable at
-`/order/:id` only with the `guest_token` from the completion response.
+`/order/:id` only with the `guestToken` from the completion response.
 
 Checkout also requires a shipping method whenever any line item is shippable
-(`requires_shipping`, snapshotted from the inventory item). A physical cart
+(`requiresShipping`, snapshotted from the inventory item). A physical cart
 without a shipping method is rejected with `invalid_data`; digital-only carts
 and gift cards complete without one. This matches Medusa v2.23.1 and prevents
 a zero-shipping order for goods that need delivery.
@@ -460,10 +460,10 @@ Shipping setup is `fulfillment_set` → `service_zone` (geo zones) →
 `shipping_option` plus `shipping_option_price`. Prices are unique per
 `(shipping_option_id, currency_code)` when `region_id` is null, or per
 `(shipping_option_id, region_id)`. The storefront lists
-`GET /api/store/shipping-options?cart_id=...` with a `calculated_price`,
+`GET /api/store/shipping-options?cartId=...` with a `calculatedPrice`,
 filtering by the cart's currency and shipping country; options without a
 matching price are omitted. Cart shipping methods accept either a manual
-`name` + `amount` or `shipping_option_id`, which resolves name and price.
+`name` + `amount` or `shippingOptionId`, which resolves name and price.
 
 Creating a fulfillment (`POST /api/orders/:id/fulfillments` with
 `items: [{id, quantity}]` where `id` is an order line-item id) atomically writes
@@ -476,7 +476,7 @@ increments plus SQLite triggers, so concurrent requests cannot exceed ordered,
 shipped, delivered, or returned quantities.
 `ship` records tracking labels and `shipped_quantity`; `deliver` records
 `delivered_quantity`; `cancel` is only allowed before shipping and restores
-stock plus reservations. The order's `fulfillment_status` is derived from the
+stock plus reservations. The order's `fulfillmentStatus` is derived from the
 line quantities (`not_fulfilled`, `partially_*`, `fulfilled`, `shipped`,
 `delivered`).
 
@@ -488,18 +488,18 @@ stored lowercase, matching Medusa.
 Tax is computed on cart reads from the shipping address. Create a
 `tax_region` per country (optionally per `province_code`; the exact province
 wins over the country region) and `tax_rate` rows with a percentage `rate`
-(`8.25` = 8.25%). Set `is_default: true` for a rate that should apply to every
-line item and shipping method; rates with `is_default: false` only apply when a
+(`8.25` = 8.25%). Set `isDefault: true` for a rate that should apply to every
+line item and shipping method; rates with `isDefault: false` only apply when a
 `tax_rate_rule` matches `product`, `product_type`, `variant`, or
-`shipping_option`. Regions with `automatic_taxes: false` skip automatic rate
+`shipping_option`. Regions with `automaticTaxes: false` skip automatic rate
 selection. Combinable rates
 stack; only the highest non-combinable rate applies. Tax lines are returned on
-cart items/shipping methods with `tax_total`, and checkout snapshots them into
+cart items/shipping methods with `taxTotal`, and checkout snapshots them into
 `order_line_item_tax_line` / `order_shipping_method_tax_line`.
 
-Promotions are either code-based or automatic. `application_method` supports
+Promotions are either code-based or automatic. `applicationMethod` supports
 `percentage`/`fixed`, targets `order`/`items`/`shipping_methods`, and
-allocations `each`/`across`/`once`; fixed amounts need a `currency_code`.
+allocations `each`/`across`/`once`; fixed amounts need a `currencyCode`.
 Rules match `cart.subtotal`, `cart.total`, `cart.item_count`, `customer.id`,
 `currency_code`, `item.product_id`, `item.product_type_id`,
 `item.variant_id`, or `shipping_option.id` with
@@ -558,14 +558,14 @@ items requires a confirmed change: `POST /api/returns/:id/receive` (also
 damaged quantities and restocks inventory from the order's fulfillment
 allocations in component units, refusing over-receipt. `/returns/:id/refund`,
 `/claims/:id/refund`, and `/exchanges/:id/refund` record refunded amounts
-against received items. Pass `payment_id` to also move money through the
+against received items. Pass `paymentId` to also move money through the
 payment module: the refund row, collection counter, order payment status, and
-the return/claim/exchange `refund_amount` are written in one atomic batch.
-Pass `idempotency_key` with `payment_id` to make retries safe: a replay returns
+the return/claim/exchange `refundAmount` are written in one atomic batch.
+Pass `idempotencyKey` with `paymentId` to make retries safe: a replay returns
 the existing refund without moving funds twice (the key is unique per payment).
-Without `payment_id` the endpoint only records bookkeeping, matching Medusa's
+Without `paymentId` the endpoint only records bookkeeping, matching Medusa's
 separation between return logistics and payment refunds. Exchange
-`additional_items` resolve the
+`additionalItems` resolve the
 current price, create new order line/version rows with inventory reservations,
 and extend the latest `order_summary` totals. Declining or canceling a change
 is limited to unconfirmed/unreceived states; canceling a confirmed return
@@ -700,7 +700,7 @@ requires `PLATFORM_ADMIN_EMAILS`):
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/plugins` | List releases and store installations |
-| `POST` | `/api/plugins/installs` | Install `{release_id, trust_hash, granted_capabilities}` |
+| `POST` | `/api/plugins/installs` | Install `{releaseId, trustHash, grantedCapabilities}` |
 | `GET` | `/api/plugins/installs/:id` | Installation detail |
 | `POST` | `/api/plugins/installs/:id/enable` / `disable` | Toggle hooks |
 | `PATCH` | `/api/plugins/installs/:id` | Replace `{settings}` (≤32 KiB); `secret` fields are write-only |
@@ -857,7 +857,7 @@ are maintained as local operator notes.
   webhook; `failed`/`canceled` attempts are stored as audit rows and do not
   consume the refundable balance. Reversal bookkeeping is recomputed from
   succeeded payment refunds, so duplicate webhook deliveries cannot
-  double-count. Manual return/claim/exchange refunds (no `payment_id`) are
+  double-count. Manual return/claim/exchange refunds (no `paymentId`) are
   kept in `manual_refund_amount`, so a payment-refund reversal preserves
   them. A late success that would exceed the captured amount is rejected by a
   database trigger; the webhook handler logs it and acknowledges the event

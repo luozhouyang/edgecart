@@ -10,15 +10,15 @@ import {
 
 const config = await fetchStorefrontConfig("demo");
 const api = createStorefrontApi({
-  publishableKey: config.publishable_key!,
+  publishableKey: config.publishableKey!,
   // defaults to "/api"
   apiBaseUrl: "https://shop.example/api",
 });
 
-const { products } = await api.products.list({ limit: 20, region_id });
-const cart = await api.carts.create({ region_id });
+const { products } = await api.products.list({ limit: 20, regionId });
+const cart = await api.carts.create({ regionId });
 const updated = await api.carts.lineItems.add(cart.id, {
-  variant_id,
+  variantId,
   quantity: 1,
 });
 ```

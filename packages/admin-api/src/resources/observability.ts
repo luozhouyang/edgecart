@@ -15,7 +15,7 @@ export function createObservabilityResource(
         return await request<AuditLogListResponse>(
           withQuery("/audit-logs", {
             resource: query?.resource,
-            actor_id: query?.actor_id,
+            actorId: query?.actorId,
             limit: query?.limit,
             offset: query?.offset,
             order: query?.order,
@@ -26,13 +26,13 @@ export function createObservabilityResource(
 
     outboxEvents: {
       async list(query) {
-        const body = await request<{ outbox_events: OutboxEventDTO[] }>(
+        const body = await request<{ outboxEvents: OutboxEventDTO[] }>(
           withQuery("/outbox-events", {
             status: query?.status,
             limit: query?.limit,
           })
         );
-        return body.outbox_events;
+        return body.outboxEvents;
       },
 
       async drain(query) {

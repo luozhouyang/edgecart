@@ -184,7 +184,7 @@ export function adminErrorMessage(error: unknown): string {
 export interface UploadedImage {
   key: string;
   url: string;
-  content_type: string;
+  contentType: string;
   size: number;
 }
 

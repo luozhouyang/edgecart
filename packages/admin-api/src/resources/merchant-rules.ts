@@ -8,7 +8,7 @@ export function createMerchantRuleSetsResource(
   return {
     async list() {
       return await request<{
-        rule_sets: MerchantRuleSetDTO[];
+        ruleSets: MerchantRuleSetDTO[];
         active: MerchantRuleSetDTO | null;
       }>("/merchant-rules");
     },
@@ -17,7 +17,7 @@ export function createMerchantRuleSetsResource(
       const body = await request<
         MerchantRuleSetEntityResponse
       >("/merchant-rules", { method: "POST", body: input });
-      return body.merchant_rule_set;
+      return body.merchantRuleSet;
     },
 
     async simulate(input: SimulateMerchantRulesRequest) {
@@ -31,14 +31,14 @@ export function createMerchantRuleSetsResource(
       const body = await request<
         MerchantRuleSetEntityResponse
       >(`/merchant-rules/${segment(id)}/activate`, { method: "POST" });
-      return body.merchant_rule_set;
+      return body.merchantRuleSet;
     },
 
     async archive(id: string) {
       const body = await request<
         MerchantRuleSetEntityResponse
       >(`/merchant-rules/${segment(id)}`, { method: "DELETE" });
-      return body.merchant_rule_set;
+      return body.merchantRuleSet;
     },
   };
 }

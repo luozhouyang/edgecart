@@ -29,11 +29,11 @@ export function createStorefrontProductsResource(
         withQuery("/store/products", {
           q: query?.q,
           handle: query?.handle,
-          type_id: query?.type_id,
-          collection_id: query?.collection_id,
-          category_id: query?.category_id,
-          region_id: query?.region_id,
-          currency_code: query?.currency_code,
+          typeId: query?.typeId,
+          collectionId: query?.collectionId,
+          categoryId: query?.categoryId,
+          regionId: query?.regionId,
+          currencyCode: query?.currencyCode,
           quantity: query?.quantity,
           limit: query?.limit,
           offset: query?.offset,
@@ -45,8 +45,8 @@ export function createStorefrontProductsResource(
     async get(id: string, query?: StorefrontProductGetQuery) {
       const body = await request<ProductEntityResponse>(
         withQuery(productPath(id), {
-          region_id: query?.region_id,
-          currency_code: query?.currency_code,
+          regionId: query?.regionId,
+          currencyCode: query?.currencyCode,
           quantity: query?.quantity,
         })
       );

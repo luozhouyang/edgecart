@@ -28,7 +28,7 @@ export function createPaymentsResource(
         body: input,
         idempotencyKey: options?.idempotencyKey,
       });
-      return body.payment_collection;
+      return body.paymentCollection;
     },
 
     async refund(
@@ -43,7 +43,7 @@ export function createPaymentsResource(
         body: input,
         idempotencyKey: options?.idempotencyKey,
       });
-      return body.payment_collection;
+      return body.paymentCollection;
     },
   };
 }

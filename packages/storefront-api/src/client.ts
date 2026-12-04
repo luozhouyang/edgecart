@@ -219,7 +219,7 @@ export function findActivePaymentSession(
 ): PaymentSessionDTO | null {
   const active = collection.sessions.filter(
     (session) =>
-      session.provider_id === "stripe" &&
+      session.providerId === "stripe" &&
       ["pending", "pending_authorization", "requires_more"].includes(
         session.status
       ) &&

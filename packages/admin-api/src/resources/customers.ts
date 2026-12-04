@@ -108,7 +108,7 @@ export function createCustomerGroupsResource(
       const body = await request<CustomerGroupEntityResponse>(
         `${base}/${segment(id)}`
       );
-      return body.customer_group;
+      return body.customerGroup;
     },
 
     async create(input: CreateCustomerGroupRequest) {
@@ -116,7 +116,7 @@ export function createCustomerGroupsResource(
         base,
         { method: "POST", body: input }
       );
-      return body.customer_group;
+      return body.customerGroup;
     },
 
     async update(id: string, input: UpdateCustomerGroupRequest) {
@@ -124,7 +124,7 @@ export function createCustomerGroupsResource(
         `${base}/${segment(id)}`,
         { method: "POST", body: input }
       );
-      return body.customer_group;
+      return body.customerGroup;
     },
 
     async delete(id: string) {
@@ -135,7 +135,7 @@ export function createCustomerGroupsResource(
 
     members: {
       async list(groupId: string) {
-        return await request<{ customer_ids: string[]; count: number }>(
+        return await request<{ customerIds: string[]; count: number }>(
           `${base}/${segment(groupId)}/customers`
         );
       },
@@ -147,7 +147,7 @@ export function createCustomerGroupsResource(
           method: "POST",
           body: input,
         });
-        return body.customer_group;
+        return body.customerGroup;
       },
     },
   };

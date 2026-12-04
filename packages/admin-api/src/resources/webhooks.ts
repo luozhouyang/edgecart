@@ -16,21 +16,21 @@ export function createWebhookEndpointsResource(
       const body = await request<
         WebhookEndpointEntityResponse
       >(base, { method: "POST", body: input });
-      return body.webhook_endpoint;
+      return body.webhookEndpoint;
     },
 
     async get(id: string) {
       const body = await request<
         WebhookEndpointEntityResponse
       >(`${base}/${segment(id)}`);
-      return body.webhook_endpoint;
+      return body.webhookEndpoint;
     },
 
     async update(id: string, input: UpdateWebhookEndpointRequest) {
       const body = await request<
         WebhookEndpointEntityResponse
       >(`${base}/${segment(id)}`, { method: "POST", body: input });
-      return body.webhook_endpoint;
+      return body.webhookEndpoint;
     },
 
     async delete(id: string) {
@@ -43,7 +43,7 @@ export function createWebhookEndpointsResource(
       const body = await request<
         WebhookEndpointEntityResponse
       >(`${base}/${segment(id)}/rotate-secret`, { method: "POST" });
-      return body.webhook_endpoint;
+      return body.webhookEndpoint;
     },
   };
 }
@@ -57,7 +57,7 @@ export function createWebhookDeliveriesResource(
         WebhookDeliveryListResponse
       >(
         withQuery("/webhook-deliveries", {
-          endpoint_id: query?.endpoint_id,
+          endpointId: query?.endpointId,
           status: query?.status,
           limit: query?.limit,
           offset: query?.offset,

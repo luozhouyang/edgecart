@@ -11,8 +11,8 @@ function listQuery(query: PaymentCollectionListQuery | undefined): string {
   }
   const search = new URLSearchParams();
   if (query.status) search.set("status", query.status);
-  if (query.order_id) search.set("order_id", query.order_id);
-  if (query.cart_id) search.set("cart_id", query.cart_id);
+  if (query.orderId) search.set("orderId", query.orderId);
+  if (query.cartId) search.set("cartId", query.cartId);
   if (query.limit !== undefined) search.set("limit", String(query.limit));
   if (query.offset !== undefined) search.set("offset", String(query.offset));
   if (query.order) search.set("order", query.order);
@@ -34,7 +34,7 @@ export function createPaymentCollectionsResource(
       const body = await request<
         PaymentCollectionEntityResponse
       >(collectionPath(id));
-      return body.payment_collection;
+      return body.paymentCollection;
     },
   };
 }

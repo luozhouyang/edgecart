@@ -22,7 +22,7 @@ export function createStockLocationsResource(
       const body = await request<StockLocationEntityResponse>(
         `/stock-locations/${segment(id)}`
       );
-      return body.stock_location;
+      return body.stockLocation;
     },
 
     async create(input: CreateStockLocationRequest) {
@@ -30,7 +30,7 @@ export function createStockLocationsResource(
         "/stock-locations",
         { method: "POST", body: input }
       );
-      return body.stock_location;
+      return body.stockLocation;
     },
 
     async update(id: string, input: UpdateStockLocationRequest) {
@@ -38,7 +38,7 @@ export function createStockLocationsResource(
         `/stock-locations/${segment(id)}`,
         { method: "POST", body: input }
       );
-      return body.stock_location;
+      return body.stockLocation;
     },
 
     async delete(id: string) {
@@ -69,7 +69,7 @@ export function createInventoryItemsResource(
       const body = await request<InventoryItemEntityResponse>(
         `/inventory-items/${segment(id)}`
       );
-      return body.inventory_item;
+      return body.inventoryItem;
     },
 
     async create(input: CreateInventoryItemRequest) {
@@ -77,7 +77,7 @@ export function createInventoryItemsResource(
         "/inventory-items",
         { method: "POST", body: input }
       );
-      return body.inventory_item;
+      return body.inventoryItem;
     },
 
     async update(id: string, input: UpdateInventoryItemRequest) {
@@ -85,7 +85,7 @@ export function createInventoryItemsResource(
         `/inventory-items/${segment(id)}`,
         { method: "POST", body: input }
       );
-      return body.inventory_item;
+      return body.inventoryItem;
     },
 
     async delete(id: string) {
@@ -101,7 +101,7 @@ export function createInventoryItemsResource(
         method: "POST",
         body: input,
       });
-      return body.inventory_level;
+      return body.inventoryLevel;
     },
   };
 }
@@ -118,8 +118,8 @@ export function createReservationsResource(
           order: query?.order,
           q: query?.q,
           fields: query?.fields,
-          inventory_item_id: query?.inventory_item_id,
-          location_id: query?.location_id,
+          inventoryItemId: query?.inventoryItemId,
+          locationId: query?.locationId,
         })
       );
     },

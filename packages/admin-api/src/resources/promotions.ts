@@ -42,7 +42,7 @@ export function createPromotionsResource(
       const body = await request<{ promotions: PromotionDTO[] }>(
         withQuery("/promotions", {
           status: query?.status,
-          campaign_id: query?.campaign_id,
+          campaignId: query?.campaignId,
         })
       );
       return body.promotions;
@@ -84,7 +84,7 @@ export function createPromotionsResource(
         method: "POST",
         body: input,
       });
-      return body.promotion_rule;
+      return body.promotionRule;
     },
 
     async deleteRule(ruleId: string) {

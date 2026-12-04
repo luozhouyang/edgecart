@@ -7,10 +7,10 @@ export function createTaxRegionsResource(
 ): AdminTaxRegionsResource {
   return {
     async list(query) {
-      const body = await request<{ tax_regions: TaxRegionDTO[] }>(
-        withQuery("/tax-regions", { country_code: query?.country_code })
+      const body = await request<{ taxRegions: TaxRegionDTO[] }>(
+        withQuery("/tax-regions", { countryCode: query?.countryCode })
       );
-      return body.tax_regions;
+      return body.taxRegions;
     },
 
     async create(input: CreateTaxRegionRequest) {
@@ -18,14 +18,14 @@ export function createTaxRegionsResource(
         "/tax-regions",
         { method: "POST", body: input }
       );
-      return body.tax_region;
+      return body.taxRegion;
     },
 
     async get(id: string) {
       const body = await request<TaxRegionEntityResponse>(
         `/tax-regions/${segment(id)}`
       );
-      return body.tax_region;
+      return body.taxRegion;
     },
 
     async delete(id: string) {
@@ -41,10 +41,10 @@ export function createTaxRatesResource(
 ): AdminTaxRatesResource {
   return {
     async list(query) {
-      const body = await request<{ tax_rates: TaxRateDTO[] }>(
-        withQuery("/tax-rates", { tax_region_id: query?.tax_region_id })
+      const body = await request<{ taxRates: TaxRateDTO[] }>(
+        withQuery("/tax-rates", { taxRegionId: query?.taxRegionId })
       );
-      return body.tax_rates;
+      return body.taxRates;
     },
 
     async create(input: CreateTaxRateRequest) {
@@ -52,14 +52,14 @@ export function createTaxRatesResource(
         "/tax-rates",
         { method: "POST", body: input }
       );
-      return body.tax_rate;
+      return body.taxRate;
     },
 
     async get(id: string) {
       const body = await request<TaxRateEntityResponse>(
         `/tax-rates/${segment(id)}`
       );
-      return body.tax_rate;
+      return body.taxRate;
     },
 
     async delete(id: string) {
@@ -75,17 +75,17 @@ export function createTaxRateRulesResource(
 ): AdminTaxRateRulesResource {
   return {
     async list(query) {
-      const body = await request<{ tax_rate_rules: TaxRateRuleDTO[] }>(
-        withQuery("/tax-rate-rules", { tax_rate_id: query?.tax_rate_id })
+      const body = await request<{ taxRateRules: TaxRateRuleDTO[] }>(
+        withQuery("/tax-rate-rules", { taxRateId: query?.taxRateId })
       );
-      return body.tax_rate_rules;
+      return body.taxRateRules;
     },
 
     async create(input: CreateTaxRateRuleRequest) {
       const body = await request<
         TaxRateRuleEntityResponse
       >("/tax-rate-rules", { method: "POST", body: input });
-      return body.tax_rate_rule;
+      return body.taxRateRule;
     },
 
     async delete(id: string) {

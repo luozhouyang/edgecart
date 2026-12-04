@@ -159,17 +159,17 @@ export function createOrderChangesResource(
 ): AdminOrderChangesResource {
   return {
     async list(orderId: string) {
-      const body = await request<{ order_changes: OrderChangeDTO[] }>(
+      const body = await request<{ orderChanges: OrderChangeDTO[] }>(
         `/orders/${segment(orderId)}/order-changes`
       );
-      return body.order_changes;
+      return body.orderChanges;
     },
 
     async get(id: string) {
       const body = await request<OrderChangeEntityResponse>(
         `/order-changes/${segment(id)}`
       );
-      return body.order_change;
+      return body.orderChange;
     },
 
     async confirm(id: string) {
@@ -177,7 +177,7 @@ export function createOrderChangesResource(
         `/order-changes/${segment(id)}/confirm`,
         { method: "POST" }
       );
-      return body.order_change;
+      return body.orderChange;
     },
 
     async decline(id: string) {
@@ -185,7 +185,7 @@ export function createOrderChangesResource(
         `/order-changes/${segment(id)}/decline`,
         { method: "POST" }
       );
-      return body.order_change;
+      return body.orderChange;
     },
 
     async cancel(id: string) {
@@ -193,7 +193,7 @@ export function createOrderChangesResource(
         `/order-changes/${segment(id)}/cancel`,
         { method: "POST" }
       );
-      return body.order_change;
+      return body.orderChange;
     },
   };
 }

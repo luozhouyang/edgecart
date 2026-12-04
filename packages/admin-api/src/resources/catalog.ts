@@ -14,9 +14,9 @@ export function createCategoriesResource(
           order: query?.order,
           q: query?.q,
           fields: query?.fields,
-          parent_category_id: query?.parent_category_id,
-          is_active: query?.is_active,
-          is_internal: query?.is_internal,
+          parentCategoryId: query?.parentCategoryId,
+          isActive: query?.isActive,
+          isInternal: query?.isInternal,
         })
       );
     },
@@ -67,7 +67,7 @@ export function createCollectionsResource(
           q: query?.q,
           fields: query?.fields,
           handle: query?.handle,
-          external_id: query?.external_id,
+          externalId: query?.externalId,
         })
       );
     },
@@ -123,7 +123,7 @@ export function createPriceListsResource(
       const body = await request<PriceListEntityResponse>(
         `/price-lists/${segment(id)}`
       );
-      return body.price_list;
+      return body.priceList;
     },
 
     async create(input: CreatePriceListRequest) {
@@ -131,7 +131,7 @@ export function createPriceListsResource(
         "/price-lists",
         { method: "POST", body: input }
       );
-      return body.price_list;
+      return body.priceList;
     },
 
     async update(id: string, input: UpdatePriceListRequest) {
@@ -139,7 +139,7 @@ export function createPriceListsResource(
         `/price-lists/${segment(id)}`,
         { method: "POST", body: input }
       );
-      return body.price_list;
+      return body.priceList;
     },
 
     async delete(id: string) {
@@ -162,9 +162,9 @@ export function createPricesResource(
           order: query?.order,
           q: query?.q,
           fields: query?.fields,
-          price_list_id: query?.price_list_id,
-          price_set_id: query?.price_set_id,
-          currency_code: query?.currency_code,
+          priceListId: query?.priceListId,
+          priceSetId: query?.priceSetId,
+          currencyCode: query?.currencyCode,
         })
       );
     },

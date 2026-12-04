@@ -7,24 +7,24 @@ export function createFulfillmentSetsResource(
 ): AdminFulfillmentSetsResource {
   return {
     async list() {
-      const body = await request<{ fulfillment_sets: FulfillmentSetDTO[] }>(
+      const body = await request<{ fulfillmentSets: FulfillmentSetDTO[] }>(
         "/fulfillment-sets"
       );
-      return body.fulfillment_sets;
+      return body.fulfillmentSets;
     },
 
     async create(input: CreateFulfillmentSetRequest) {
       const body = await request<
         FulfillmentSetEntityResponse
       >("/fulfillment-sets", { method: "POST", body: input });
-      return body.fulfillment_set;
+      return body.fulfillmentSet;
     },
 
     async get(id: string) {
       const body = await request<
         FulfillmentSetEntityResponse
       >(`/fulfillment-sets/${segment(id)}`);
-      return body.fulfillment_set;
+      return body.fulfillmentSet;
     },
   };
 }
@@ -34,10 +34,10 @@ export function createServiceZonesResource(
 ): AdminServiceZonesResource {
   return {
     async list() {
-      const body = await request<{ service_zones: ServiceZoneDTO[] }>(
+      const body = await request<{ serviceZones: ServiceZoneDTO[] }>(
         "/service-zones"
       );
-      return body.service_zones;
+      return body.serviceZones;
     },
 
     async create(input: CreateServiceZoneRequest) {
@@ -45,14 +45,14 @@ export function createServiceZonesResource(
         "/service-zones",
         { method: "POST", body: input }
       );
-      return body.service_zone;
+      return body.serviceZone;
     },
 
     async get(id: string) {
       const body = await request<ServiceZoneEntityResponse>(
         `/service-zones/${segment(id)}`
       );
-      return body.service_zone;
+      return body.serviceZone;
     },
   };
 }
@@ -62,24 +62,24 @@ export function createShippingProfilesResource(
 ): AdminShippingProfilesResource {
   return {
     async list() {
-      const body = await request<{ shipping_profiles: ShippingProfileDTO[] }>(
+      const body = await request<{ shippingProfiles: ShippingProfileDTO[] }>(
         "/shipping-profiles"
       );
-      return body.shipping_profiles;
+      return body.shippingProfiles;
     },
 
     async create(input: CreateShippingProfileRequest) {
       const body = await request<
         ShippingProfileEntityResponse
       >("/shipping-profiles", { method: "POST", body: input });
-      return body.shipping_profile;
+      return body.shippingProfile;
     },
 
     async get(id: string) {
       const body = await request<
         ShippingProfileEntityResponse
       >(`/shipping-profiles/${segment(id)}`);
-      return body.shipping_profile;
+      return body.shippingProfile;
     },
   };
 }
@@ -90,16 +90,16 @@ export function createShippingOptionTypesResource(
   return {
     async list() {
       const body = await request<{
-        shipping_option_types: ShippingOptionTypeDTO[];
+        shippingOptionTypes: ShippingOptionTypeDTO[];
       }>("/shipping-option-types");
-      return body.shipping_option_types;
+      return body.shippingOptionTypes;
     },
 
     async create(input: CreateShippingOptionTypeRequest) {
       const body = await request<
         ShippingOptionTypeEntityResponse
       >("/shipping-option-types", { method: "POST", body: input });
-      return body.shipping_option_type;
+      return body.shippingOptionType;
     },
   };
 }
@@ -124,21 +124,21 @@ export function createShippingOptionsResource(
       const body = await request<
         ShippingOptionEntityResponse
       >("/shipping-options", { method: "POST", body: input });
-      return body.shipping_option;
+      return body.shippingOption;
     },
 
     async get(id: string) {
       const body = await request<
         ShippingOptionEntityResponse
       >(`/shipping-options/${segment(id)}`);
-      return body.shipping_option;
+      return body.shippingOption;
     },
 
     async update(id: string, input: ShippingOptionRequest) {
       const body = await request<
         ShippingOptionEntityResponse
       >(`/shipping-options/${segment(id)}`, { method: "POST", body: input });
-      return body.shipping_option;
+      return body.shippingOption;
     },
 
     async delete(id: string) {

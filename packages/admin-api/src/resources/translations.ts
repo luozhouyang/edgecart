@@ -9,8 +9,8 @@ export function createTranslationsResource(
     async list(query) {
       const body = await request<{ translations: TranslationDTO[] }>(
         withQuery("/translations", {
-          entity_type: query?.entity_type,
-          entity_id: query?.entity_id,
+          entityType: query?.entityType,
+          entityId: query?.entityId,
           locale: query?.locale,
         })
       );

@@ -22,14 +22,14 @@ export function createStorefrontPaymentCollectionsResource(
         "/store/payment-collections",
         { method: "POST", body: input }
       );
-      return body.payment_collection;
+      return body.paymentCollection;
     },
 
     async get(id: string) {
       const body = await request<PaymentCollectionEntityResponse>(
         collectionPath(id)
       );
-      return body.payment_collection;
+      return body.paymentCollection;
     },
 
     sessions: {
@@ -41,7 +41,7 @@ export function createStorefrontPaymentCollectionsResource(
           `${collectionPath(collectionId)}/sessions`,
           { method: "POST", body: input }
         );
-        return body.payment_collection;
+        return body.paymentCollection;
       },
 
       async authorize(sessionId: string) {
@@ -49,7 +49,7 @@ export function createStorefrontPaymentCollectionsResource(
           `/store/payment-sessions/${segment(sessionId)}/authorize`,
           { method: "POST" }
         );
-        return body.payment_collection;
+        return body.paymentCollection;
       },
     },
   };

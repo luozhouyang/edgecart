@@ -18,9 +18,9 @@ function listQuery(query: ProductListQuery | undefined): string {
   if (query.q) search.set("q", query.q);
   if (query.status) search.set("status", query.status);
   if (query.handle) search.set("handle", query.handle);
-  if (query.type_id) search.set("type_id", query.type_id);
-  if (query.collection_id) search.set("collection_id", query.collection_id);
-  if (query.external_id) search.set("external_id", query.external_id);
+  if (query.typeId) search.set("typeId", query.typeId);
+  if (query.collectionId) search.set("collectionId", query.collectionId);
+  if (query.externalId) search.set("externalId", query.externalId);
   if (query.limit !== undefined) search.set("limit", String(query.limit));
   if (query.offset !== undefined) search.set("offset", String(query.offset));
   if (query.order) search.set("order", query.order);
@@ -122,7 +122,7 @@ export function createProductsResource(
             method: "POST",
             body: input,
           });
-          return body.inventory_item_link;
+          return body.inventoryItemLink;
         },
 
         async delete(

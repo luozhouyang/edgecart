@@ -12,16 +12,16 @@ function listQuery(query: OrderListQuery | undefined): string {
   const search = new URLSearchParams();
   if (query.q) search.set("q", query.q);
   if (query.status) search.set("status", query.status);
-  if (query.payment_status) search.set("payment_status", query.payment_status);
-  if (query.fulfillment_status) {
-    search.set("fulfillment_status", query.fulfillment_status);
+  if (query.paymentStatus) search.set("paymentStatus", query.paymentStatus);
+  if (query.fulfillmentStatus) {
+    search.set("fulfillmentStatus", query.fulfillmentStatus);
   }
-  if (query.customer_id) search.set("customer_id", query.customer_id);
+  if (query.customerId) search.set("customerId", query.customerId);
   if (query.email) search.set("email", query.email);
-  if (query.display_id !== undefined) {
-    search.set("display_id", String(query.display_id));
+  if (query.displayId !== undefined) {
+    search.set("displayId", String(query.displayId));
   }
-  if (query.with_deleted) search.set("with_deleted", "true");
+  if (query.withDeleted) search.set("withDeleted", "true");
   if (query.limit !== undefined) search.set("limit", String(query.limit));
   if (query.offset !== undefined) search.set("offset", String(query.offset));
   if (query.order) search.set("order", query.order);
@@ -39,7 +39,7 @@ export function createOrdersResource(request: AdminRequest): AdminOrdersResource
     },
 
     async get(id: string, options?: OrderGetOptions) {
-      const search = options?.with_deleted ? "?with_deleted=true" : "";
+      const search = options?.withDeleted ? "?withDeleted=true" : "";
       const body = await request<OrderEntityResponse>(
         `${orderPath(id)}${search}`
       );

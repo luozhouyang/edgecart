@@ -13,13 +13,13 @@ export function createStorefrontShippingOptionsResource(
     async list(query?: StorefrontShippingOptionsQuery) {
       const body = await request<StorefrontShippingOptionsResponse>(
         withQuery("/store/shipping-options", {
-          cart_id: query?.cart_id,
-          country_code: query?.country_code,
-          currency_code: query?.currency_code,
-          region_id: query?.region_id,
+          cartId: query?.cartId,
+          countryCode: query?.countryCode,
+          currencyCode: query?.currencyCode,
+          regionId: query?.regionId,
         })
       );
-      return body.shipping_options;
+      return body.shippingOptions;
     },
   };
 }

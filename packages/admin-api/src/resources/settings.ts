@@ -138,7 +138,7 @@ export function createSalesChannelsResource(
       const body = await request<
         SalesChannelEntityResponse
       >("/sales-channels", { method: "POST", body: input });
-      return body.sales_channel;
+      return body.salesChannel;
     },
   };
 }
@@ -164,7 +164,7 @@ export function createApiKeysResource(
         "/api-keys",
         { method: "POST", body: input }
       );
-      return body.api_key;
+      return body.apiKey;
     },
 
     async delete(id: string) {

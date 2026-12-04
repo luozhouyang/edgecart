@@ -1,0 +1,27 @@
+{
+  "key": "index",
+  "sections": [
+    {
+      "id": "hero",
+      "type": "hero",
+      "settings": {
+        "heading": "Welcome to Acme",
+        "subheading": "A starter theme you can make your own."
+      }
+    },
+    {
+      "id": "catalog",
+      "type": "product-catalog",
+      "settings": {
+        "pageSize": 12
+      }
+    },
+    {
+      "id": "home-slot",
+      "type": "plugin-slot",
+      "settings": {
+        "slot": "theme.home.after"
+      }
+    }
+  ]
+}

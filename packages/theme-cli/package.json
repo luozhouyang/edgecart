@@ -1,0 +1,24 @@
+{
+  "name": "@edgecart/theme-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "edgecart-theme": "./bin/edgecart-theme.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "validate": "node --experimental-strip-types ./bin/edgecart-theme.mjs validate",
+    "pack": "node --experimental-strip-types ./bin/edgecart-theme.mjs pack"
+  },
+  "dependencies": {
+    "@edgecart/infra": "workspace:*",
+    "@edgecart/theme-package": "workspace:*",
+    "@edgecart/theme-sdk": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261123.1",
+    "typescript": "^5"
+  }
+}

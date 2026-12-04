@@ -25,6 +25,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Package,
+  Palette,
   Puzzle,
   ReceiptText,
   Settings,
@@ -147,6 +148,14 @@ function AdminLayout() {
           >
             <KeyRound className="h-4 w-4" />
             Plugin registry
+          </Link>
+          <Link
+            to="/admin/themes"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Palette className="h-4 w-4" />
+            Themes
           </Link>
           <Link
             to="/admin/merchant-rules"

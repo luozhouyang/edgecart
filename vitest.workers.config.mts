@@ -49,7 +49,10 @@ export default defineConfig({
           // exercised with the real binding shape.
           queueProducers: { OUTBOX_QUEUE: "edgecart-outbox" },
           // Product image uploads (the routes fail closed when unbound).
-          r2Buckets: { UPLOADS: "edgecart-uploads" },
+          r2Buckets: {
+            UPLOADS: "edgecart-uploads",
+            THEMES: "edgecart-themes",
+          },
           // Email Sending is emulated locally: the outbox worker's confirmation
           // emails are captured instead of delivered.
           email: {
@@ -70,6 +73,7 @@ export default defineConfig({
           bindings: {
             TEST_MIGRATIONS: migrations,
             EMAIL_FROM: "orders@example.com",
+            THEME_PREVIEW_SECRET: "test-theme-preview-secret",
           },
         },
       };

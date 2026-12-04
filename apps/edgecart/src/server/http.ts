@@ -86,6 +86,49 @@ export async function readTextLimited(
     return text;
 }
 
+/**
+ * Reads a request body as raw bytes with a hard byte cap enforced while
+ * streaming. Like `readTextLimited`, the cap is applied chunk by chunk so a
+ * chunked or mis-declared body cannot bypass it.
+ */
+export async function readBytesLimited(
+    c: Context<HonoRuntimeContext>,
+    maxBytes: number
+): Promise<Uint8Array> {
+    const declared = Number(c.req.header("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new CommerceError("invalid_data", "Request body is too large");
+    }
+
+    const body = c.req.raw.body;
+    if (!body) {
+        return new Uint8Array(0);
+    }
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+            await reader.cancel();
+            throw new CommerceError(
+                "invalid_data",
+                "Request body is too large"
+            );
+        }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return bytes;
+}
+
 export async function readJsonLimited<T>(
     c: Context<HonoRuntimeContext>,
     maxBytes = DEFAULT_JSON_BODY_BYTES

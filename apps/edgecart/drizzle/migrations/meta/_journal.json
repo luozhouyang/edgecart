@@ -232,6 +232,20 @@
       "when": 1795837516724,
       "tag": "0032_flimsy_layla_miller",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796372317531,
+      "tag": "0033_wandering_master_mold",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796381028458,
+      "tag": "0034_fine_alice",
+      "breakpoints": true
     }
   ]
 }

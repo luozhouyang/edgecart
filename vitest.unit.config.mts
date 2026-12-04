@@ -28,6 +28,9 @@ export default defineConfig({
         compatibilityDate: "2026-11-24",
         compatibilityFlags: ["nodejs_compat"],
         d1Databases: ["DB"],
+        bindings: {
+          THEME_PREVIEW_SECRET: "test-theme-preview-secret",
+        },
         // Global middleware in the app rate-limits before routing; keep the
         // bindings in place so any imported app module sees the real shape.
         ratelimits: {

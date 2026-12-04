@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `uq_theme_installation_store_active` ON `theme_installation` (`store_id`) WHERE status = 'active';

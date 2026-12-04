@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import {
+  groupThemeIssues,
+  parseTemplateDraft,
+  summarizeThemeSections,
+  themeTemplateDraft,
+  themeTemplateSummaries,
+} from "@/lib/theme/admin-ui";
+
+describe("groupThemeIssues", () => {
+  it("groups validation issues by path", () => {
+    const grouped = groupThemeIssues([
+      {
+        severity: "error",
+        code: "X",
+        path: "templates/index.json",
+        message: "bad",
+      },
+      {
+        severity: "warning",
+        code: "Y",
+        path: "templates/index.json",
+        message: "hmm",
+      },
+    ]);
+    expect(grouped["templates/index.json"]).toHaveLength(2);
+  });
+
+  it("falls back to the theme bucket when no path is present", () => {
+    const grouped = groupThemeIssues([
+      { severity: "error", code: "Z", message: "package is empty" },
+    ]);
+    expect(grouped.theme).toHaveLength(1);
+    expect(grouped.theme?.[0]?.code).toBe("Z");
+  });
+});
+
+describe("theme template summaries", () => {
+  it("reads section id, type and zone from a template", () => {
+    expect(
+      summarizeThemeSections({
+        sections: [
+          { id: "header", type: "site-header" },
+          { id: "hero", type: "hero", zone: "main" },
+          { id: "footer", type: "site-footer", zone: "footer" },
+          { id: 42, type: "ignored" },
+        ],
+      })
+    ).toEqual([
+      { id: "header", type: "site-header", zone: "header" },
+      { id: "hero", type: "hero", zone: "main" },
+      { id: "footer", type: "site-footer", zone: "footer" },
+    ]);
+  });
+
+  it("prefers overrides over release templates and lists every page type", () => {
+    const summaries = themeTemplateSummaries(
+      {
+        index: {
+          key: "index",
+          sections: [{ id: "release-hero", type: "hero" }],
+        },
+      },
+      {
+        index: {
+          key: "index",
+          sections: [{ id: "override-hero", type: "hero" }],
+        },
+        cart: {
+          key: "cart",
+          sections: [{ id: "cart", type: "cart-page", zone: "main" }],
+        },
+      }
+    );
+
+    const index = summaries.find((summary) => summary.key === "index");
+    expect(index?.source).toBe("override");
+    expect(index?.sections.map((section) => section.id)).toEqual([
+      "override-hero",
+    ]);
+
+    const product = summaries.find((summary) => summary.key === "product");
+    expect(product?.source).toBe("none");
+    expect(product?.sections).toEqual([]);
+
+    expect(summaries.map((summary) => summary.key)).toContain("layout");
+    expect(summaries.map((summary) => summary.key)).toContain("404");
+  });
+
+  it("formats and parses template drafts", () => {
+    const text = themeTemplateDraft({
+      key: "index",
+      sections: [{ id: "hero", type: "hero" }],
+    });
+    expect(parseTemplateDraft(text).ok).toBe(true);
+
+    const parsed = parseTemplateDraft('{"sections":[]}');
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.sections).toEqual([]);
+    }
+  });
+
+  it("rejects malformed template drafts", () => {
+    expect(parseTemplateDraft("not json")).toEqual({
+      ok: false,
+      error: "Template must be valid JSON.",
+    });
+    expect(parseTemplateDraft("[]")).toEqual({
+      ok: false,
+      error: "Template must be a JSON object.",
+    });
+    expect(parseTemplateDraft('{"key":"index"}')).toEqual({
+      ok: false,
+      error: 'Template must include a "sections" array.',
+    });
+  });
+});

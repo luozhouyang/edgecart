@@ -113,6 +113,10 @@ export const ID_PREFIX = {
   pluginPublisherKey: "plpubkey",
   pluginReview: "plrev",
   merchantRuleSet: "merrule",
+  themeRelease: "threl",
+  themeAsset: "thasset",
+  themeInstallation: "thinst",
+  themeConsent: "thcons",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

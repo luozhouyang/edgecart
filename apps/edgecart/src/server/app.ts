@@ -42,9 +42,11 @@ import { router as salesChannelRouter } from "./sales-channels";
 import { router as storeCatalogRouter } from "./store-catalog";
 import { router as storefrontPluginsRouter } from "./storefront-plugins";
 import { router as storefrontConfigRouter } from "./storefront-config";
+import { router as storefrontThemeRouter } from "./storefront-theme";
 import { router as storeRouter } from "./stores";
 import { router as storeCustomerRouter } from "./store-customer";
 import { router as taxRouter } from "./tax";
+import { router as themeRouter } from "./themes";
 import { router as translationRouter } from "./translations";
 import { router as uploadRouter } from "./uploads";
 import { router as webhookRouter } from "./webhooks";
@@ -151,6 +153,8 @@ app.route("/", storeCatalogRouter);
 app.route("/", storeCustomerRouter);
 app.route("/", storefrontPluginsRouter);
 app.route("/", storefrontConfigRouter);
+app.route("/", storefrontThemeRouter);
+app.route("/", themeRouter);
 
 app.notFound((c) => c.json(errorBody("not_found", "Not Found"), 404));
 

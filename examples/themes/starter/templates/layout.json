@@ -1,0 +1,27 @@
+{
+  "key": "layout",
+  "sections": [
+    {
+      "id": "announcement",
+      "type": "announcement-bar",
+      "zone": "header",
+      "settings": {
+        "text": "Free shipping over $50"
+      }
+    },
+    {
+      "id": "header",
+      "type": "site-header",
+      "zone": "header",
+      "settings": {
+        "sticky": true
+      }
+    },
+    {
+      "id": "footer",
+      "type": "site-footer",
+      "zone": "footer",
+      "settings": {}
+    }
+  ]
+}

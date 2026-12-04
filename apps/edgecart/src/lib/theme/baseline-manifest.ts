@@ -1,0 +1,68 @@
+import type { ThemeManifest } from "@edgecart/theme-sdk";
+
+export const baselineTheme: ThemeManifest = {
+  schemaVersion: 1,
+  kind: "theme",
+  id: "edgecart.baseline",
+  name: "EdgeCart Baseline",
+  version: "1.0.0",
+  description: "The default EdgeCart storefront theme.",
+  license: "MIT",
+  engines: { edgecart: "^0.1.0" },
+  runtime: "declarative",
+  capabilities: [],
+  allowedHosts: [],
+  settings: [
+    {
+      type: "color",
+      name: "colors.background",
+      label: "Background",
+      default: "#ffffff",
+      cssVar: "--theme-colors-background",
+    },
+    {
+      type: "color",
+      name: "colors.foreground",
+      label: "Foreground",
+      default: "#111827",
+      cssVar: "--theme-colors-foreground",
+    },
+    {
+      type: "color",
+      name: "colors.primary",
+      label: "Primary",
+      default: "#111827",
+      cssVar: "--theme-colors-primary",
+    },
+    {
+      type: "select",
+      name: "layout.width",
+      label: "Content width",
+      default: "wide",
+      options: [
+        { label: "Wide", value: "wide" },
+        { label: "Narrow", value: "narrow" },
+      ],
+      cssVar: "--theme-layout-width",
+    },
+  ],
+  templates: [
+    "layout",
+    "index",
+    "product",
+    "collection",
+    "category",
+    "cart",
+    "search",
+    "404",
+    "account",
+    "order",
+  ],
+  slots: [
+    "product.detail.below",
+    "cart.footer",
+    "storefront.footer",
+    "theme.home.after",
+  ],
+  assets: { css: "assets/theme.css", js: null },
+};

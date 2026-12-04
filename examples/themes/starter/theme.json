@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "kind": "theme",
+  "id": "acme.starter",
+  "name": "Acme Starter",
+  "version": "1.0.0",
+  "description": "A minimal declarative EdgeCart theme to start building from.",
+  "license": "MIT",
+  "publisher": {
+    "id": "acme",
+    "name": "Acme"
+  },
+  "engines": {
+    "edgecart": "^0.1.0"
+  },
+  "runtime": "declarative",
+  "capabilities": [],
+  "allowedHosts": [],
+  "settings": [
+    {
+      "type": "heading",
+      "label": "Colors"
+    },
+    {
+      "type": "color",
+      "name": "colors.background",
+      "label": "Background",
+      "default": "#ffffff",
+      "cssVar": "--theme-colors-background"
+    },
+    {
+      "type": "color",
+      "name": "colors.foreground",
+      "label": "Foreground",
+      "default": "#111827",
+      "cssVar": "--theme-colors-foreground"
+    },
+    {
+      "type": "color",
+      "name": "colors.primary",
+      "label": "Primary",
+      "default": "#2563eb",
+      "cssVar": "--theme-colors-primary"
+    },
+    {
+      "type": "heading",
+      "label": "Layout"
+    },
+    {
+      "type": "select",
+      "name": "layout.width",
+      "label": "Content width",
+      "default": "wide",
+      "options": [
+        { "label": "Wide", "value": "wide" },
+        { "label": "Narrow", "value": "narrow" }
+      ],
+      "cssVar": "--theme-layout-width"
+    },
+    {
+      "type": "checkbox",
+      "name": "layout.show-announcement",
+      "label": "Show announcement bar",
+      "default": true,
+      "cssVar": "--theme-layout-show-announcement"
+    }
+  ],
+  "templates": ["layout", "index"],
+  "slots": ["theme.home.after"],
+  "assets": {
+    "css": "assets/theme.css",
+    "js": null
+  }
+}

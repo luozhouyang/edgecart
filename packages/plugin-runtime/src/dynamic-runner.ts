@@ -1,3 +1,4 @@
+import { sha256Hex } from "@edgecart/infra";
 import type { HookResponse, PluginHookResultValue } from "@edgecart/plugin-sdk";
 import type { PluginReleaseRow } from "@edgecart/commerce-core";
 import type { PluginRunner, PluginRunnerInput } from "./dispatch";
@@ -49,13 +50,6 @@ export interface DynamicWorkerRunnerOptions {
    */
   hostFor(pluginId: string): Fetcher;
   compatibilityDate?: string;
-}
-
-async function sha256Hex(value: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", value);
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 function invalidHookResponse(): HookResponse {

@@ -1,0 +1,59 @@
+:root {
+  --theme-colors-background: #ffffff;
+  --theme-colors-foreground: #111827;
+  --theme-colors-primary: #2563eb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--theme-colors-background);
+  color: var(--theme-colors-foreground);
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  line-height: 1.5;
+}
+
+a {
+  color: var(--theme-colors-primary);
+}
+
+.theme-container {
+  width: min(1120px, 100% - 2rem);
+  margin-inline: auto;
+}
+
+.theme-hero {
+  padding-block: 4rem 3rem;
+  text-align: center;
+}
+
+.theme-hero h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  line-height: 1.1;
+}
+
+.theme-hero p {
+  margin: 0;
+  font-size: 1.125rem;
+  opacity: 0.75;
+}
+
+.theme-section {
+  padding-block: 2rem;
+}
+
+.theme-announcement {
+  padding: 0.5rem 1rem;
+  background: var(--theme-colors-primary);
+  color: #ffffff;
+  text-align: center;
+  font-size: 0.875rem;
+}

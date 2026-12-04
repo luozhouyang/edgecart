@@ -42,6 +42,11 @@ interface EdgeCartEnvBindings {
    * storefront slots are resolved against it; otherwise they stay relative.
    */
   PLUGIN_ASSETS_ORIGIN?: string;
+  /**
+   * HMAC secret used to sign storefront theme preview tokens. Optional in
+   * development (a fixed local value is used); required in production.
+   */
+  THEME_PREVIEW_SECRET?: string;
 }
 
 // The generated runtime declares both the global `Env` and `Cloudflare.Env`

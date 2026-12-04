@@ -1,184 +1,21 @@
-/**
- * Ed25519 release signatures.
- *
- * A release signature covers a canonical, newline-joined payload:
- *
- *   `${pluginId}@${version}\n${trustHash}\n${bundleHash}`
- *
- * The trust hash pins the capability/storage/hook contract the installer sees,
- * and the bundle hash pins the exact code object stored in R2. Signing both
- * means neither the contract nor the bytes can be swapped after review.
- */
+export {
+  decodeBase64,
+  encodeBase64,
+  verifyReleaseSignature,
+  signReleasePayload,
+  validatePublisherPublicKey,
+  publisherKeyFingerprint,
+  generateReleaseSigningKeyPair,
+  sha256Hex,
+  RELEASE_SIGNATURE_ALGORITHM as PLUGIN_SIGNATURE_ALGORITHM,
+} from "@edgecart/infra";
+import { releaseSignaturePayload as payload } from "@edgecart/infra";
 
-export const PLUGIN_SIGNATURE_ALGORITHM = "Ed25519";
-
-const BASE64_BODY = /^[A-Za-z0-9+/]+$/;
-
-/** Decodes standard or URL-safe base64; throws on malformed input. */
-export function decodeBase64(value: string): Uint8Array {
-  if (typeof value !== "string") {
-    throw new Error("base64 value must be a string");
-  }
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    throw new Error("base64 value is empty");
-  }
-  const normalized = trimmed.replaceAll("-", "+").replaceAll("_", "/");
-  const withoutPadding = normalized.replace(/=+$/, "");
-  if (
-    withoutPadding.length === 0 ||
-    withoutPadding.length % 4 === 1 ||
-    !BASE64_BODY.test(withoutPadding)
-  ) {
-    throw new Error("base64 value is malformed");
-  }
-  const padded =
-    withoutPadding + "=".repeat((4 - (withoutPadding.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
-/** Encodes bytes as standard base64 (with padding). */
-export function encodeBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += 1) {
-    binary += String.fromCharCode(bytes[index]);
-  }
-  return btoa(binary);
-}
-
-/** The canonical string a publisher signs for one release. */
 export function releaseSignaturePayload(
   pluginId: string,
   version: string,
   trustHash: string,
   bundleHash: string
 ): string {
-  return `${pluginId}@${version}\n${trustHash}\n${bundleHash}`;
-}
-
-/**
- * Copies bytes into a plain ArrayBuffer. WebCrypto's BufferSource varies
- * between TypeScript lib versions (ArrayBuffer vs ArrayBufferLike), so the
- * exact buffer keeps both package and app typechecks happy.
- */
-function exactArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const buffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(buffer).set(bytes);
-  return buffer;
-}
-
-async function importEd25519PublicKey(
-  publicKeyBase64: string
-): Promise<CryptoKey> {
-  const bytes = decodeBase64(publicKeyBase64);
-  return await crypto.subtle.importKey(
-    "spki",
-    exactArrayBuffer(bytes),
-    { name: PLUGIN_SIGNATURE_ALGORITHM },
-    false,
-    ["verify"]
-  );
-}
-
-/**
- * Verifies a base64 Ed25519 signature. Returns false for every malformed
- * input rather than throwing, so callers get one predictable failure path.
- */
-export async function verifyReleaseSignature(
-  publicKeyBase64: string,
-  payload: string,
-  signatureBase64: string
-): Promise<boolean> {
-  try {
-    const key = await importEd25519PublicKey(publicKeyBase64);
-    const signature = decodeBase64(signatureBase64);
-    if (signature.length === 0) return false;
-    return await crypto.subtle.verify(
-      { name: PLUGIN_SIGNATURE_ALGORITHM },
-      key,
-      exactArrayBuffer(signature),
-      exactArrayBuffer(new TextEncoder().encode(payload))
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Signs a release payload with a base64 PKCS8 Ed25519 private key. Used by
- * tests and tooling; publishers sign with the CLI, which uses node:crypto.
- */
-export async function signReleasePayload(
-  privateKeyBase64: string,
-  payload: string
-): Promise<string> {
-  const bytes = decodeBase64(privateKeyBase64);
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    exactArrayBuffer(bytes),
-    { name: PLUGIN_SIGNATURE_ALGORITHM },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign(
-    { name: PLUGIN_SIGNATURE_ALGORITHM },
-    key,
-    exactArrayBuffer(new TextEncoder().encode(payload))
-  );
-  return encodeBase64(new Uint8Array(signature));
-}
-
-/** Throws when a publisher key is not a decodable base64 SPKI Ed25519 key. */
-export async function validatePublisherPublicKey(
-  publicKeyBase64: string
-): Promise<void> {
-  await importEd25519PublicKey(publicKeyBase64);
-}
-
-/** SHA-256 fingerprint of an SPKI public key, used to pin publisher identity. */
-export async function publisherKeyFingerprint(
-  publicKeyBase64: string
-): Promise<string> {
-  const bytes = decodeBase64(publicKeyBase64);
-  return await sha256Hex(exactArrayBuffer(bytes));
-}
-
-export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/**
- * Generates an Ed25519 keypair as base64 SPKI/PKCS8. Exposed for tests and
- * local tooling; production keys are generated by the CLI on the publisher's
- * machine and only the public half is sent to the registry.
- */
-export async function generateReleaseSigningKeyPair(): Promise<{
-  publicKey: string;
-  privateKey: string;
-}> {
-  const pair = (await crypto.subtle.generateKey(
-    { name: PLUGIN_SIGNATURE_ALGORITHM },
-    true,
-    ["sign", "verify"]
-  )) as CryptoKeyPair;
-  const publicKey = (await crypto.subtle.exportKey(
-    "spki",
-    pair.publicKey
-  )) as ArrayBuffer;
-  const privateKey = (await crypto.subtle.exportKey(
-    "pkcs8",
-    pair.privateKey
-  )) as ArrayBuffer;
-  return {
-    publicKey: encodeBase64(new Uint8Array(publicKey)),
-    privateKey: encodeBase64(new Uint8Array(privateKey)),
-  };
+  return payload(pluginId, version, trustHash, bundleHash);
 }

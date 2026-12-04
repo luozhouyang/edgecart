@@ -23,6 +23,10 @@
     {
       "binding": "UPLOADS",
       "bucket_name": "edgecart-uploads"
+    },
+    {
+      "binding": "THEMES",
+      "bucket_name": "edgecart-themes"
     }
   ],
   // Producer only: the cron/consumer lives in workers/outbox so queue

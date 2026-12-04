@@ -43,41 +43,23 @@ const clearableDescription = z
   .optional()
   .transform((value) => (value === "" ? null : value));
 
-export const createWebhookEndpointSchema = z
-  .object({
-    url: webhookUrlSchema,
-    // A missing (or null) list subscribes to every event.
-    events: webhookEventsSchema
-      .nullable()
-      .optional()
-      .transform((value) => value ?? ["*"]),
-    description: optionalDescription,
-    active: z.boolean().optional().default(true),
-  })
-  .transform((body) => ({
-    url: body.url,
-    events: body.events,
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    active: body.active,
-  }));
+export const createWebhookEndpointSchema = z.object({
+  url: webhookUrlSchema,
+  // A missing (or null) list subscribes to every event.
+  events: webhookEventsSchema
+    .nullable()
+    .optional()
+    .transform((value) => value ?? ["*"]),
+  description: optionalDescription,
+  active: z.boolean().optional().default(true),
+});
 
-export const updateWebhookEndpointSchema = z
-  .object({
-    url: webhookUrlSchema.optional(),
-    events: webhookEventsSchema.optional(),
-    description: clearableDescription,
-    active: z.boolean().optional(),
-  })
-  .transform((body) => ({
-    ...(body.url !== undefined ? { url: body.url } : {}),
-    ...(body.events !== undefined ? { events: body.events } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.active !== undefined ? { active: body.active } : {}),
-  }));
+export const updateWebhookEndpointSchema = z.object({
+  url: webhookUrlSchema.optional(),
+  events: webhookEventsSchema.optional(),
+  description: clearableDescription,
+  active: z.boolean().optional(),
+});
 
 export type CreateWebhookEndpointInput = z.output<
   typeof createWebhookEndpointSchema
@@ -109,33 +91,33 @@ const stringArraySchema = z.array(z.string().min(1)).max(50);
 
 const merchantRuleConditionsSchema = z
   .object({
-    currency_code: z.string().regex(/^[a-z]{3}$/).optional(),
-    subtotal_min: nonNegativeIntegerSchema.optional(),
-    subtotal_max: nonNegativeIntegerSchema.optional(),
-    item_count_min: nonNegativeIntegerSchema.optional(),
-    item_count_max: nonNegativeIntegerSchema.optional(),
-    product_ids: stringArraySchema.optional(),
-    variant_ids: stringArraySchema.optional(),
+    currencyCode: z.string().regex(/^[a-z]{3}$/).optional(),
+    subtotalMin: nonNegativeIntegerSchema.optional(),
+    subtotalMax: nonNegativeIntegerSchema.optional(),
+    itemCountMin: nonNegativeIntegerSchema.optional(),
+    itemCountMax: nonNegativeIntegerSchema.optional(),
+    productIds: stringArraySchema.optional(),
+    variantIds: stringArraySchema.optional(),
   })
   .strict()
   .refine(
     (conditions) =>
-      conditions.subtotal_min === undefined ||
-      conditions.subtotal_max === undefined ||
-      conditions.subtotal_min <= conditions.subtotal_max,
+      conditions.subtotalMin === undefined ||
+      conditions.subtotalMax === undefined ||
+      conditions.subtotalMin <= conditions.subtotalMax,
     {
-      message: "must not be greater than subtotal_max",
-      path: ["subtotal_min"],
+      message: "must not be greater than subtotalMax",
+      path: ["subtotalMin"],
     }
   )
   .refine(
     (conditions) =>
-      conditions.item_count_min === undefined ||
-      conditions.item_count_max === undefined ||
-      conditions.item_count_min <= conditions.item_count_max,
+      conditions.itemCountMin === undefined ||
+      conditions.itemCountMax === undefined ||
+      conditions.itemCountMin <= conditions.itemCountMax,
     {
-      message: "must not be greater than item_count_max",
-      path: ["item_count_min"],
+      message: "must not be greater than itemCountMax",
+      path: ["itemCountMin"],
     }
   );
 
@@ -150,7 +132,7 @@ const merchantRuleActionSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("order_discount_amount"),
-      amount_minor: positiveIntegerSchema,
+      amountMinor: positiveIntegerSchema,
       code: z.string().max(100).optional(),
     })
     .strict(),
@@ -158,8 +140,8 @@ const merchantRuleActionSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("line_discount_percent"),
       percent: percentSchema,
-      product_ids: stringArraySchema.optional(),
-      variant_ids: stringArraySchema.optional(),
+      productIds: stringArraySchema.optional(),
+      variantIds: stringArraySchema.optional(),
       code: z.string().max(100).optional(),
     })
     .strict(),
@@ -234,24 +216,17 @@ export const createMerchantRuleSetSchema = z
 export const simulateMerchantRulesSchema = z
   .strictObject({
     rules: merchantRuleListSchema.optional(),
-    rule_set_id: optionalIdSchema,
-    cart_id: requiredString(64),
+    ruleSetId: optionalIdSchema,
+    cartId: requiredString(64),
   })
   .refine(
     (body) =>
-      (body.rules !== undefined) !== (body.rule_set_id !== undefined),
+      (body.rules !== undefined) !== (body.ruleSetId !== undefined),
     {
-      message: "Provide exactly one of rules or rule_set_id",
+      message: "Provide exactly one of rules or ruleSetId",
       path: ["rules"],
     }
-  )
-  .transform((body) => ({
-    ...(body.rules !== undefined ? { rules: body.rules } : {}),
-    ...(body.rule_set_id !== undefined
-      ? { ruleSetId: body.rule_set_id }
-      : {}),
-    cartId: body.cart_id,
-  }));
+  );
 
 export type CreateMerchantRuleSetInput = z.output<
   typeof createMerchantRuleSetSchema

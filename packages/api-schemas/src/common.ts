@@ -4,9 +4,9 @@ import type { Metadata, MetadataValue } from "@edgecart/contract";
 /**
  * Runtime request schemas for the public HTTP API.
  *
- * These schemas validate the wire shape (snake_case) and the same basic
+ * These schemas validate the camelCase wire shape and the same basic
  * constraints the domain parsers apply. Domain packages remain responsible
- * for normalization (camelCase inputs) and database-backed business rules.
+ * for database-backed business rules.
  */
 
 export const metadataValueSchema: z.ZodType<MetadataValue> = z.lazy(() =>
@@ -28,8 +28,8 @@ export const metadataSchema: z.ZodType<Metadata> = z.record(
 /** Optional metadata; `null` is treated as absent like the domain parsers. */
 export const optionalMetadataSchema = metadataSchema
   .nullable()
-  .optional()
-  .transform((value) => value ?? undefined);
+  .transform((value) => value ?? undefined)
+  .optional();
 
 export function requiredString(maxLength: number) {
   return z.string().trim().min(1).max(maxLength);
@@ -42,8 +42,8 @@ export function optionalString(maxLength?: number) {
     : z.string().trim().max(maxLength);
   return base
     .nullable()
-    .optional()
-    .transform((value) => value ?? undefined);
+    .transform((value) => value ?? undefined)
+    .optional();
 }
 
 /** Optional nullable string: update payloads use `null` to clear a field. */
@@ -60,18 +60,17 @@ export const nullableIdSchema = nullableString(64);
 export function optionalNumber() {
   return z
     .number()
-    .finite()
     .nullable()
-    .optional()
-    .transform((value) => value ?? undefined);
+    .transform((value) => value ?? undefined)
+    .optional();
 }
 
 export function optionalBoolean() {
   return z
     .boolean()
     .nullable()
-    .optional()
-    .transform((value) => value ?? undefined);
+    .transform((value) => value ?? undefined)
+    .optional();
 }
 
 export const positiveIntSchema = z.number().int().positive();

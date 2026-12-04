@@ -32,26 +32,27 @@ const clearableString = (maxLength: number) =>
     .trim()
     .max(maxLength)
     .nullable()
-    .optional()
-    .transform((value) => (value === "" ? null : value));
+    .transform((value) => (value === "" ? null : value))
+    .optional();
 
 /** Optional string that rejects an explicitly empty value when present. */
 const optionalNonEmptyString = (maxLength: number) =>
-  optionalString(maxLength).refine(
-    (value) => value === undefined || value !== "",
-    { message: "must be a non-empty string" }
-  );
+  optionalString(maxLength)
+    .refine((value) => value === undefined || value !== "", {
+      message: "must be a non-empty string",
+    })
+    .optional();
 
 /**
- * Address default flags: an explicit `null` cleared the flag in the old
- * parsers, so it maps to `false` instead of absent.
+ * Address default flags: an explicit `null` clears the flag, so it maps to
+ * `false` instead of absent.
  */
 const clearableBoolean = () =>
   z
     .boolean()
     .nullable()
-    .optional()
-    .transform((value) => (value === null ? false : value));
+    .transform((value) => (value === null ? false : value))
+    .optional();
 
 /**
  * Mirrors `slugify` in `@edgecart/commerce-core`. Store handles are normalized
@@ -68,11 +69,13 @@ function slugifyHandle(input: string): string {
     .slice(0, 64);
 }
 
-const optionalHandleSchema = optionalString(80).refine(
-  (value) =>
-    value === undefined || value === "" || slugifyHandle(value) !== "",
-  { message: "handle must contain at least one letter or number" }
-);
+const optionalHandleSchema = optionalString(80)
+  .refine(
+    (value) =>
+      value === undefined || value === "" || slugifyHandle(value) !== "",
+    { message: "handle must contain at least one letter or number" }
+  )
+  .optional();
 
 /** Store domains are stored without protocol, path, or surrounding spaces. */
 function normalizeDomain(value: string): string {
@@ -87,117 +90,79 @@ function uniqueStrings(values: readonly string[]): string[] {
   return Array.from(new Set(values));
 }
 
-function uniqueLowercaseStrings(values: readonly string[]): string[] {
-  return Array.from(new Set(values.map((value) => value.toLowerCase())));
-}
+const sluggedHandleSchema = optionalHandleSchema
+  .transform((value) => (value ? slugifyHandle(value) : undefined))
+  .optional();
 
-export const createApiKeySchema = z
-  .object({
-    title: requiredString(200),
-    type: z.enum(API_KEY_TYPES).optional(),
-    sales_channel_ids: stringArraySchema.optional(),
-  })
-  .transform((body) => ({
-    title: body.title,
-    type: body.type ?? "publishable",
-    salesChannelIds: uniqueStrings(body.sales_channel_ids ?? []),
-  }));
+const normalizedDomainSchema = optionalString(253)
+  .transform((value) => (value ? normalizeDomain(value) : undefined))
+  .optional();
 
-export const customerAddressSchema = z
-  .object({
-    address_name: clearableString(200),
-    is_default_shipping: clearableBoolean(),
-    is_default_billing: clearableBoolean(),
-    company: clearableString(200),
-    first_name: clearableString(100),
-    last_name: clearableString(100),
-    address_1: clearableString(500),
-    address_2: clearableString(500),
-    city: clearableString(100),
-    country_code: clearableString(2),
-    province: clearableString(100),
-    postal_code: clearableString(32),
-    phone: clearableString(32),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((address) => ({
-    ...(address.address_name !== undefined
-      ? { addressName: address.address_name }
-      : {}),
-    ...(address.is_default_shipping !== undefined
-      ? { isDefaultShipping: address.is_default_shipping }
-      : {}),
-    ...(address.is_default_billing !== undefined
-      ? { isDefaultBilling: address.is_default_billing }
-      : {}),
-    ...(address.company !== undefined ? { company: address.company } : {}),
-    ...(address.first_name !== undefined
-      ? { firstName: address.first_name }
-      : {}),
-    ...(address.last_name !== undefined
-      ? { lastName: address.last_name }
-      : {}),
-    ...(address.address_1 !== undefined
-      ? { address1: address.address_1 }
-      : {}),
-    ...(address.address_2 !== undefined
-      ? { address2: address.address_2 }
-      : {}),
-    ...(address.city !== undefined ? { city: address.city } : {}),
-    ...(address.country_code !== undefined
-      ? {
-          countryCode:
-            address.country_code === null
-              ? null
-              : address.country_code.toUpperCase(),
-        }
-      : {}),
-    ...(address.province !== undefined ? { province: address.province } : {}),
-    ...(address.postal_code !== undefined
-      ? { postalCode: address.postal_code }
-      : {}),
-    ...(address.phone !== undefined ? { phone: address.phone } : {}),
-    ...(address.metadata !== undefined ? { metadata: address.metadata } : {}),
-  }));
+const clearableDomainSchema = optionalString(253)
+  .transform((value) =>
+    value === undefined ? undefined : value === "" ? "" : normalizeDomain(value)
+  )
+  .optional();
+
+const lowercaseCountryCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z]{2}$/)
+  .toLowerCase();
+
+export const createApiKeySchema = z.object({
+  title: requiredString(200),
+  type: z.enum(API_KEY_TYPES).default("publishable"),
+  salesChannelIds: stringArraySchema.default([]).transform(uniqueStrings),
+});
+
+export const customerAddressSchema = z.object({
+  addressName: clearableString(200),
+  isDefaultShipping: clearableBoolean(),
+  isDefaultBilling: clearableBoolean(),
+  company: clearableString(200),
+  firstName: clearableString(100),
+  lastName: clearableString(100),
+  address1: clearableString(500),
+  address2: clearableString(500),
+  city: clearableString(100),
+  countryCode: clearableString(2)
+    .transform((value) =>
+      value === null || value === undefined ? value : value.toUpperCase()
+    )
+    .optional(),
+  province: clearableString(100),
+  postalCode: clearableString(32),
+  phone: clearableString(32),
+  metadata: optionalMetadataSchema,
+});
 
 export const createCustomerSchema = z
   .object({
-    company_name: optionalString(200),
-    first_name: optionalString(100),
-    last_name: optionalString(100),
+    companyName: optionalString(200),
+    firstName: optionalString(100),
+    lastName: optionalString(100),
     email: optionalString(320),
     phone: optionalString(32),
-    has_account: optionalBoolean(),
-    created_by: optionalIdSchema,
-    auth_user_id: optionalIdSchema,
+    hasAccount: z.boolean().default(false),
+    createdBy: optionalIdSchema,
+    authUserId: optionalIdSchema,
     metadata: optionalMetadataSchema,
-    addresses: z.array(customerAddressSchema).optional(),
+    addresses: z.array(customerAddressSchema).default([]),
   })
-  .transform((body) => ({
-    ...(body.company_name !== undefined
-      ? { companyName: body.company_name }
-      : {}),
-    ...(body.first_name !== undefined ? { firstName: body.first_name } : {}),
-    ...(body.last_name !== undefined ? { lastName: body.last_name } : {}),
-    ...(body.email !== undefined ? { email: body.email } : {}),
-    ...(body.phone !== undefined ? { phone: body.phone } : {}),
-    hasAccount: body.has_account ?? false,
-    ...(body.created_by !== undefined ? { createdBy: body.created_by } : {}),
-    ...(body.auth_user_id !== undefined
-      ? { authUserId: body.auth_user_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    addresses: body.addresses ?? [],
-  }))
   .superRefine((input, ctx) => {
-    if (input.addresses.filter((address) => address.isDefaultShipping).length > 1) {
+    if (
+      input.addresses.filter((address) => address.isDefaultShipping).length > 1
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "At most one address can be the default shipping address",
         path: ["addresses"],
       });
     }
-    if (input.addresses.filter((address) => address.isDefaultBilling).length > 1) {
+    if (
+      input.addresses.filter((address) => address.isDefaultBilling).length > 1
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "At most one address can be the default billing address",
@@ -206,299 +171,147 @@ export const createCustomerSchema = z
     }
   });
 
-export const updateCustomerSchema = z
-  .object({
-    company_name: clearableString(200),
-    first_name: clearableString(100),
-    last_name: clearableString(100),
-    email: clearableString(320),
-    phone: clearableString(32),
-    has_account: optionalBoolean(),
-    auth_user_id: clearableString(64),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    ...(body.company_name !== undefined
-      ? { companyName: body.company_name }
-      : {}),
-    ...(body.first_name !== undefined ? { firstName: body.first_name } : {}),
-    ...(body.last_name !== undefined ? { lastName: body.last_name } : {}),
-    ...(body.email !== undefined ? { email: body.email } : {}),
-    ...(body.phone !== undefined ? { phone: body.phone } : {}),
-    ...(body.has_account !== undefined
-      ? { hasAccount: body.has_account }
-      : {}),
-    ...(body.auth_user_id !== undefined
-      ? { authUserId: body.auth_user_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateCustomerSchema = z.object({
+  companyName: clearableString(200),
+  firstName: clearableString(100),
+  lastName: clearableString(100),
+  email: clearableString(320),
+  phone: clearableString(32),
+  hasAccount: optionalBoolean(),
+  authUserId: clearableString(64),
+  metadata: optionalMetadataSchema,
+});
 
-export const createCustomerGroupSchema = z
-  .object({
-    name: requiredString(120),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createCustomerGroupSchema = z.object({
+  name: requiredString(120),
+  metadata: optionalMetadataSchema,
+});
 
-export const updateCustomerGroupSchema = z
-  .object({
-    name: requiredString(120),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateCustomerGroupSchema = z.object({
+  name: requiredString(120),
+  metadata: optionalMetadataSchema,
+});
 
-export const updateCustomerGroupMembersSchema = z
-  .object({
-    add: z.array(z.string().min(1)).max(200).optional(),
-    remove: z.array(z.string().min(1)).max(200).optional(),
-  })
-  .transform((body) => ({
-    add: uniqueStrings(body.add ?? []),
-    remove: uniqueStrings(body.remove ?? []),
-  }));
+export const updateCustomerGroupMembersSchema = z.object({
+  add: z.array(z.string().min(1)).max(200).default([]).transform(uniqueStrings),
+  remove: z.array(z.string().min(1)).max(200).default([]).transform(uniqueStrings),
+});
 
-export const createSalesChannelSchema = z
-  .object({
-    name: requiredString(200),
-    description: optionalString(),
-    is_disabled: optionalBoolean(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    isDisabled: body.is_disabled ?? false,
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createSalesChannelSchema = z.object({
+  name: requiredString(200),
+  description: optionalString(),
+  isDisabled: z.boolean().default(false),
+  metadata: optionalMetadataSchema,
+});
 
-const countryCodeSchema = z
-  .string()
-  .trim()
-  .regex(/^[A-Za-z]{2}$/)
-  .transform((value) => value.toLowerCase());
+const countryCodeSchema = lowercaseCountryCodeSchema;
 
-export const createRegionSchema = z
-  .object({
-    name: requiredString(120),
-    currency_code: requiredString(3),
-    automatic_taxes: optionalBoolean(),
-    countries: z.array(countryCodeSchema).optional(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    name: body.name,
-    currencyCode: body.currency_code.toLowerCase(),
-    automaticTaxes: body.automatic_taxes ?? true,
-    countries: uniqueLowercaseStrings(body.countries ?? []),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createRegionSchema = z.object({
+  name: requiredString(120),
+  currencyCode: requiredString(3).toLowerCase(),
+  automaticTaxes: z.boolean().default(true),
+  countries: z.array(countryCodeSchema).default([]).transform(uniqueStrings),
+  metadata: optionalMetadataSchema,
+});
 
-export const updateRegionSchema = z
-  .object({
-    name: optionalNonEmptyString(120),
-    currency_code: optionalString(3),
-    automatic_taxes: optionalBoolean(),
-    countries: z.array(countryCodeSchema).optional(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    ...(body.name !== undefined ? { name: body.name } : {}),
-    ...(body.currency_code !== undefined
-      ? { currencyCode: body.currency_code.toLowerCase() }
-      : {}),
-    ...(body.automatic_taxes !== undefined
-      ? { automaticTaxes: body.automatic_taxes }
-      : {}),
-    ...(body.countries !== undefined
-      ? { countries: uniqueLowercaseStrings(body.countries) }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateRegionSchema = z.object({
+  name: optionalNonEmptyString(120),
+  currencyCode: optionalString(3)
+    .transform((value) => value?.toLowerCase())
+    .optional(),
+  automaticTaxes: optionalBoolean(),
+  countries: z
+    .array(countryCodeSchema)
+    .optional()
+    .transform((value) => (value ? uniqueStrings(value) : undefined))
+    .optional(),
+  metadata: optionalMetadataSchema,
+});
 
 const storeStatusSchema = z.enum(STORE_STATUSES);
 
-export const createStoreSchema = z
-  .object({
-    name: requiredString(120),
-    handle: optionalHandleSchema,
-    domain: optionalString(253),
-    description: optionalString(2000),
-    logo_url: optionalString(500),
-    status: storeStatusSchema.optional(),
-    timezone: optionalString(64),
-    currency_code: optionalString(3),
-    locale_code: optionalString(35),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => {
-    const handle = body.handle ? slugifyHandle(body.handle) : undefined;
-    const domain = body.domain ? normalizeDomain(body.domain) : undefined;
+export const createStoreSchema = z.object({
+  name: requiredString(120),
+  handle: sluggedHandleSchema,
+  domain: normalizedDomainSchema,
+  description: optionalString(2000),
+  logoUrl: optionalString(500),
+  status: storeStatusSchema.default("active"),
+  timezone: z.string().trim().max(64).default("UTC"),
+  currencyCode: z.string().trim().max(3).toLowerCase().default("usd"),
+  localeCode: z.string().trim().max(35).default("en-US"),
+  metadata: optionalMetadataSchema,
+});
 
-    return {
-      name: body.name,
-      ...(handle ? { handle } : {}),
-      ...(domain ? { domain } : {}),
-      ...(body.description !== undefined
-        ? { description: body.description }
-        : {}),
-      ...(body.logo_url !== undefined ? { logoUrl: body.logo_url } : {}),
-      status: body.status ?? "active",
-      timezone: body.timezone ?? "UTC",
-      currencyCode: (body.currency_code ?? "usd").toLowerCase(),
-      localeCode: body.locale_code ?? "en-US",
-      ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    };
-  });
-
-export const updateStoreSchema = z
-  .object({
-    name: optionalNonEmptyString(120),
-    handle: optionalHandleSchema,
-    domain: optionalString(253),
-    description: optionalString(2000),
-    logo_url: optionalString(500),
-    status: storeStatusSchema.optional(),
-    timezone: optionalString(64),
-    default_region_id: optionalIdSchema,
-    default_sales_channel_id: optionalIdSchema,
-    default_location_id: optionalIdSchema,
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => {
-    const handle = body.handle ? slugifyHandle(body.handle) : undefined;
-    // An explicit empty string clears the domain; an absent field leaves it
-    // untouched.
-    const domain =
-      body.domain === undefined
-        ? undefined
-        : body.domain === ""
-          ? ""
-          : normalizeDomain(body.domain);
-
-    return {
-      ...(body.name !== undefined ? { name: body.name } : {}),
-      ...(handle ? { handle } : {}),
-      ...(domain !== undefined ? { domain } : {}),
-      ...(body.description !== undefined
-        ? { description: body.description }
-        : {}),
-      ...(body.logo_url !== undefined ? { logoUrl: body.logo_url } : {}),
-      ...(body.status !== undefined ? { status: body.status } : {}),
-      ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
-      ...(body.default_region_id !== undefined
-        ? { defaultRegionId: body.default_region_id }
-        : {}),
-      ...(body.default_sales_channel_id !== undefined
-        ? { defaultSalesChannelId: body.default_sales_channel_id }
-        : {}),
-      ...(body.default_location_id !== undefined
-        ? { defaultLocationId: body.default_location_id }
-        : {}),
-      ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    };
-  });
+export const updateStoreSchema = z.object({
+  name: optionalNonEmptyString(120),
+  handle: sluggedHandleSchema,
+  domain: clearableDomainSchema,
+  description: optionalString(2000),
+  logoUrl: optionalString(500),
+  status: storeStatusSchema.optional(),
+  timezone: optionalString(64),
+  defaultRegionId: optionalIdSchema,
+  defaultSalesChannelId: optionalIdSchema,
+  defaultLocationId: optionalIdSchema,
+  metadata: optionalMetadataSchema,
+});
 
 const taxRateRuleReferenceSchema = z.enum(TAX_RATE_RULE_REFERENCES);
 
-export const createTaxRegionSchema = z
-  .object({
-    country_code: countryCodeSchema,
-    province_code: optionalString(10),
-    provider_id: optionalIdSchema,
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    countryCode: body.country_code,
-    ...(body.province_code !== undefined
-      ? { provinceCode: body.province_code.toLowerCase() }
-      : {}),
-    ...(body.provider_id !== undefined ? { providerId: body.provider_id } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createTaxRegionSchema = z.object({
+  countryCode: countryCodeSchema,
+  provinceCode: optionalString(10)
+    .transform((value) => value?.toLowerCase())
+    .optional(),
+  providerId: optionalIdSchema,
+  metadata: optionalMetadataSchema,
+});
 
-export const createTaxRateSchema = z
-  .object({
-    tax_region_id: idSchema,
-    rate: z.number().finite().min(0).max(100),
-    name: requiredString(120),
-    code: optionalString(64),
-    is_default: optionalBoolean(),
-    is_combinable: optionalBoolean(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    taxRegionId: body.tax_region_id,
-    rate: body.rate,
-    name: body.name,
-    ...(body.code !== undefined ? { code: body.code } : {}),
-    ...(body.is_default !== undefined ? { isDefault: body.is_default } : {}),
-    ...(body.is_combinable !== undefined
-      ? { isCombinable: body.is_combinable }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createTaxRateSchema = z.object({
+  taxRegionId: idSchema,
+  rate: z.number().min(0).max(100),
+  name: requiredString(120),
+  code: optionalString(64),
+  isDefault: optionalBoolean(),
+  isCombinable: optionalBoolean(),
+  metadata: optionalMetadataSchema,
+});
 
-export const createTaxRateRuleSchema = z
-  .object({
-    tax_rate_id: idSchema,
-    reference: taxRateRuleReferenceSchema,
-    reference_id: idSchema,
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    taxRateId: body.tax_rate_id,
-    reference: body.reference,
-    referenceId: body.reference_id,
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createTaxRateRuleSchema = z.object({
+  taxRateId: idSchema,
+  reference: taxRateRuleReferenceSchema,
+  referenceId: idSchema,
+  metadata: optionalMetadataSchema,
+});
 
 const campaignBudgetSchema = z.object({
   type: z.enum(CAMPAIGN_BUDGET_TYPES),
   limit: z.number().int().positive(),
 });
 
+const campaignDateSchema = z
+  .union([isoDateSchema, z.null()])
+  .optional()
+  .transform((value) => (value ? new Date(value) : undefined))
+  .optional();
+
 export const createCampaignSchema = z
   .object({
     name: requiredString(120),
     description: optionalString(500),
-    campaign_identifier: optionalString(120),
-    starts_at: z.union([isoDateSchema, z.null()]).optional(),
-    ends_at: z.union([isoDateSchema, z.null()]).optional(),
+    campaignIdentifier: optionalString(120),
+    startsAt: campaignDateSchema,
+    endsAt: campaignDateSchema,
     budget: campaignBudgetSchema.optional(),
     metadata: optionalMetadataSchema,
   })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.campaign_identifier !== undefined
-      ? { campaignIdentifier: body.campaign_identifier }
-      : {}),
-    ...(body.starts_at !== undefined && body.starts_at !== null
-      ? { startsAt: new Date(body.starts_at) }
-      : {}),
-    ...(body.ends_at !== undefined && body.ends_at !== null
-      ? { endsAt: new Date(body.ends_at) }
-      : {}),
-    ...(body.budget !== undefined ? { budget: body.budget } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }))
   .superRefine((input, ctx) => {
     if (input.startsAt && input.endsAt && input.endsAt <= input.startsAt) {
       ctx.addIssue({
         code: "custom",
-        message: "ends_at must be after starts_at",
-        path: ["ends_at"],
+        message: "endsAt must be after startsAt",
+        path: ["endsAt"],
       });
     }
   });
@@ -513,14 +326,14 @@ const promotionRuleOperatorSchema = z.enum(PROMOTION_RULE_OPERATORS);
 const applicationMethodSchema = z
   .object({
     type: applicationMethodTypeSchema,
-    target_type: applicationTargetTypeSchema,
-    value: z.number().finite(),
-    currency_code: optionalString(3),
-    max_quantity: z.number().int().positive().optional(),
-    buy_rules_min_quantity: z.number().int().positive().optional(),
-    apply_to_quantity: z.number().int().positive().optional(),
-    allocation: applicationAllocationSchema.optional(),
-    target_selection_strategy: optionalString(120),
+    targetType: applicationTargetTypeSchema,
+    value: z.number(),
+    currencyCode: optionalString(3),
+    maxQuantity: z.number().int().positive().optional(),
+    buyRulesMinQuantity: z.number().int().positive().optional(),
+    applyToQuantity: z.number().int().positive().optional(),
+    allocation: applicationAllocationSchema.default("each"),
+    targetSelectionStrategy: optionalString(120),
     metadata: optionalMetadataSchema,
   })
   .superRefine((method, ctx) => {
@@ -544,81 +357,44 @@ const applicationMethodSchema = z
         path: ["value"],
       });
     }
-    if (method.type === "fixed" && method.currency_code === undefined) {
+    if (method.type === "fixed" && method.currencyCode === undefined) {
       ctx.addIssue({
         code: "custom",
-        message: "currency_code is required for fixed promotions",
-        path: ["currency_code"],
+        message: "currencyCode is required for fixed promotions",
+        path: ["currencyCode"],
       });
     }
   })
   .transform((method) => ({
-    type: method.type,
-    targetType: method.target_type,
+    ...method,
     value:
       method.type === "percentage"
         ? Math.round(method.value * 10000) / 10000
         : method.value,
-    ...(method.currency_code !== undefined
-      ? { currencyCode: method.currency_code }
-      : {}),
-    ...(method.max_quantity !== undefined
-      ? { maxQuantity: method.max_quantity }
-      : {}),
-    ...(method.buy_rules_min_quantity !== undefined
-      ? { buyRulesMinQuantity: method.buy_rules_min_quantity }
-      : {}),
-    ...(method.apply_to_quantity !== undefined
-      ? { applyToQuantity: method.apply_to_quantity }
-      : {}),
-    allocation: method.allocation ?? "each",
-    ...(method.target_selection_strategy !== undefined
-      ? { targetSelectionStrategy: method.target_selection_strategy }
-      : {}),
-    ...(method.metadata !== undefined ? { metadata: method.metadata } : {}),
   }));
 
-const promotionRuleSchema = z
-  .object({
-    attribute: requiredString(120),
-    operator: promotionRuleOperatorSchema,
-    values: z.array(z.union([z.string(), z.number().finite()])).min(1),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((rule) => ({
-    attribute: rule.attribute,
-    operator: rule.operator,
-    values: rule.values,
-    ...(rule.metadata !== undefined ? { metadata: rule.metadata } : {}),
-  }));
+const promotionRuleSchema = z.object({
+  attribute: requiredString(120),
+  operator: promotionRuleOperatorSchema,
+  values: z.array(z.union([z.string(), z.number()])).min(1),
+  metadata: optionalMetadataSchema,
+});
 
 export const createPromotionSchema = z
   .object({
-    code: optionalString(64),
-    is_automatic: optionalBoolean(),
-    is_tax_inclusive: optionalBoolean(),
+    code: optionalString(64)
+      .transform((value) => value?.toUpperCase())
+      .optional(),
+    isAutomatic: z.boolean().default(false),
+    isTaxInclusive: z.boolean().default(false),
     limit: z.number().int().positive().optional(),
-    type: promotionTypeSchema.optional(),
-    status: promotionStatusSchema.optional(),
-    campaign_id: optionalIdSchema,
+    type: promotionTypeSchema.default("standard"),
+    status: promotionStatusSchema.default("draft"),
+    campaignId: optionalIdSchema,
     metadata: optionalMetadataSchema,
-    application_method: applicationMethodSchema,
-    rules: z.array(promotionRuleSchema).optional(),
+    applicationMethod: applicationMethodSchema,
+    rules: z.array(promotionRuleSchema).default([]),
   })
-  .transform((body) => ({
-    ...(body.code !== undefined ? { code: body.code.toUpperCase() } : {}),
-    isAutomatic: body.is_automatic ?? false,
-    isTaxInclusive: body.is_tax_inclusive ?? false,
-    ...(body.limit !== undefined ? { limit: body.limit } : {}),
-    type: body.type ?? "standard",
-    status: body.status ?? "draft",
-    ...(body.campaign_id !== undefined
-      ? { campaignId: body.campaign_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    applicationMethod: body.application_method,
-    rules: body.rules ?? [],
-  }))
   .superRefine((input, ctx) => {
     if (!input.isAutomatic && !input.code) {
       ctx.addIssue({
@@ -629,37 +405,19 @@ export const createPromotionSchema = z
     }
   });
 
-export const updatePromotionSchema = z
-  .object({
-    code: optionalString(64),
-    is_automatic: optionalBoolean(),
-    is_tax_inclusive: optionalBoolean(),
-    limit: z.union([z.number().int().positive(), z.null()]).optional(),
-    type: promotionTypeSchema.optional(),
-    status: promotionStatusSchema.optional(),
-    campaign_id: z.union([idSchema, z.null()]).optional(),
-    metadata: optionalMetadataSchema,
-    application_method: applicationMethodSchema.optional(),
-  })
-  .transform((body) => ({
-    ...(body.code !== undefined ? { code: body.code.toUpperCase() } : {}),
-    ...(body.is_automatic !== undefined
-      ? { isAutomatic: body.is_automatic }
-      : {}),
-    ...(body.is_tax_inclusive !== undefined
-      ? { isTaxInclusive: body.is_tax_inclusive }
-      : {}),
-    ...(body.limit !== undefined ? { limit: body.limit } : {}),
-    ...(body.type !== undefined ? { type: body.type } : {}),
-    ...(body.status !== undefined ? { status: body.status } : {}),
-    ...(body.campaign_id !== undefined
-      ? { campaignId: body.campaign_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    ...(body.application_method !== undefined
-      ? { applicationMethod: body.application_method }
-      : {}),
-  }));
+export const updatePromotionSchema = z.object({
+  code: optionalString(64)
+    .transform((value) => value?.toUpperCase())
+    .optional(),
+  isAutomatic: optionalBoolean(),
+  isTaxInclusive: optionalBoolean(),
+  limit: z.union([z.number().int().positive(), z.null()]).optional(),
+  type: promotionTypeSchema.optional(),
+  status: promotionStatusSchema.optional(),
+  campaignId: z.union([idSchema, z.null()]).optional(),
+  metadata: optionalMetadataSchema,
+  applicationMethod: applicationMethodSchema.optional(),
+});
 
 export const promotionRuleCreateSchema = promotionRuleSchema;
 

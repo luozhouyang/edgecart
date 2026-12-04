@@ -21,10 +21,9 @@ import {
 } from "./common";
 
 /**
- * Catalog request schemas. Each schema validates the snake_case wire body and
- * transforms it into the camelCase input shape consumed by
- * `@edgecart/commerce-catalog`, applying the defaults the domain parsers used
- * to apply. Database-backed business rules stay in the commerce package.
+ * Catalog request schemas. Each schema validates the camelCase wire body and
+ * applies the defaults and static normalization the domain parsers used to
+ * apply. Database-backed business rules stay in the commerce package.
  */
 
 function unique<T>(values: T[]): T[] {
@@ -49,40 +48,39 @@ const handleSchema = optionalString(80)
   .transform((value) => (value === undefined ? undefined : slugify(value)))
   .refine((value) => value === undefined || value.length > 0, {
     message: "handle must contain at least one letter or number",
-  });
+  })
+  .optional();
 
 /** Update payload string: `undefined` keeps, raw `null`/`""` clear, else trimmed. */
 function clearableString(maxLength?: number) {
   const normalized = z
     .string()
     .nullable()
-    .optional()
     .transform((value) => {
-      if (value === undefined) {
-        return undefined;
-      }
       if (value === null || value === "") {
         return null;
       }
       return value.trim();
-    });
+    })
+    .optional();
 
   if (maxLength === undefined) {
     return normalized;
   }
 
-  return normalized.refine(
-    (value) =>
-      value === undefined || value === null || value.length <= maxLength,
-    { message: `must be at most ${maxLength} characters` }
-  );
+  return normalized
+    .refine(
+      (value) =>
+        value === undefined || value === null || value.length <= maxLength,
+      { message: `must be at most ${maxLength} characters` }
+    )
+    .optional();
 }
 
 const nonEmptyOptionalString = (maxLength: number, message: string) =>
-  optionalString(maxLength).refine(
-    (value) => value === undefined || value !== "",
-    { message }
-  );
+  optionalString(maxLength)
+    .refine((value) => value === undefined || value !== "", { message })
+    .optional();
 
 const titleUpdateSchema = nonEmptyOptionalString(
   200,
@@ -99,17 +97,14 @@ const productStatusSchema = z.enum(PRODUCT_STATUSES);
 // Products
 // ---------------------------------------------------------------------------
 
-const productOptionSchema = z
-  .object({
-    title: requiredString(100),
-    is_exclusive: optionalBoolean(),
-    values: stringArraySchema.nullable().optional(),
-  })
-  .transform((option) => ({
-    title: option.title,
-    isExclusive: option.is_exclusive ?? false,
-    values: unique(option.values ?? []),
-  }));
+const productOptionSchema = z.object({
+  title: requiredString(100),
+  isExclusive: z.boolean().default(false),
+  values: stringArraySchema
+    .nullable()
+    .optional()
+    .transform((values) => unique(values ?? [])),
+});
 
 const productOptionsSchema = z
   .array(productOptionSchema)
@@ -144,75 +139,21 @@ const variantFields = {
   barcode: clearableString(100),
   ean: clearableString(100),
   upc: clearableString(100),
-  allow_backorder: optionalBoolean(),
-  manage_inventory: optionalBoolean(),
-  hs_code: clearableString(32),
-  origin_country: clearableString(2),
-  mid_code: clearableString(32),
+  allowBackorder: optionalBoolean(),
+  manageInventory: optionalBoolean(),
+  hsCode: clearableString(32),
+  originCountry: clearableString(2),
+  midCode: clearableString(32),
   material: clearableString(100),
-  weight: z.number().finite().nullable().optional(),
-  length: z.number().finite().nullable().optional(),
-  height: z.number().finite().nullable().optional(),
-  width: z.number().finite().nullable().optional(),
-  variant_rank: z.number().optional(),
+  weight: z.number().nullable().optional(),
+  length: z.number().nullable().optional(),
+  height: z.number().nullable().optional(),
+  width: z.number().nullable().optional(),
+  variantRank: z.number().optional(),
   thumbnail: clearableString(500),
   metadata: optionalMetadataSchema,
   options: variantOptionsSchema.nullable().optional(),
 };
-
-function toVariantFields(variant: {
-  sku?: string | null;
-  barcode?: string | null;
-  ean?: string | null;
-  upc?: string | null;
-  allow_backorder?: boolean;
-  manage_inventory?: boolean;
-  hs_code?: string | null;
-  origin_country?: string | null;
-  mid_code?: string | null;
-  material?: string | null;
-  weight?: number | null;
-  length?: number | null;
-  height?: number | null;
-  width?: number | null;
-  variant_rank?: number;
-  thumbnail?: string | null;
-  metadata?: Metadata;
-  options?: Record<string, string> | null;
-}) {
-  return {
-    ...(variant.sku !== undefined ? { sku: variant.sku } : {}),
-    ...(variant.barcode !== undefined ? { barcode: variant.barcode } : {}),
-    ...(variant.ean !== undefined ? { ean: variant.ean } : {}),
-    ...(variant.upc !== undefined ? { upc: variant.upc } : {}),
-    ...(variant.allow_backorder !== undefined
-      ? { allowBackorder: variant.allow_backorder }
-      : {}),
-    ...(variant.manage_inventory !== undefined
-      ? { manageInventory: variant.manage_inventory }
-      : {}),
-    ...(variant.hs_code !== undefined ? { hsCode: variant.hs_code } : {}),
-    ...(variant.origin_country !== undefined
-      ? { originCountry: variant.origin_country }
-      : {}),
-    ...(variant.mid_code !== undefined ? { midCode: variant.mid_code } : {}),
-    ...(variant.material !== undefined ? { material: variant.material } : {}),
-    ...(variant.weight !== undefined ? { weight: variant.weight } : {}),
-    ...(variant.length !== undefined ? { length: variant.length } : {}),
-    ...(variant.height !== undefined ? { height: variant.height } : {}),
-    ...(variant.width !== undefined ? { width: variant.width } : {}),
-    ...(variant.variant_rank !== undefined
-      ? { variantRank: variant.variant_rank }
-      : {}),
-    ...(variant.thumbnail !== undefined
-      ? { thumbnail: variant.thumbnail }
-      : {}),
-    ...(variant.metadata !== undefined ? { metadata: variant.metadata } : {}),
-    ...(variant.options !== undefined
-      ? { options: variant.options ?? {} }
-      : {}),
-  };
-}
 
 export const variantCreateSchema = z
   .object({
@@ -220,19 +161,16 @@ export const variantCreateSchema = z
     title: requiredString(200),
   })
   .transform((variant) => ({
-    title: variant.title,
-    ...toVariantFields(variant),
+    ...variant,
+    allowBackorder: variant.allowBackorder ?? false,
+    manageInventory: variant.manageInventory ?? true,
+    options: variant.options ?? {},
   }));
 
-export const variantUpdateSchema = z
-  .object({
-    ...variantFields,
-    title: titleUpdateSchema,
-  })
-  .transform((variant) => ({
-    ...(variant.title !== undefined ? { title: variant.title } : {}),
-    ...toVariantFields(variant),
-  }));
+export const variantUpdateSchema = z.object({
+  ...variantFields,
+  title: titleUpdateSchema,
+});
 
 const productImageSchema = z.union([
   z.string().trim().min(1),
@@ -260,180 +198,84 @@ export const createProductSchema = z
     handle: handleSchema,
     subtitle: optionalString(200),
     description: optionalString(),
-    is_giftcard: optionalBoolean(),
-    status: productStatusSchema.optional(),
+    isGiftcard: z.boolean().default(false),
+    status: productStatusSchema.default("draft"),
     thumbnail: optionalString(500),
     weight: optionalNumber(),
     length: optionalNumber(),
     height: optionalNumber(),
     width: optionalNumber(),
-    origin_country: optionalString(2),
-    hs_code: optionalString(32),
-    mid_code: optionalString(32),
+    originCountry: optionalString(2),
+    hsCode: optionalString(32),
+    midCode: optionalString(32),
     material: optionalString(100),
-    discountable: optionalBoolean(),
-    external_id: optionalString(100),
-    type_id: optionalIdSchema,
-    collection_id: optionalIdSchema,
+    discountable: z.boolean().default(true),
+    externalId: optionalString(100),
+    typeId: optionalIdSchema,
+    collectionId: optionalIdSchema,
     metadata: optionalMetadataSchema,
     options: productOptionsSchema,
-    variants: z.array(variantCreateSchema).nullable().optional(),
+    variants: z
+      .array(variantCreateSchema)
+      .nullable()
+      .optional()
+      .transform((variants) => variants ?? []),
     images: z.array(productImageSchema).nullable().optional(),
-    tags: productTagIdsSchema,
-    category_ids: productTagIdsSchema,
-    sales_channel_ids: productTagIdsSchema,
+    tags: productTagIdsSchema.transform((tags) => unique(tags ?? [])),
+    categoryIds: productTagIdsSchema.transform((ids) => unique(ids ?? [])),
+    salesChannelIds: productTagIdsSchema.transform((ids) => unique(ids ?? [])),
   })
   .transform((body) => ({
-    title: body.title,
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.subtitle !== undefined ? { subtitle: body.subtitle } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    isGiftcard: body.is_giftcard ?? false,
-    status: body.status ?? "draft",
-    ...(body.thumbnail !== undefined ? { thumbnail: body.thumbnail } : {}),
-    ...(body.weight !== undefined ? { weight: body.weight } : {}),
-    ...(body.length !== undefined ? { length: body.length } : {}),
-    ...(body.height !== undefined ? { height: body.height } : {}),
-    ...(body.width !== undefined ? { width: body.width } : {}),
-    ...(body.origin_country !== undefined
-      ? { originCountry: body.origin_country }
-      : {}),
-    ...(body.hs_code !== undefined ? { hsCode: body.hs_code } : {}),
-    ...(body.mid_code !== undefined ? { midCode: body.mid_code } : {}),
-    ...(body.material !== undefined ? { material: body.material } : {}),
-    discountable: body.discountable ?? true,
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.type_id !== undefined ? { typeId: body.type_id } : {}),
-    ...(body.collection_id !== undefined
-      ? { collectionId: body.collection_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    options: body.options,
-    variants: (body.variants ?? []).map((variant, index) => ({
-      title: variant.title,
-      ...(variant.sku !== undefined
-        ? { sku: variant.sku ?? undefined }
-        : {}),
-      ...(variant.barcode !== undefined
-        ? { barcode: variant.barcode ?? undefined }
-        : {}),
-      ...(variant.ean !== undefined ? { ean: variant.ean ?? undefined } : {}),
-      ...(variant.upc !== undefined ? { upc: variant.upc ?? undefined } : {}),
-      allowBackorder: variant.allowBackorder ?? false,
-      manageInventory: variant.manageInventory ?? true,
-      ...(variant.hsCode !== undefined
-        ? { hsCode: variant.hsCode ?? undefined }
-        : {}),
-      ...(variant.originCountry !== undefined
-        ? { originCountry: variant.originCountry ?? undefined }
-        : {}),
-      ...(variant.midCode !== undefined
-        ? { midCode: variant.midCode ?? undefined }
-        : {}),
-      ...(variant.material !== undefined
-        ? { material: variant.material ?? undefined }
-        : {}),
-      ...(variant.weight !== undefined
-        ? { weight: variant.weight ?? undefined }
-        : {}),
-      ...(variant.length !== undefined
-        ? { length: variant.length ?? undefined }
-        : {}),
-      ...(variant.height !== undefined
-        ? { height: variant.height ?? undefined }
-        : {}),
-      ...(variant.width !== undefined
-        ? { width: variant.width ?? undefined }
-        : {}),
+    ...body,
+    variants: body.variants.map((variant, index) => ({
+      ...variant,
       variantRank: variant.variantRank ?? index,
-      ...(variant.thumbnail !== undefined
-        ? { thumbnail: variant.thumbnail ?? undefined }
-        : {}),
-      ...(variant.metadata !== undefined
-        ? { metadata: variant.metadata }
-        : {}),
-      options: variant.options ?? {},
     })),
     images: normalizeImages(body.images),
-    tags: unique(body.tags ?? []),
-    categoryIds: unique(body.category_ids ?? []),
-    salesChannelIds: unique(body.sales_channel_ids ?? []),
   }));
 
-export const updateProductSchema = z
-  .object({
-    title: titleUpdateSchema,
-    handle: handleSchema,
-    subtitle: clearableString(200),
-    description: clearableString(),
-    is_giftcard: optionalBoolean(),
-    status: productStatusSchema.optional(),
-    thumbnail: clearableString(500),
-    weight: z.number().finite().nullable().optional(),
-    length: z.number().finite().nullable().optional(),
-    height: z.number().finite().nullable().optional(),
-    width: z.number().finite().nullable().optional(),
-    origin_country: clearableString(2),
-    hs_code: clearableString(32),
-    mid_code: clearableString(32),
-    material: clearableString(100),
-    discountable: optionalBoolean(),
-    external_id: clearableString(100),
-    type_id: clearableString(64),
-    collection_id: clearableString(64),
-    metadata: optionalMetadataSchema,
-    // Validated for compatibility but ignored by update, like the old parser.
-    options: z.array(productOptionSchema).nullable().optional(),
-    variants: z.array(variantCreateSchema).nullable().optional(),
-    images: z.array(productImageSchema).nullable().optional(),
-    tags: productTagIdsSchema,
-    category_ids: productTagIdsSchema,
-    sales_channel_ids: productTagIdsSchema,
-  })
-  .transform((body) => ({
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.subtitle !== undefined ? { subtitle: body.subtitle } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.is_giftcard !== undefined
-      ? { isGiftcard: body.is_giftcard }
-      : {}),
-    ...(body.status !== undefined ? { status: body.status } : {}),
-    ...(body.thumbnail !== undefined ? { thumbnail: body.thumbnail } : {}),
-    ...(body.weight !== undefined ? { weight: body.weight } : {}),
-    ...(body.length !== undefined ? { length: body.length } : {}),
-    ...(body.height !== undefined ? { height: body.height } : {}),
-    ...(body.width !== undefined ? { width: body.width } : {}),
-    ...(body.origin_country !== undefined
-      ? { originCountry: body.origin_country }
-      : {}),
-    ...(body.hs_code !== undefined ? { hsCode: body.hs_code } : {}),
-    ...(body.mid_code !== undefined ? { midCode: body.mid_code } : {}),
-    ...(body.material !== undefined ? { material: body.material } : {}),
-    ...(body.discountable !== undefined
-      ? { discountable: body.discountable }
-      : {}),
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.type_id !== undefined ? { typeId: body.type_id } : {}),
-    ...(body.collection_id !== undefined
-      ? { collectionId: body.collection_id }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    ...(body.images !== undefined
-      ? { images: normalizeImages(body.images) }
-      : {}),
-    ...(body.tags !== undefined ? { tags: unique(body.tags ?? []) } : {}),
-    ...(body.category_ids !== undefined
-      ? { categoryIds: unique(body.category_ids ?? []) }
-      : {}),
-    ...(body.sales_channel_ids !== undefined
-      ? { salesChannelIds: unique(body.sales_channel_ids ?? []) }
-      : {}),
-  }));
+export const updateProductSchema = z.object({
+  title: titleUpdateSchema,
+  handle: handleSchema,
+  subtitle: clearableString(200),
+  description: clearableString(),
+  isGiftcard: optionalBoolean(),
+  status: productStatusSchema.optional(),
+  thumbnail: clearableString(500),
+  weight: z.number().nullable().optional(),
+  length: z.number().nullable().optional(),
+  height: z.number().nullable().optional(),
+  width: z.number().nullable().optional(),
+  originCountry: clearableString(2),
+  hsCode: clearableString(32),
+  midCode: clearableString(32),
+  material: clearableString(100),
+  discountable: optionalBoolean(),
+  externalId: clearableString(100),
+  typeId: clearableString(64),
+  collectionId: clearableString(64),
+  metadata: optionalMetadataSchema,
+  // Accepted for compatibility but ignored by update, like the old parser.
+  options: z.array(productOptionSchema).nullable().optional(),
+  variants: z.array(variantCreateSchema).nullable().optional(),
+  images: z
+    .array(productImageSchema)
+    .nullable()
+    .optional()
+    .transform((images) =>
+      images === undefined ? undefined : normalizeImages(images)
+    )
+    .optional(),
+  tags: productTagIdsSchema
+    .transform((tags) => (tags === undefined ? undefined : unique(tags ?? [])))
+    .optional(),
+  categoryIds: productTagIdsSchema
+    .transform((ids) => (ids === undefined ? undefined : unique(ids ?? [])))
+    .optional(),
+  salesChannelIds: productTagIdsSchema
+    .transform((ids) => (ids === undefined ? undefined : unique(ids ?? [])))
+    .optional(),
+});
 
 // ---------------------------------------------------------------------------
 // Categories
@@ -444,27 +286,16 @@ export const createCategorySchema = z
     name: requiredString(200),
     handle: handleSchema,
     description: optionalString(),
-    parent_category_id: optionalIdSchema,
-    is_active: optionalBoolean(),
-    is_internal: optionalBoolean(),
-    rank: z.number().optional(),
-    external_id: optionalString(100),
+    parentCategoryId: optionalIdSchema,
+    isActive: z.boolean().default(true),
+    isInternal: z.boolean().default(false),
+    rank: z.number().default(0),
+    externalId: optionalString(100),
     metadata: optionalMetadataSchema,
   })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.parent_category_id !== undefined
-      ? { parentId: body.parent_category_id }
-      : {}),
-    isActive: body.is_active ?? true,
-    isInternal: body.is_internal ?? false,
-    rank: body.rank ?? 0,
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+  .transform(({ parentCategoryId, ...body }) => ({
+    ...body,
+    ...(parentCategoryId !== undefined ? { parentId: parentCategoryId } : {}),
   }));
 
 export const updateCategorySchema = z
@@ -472,62 +303,35 @@ export const updateCategorySchema = z
     name: nameUpdateSchema,
     handle: handleSchema,
     description: clearableString(),
-    parent_category_id: clearableString(64),
-    is_active: optionalBoolean(),
-    is_internal: optionalBoolean(),
+    parentCategoryId: clearableString(64),
+    isActive: optionalBoolean(),
+    isInternal: optionalBoolean(),
     rank: z.number().optional(),
-    external_id: clearableString(100),
+    externalId: clearableString(100),
     metadata: optionalMetadataSchema,
   })
-  .transform((body) => ({
-    ...(body.name !== undefined ? { name: body.name } : {}),
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.parent_category_id !== undefined
-      ? { parentId: body.parent_category_id }
-      : {}),
-    ...(body.is_active !== undefined ? { isActive: body.is_active } : {}),
-    ...(body.is_internal !== undefined
-      ? { isInternal: body.is_internal }
-      : {}),
-    ...(body.rank !== undefined ? { rank: body.rank } : {}),
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+  .transform(({ parentCategoryId, ...body }) => ({
+    ...body,
+    ...(parentCategoryId !== undefined ? { parentId: parentCategoryId } : {}),
   }));
 
 // ---------------------------------------------------------------------------
 // Collections
 // ---------------------------------------------------------------------------
 
-export const createCollectionSchema = z
-  .object({
-    title: requiredString(200),
-    handle: handleSchema,
-    external_id: optionalString(100),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    title: body.title,
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createCollectionSchema = z.object({
+  title: requiredString(200),
+  handle: handleSchema,
+  externalId: optionalString(100),
+  metadata: optionalMetadataSchema,
+});
 
-export const updateCollectionSchema = z
-  .object({
-    title: titleUpdateSchema,
-    handle: handleSchema,
-    external_id: clearableString(100),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.handle !== undefined ? { handle: body.handle } : {}),
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateCollectionSchema = z.object({
+  title: titleUpdateSchema,
+  handle: handleSchema,
+  externalId: clearableString(100),
+  metadata: optionalMetadataSchema,
+});
 
 // ---------------------------------------------------------------------------
 // Translations
@@ -560,29 +364,23 @@ const TRANSLATION_ALLOWED_FIELDS: Record<
 
 export const translationSchema = z
   .object({
-    entity_type: translationEntityTypeSchema,
-    entity_id: idSchema,
+    entityType: translationEntityTypeSchema,
+    entityId: idSchema,
     locale: requiredString(20),
     translations: translationValuesSchema,
   })
   .superRefine((body, ctx) => {
-    const allowed = TRANSLATION_ALLOWED_FIELDS[body.entity_type];
+    const allowed = TRANSLATION_ALLOWED_FIELDS[body.entityType];
     for (const field of Object.keys(body.translations)) {
       if (!allowed.includes(field)) {
         ctx.addIssue({
           code: "custom",
           path: ["translations", field],
-          message: `Unsupported translation field "${field}" for ${body.entity_type}; allowed: ${allowed.join(", ")}`,
+          message: `Unsupported translation field "${field}" for ${body.entityType}; allowed: ${allowed.join(", ")}`,
         });
       }
     }
-  })
-  .transform((body) => ({
-    entityType: body.entity_type,
-    entityId: body.entity_id,
-    locale: body.locale,
-    translations: body.translations,
-  }));
+  });
 
 // ---------------------------------------------------------------------------
 // Inventory
@@ -591,173 +389,83 @@ export const translationSchema = z
 const optionalQuantitySchema = () => z.number().int().min(0).optional();
 
 const inventoryLevelCreateSchema = z.object({
-  location_id: idSchema,
-  stocked_quantity: optionalQuantitySchema(),
-  incoming_quantity: optionalQuantitySchema(),
+  locationId: idSchema,
+  stockedQuantity: optionalQuantitySchema(),
+  incomingQuantity: optionalQuantitySchema(),
 });
 
 export const createInventoryItemSchema = z
   .object({
     sku: optionalString(100),
-    origin_country: optionalString(2),
-    hs_code: optionalString(32),
-    mid_code: optionalString(32),
+    originCountry: optionalString(2)
+      .transform((value) => value?.toUpperCase())
+      .optional(),
+    hsCode: optionalString(32),
+    midCode: optionalString(32),
     material: optionalString(100),
-    unit_of_measure: optionalString(32),
+    unitOfMeasure: optionalString(32),
     weight: optionalNumber(),
     length: optionalNumber(),
     height: optionalNumber(),
     width: optionalNumber(),
-    requires_shipping: optionalBoolean(),
+    requiresShipping: z.boolean().default(true),
     description: optionalString(),
     title: optionalString(200),
     thumbnail: optionalString(500),
     metadata: optionalMetadataSchema,
-    location_levels: z
+    locationLevels: z
       .array(inventoryLevelCreateSchema)
       .nullable()
       .optional(),
   })
-  .transform((body) => ({
-    ...(body.sku !== undefined ? { sku: body.sku } : {}),
-    ...(body.origin_country !== undefined
-      ? { originCountry: body.origin_country.toUpperCase() }
-      : {}),
-    ...(body.hs_code !== undefined ? { hsCode: body.hs_code } : {}),
-    ...(body.mid_code !== undefined ? { midCode: body.mid_code } : {}),
-    ...(body.material !== undefined ? { material: body.material } : {}),
-    ...(body.unit_of_measure !== undefined
-      ? { unitOfMeasure: body.unit_of_measure }
-      : {}),
-    ...(body.weight !== undefined ? { weight: body.weight } : {}),
-    ...(body.length !== undefined ? { length: body.length } : {}),
-    ...(body.height !== undefined ? { height: body.height } : {}),
-    ...(body.width !== undefined ? { width: body.width } : {}),
-    requiresShipping: body.requires_shipping ?? true,
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.thumbnail !== undefined ? { thumbnail: body.thumbnail } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    levels: (body.location_levels ?? []).map((level) => ({
-      locationId: level.location_id,
-      ...(level.stocked_quantity !== undefined
-        ? { stockedQuantity: level.stocked_quantity }
-        : {}),
-      ...(level.incoming_quantity !== undefined
-        ? { incomingQuantity: level.incoming_quantity }
-        : {}),
-    })),
+  .transform(({ locationLevels, ...body }) => ({
+    ...body,
+    levels: locationLevels ?? [],
   }));
 
-export const updateInventoryItemSchema = z
-  .object({
-    sku: clearableString(100),
-    origin_country: clearableString(2),
-    hs_code: clearableString(32),
-    mid_code: clearableString(32),
-    material: clearableString(100),
-    unit_of_measure: clearableString(32),
-    weight: z.number().finite().nullable().optional(),
-    length: z.number().finite().nullable().optional(),
-    height: z.number().finite().nullable().optional(),
-    width: z.number().finite().nullable().optional(),
-    requires_shipping: optionalBoolean(),
-    description: clearableString(),
-    title: clearableString(200),
-    thumbnail: clearableString(500),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    ...(body.sku !== undefined ? { sku: body.sku } : {}),
-    ...(body.origin_country !== undefined
-      ? { originCountry: body.origin_country }
-      : {}),
-    ...(body.hs_code !== undefined ? { hsCode: body.hs_code } : {}),
-    ...(body.mid_code !== undefined ? { midCode: body.mid_code } : {}),
-    ...(body.material !== undefined ? { material: body.material } : {}),
-    ...(body.unit_of_measure !== undefined
-      ? { unitOfMeasure: body.unit_of_measure }
-      : {}),
-    ...(body.weight !== undefined ? { weight: body.weight } : {}),
-    ...(body.length !== undefined ? { length: body.length } : {}),
-    ...(body.height !== undefined ? { height: body.height } : {}),
-    ...(body.width !== undefined ? { width: body.width } : {}),
-    ...(body.requires_shipping !== undefined
-      ? { requiresShipping: body.requires_shipping }
-      : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.thumbnail !== undefined ? { thumbnail: body.thumbnail } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateInventoryItemSchema = z.object({
+  sku: clearableString(100),
+  originCountry: clearableString(2),
+  hsCode: clearableString(32),
+  midCode: clearableString(32),
+  material: clearableString(100),
+  unitOfMeasure: clearableString(32),
+  weight: z.number().nullable().optional(),
+  length: z.number().nullable().optional(),
+  height: z.number().nullable().optional(),
+  width: z.number().nullable().optional(),
+  requiresShipping: optionalBoolean(),
+  description: clearableString(),
+  title: clearableString(200),
+  thumbnail: clearableString(500),
+  metadata: optionalMetadataSchema,
+});
 
-export const inventoryLevelSchema = z
-  .object({
-    location_id: idSchema,
-    stocked_quantity: optionalQuantitySchema(),
-    reserved_quantity: optionalQuantitySchema(),
-    incoming_quantity: optionalQuantitySchema(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    locationId: body.location_id,
-    ...(body.stocked_quantity !== undefined
-      ? { stockedQuantity: body.stocked_quantity }
-      : {}),
-    ...(body.reserved_quantity !== undefined
-      ? { reservedQuantity: body.reserved_quantity }
-      : {}),
-    ...(body.incoming_quantity !== undefined
-      ? { incomingQuantity: body.incoming_quantity }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const inventoryLevelSchema = z.object({
+  locationId: idSchema,
+  stockedQuantity: optionalQuantitySchema(),
+  reservedQuantity: optionalQuantitySchema(),
+  incomingQuantity: optionalQuantitySchema(),
+  metadata: optionalMetadataSchema,
+});
 
-export const createReservationSchema = z
-  .object({
-    inventory_item_id: idSchema,
-    location_id: idSchema,
-    quantity: z.number().int().min(1),
-    line_item_id: optionalIdSchema,
-    allow_backorder: optionalBoolean(),
-    raw_quantity: metadataSchema.optional(),
-    external_id: optionalString(100),
-    description: optionalString(),
-    created_by: optionalIdSchema,
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    inventoryItemId: body.inventory_item_id,
-    locationId: body.location_id,
-    quantity: body.quantity,
-    ...(body.line_item_id !== undefined
-      ? { lineItemId: body.line_item_id }
-      : {}),
-    allowBackorder: body.allow_backorder ?? false,
-    ...(body.raw_quantity !== undefined
-      ? { rawQuantity: body.raw_quantity }
-      : {}),
-    ...(body.external_id !== undefined ? { externalId: body.external_id } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.created_by !== undefined ? { createdBy: body.created_by } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const createReservationSchema = z.object({
+  inventoryItemId: idSchema,
+  locationId: idSchema,
+  quantity: z.number().int().min(1),
+  lineItemId: optionalIdSchema,
+  allowBackorder: z.boolean().default(false),
+  rawQuantity: metadataSchema.optional(),
+  externalId: optionalString(100),
+  description: optionalString(),
+  createdBy: optionalIdSchema,
+  metadata: optionalMetadataSchema,
+});
 
-export const variantInventoryLinkSchema = z
-  .object({
-    inventory_item_id: idSchema,
-    required_quantity: z.number().int().min(1).optional(),
-  })
-  .transform((body) => ({
-    inventoryItemId: body.inventory_item_id,
-    requiredQuantity: body.required_quantity ?? 1,
-  }));
+export const variantInventoryLinkSchema = z.object({
+  inventoryItemId: idSchema,
+  requiredQuantity: z.number().int().min(1).default(1),
+});
 
 // ---------------------------------------------------------------------------
 // Stock locations
@@ -766,35 +474,35 @@ export const variantInventoryLinkSchema = z
 const stockLocationAddressSchema = z
   .object({
     company: optionalString(200),
-    address_1: optionalString(500),
-    address_2: optionalString(500),
+    address1: optionalString(500),
+    address2: optionalString(500),
     city: optionalString(100),
-    country_code: optionalString(2),
+    countryCode: optionalString(2),
     province: optionalString(100),
-    postal_code: optionalString(32),
+    postalCode: optionalString(32),
     phone: optionalString(32),
   })
   .transform((address) => ({
     ...(address.company !== undefined && address.company !== ""
       ? { company: address.company }
       : {}),
-    ...(address.address_1 !== undefined && address.address_1 !== ""
-      ? { address1: address.address_1 }
+    ...(address.address1 !== undefined && address.address1 !== ""
+      ? { address1: address.address1 }
       : {}),
-    ...(address.address_2 !== undefined && address.address_2 !== ""
-      ? { address2: address.address_2 }
+    ...(address.address2 !== undefined && address.address2 !== ""
+      ? { address2: address.address2 }
       : {}),
     ...(address.city !== undefined && address.city !== ""
       ? { city: address.city }
       : {}),
-    ...(address.country_code !== undefined && address.country_code !== ""
-      ? { countryCode: address.country_code.toUpperCase() }
+    ...(address.countryCode !== undefined && address.countryCode !== ""
+      ? { countryCode: address.countryCode.toUpperCase() }
       : {}),
     ...(address.province !== undefined && address.province !== ""
       ? { province: address.province }
       : {}),
-    ...(address.postal_code !== undefined && address.postal_code !== ""
-      ? { postalCode: address.postal_code }
+    ...(address.postalCode !== undefined && address.postalCode !== ""
+      ? { postalCode: address.postalCode }
       : {}),
     ...(address.phone !== undefined && address.phone !== ""
       ? { phone: address.phone }
@@ -807,25 +515,16 @@ export const createStockLocationSchema = z
     address: stockLocationAddressSchema.nullable().optional(),
     metadata: optionalMetadataSchema,
   })
-  .transform((body) => ({
-    name: body.name,
-    ...(body.address !== undefined && body.address !== null
-      ? { address: body.address }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+  .transform(({ address, ...body }) => ({
+    ...body,
+    ...(address ? { address } : {}),
   }));
 
-export const updateStockLocationSchema = z
-  .object({
-    name: nameUpdateSchema,
-    address: stockLocationAddressSchema.nullable().optional(),
-    metadata: optionalMetadataSchema,
-  })
-  .transform((body) => ({
-    ...(body.name !== undefined ? { name: body.name } : {}),
-    ...(body.address !== undefined ? { address: body.address } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-  }));
+export const updateStockLocationSchema = z.object({
+  name: nameUpdateSchema,
+  address: stockLocationAddressSchema.nullable().optional(),
+  metadata: optionalMetadataSchema,
+});
 
 // ---------------------------------------------------------------------------
 // Pricing
@@ -853,19 +552,12 @@ const supportedRuleAttributeSchema = requiredString(100).refine(
   }
 );
 
-const priceRuleSchema = z
-  .object({
-    attribute: supportedRuleAttributeSchema,
-    value: requiredString(200),
-    operator: z.enum(PRICE_RULE_OPERATORS).optional(),
-    priority: z.number().int().min(0).optional(),
-  })
-  .transform((rule) => ({
-    attribute: rule.attribute,
-    value: rule.value,
-    operator: rule.operator ?? "eq",
-    priority: rule.priority ?? 0,
-  }));
+const priceRuleSchema = z.object({
+  attribute: supportedRuleAttributeSchema,
+  value: requiredString(200),
+  operator: z.enum(PRICE_RULE_OPERATORS).default("eq"),
+  priority: z.number().int().min(0).default(0),
+});
 
 const priceListRuleSchema = z
   .object({
@@ -880,7 +572,7 @@ const priceListRuleSchema = z
 const priceListRulesObjectSchema = z
   .object({
     "region.id": z.union([z.string(), z.array(z.string())]).optional(),
-    currency_code: z.union([z.string(), z.array(z.string())]).optional(),
+    "currency_code": z.union([z.string(), z.array(z.string())]).optional(),
     "customer.id": z.union([z.string(), z.array(z.string())]).optional(),
     "customer.groups.id": z
       .union([z.string(), z.array(z.string())])
@@ -901,71 +593,60 @@ const priceListRulesObjectSchema = z
     return result;
   });
 
-const priceListRulesSchema = z
-  .union([z.array(priceListRuleSchema), priceListRulesObjectSchema])
+const priceListRulesSchema = z.union([
+  z.array(priceListRuleSchema),
+  priceListRulesObjectSchema,
+]);
+
+const createPriceListRulesSchema = priceListRulesSchema
   .nullable()
+  .optional()
+  .transform((rules) => rules ?? []);
+
+const updatePriceListRulesSchema = priceListRulesSchema
+  .nullable()
+  .optional()
+  .transform((rules) => (rules === undefined ? undefined : rules ?? []))
   .optional();
 
 export const createPriceSchema = z
   .object({
-    currency_code: requiredString(3),
+    currencyCode: requiredString(3).toLowerCase(),
     amount: z.number().int().min(0),
     title: optionalString(200),
-    price_list_id: optionalIdSchema,
-    min_quantity: z.number().int().min(0).optional(),
-    max_quantity: z.number().int().min(0).optional(),
-    rules: z.array(priceRuleSchema).nullable().optional(),
+    priceListId: optionalIdSchema,
+    minQuantity: z.number().int().min(0).optional(),
+    maxQuantity: z.number().int().min(0).optional(),
+    rules: z
+      .array(priceRuleSchema)
+      .nullable()
+      .optional()
+      .transform((rules) => rules ?? []),
   })
   .refine(
     (body) =>
-      body.min_quantity === undefined ||
-      body.max_quantity === undefined ||
-      body.max_quantity >= body.min_quantity,
-    { message: "max_quantity must be greater than or equal to min_quantity" }
-  )
-  .transform((body) => ({
-    currencyCode: body.currency_code.toLowerCase(),
-    amount: body.amount,
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.price_list_id !== undefined
-      ? { priceListId: body.price_list_id }
-      : {}),
-    ...(body.min_quantity !== undefined
-      ? { minQuantity: body.min_quantity }
-      : {}),
-    ...(body.max_quantity !== undefined
-      ? { maxQuantity: body.max_quantity }
-      : {}),
-    rules: body.rules ?? [],
-  }));
+      body.minQuantity === undefined ||
+      body.maxQuantity === undefined ||
+      body.maxQuantity >= body.minQuantity,
+    { message: "maxQuantity must be greater than or equal to minQuantity" }
+  );
 
-export const updatePriceSchema = z
-  .object({
-    currency_code: optionalString(3),
-    amount: z.number().int().min(0).optional(),
-    title: clearableString(200),
-    price_list_id: clearableString(64),
-    min_quantity: z.number().int().min(0).nullable().optional(),
-    max_quantity: z.number().int().min(0).nullable().optional(),
-    rules: z.array(priceRuleSchema).nullable().optional(),
-  })
-  .transform((body) => ({
-    ...(body.currency_code !== undefined
-      ? { currencyCode: body.currency_code.toLowerCase() }
-      : {}),
-    ...(body.amount !== undefined ? { amount: body.amount } : {}),
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.price_list_id !== undefined
-      ? { priceListId: body.price_list_id }
-      : {}),
-    ...(body.min_quantity !== undefined
-      ? { minQuantity: body.min_quantity }
-      : {}),
-    ...(body.max_quantity !== undefined
-      ? { maxQuantity: body.max_quantity }
-      : {}),
-    ...(body.rules !== undefined ? { rules: body.rules ?? [] } : {}),
-  }));
+export const updatePriceSchema = z.object({
+  currencyCode: optionalString(3)
+    .transform((value) => value?.toLowerCase())
+    .optional(),
+  amount: z.number().int().min(0).optional(),
+  title: clearableString(200),
+  priceListId: clearableString(64),
+  minQuantity: z.number().int().min(0).nullable().optional(),
+  maxQuantity: z.number().int().min(0).nullable().optional(),
+  rules: z
+    .array(priceRuleSchema)
+    .nullable()
+    .optional()
+    .transform((rules) => (rules === undefined ? undefined : rules ?? []))
+    .optional(),
+});
 
 const priceListStatusSchema = z.enum(PRICE_LIST_STATUSES);
 const priceListTypeSchema = z.enum(PRICE_LIST_TYPES);
@@ -982,59 +663,36 @@ const updatePriceListDateSchema = z
       : value === null || value === ""
         ? null
         : new Date(value)
-  );
+  )
+  .optional();
 
-export const createPriceListSchema = z
-  .object({
-    title: requiredString(200),
-    description: optionalString(),
-    status: priceListStatusSchema.optional(),
-    type: priceListTypeSchema.optional(),
-    starts_at: isoDateInputSchema.optional(),
-    ends_at: isoDateInputSchema.optional(),
-    metadata: optionalMetadataSchema,
-    rules: priceListRulesSchema,
-  })
-  .transform((body) => ({
-    title: body.title,
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    status: body.status ?? "draft",
-    type: body.type ?? "sale",
-    ...(body.starts_at !== undefined
-      ? { startsAt: new Date(body.starts_at) }
-      : {}),
-    ...(body.ends_at !== undefined
-      ? { endsAt: new Date(body.ends_at) }
-      : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    rules: body.rules ?? [],
-  }));
+export const createPriceListSchema = z.object({
+  title: requiredString(200),
+  description: optionalString(),
+  status: priceListStatusSchema.default("draft"),
+  type: priceListTypeSchema.default("sale"),
+  startsAt: isoDateInputSchema
+    .optional()
+    .transform((value) => (value ? new Date(value) : undefined))
+    .optional(),
+  endsAt: isoDateInputSchema
+    .optional()
+    .transform((value) => (value ? new Date(value) : undefined))
+    .optional(),
+  metadata: optionalMetadataSchema,
+  rules: createPriceListRulesSchema,
+});
 
-export const updatePriceListSchema = z
-  .object({
-    title: titleUpdateSchema,
-    description: clearableString(),
-    status: priceListStatusSchema.optional(),
-    type: priceListTypeSchema.optional(),
-    starts_at: updatePriceListDateSchema,
-    ends_at: updatePriceListDateSchema,
-    metadata: optionalMetadataSchema,
-    rules: priceListRulesSchema,
-  })
-  .transform((body) => ({
-    ...(body.title !== undefined ? { title: body.title } : {}),
-    ...(body.description !== undefined
-      ? { description: body.description }
-      : {}),
-    ...(body.status !== undefined ? { status: body.status } : {}),
-    ...(body.type !== undefined ? { type: body.type } : {}),
-    ...(body.starts_at !== undefined ? { startsAt: body.starts_at } : {}),
-    ...(body.ends_at !== undefined ? { endsAt: body.ends_at } : {}),
-    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
-    ...(body.rules !== undefined ? { rules: body.rules ?? [] } : {}),
-  }));
+export const updatePriceListSchema = z.object({
+  title: titleUpdateSchema,
+  description: clearableString(),
+  status: priceListStatusSchema.optional(),
+  type: priceListTypeSchema.optional(),
+  startsAt: updatePriceListDateSchema,
+  endsAt: updatePriceListDateSchema,
+  metadata: optionalMetadataSchema,
+  rules: updatePriceListRulesSchema,
+});
 
 // ---------------------------------------------------------------------------
 // Input types consumed by @edgecart/commerce-catalog

@@ -94,8 +94,7 @@ async function resolvePreviewTheme(
         previewCookie: "clear",
       };
     }
-    if (source === "url") {
-      if (error instanceof StorefrontPreviewError) throw error;
+    if (source === "url" && error instanceof ThemePreviewError) {
       throw new StorefrontPreviewError();
     }
     throw error;

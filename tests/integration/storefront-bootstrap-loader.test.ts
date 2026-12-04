@@ -17,6 +17,7 @@ import {
   createThemePreviewToken,
   installTheme,
   memoryThemeCache,
+  publishThemeTemplates,
   updateThemeSettings,
 } from "../../packages/theme-runtime/src/index.ts";
 import type { ThemeManifest } from "../../packages/theme-sdk/src/index.ts";
@@ -176,6 +177,65 @@ describe("loadStorefrontBootstrap", () => {
         engineEnabled: true,
       })
     ).rejects.toBeInstanceOf(StorefrontPreviewError);
+  });
+
+  it("returns the baseline theme when no theme is active", async () => {
+    const result = await loadStorefrontBootstrap({
+      db: testDb(),
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.source).toBe("builtin");
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+    expect(result.bootstrap.themeFallback).toBe(false);
+    expect(result.bootstrap.preview).toBeNull();
+  });
+
+  it("returns published settings and templates for a published preview token", async () => {
+    const { db, installationId, releaseId } = await seedActiveTheme();
+    await updateThemeSettings(db, memoryThemeCache(), {
+      storeId: STORE_ID,
+      installationId,
+      settings: { "brand.color": "#abcdef" },
+      mode: "draft",
+    });
+    await publishThemeTemplates(db, memoryThemeCache(), {
+      storeId: STORE_ID,
+      installationId,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "draft-hero", type: "hero" }],
+        },
+      },
+      mode: "draft",
+      knownSectionTypes: ["hero"],
+    });
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() + 60_000,
+    });
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "url",
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.preview).toEqual({
+      status: "published",
+      installationId,
+    });
+    expect(result.bootstrap.theme.settings["brand.color"]).toBe("#112233");
+    expect(result.bootstrap.theme.templates.index?.sections[0]?.id).toBe(
+      "hero"
+    );
+    expect(result.previewCookie).toBe("set");
   });
 
   it("returns the baseline theme when the engine is off", async () => {

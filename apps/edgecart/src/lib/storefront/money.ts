@@ -36,7 +36,7 @@ export function formatMoney(
   locale?: string
 ): string {
   try {
-    return new Intl.NumberFormat(locale, {
+    return new Intl.NumberFormat(locale ?? "en-US", {
       style: "currency",
       currency: currencyCode.toUpperCase(),
     }).format(minorToMajor(amount, currencyCode));

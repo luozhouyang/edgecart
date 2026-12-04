@@ -1,4 +1,4 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import {
   AdminApiError,
   createAdminRequest,

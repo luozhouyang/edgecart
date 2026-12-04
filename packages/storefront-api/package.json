@@ -1,5 +1,5 @@
 {
-  "name": "@edgecart/store-api",
+  "name": "@edgecart/storefront-api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     }
   },
   "dependencies": {
-    "@edgecart/commerce-core": "workspace:*"
+    "@edgecart/contract": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261123.1",

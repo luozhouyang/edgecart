@@ -2,20 +2,8 @@ import { readJson } from "@/server/http";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    CommerceError,
-    createCustomerAddress,
-    type CustomerAddressRequest,
-    deleteCustomerAddress,
-    ensureCustomerForAuthUser,
-    entityResponse,
-    getCustomerById,
-    getCustomerIdByAuthUserForStore,
-    listOrdersForStore,
-    listResponse,
-    parseListParams,
-    updateCustomerAddress,
-} from "@edgecart/commerce";
+import { CommerceError, createCustomerAddress, deleteCustomerAddress, ensureCustomerForAuthUser, entityResponse, getCustomerById, getCustomerIdByAuthUserForStore, listOrdersForStore, listResponse, parseListParams, updateCustomerAddress } from "@edgecart/commerce";
+import type { CustomerAddressRequest } from "@edgecart/contract";
 import { Hono, type Context } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

@@ -10,11 +10,8 @@ import {
   orderReturn,
   orderReturnItem,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  MetadataValue,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, isNull, sql, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadLatestOrderItems } from "./_shared";

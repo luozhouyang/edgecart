@@ -17,13 +17,8 @@ import {
   optionalBoolean,
   requiredString,
 } from "@edgecart/commerce-core";
-import type {
-  InventoryItemDTO,
-  CommerceDatabase,
-  ListParams,
-  InventoryLevelDTO,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { InventoryItemDTO, InventoryLevelDTO, Metadata, InventoryLevelCreateRequest, CreateInventoryItemRequest, UpdateInventoryItemRequest, InventoryLevelRequest } from "@edgecart/contract";
 import { eq, isNull, or, like, and, inArray, count, asc, desc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -441,60 +436,9 @@ export async function setInventoryLevelForItem(
 }
 
 /** One entry of `location_levels` on inventory item create. */
-export interface InventoryLevelCreateRequest {
-  location_id?: string;
-  stocked_quantity?: number;
-  incoming_quantity?: number;
-}
-
 /** API body of `POST /inventory-items`. Untrusted fields, all optional. */
-export interface CreateInventoryItemRequest {
-  sku?: string;
-  origin_country?: string;
-  hs_code?: string;
-  mid_code?: string;
-  material?: string;
-  unit_of_measure?: string;
-  weight?: number;
-  length?: number;
-  height?: number;
-  width?: number;
-  requires_shipping?: boolean;
-  description?: string;
-  title?: string;
-  thumbnail?: string;
-  metadata?: Metadata;
-  location_levels?: InventoryLevelCreateRequest[] | null;
-}
-
 /** API body of `POST /inventory-items/:id`. Untrusted fields, all optional. */
-export interface UpdateInventoryItemRequest {
-  sku?: string | null;
-  origin_country?: string | null;
-  hs_code?: string | null;
-  mid_code?: string | null;
-  material?: string | null;
-  unit_of_measure?: string | null;
-  weight?: number | null;
-  length?: number | null;
-  height?: number | null;
-  width?: number | null;
-  requires_shipping?: boolean;
-  description?: string | null;
-  title?: string | null;
-  thumbnail?: string | null;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /inventory-items/:id/location-levels/:locationId`. */
-export interface InventoryLevelRequest {
-  location_id?: string;
-  stocked_quantity?: number;
-  reserved_quantity?: number;
-  incoming_quantity?: number;
-  metadata?: Metadata;
-}
-
 interface CreateInventoryItemInput {
   sku?: string;
   originCountry?: string;

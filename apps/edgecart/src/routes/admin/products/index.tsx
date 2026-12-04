@@ -1,9 +1,11 @@
 import { useAdminProducts } from "@/hooks/use-admin-products";
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
+import { isProductStatus } from "@/lib/product-status";
 import { PRODUCT_STATUSES } from "@edgecart/commerce";
+import type { ProductStatus } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Package, Plus } from "lucide-react";
 import { useState } from "react";
@@ -17,15 +19,15 @@ const PAGE_SIZE = 20;
 
 function ProductsPage() {
   const { currentStore } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { api } = useAdminRequest();
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<ProductStatus | "">("");
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [handle, setHandle] = useState("");
-  const [newStatus, setNewStatus] = useState("draft");
+  const [newStatus, setNewStatus] = useState<ProductStatus>("draft");
   const [error, setError] = useState<string | null>(null);
 
   const { data, error: loadError, isLoading, mutate } = useAdminProducts({
@@ -35,13 +37,15 @@ function ProductsPage() {
     offset: page * PAGE_SIZE,
   });
 
-  if (!currentStore) {
+  if (!currentStore || !api) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
         Select a store to manage its products.
       </div>
     );
   }
+
+  const productApi = api.products;
 
   const totalPages = data ? Math.ceil(data.count / PAGE_SIZE) : 0;
 
@@ -51,17 +55,15 @@ function ProductsPage() {
     setCreating(true);
     setError(null);
     try {
-      const created = await request!<{ product: { id: string } }>("/products", {
-        body: {
-          title: title.trim(),
-          ...(handle.trim() ? { handle: handle.trim() } : {}),
-          status: newStatus,
-        },
+      const created = await productApi.create({
+        title: title.trim(),
+        ...(handle.trim() ? { handle: handle.trim() } : {}),
+        status: newStatus,
       });
       setTitle("");
       setHandle("");
       await mutate();
-      window.location.assign(`/admin/products/${created.product.id}`);
+      window.location.assign(`/admin/products/${created.id}`);
     } catch (cause) {
       setError(adminErrorMessage(cause));
     } finally {
@@ -107,7 +109,12 @@ function ProductsPage() {
           <span className="text-muted-foreground">Status</span>
           <select
             value={newStatus}
-            onChange={(event) => setNewStatus(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (isProductStatus(value)) {
+                setNewStatus(value);
+              }
+            }}
             className="h-8 rounded-md border bg-transparent px-2"
           >
             {PRODUCT_STATUSES.map((value) => (
@@ -146,7 +153,8 @@ function ProductsPage() {
         <select
           value={status}
           onChange={(event) => {
-            setStatus(event.target.value);
+            const value = event.target.value;
+            setStatus(value === "" || isProductStatus(value) ? value : "");
             setPage(0);
           }}
           className="h-8 rounded-md border bg-transparent px-2 text-sm"

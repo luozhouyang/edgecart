@@ -1,7 +1,9 @@
 import {
+  createStorefrontApi,
   createStorefrontRequest,
   fetchStorefrontConfig,
   StorefrontApiError,
+  type StorefrontApi,
   type StorefrontConfig,
   type StorefrontRequest,
 } from "@/lib/storefront/api";
@@ -16,6 +18,7 @@ import useSWR from "swr";
 
 interface StorefrontContextValue {
   config: StorefrontConfig;
+  api: StorefrontApi;
   request: StorefrontRequest;
   currencyCode: string;
   locale: string | null;
@@ -81,17 +84,18 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
     if (!data || !data.publishable_key) {
       return null;
     }
-    const baseRequest = createStorefrontRequest(data.publishable_key);
-    const request: StorefrontRequest = (path, options = {}) =>
-      baseRequest(path, {
-        ...options,
-        headers: {
-          ...(options.headers ?? {}),
-          ...(locale ? { "x-medusa-locale": locale } : {}),
-        },
-      });
+    const headers = locale ? { "x-medusa-locale": locale } : undefined;
+    const api = createStorefrontApi({
+      publishableKey: data.publishable_key,
+      headers,
+    });
+    const request = createStorefrontRequest({
+      publishableKey: data.publishable_key,
+      headers,
+    });
     return {
       config: data,
+      api,
       request,
       currencyCode:
         data.default_region?.currency_code ??

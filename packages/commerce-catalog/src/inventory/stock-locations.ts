@@ -13,13 +13,8 @@ import {
   optionalMetadata,
   optionalString,
 } from "@edgecart/commerce-core";
-import type {
-  StockLocationDTO,
-  CommerceDatabase,
-  ListParams,
-  StockLocationAddressRow,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams, StockLocationAddressRow } from "@edgecart/commerce-core";
+import type { StockLocationDTO, Metadata, StockLocationAddressRequest, CreateStockLocationRequest, UpdateStockLocationRequest } from "@edgecart/contract";
 import { eq, isNull, like, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -330,31 +325,8 @@ async function loadAddresses(
 // ---------------------------------------------------------------------------
 
 /** Nested `address` object on stock location create/update. */
-export interface StockLocationAddressRequest {
-  company?: string;
-  address_1?: string;
-  address_2?: string;
-  city?: string;
-  country_code?: string;
-  province?: string;
-  postal_code?: string;
-  phone?: string;
-}
-
 /** API body of `POST /stock-locations`. Untrusted fields, all optional. */
-export interface CreateStockLocationRequest {
-  name?: string;
-  address?: StockLocationAddressRequest | null;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /stock-locations/:id`. Untrusted fields, all optional. */
-export interface UpdateStockLocationRequest {
-  name?: string;
-  address?: StockLocationAddressRequest | null;
-  metadata?: Metadata;
-}
-
 interface AddressInput {
   company?: string;
   address1?: string;

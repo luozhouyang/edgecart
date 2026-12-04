@@ -14,16 +14,8 @@ import {
   optionalMetadata,
   optionalNumber,
 } from "@edgecart/commerce-core";
-import type {
-  ShippingOptionDTO,
-  CommerceDatabase,
-  GeoZone,
-  ListParams,
-  Metadata,
-  ShippingOptionData,
-  ShippingOptionPriceRow,
-  CalculatedShippingPriceDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams, ShippingOptionPriceRow } from "@edgecart/commerce-core";
+import type { ShippingOptionDTO, GeoZone, Metadata, ShippingOptionData, CalculatedShippingPriceDTO, ShippingOptionPriceRequest, ShippingOptionRequest } from "@edgecart/contract";
 import { eq, isNull, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -46,25 +38,7 @@ export interface ShippingOptionFilters {
 }
 
 /** One `prices[]` entry as accepted by the shipping option API. */
-export interface ShippingOptionPriceRequest {
-  currency_code?: string;
-  region_id?: string;
-  amount?: number;
-}
-
 /** Raw body read by the shipping option create/update endpoints. */
-export interface ShippingOptionRequest {
-  name?: string;
-  price_type?: "flat" | "calculated";
-  data?: ShippingOptionData;
-  service_zone_id?: string;
-  shipping_profile_id?: string;
-  provider_id?: string;
-  shipping_option_type_id?: string;
-  metadata?: Metadata;
-  prices?: ShippingOptionPriceRequest[];
-}
-
 // ---------------------------------------------------------------------------
 // shipping options
 // ---------------------------------------------------------------------------

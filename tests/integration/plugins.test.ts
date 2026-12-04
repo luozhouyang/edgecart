@@ -8,15 +8,8 @@ import {
   pluginUsage,
   type CommerceDatabase,
 } from "../../packages/commerce-core/src/index.ts";
-import {
-  computePluginTrustHash,
-  isPluginHookResultObject,
-  parsePluginManifest,
-  type PluginHookResultValue,
-  type PluginManifest,
-  type PluginSettings,
-  type PluginStorageValue,
-} from "../../packages/plugin-sdk/src/index.ts";
+import { computePluginTrustHash, isPluginHookResultObject, parsePluginManifest, type PluginHookResultValue, type PluginManifest, type PluginStorageValue } from "../../packages/plugin-sdk/src/index.ts";
+import type { PluginSettings } from "@edgecart/contract";
 import { REDACTED_SETTING_VALUE } from "../../packages/plugin-blocks/src/index.ts";
 import {
   getActivePluginInstallationsForHook,

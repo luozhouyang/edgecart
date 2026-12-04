@@ -6,10 +6,10 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { PriceListStatus, PriceListType, PriceRuleOperator, Metadata } from "@edgecart/contract";
 import { currency } from "./currency";
 import { productVariant } from "./catalog";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
 
 /**
  * Pricing module (Medusa v2 field semantics).
@@ -18,14 +18,35 @@ import type { Metadata } from "../common/metadata";
  * decimal major units. This is an intentional, documented deviation.
  */
 
-export const PRICE_LIST_STATUSES = ["active", "draft"] as const;
-export type PriceListStatus = (typeof PRICE_LIST_STATUSES)[number];
+export const PRICE_LIST_STATUSES = [
+  "active",
+  "draft",
+] as const satisfies readonly PriceListStatus[];
 
-export const PRICE_LIST_TYPES = ["sale", "override"] as const;
-export type PriceListType = (typeof PRICE_LIST_TYPES)[number];
+export const PRICE_LIST_TYPES = [
+  "sale",
+  "override",
+] as const satisfies readonly PriceListType[];
 
-export const PRICE_RULE_OPERATORS = ["gte", "lte", "gt", "lt", "eq"] as const;
-export type PriceRuleOperator = (typeof PRICE_RULE_OPERATORS)[number];
+type AssertNever<T extends never> = T;
+type _PriceListStatusesCovered = AssertNever<
+  Exclude<PriceListStatus, (typeof PRICE_LIST_STATUSES)[number]>
+>;
+type _PriceListTypesCovered = AssertNever<
+  Exclude<PriceListType, (typeof PRICE_LIST_TYPES)[number]>
+>;
+
+export const PRICE_RULE_OPERATORS = [
+  "gte",
+  "lte",
+  "gt",
+  "lt",
+  "eq",
+] as const satisfies readonly PriceRuleOperator[];
+
+type _PriceRuleOperatorsCovered = AssertNever<
+  Exclude<PriceRuleOperator, (typeof PRICE_RULE_OPERATORS)[number]>
+>;
 
 export const priceSet = sqliteTable(
   "price_set",

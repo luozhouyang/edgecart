@@ -3,7 +3,8 @@ import type { SQL } from "drizzle-orm";
 import type { ListParams } from "../common/pagination";
 import { CommerceError } from "../common/errors";
 import type { CommerceDatabase } from "../db";
-import { toCurrencyDTO, type CurrencyDTO } from "../dto/currency";
+import { toCurrencyDTO } from "../dto/currency";
+import type { CurrencyDTO } from "@edgecart/contract";
 import { currency } from "../schemas/currency";
 
 export interface CurrencyListResult {

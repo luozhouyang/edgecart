@@ -1,4 +1,4 @@
-import type { OrderDTO } from "@edgecart/commerce";
+import type { OrderDTO } from "@edgecart/contract";
 import { currencyDecimalDigits } from "@edgecart/commerce/currency";
 
 export interface OrderConfirmationEmailInput {

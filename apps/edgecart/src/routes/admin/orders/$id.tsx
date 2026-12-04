@@ -4,9 +4,9 @@ import {
   PluginBlocks,
   readPluginAdmin,
 } from "@/components/admin/plugin-blocks";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import {
   useAdminOrder,
-  useAdminRequest,
   useOrderPaymentCollection,
 } from "@/hooks/use-admin-orders";
 import { readPluginManifest, usePluginCatalog } from "@/hooks/use-plugins";
@@ -17,10 +17,7 @@ import {
   majorToMinor,
   minorToMajor,
 } from "@/lib/storefront/money";
-import type {
-  PaymentCollectionDTO,
-  PaymentDTO,
-} from "@edgecart/commerce";
+import type { PaymentCollectionDTO, PaymentDTO } from "@edgecart/contract";
 import type { Block } from "@edgecart/plugin-blocks";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronLeft, Loader2 } from "lucide-react";
@@ -35,12 +32,12 @@ export const Route = createFileRoute("/admin/orders/$id")({
  * Mutations only render on an order page, which requires a selected store;
  * throwing here is a programming error, not a user-facing state.
  */
-function useRequiredAdminRequest() {
-  const { request } = useAdminRequest();
-  if (!request) {
+function useRequiredAdminApi() {
+  const { api } = useAdminRequest();
+  if (!api) {
     throw new Error("Select a store before managing orders");
   }
-  return request;
+  return api;
 }
 
 function newKey(): string {
@@ -390,7 +387,7 @@ function PaymentPanel({
   collection: PaymentCollectionDTO | null;
   onChanged: () => Promise<void>;
 }) {
-  const request = useRequiredAdminRequest();
+  const api = useRequiredAdminApi();
   const [error, setError] = useState("");
   const [cancelBusy, setCancelBusy] = useState(false);
 
@@ -401,7 +398,7 @@ function PaymentPanel({
     setCancelBusy(true);
     setError("");
     try {
-      await request(`/orders/${orderId}/cancel`, { method: "POST" });
+      await api.orders.cancel(orderId);
       await onChanged();
     } catch (err) {
       setError(adminErrorMessage(err));
@@ -518,7 +515,7 @@ function PaymentCard({
   onChanged: () => Promise<void>;
   onError: (message: string) => void;
 }) {
-  const request = useRequiredAdminRequest();
+  const api = useRequiredAdminApi();
   const decimals = currencyDecimals(currencyCode);
   const captured = paymentCaptured(payment);
   const refunded = paymentRefunded(payment);
@@ -575,10 +572,11 @@ function PaymentCard({
     setBusy("capture");
     setFailedAction(null);
     try {
-      await request(`/payments/${payment.id}/capture`, {
-        body: { amount },
-        idempotencyKey: captureKey.current,
-      });
+      await api.payments.capture(
+        payment.id,
+        { amount },
+        { idempotencyKey: captureKey.current }
+      );
       captureKey.current = newKey();
       await onChanged();
     } catch (err) {
@@ -605,10 +603,11 @@ function PaymentCard({
     setBusy("refund");
     setFailedAction(null);
     try {
-      await request(`/payments/${payment.id}/refund`, {
-        body: { amount },
-        idempotencyKey: refundKey.current,
-      });
+      await api.payments.refund(
+        payment.id,
+        { amount },
+        { idempotencyKey: refundKey.current }
+      );
       refundKey.current = newKey();
       await onChanged();
     } catch (err) {

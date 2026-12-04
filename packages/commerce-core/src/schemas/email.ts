@@ -6,20 +6,31 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type {
+  EmailDeliveryStatus,
+  EmailTemplate,
+} from "@edgecart/contract";
 import { order } from "./order";
 import { store } from "./store";
 
-export const EMAIL_TEMPLATES = ["order_confirmation"] as const;
-export type EmailTemplate = (typeof EMAIL_TEMPLATES)[number];
+export const EMAIL_TEMPLATES = [
+  "order_confirmation",
+] as const satisfies readonly EmailTemplate[];
 
 export const EMAIL_DELIVERY_STATUSES = [
   "pending",
   "sent",
   "failed",
   "skipped",
-] as const;
-export type EmailDeliveryStatus =
-  (typeof EMAIL_DELIVERY_STATUSES)[number];
+] as const satisfies readonly EmailDeliveryStatus[];
+
+type AssertNever<T extends never> = T;
+type _EmailTemplatesCovered = AssertNever<
+  Exclude<EmailTemplate, (typeof EMAIL_TEMPLATES)[number]>
+>;
+type _EmailDeliveryStatusesCovered = AssertNever<
+  Exclude<EmailDeliveryStatus, (typeof EMAIL_DELIVERY_STATUSES)[number]>
+>;
 
 /**
  * Durable transactional-email queue.

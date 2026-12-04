@@ -8,18 +8,13 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { OrderStatus, ShippingMethodData, TaxLineData, VariantOptionValue, Metadata, TotalsSnapshot } from "@edgecart/contract";
 import { currency } from "./currency";
 import { customer } from "./customer";
 import { region } from "./region";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
-import type {
-  ShippingMethodData,
-  TaxLineData,
-  VariantOptionValue,
-} from "../common/data";
-import type { Metadata } from "../common/metadata";
-import type { TotalsSnapshot } from "../common/totals";
+
 
 export const ORDER_STATUSES = [
   "pending",
@@ -28,8 +23,12 @@ export const ORDER_STATUSES = [
   "archived",
   "canceled",
   "requires_action",
-] as const;
-export type OrderStatus = (typeof ORDER_STATUSES)[number];
+] as const satisfies readonly OrderStatus[];
+
+type AssertNever<T extends never> = T;
+type _OrderStatusesCovered = AssertNever<
+  Exclude<OrderStatus, (typeof ORDER_STATUSES)[number]>
+>;
 
 export const ORDER_PAYMENT_STATUSES = [
   "not_paid",

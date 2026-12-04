@@ -1,5 +1,5 @@
 import { CommerceError } from "@edgecart/commerce";
-import type { MetadataValue } from "@edgecart/commerce";
+import type { MetadataValue } from "@edgecart/contract";
 import type {
     PluginReleaseRpc,
     PluginSettingsRpc,

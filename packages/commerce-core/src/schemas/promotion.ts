@@ -9,7 +9,15 @@ import {
 import { cart } from "./cart";
 import { currency } from "./currency";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type {
+  ApplicationAllocation,
+  ApplicationMethodType,
+  ApplicationTargetType,
+  Metadata,
+  PromotionRuleOperator,
+  PromotionStatus,
+  PromotionType,
+} from "@edgecart/contract";
 
 /**
  * Promotion module (Medusa v2 field semantics).
@@ -18,27 +26,33 @@ import type { Metadata } from "../common/metadata";
  * budget counters are incremented atomically during checkout.
  */
 
-export const PROMOTION_TYPES = ["standard", "buyget"] as const;
-export type PromotionType = (typeof PROMOTION_TYPES)[number];
+export const PROMOTION_TYPES = [
+  "standard",
+  "buyget",
+] as const satisfies readonly PromotionType[];
 
-export const PROMOTION_STATUSES = ["draft", "active", "inactive"] as const;
-export type PromotionStatus = (typeof PROMOTION_STATUSES)[number];
+export const PROMOTION_STATUSES = [
+  "draft",
+  "active",
+  "inactive",
+] as const satisfies readonly PromotionStatus[];
 
-export const APPLICATION_METHOD_TYPES = ["fixed", "percentage"] as const;
-export type ApplicationMethodType =
-  (typeof APPLICATION_METHOD_TYPES)[number];
+export const APPLICATION_METHOD_TYPES = [
+  "fixed",
+  "percentage",
+] as const satisfies readonly ApplicationMethodType[];
 
 export const APPLICATION_TARGET_TYPES = [
   "order",
   "items",
   "shipping_methods",
-] as const;
-export type ApplicationTargetType =
-  (typeof APPLICATION_TARGET_TYPES)[number];
+] as const satisfies readonly ApplicationTargetType[];
 
-export const APPLICATION_ALLOCATIONS = ["each", "across", "once"] as const;
-export type ApplicationAllocation =
-  (typeof APPLICATION_ALLOCATIONS)[number];
+export const APPLICATION_ALLOCATIONS = [
+  "each",
+  "across",
+  "once",
+] as const satisfies readonly ApplicationAllocation[];
 
 export const PROMOTION_RULE_OPERATORS = [
   "eq",
@@ -49,9 +63,27 @@ export const PROMOTION_RULE_OPERATORS = [
   "gte",
   "lt",
   "lte",
-] as const;
-export type PromotionRuleOperator =
-  (typeof PROMOTION_RULE_OPERATORS)[number];
+] as const satisfies readonly PromotionRuleOperator[];
+
+type AssertNever<T extends never> = T;
+type _PromotionTypesCovered = AssertNever<
+  Exclude<PromotionType, (typeof PROMOTION_TYPES)[number]>
+>;
+type _PromotionStatusesCovered = AssertNever<
+  Exclude<PromotionStatus, (typeof PROMOTION_STATUSES)[number]>
+>;
+type _ApplicationMethodTypesCovered = AssertNever<
+  Exclude<ApplicationMethodType, (typeof APPLICATION_METHOD_TYPES)[number]>
+>;
+type _ApplicationTargetTypesCovered = AssertNever<
+  Exclude<ApplicationTargetType, (typeof APPLICATION_TARGET_TYPES)[number]>
+>;
+type _ApplicationAllocationsCovered = AssertNever<
+  Exclude<ApplicationAllocation, (typeof APPLICATION_ALLOCATIONS)[number]>
+>;
+type _PromotionRuleOperatorsCovered = AssertNever<
+  Exclude<PromotionRuleOperator, (typeof PROMOTION_RULE_OPERATORS)[number]>
+>;
 
 export const campaign = sqliteTable(
   "campaign",

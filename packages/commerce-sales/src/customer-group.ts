@@ -14,13 +14,8 @@ import {
   customerGroup,
   customerGroupCustomer,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  ListParams,
-  CommerceDatabase,
-  CustomerGroupDTO,
-  CustomerGroupRow,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, CustomerGroupRow } from "@edgecart/commerce-core";
+import type { Metadata, CustomerGroupDTO, CreateCustomerGroupRequest, UpdateCustomerGroupRequest, UpdateCustomerGroupMembersRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface CustomerGroupListResult {
@@ -29,23 +24,8 @@ export interface CustomerGroupListResult {
 }
 
 /** Raw customer group create payload; untrusted, so every field is optional. */
-export interface CreateCustomerGroupRequest {
-  name?: string;
-  metadata?: Metadata;
-}
-
 /** Raw customer group update payload; untrusted, so every field is optional. */
-export interface UpdateCustomerGroupRequest {
-  name?: string;
-  metadata?: Metadata;
-}
-
 /** Raw membership update payload; untrusted, so every field is optional. */
-export interface UpdateCustomerGroupMembersRequest {
-  add?: string[];
-  remove?: string[];
-}
-
 function parseGroupName(
   input: CreateCustomerGroupRequest | UpdateCustomerGroupRequest
 ): string {

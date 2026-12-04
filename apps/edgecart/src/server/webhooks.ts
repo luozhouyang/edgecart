@@ -2,21 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createWebhookEndpointForStore,
-    type CreateWebhookEndpointRequest,
-    deletedResponse,
-    deleteWebhookEndpointForStore,
-    entityResponse,
-    getWebhookEndpointForStore,
-    listResponse,
-    listWebhookDeliveriesForStore,
-    listWebhookEndpointsForStore,
-    parseListParams,
-    rotateWebhookEndpointSecretForStore,
-    type UpdateWebhookEndpointRequest,
-    updateWebhookEndpointForStore,
-} from "@edgecart/commerce";
+import { createWebhookEndpointForStore, deletedResponse, deleteWebhookEndpointForStore, entityResponse, getWebhookEndpointForStore, listResponse, listWebhookDeliveriesForStore, listWebhookEndpointsForStore, parseListParams, rotateWebhookEndpointSecretForStore, updateWebhookEndpointForStore } from "@edgecart/commerce";
+import type { CreateWebhookEndpointRequest, UpdateWebhookEndpointRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

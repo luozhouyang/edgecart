@@ -16,7 +16,7 @@ import {
   isUniqueViolation,
   parseListParams,
 } from "../../packages/commerce-core/src/index.ts";
-import type { LineTotals } from "../../packages/commerce-core/src/index.ts";
+import type { LineTotals } from "@edgecart/contract";
 
 test("money converts minor units without float drift", () => {
   assert.equal(toMinor("20.50", 2), 2050);

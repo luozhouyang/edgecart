@@ -8,14 +8,10 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  useMerchantRules,
-  type MerchantRuleDocumentRequest,
-  type MerchantSimulationResponse,
-  type MerchantTotals,
-} from "@/hooks/use-merchant-rules";
+import { useMerchantRules, type MerchantRuleDocumentRequest, type MerchantTotals } from "@/hooks/use-merchant-rules";
+import type { MerchantSimulationResponse } from "@edgecart/contract";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { MerchantRuleSetDTO } from "@edgecart/commerce";
+import type { MerchantRuleSetDTO } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 

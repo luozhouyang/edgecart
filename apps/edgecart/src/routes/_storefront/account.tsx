@@ -1,7 +1,7 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { formatMoney } from "@/lib/storefront/money";
 import { signIn, signOut, signUp, useSession } from "@/lib/auth-client";
-import type { CustomerDTO, OrderDTO } from "@edgecart/commerce";
+import type { CustomerDTO, OrderListResponse } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { LogOut, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -14,25 +14,24 @@ export const Route = createFileRoute("/_storefront/account")({
 
 interface AccountData {
   customer: CustomerDTO;
-  orders: { orders: OrderDTO[]; count: number };
+  orders: OrderListResponse;
 }
 
 function AccountPage() {
-  const { request } = useStorefront();
+  const { api } = useStorefront();
   const { data: session, isPending } = useSession();
   const signedIn = Boolean(session?.user);
   const { data, error, mutate, isLoading } = useSWR<AccountData>(
     signedIn ? ["store-account", session?.user.id] : null,
     async () => {
       // Ensure the buyer record exists before reading orders/addresses.
-      await request("/store/customer", { method: "POST" });
-      const customer = await request<{ customer: CustomerDTO }>(
-        "/store/customer"
-      );
-      const orders = await request<{ orders: OrderDTO[]; count: number }>(
-        "/store/customer/orders?limit=20"
-      );
-      return { customer: customer.customer, orders };
+      await api.customers.ensure();
+      const customer = await api.customers.get();
+      if (!customer) {
+        throw new Error("Customer account not found");
+      }
+      const orders = await api.orders.list({ limit: 20 });
+      return { customer, orders };
     },
     { revalidateOnFocus: false }
   );
@@ -133,7 +132,7 @@ function AddressPanel({
   addresses: CustomerDTO["addresses"];
   onChange: () => void;
 }) {
-  const { request } = useStorefront();
+  const { api } = useStorefront();
   const [open, setOpen] = useState(false);
   const [address1, setAddress1] = useState("");
   const [city, setCity] = useState("");
@@ -145,15 +144,13 @@ function AddressPanel({
     event.preventDefault();
     setError(null);
     try {
-      await request("/store/customer/addresses", {
-        body: {
-          address_1: address1.trim(),
-          city: city.trim(),
-          country_code: country.trim().toLowerCase(),
-          postal_code: postal.trim() || undefined,
-          is_default_shipping: addresses.length === 0,
-          is_default_billing: addresses.length === 0,
-        },
+      await api.customers.addresses.create({
+        address_1: address1.trim(),
+        city: city.trim(),
+        country_code: country.trim().toLowerCase(),
+        postal_code: postal.trim() || undefined,
+        is_default_shipping: addresses.length === 0,
+        is_default_billing: addresses.length === 0,
       });
       setAddress1("");
       setCity("");
@@ -168,7 +165,7 @@ function AddressPanel({
   async function removeAddress(id: string) {
     setError(null);
     try {
-      await request(`/store/customer/addresses/${id}`, { method: "DELETE" });
+      await api.customers.addresses.delete(id);
       onChange();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not remove address.");

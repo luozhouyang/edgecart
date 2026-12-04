@@ -2,14 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createSalesChannelForStore,
-    type CreateSalesChannelRequest,
-    entityResponse,
-    listResponse,
-    listSalesChannelsForStore,
-    parseListParams,
-} from "@edgecart/commerce";
+import { createSalesChannelForStore, entityResponse, listResponse, listSalesChannelsForStore, parseListParams } from "@edgecart/commerce";
+import type { CreateSalesChannelRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

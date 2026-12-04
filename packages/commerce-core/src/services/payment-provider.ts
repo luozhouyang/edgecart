@@ -1,5 +1,4 @@
-import type { ProviderData, PaymentWebhookData } from "../common/data";
-import type { Metadata } from "../common/metadata";
+import type { ProviderData, PaymentWebhookData, Metadata } from "@edgecart/contract";
 /**
  * Payment provider boundary.
  *

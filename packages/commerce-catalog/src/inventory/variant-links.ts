@@ -7,11 +7,8 @@ import {
   toInventoryItemDTO,
   requiredString,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  ProductVariantInventoryItemDTO,
-  InventoryItemDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { ProductVariantInventoryItemDTO, InventoryItemDTO, VariantInventoryLinkRequest } from "@edgecart/contract";
 import { and, eq, isNull, inArray } from "drizzle-orm";
 import { assertInventoryItem, loadLevelsByItemIds, parseQuantity } from "./_shared";
 import { assertRequestObject } from "../_request";
@@ -230,11 +227,6 @@ async function loadInventoryItemsByIds(
 }
 
 /** API body linking a variant to an inventory item. Untrusted fields. */
-export interface VariantInventoryLinkRequest {
-  inventory_item_id?: string;
-  required_quantity?: number;
-}
-
 interface VariantInventoryLinkInput {
   inventoryItemId: string;
   requiredQuantity: number;

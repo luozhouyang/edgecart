@@ -7,7 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type { Metadata } from "@edgecart/contract";
 
 /**
  * Buyer identity. Deliberately separate from Better Auth's `user`: `user` is a

@@ -1,62 +1,8 @@
 import type {
-  CartDTO,
-  OrderDTO,
   PaymentCollectionDTO,
   PaymentSessionDTO,
-  ProductDTO,
-  RegionDTO,
-  ShippingOptionDTO,
-} from "@edgecart/commerce-core";
-
-/**
- * Shape returned by the key-free `/api/storefront-config` bootstrap. The
- * publishable key here is the *storefront API key* (`pk_...`) that
- * authenticates reads and cart writes; it is unrelated to the Stripe
- * publishable key, which comes from `/api/store/payment-providers`.
- */
-export interface StorefrontConfig {
-  store: {
-    id: string;
-    name: string;
-    handle: string;
-    description: string | null;
-    logo_url: string | null;
-  };
-  default_region: RegionDTO | null;
-  /** Store currency used before any region exists. */
-  default_currency_code: string | null;
-  /** Locale codes configured for this store; empty disables the switcher. */
-  supported_locales?: string[];
-  publishable_key: string | null;
-}
-
-export interface StorefrontProviders {
-  payment_providers: { id: string }[];
-  publishable_key: string | null;
-}
-
-export interface StorefrontProductList {
-  products: ProductDTO[];
-  count: number;
-  offset: number;
-  limit: number;
-}
-
-export interface StorefrontOrderResponse {
-  order: OrderDTO;
-}
-
-export interface StorefrontCartResponse {
-  cart: CartDTO;
-}
-
-export interface StorefrontCollectionResponse {
-  payment_collection: PaymentCollectionDTO;
-}
-
-export interface StorefrontShippingOptionsResponse {
-  shipping_options: ShippingOptionDTO[];
-}
+  StorefrontConfig,
+} from "@edgecart/contract";
 
 interface ApiErrorBody {
   type?: string;
@@ -88,7 +34,7 @@ async function toApiError(response: Response): Promise<StorefrontApiError> {
   return new StorefrontApiError(response.status, body);
 }
 
-export interface StoreApiClientOptions {
+export interface StorefrontApiClientOptions {
   /** Publishable storefront key (`pk_...`); omitted for the config bootstrap. */
   publishableKey?: string | null;
   /** Defaults to `/api`; pass an absolute origin/api base for non-browser use. */
@@ -126,7 +72,7 @@ function joinUrl(baseUrl: string, path: string): string {
 }
 
 async function resolveHeaders(
-  value: StoreApiClientOptions["headers"]
+  value: StorefrontApiClientOptions["headers"]
 ): Promise<Record<string, string>> {
   if (typeof value === "function") return await value();
   return value ?? {};
@@ -156,9 +102,15 @@ function createAbort(
   };
 }
 
+function isOptions(
+  value: string | null | undefined | StorefrontApiClientOptions
+): value is StorefrontApiClientOptions {
+  return typeof value === "object" && value !== null;
+}
+
 export async function fetchStorefrontConfig(
   handle?: string,
-  options: StoreApiClientOptions = {}
+  options: StorefrontApiClientOptions = {}
 ): Promise<StorefrontConfig> {
   const apiBaseUrl = normalizeBaseUrl(options.apiBaseUrl);
   const fetchImpl = options.fetch ?? fetch;
@@ -186,16 +138,28 @@ export async function fetchStorefrontConfig(
 }
 
 /**
- * Authenticated storefront client. Every request carries the publishable API
+ * Authenticated storefront request. Every request carries the publishable API
  * key; the browser never sees a secret key.
+ *
+ * Both `createStorefrontRequest(publishableKey, options)` and
+ * `createStorefrontRequest({ publishableKey, ...options })` are supported.
  */
 export function createStorefrontRequest(
-  publishableKey: string | null | undefined,
-  options: StoreApiClientOptions = {}
+  publishableKeyOrOptions:
+    | string
+    | null
+    | undefined
+    | StorefrontApiClientOptions,
+  options: StorefrontApiClientOptions = {}
 ): StorefrontRequest {
-  const apiBaseUrl = normalizeBaseUrl(options.apiBaseUrl);
-  const fetchImpl = options.fetch ?? fetch;
-  const key = publishableKey?.trim() ?? "";
+  const clientOptions: StorefrontApiClientOptions = isOptions(
+    publishableKeyOrOptions
+  )
+    ? publishableKeyOrOptions
+    : { ...options, publishableKey: publishableKeyOrOptions };
+  const apiBaseUrl = normalizeBaseUrl(clientOptions.apiBaseUrl);
+  const fetchImpl = clientOptions.fetch ?? fetch;
+  const key = clientOptions.publishableKey?.trim() ?? "";
 
   return async function request<T>(
     path: string,
@@ -203,7 +167,7 @@ export function createStorefrontRequest(
   ): Promise<T> {
     const headers: Record<string, string> = {
       Accept: "application/json",
-      ...(await resolveHeaders(options.headers)),
+      ...(await resolveHeaders(clientOptions.headers)),
       ...(requestOptions.headers ?? {}),
     };
     if (key.length > 0) {
@@ -220,12 +184,12 @@ export function createStorefrontRequest(
       headers["Idempotency-Key"] = requestOptions.idempotencyKey;
     }
 
-    const abort = createAbort(options.timeoutMs, requestOptions.signal);
+    const abort = createAbort(clientOptions.timeoutMs, requestOptions.signal);
     try {
       const response = await fetchImpl(joinUrl(apiBaseUrl, path), {
         method,
         headers,
-        credentials: requestOptions.credentials ?? options.credentials,
+        credentials: requestOptions.credentials ?? clientOptions.credentials,
         body:
           requestOptions.body === undefined
             ? undefined

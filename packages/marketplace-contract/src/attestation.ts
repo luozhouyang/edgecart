@@ -1,4 +1,4 @@
-import type { Metadata, MetadataValue } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 import {
   parseSemver,
   signReleasePayload,

@@ -1,13 +1,6 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import type { AdminRequest } from "@/lib/admin/api";
-import type {
-  PluginInstallationDTO,
-  PluginPublisherDTO,
-  PluginPublisherKeyDTO,
-  PluginReleaseDTO,
-  PluginReviewDTO,
-  PluginUsageDTO,
-} from "@edgecart/commerce";
+import type { PluginInstallationDTO, PluginPublisherDTO, PluginPublisherKeyDTO, PluginReleaseDTO, PluginReviewDTO, PluginUsageDTO } from "@edgecart/contract";
 import { useMemo } from "react";
 import useSWR from "swr";
 

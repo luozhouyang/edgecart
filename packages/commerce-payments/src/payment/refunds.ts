@@ -15,16 +15,8 @@ import {
   optionalString,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  PaymentProviderOptions,
-  PaymentCollectionRow,
-  CommerceDatabase,
-  PaymentCollectionDTO,
-  RefundStatus,
-  PaymentWebhookEvent,
-  Metadata,
-  ProviderData,
-} from "@edgecart/commerce-core";
+import type { PaymentProviderOptions, PaymentCollectionRow, CommerceDatabase, PaymentWebhookEvent } from "@edgecart/commerce-core";
+import type { PaymentCollectionDTO, RefundStatus, Metadata, ProviderData, RefundPaymentRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -40,13 +32,8 @@ import {
   readObjectMetadata,
   numberValue,
 } from "./_shared";
-import type { AmountRequest } from "./_shared";
 import { getPaymentCollectionForStore } from "./sessions";
 
-export interface RefundPaymentRequest extends AmountRequest {
-  idempotency_key?: string;
-  metadata?: Metadata;
-}
 
 export interface RefundPaymentOptions extends PaymentProviderOptions {
   /**

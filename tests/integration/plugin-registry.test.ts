@@ -1,15 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 
-import {
-  pluginAuditLog,
-  pluginConsent,
-  pluginPublisherKey,
-  pluginReview,
-  pluginUsage,
-  type CommerceDatabase,
-  type PluginReleaseDTO,
-} from "../../packages/commerce-core/src/index.ts";
+import { pluginAuditLog, pluginConsent, pluginPublisherKey, pluginReview, pluginUsage, type CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import type { PluginReleaseDTO } from "@edgecart/contract";
 import {
   approvePluginRelease,
   createPluginPublisher,

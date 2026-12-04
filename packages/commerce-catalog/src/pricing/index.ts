@@ -6,10 +6,6 @@ export {
   deletePriceListForStore,
 } from "./price-lists";
 export type { PriceListListResult, PriceListFilters } from "./price-lists";
-export type {
-  CreatePriceListRequest,
-  UpdatePriceListRequest,
-} from "./price-lists";
 export {
   ensurePriceSetForVariant,
   addPriceForVariant,
@@ -20,7 +16,6 @@ export {
   loadPricesForVariantIds,
 } from "./prices";
 export type { PriceListResult } from "./prices";
-export type { CreatePriceRequest, UpdatePriceRequest } from "./prices";
 export {
   resolvePriceForVariant,
   resolvePricesForVariantIds,
@@ -48,7 +43,4 @@ export type {
   PriceRuleInput,
   PriceListRuleInput,
   PriceRuleEvaluationContext,
-  PriceRuleRequest,
-  PriceListRuleRequest,
-  PriceListRulesObjectRequest,
 } from "./rules";

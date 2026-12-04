@@ -19,12 +19,8 @@ import {
   campaign,
   order,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  PaymentProviderOptions,
-  OrderDTO,
-  OrderPaymentStatus,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions, OrderPaymentStatus } from "@edgecart/commerce-core";
+import type { OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";

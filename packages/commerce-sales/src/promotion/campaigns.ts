@@ -12,11 +12,8 @@ import {
   optionalNumber,
   outboxEvent,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  CampaignDTO,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { CampaignDTO, Metadata, CampaignBudgetRequest, CreateCampaignRequest } from "@edgecart/contract";
 import { and, eq, isNull, asc } from "drizzle-orm";
 import { assertRequestObject } from "../_request";
 
@@ -25,22 +22,7 @@ import { assertRequestObject } from "../_request";
 // ---------------------------------------------------------------------------
 
 /** Raw campaign budget payload; untrusted, so every field is optional. */
-export interface CampaignBudgetRequest {
-  type?: "spend" | "usage";
-  limit?: number;
-}
-
 /** Raw campaign create payload; untrusted, so every field is optional. */
-export interface CreateCampaignRequest {
-  name?: string;
-  description?: string;
-  campaign_identifier?: string;
-  starts_at?: string | null;
-  ends_at?: string | null;
-  budget?: CampaignBudgetRequest;
-  metadata?: Metadata;
-}
-
 export async function createCampaignForStore(
   db: CommerceDatabase,
   storeId: string,

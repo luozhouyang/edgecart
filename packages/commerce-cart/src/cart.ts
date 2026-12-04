@@ -32,15 +32,8 @@ import {
   productVariantInventoryItem,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  CommerceDatabase,
-  CartAddressRow,
-  CartDTO,
-  CartLineItemRow,
-  CartRow,
-  ShippingMethodData,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, CartAddressRow, CartLineItemRow, CartRow } from "@edgecart/commerce-core";
+import type { Metadata, CartDTO, ShippingMethodData, CreateCartRequest, UpdateCartRequest, CartAddressRequest, AddLineItemRequest, UpdateLineItemRequest, ShippingMethodRequest, CartCustomerRequest, ApplyPromotionRequest } from "@edgecart/contract";
 
 import {
   getCustomerById,
@@ -1177,78 +1170,16 @@ async function upsertCartAddress(
 // ---------------------------------------------------------------------------
 
 /** API body of `POST /carts`. All fields are untrusted and optional. */
-export interface CreateCartRequest {
-  region_id?: string;
-  customer_id?: string;
-  email?: string;
-  currency_code?: string;
-  locale?: string;
-  sales_channel_id?: string;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /carts/:id`. All fields are untrusted and optional. */
-export interface UpdateCartRequest {
-  email?: string | null;
-  locale?: string | null;
-  customer_id?: string | null;
-  region_id?: string | null;
-  metadata?: Metadata;
-  shipping_address?: CartAddressRequest | null;
-  billing_address?: CartAddressRequest | null;
-}
-
 /** Nested shipping/billing address on cart update. */
-export interface CartAddressRequest {
-  company?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  address_1?: string | null;
-  address_2?: string | null;
-  city?: string | null;
-  country_code?: string | null;
-  province?: string | null;
-  postal_code?: string | null;
-  phone?: string | null;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /carts/:id/line-items`. */
-export interface AddLineItemRequest {
-  variant_id?: string;
-  quantity?: number;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /carts/:id/line-items/:lineId`. */
-export interface UpdateLineItemRequest {
-  quantity?: number;
-}
-
 /** API body of `POST /carts/:id/shipping-methods`. */
-export interface ShippingMethodRequest {
-  name?: string;
-  description?: string;
-  amount?: number;
-  is_tax_inclusive?: boolean;
-  shipping_option_id?: string;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /carts/:id/customer`. */
-export interface CartCustomerRequest {
-  customer_id?: string | null;
-  email?: string | null;
-}
-
 /**
  * API body of `POST /carts/:id/promotions`. Mirrors the request type owned by
  * `@edgecart/commerce-sales`; that package does not re-export it.
  */
-export interface ApplyPromotionRequest {
-  code?: string;
-}
-
 interface CreateCartInput {
   regionId?: string;
   customerId?: string;

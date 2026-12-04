@@ -1,7 +1,5 @@
-import {
-  CommerceError,
-  type PluginSettings,
-} from "@edgecart/commerce-core";
+import { CommerceError } from "@edgecart/commerce-core";
+import type { PluginSettings } from "@edgecart/contract";
 import {
   PluginBlockError,
   REDACTED_SETTING_VALUE,

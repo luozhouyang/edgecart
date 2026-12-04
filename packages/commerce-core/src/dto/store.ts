@@ -1,41 +1,10 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { StoreStatus } from "../schemas/store";
+import type { StoreDTO } from "@edgecart/contract";
 import type { store, storeCurrency, storeLocale } from "../schemas";
-import type { Metadata } from "../common/metadata";
 
 export type StoreRow = InferSelectModel<typeof store>;
 export type StoreCurrencyRow = InferSelectModel<typeof storeCurrency>;
 export type StoreLocaleRow = InferSelectModel<typeof storeLocale>;
-
-export interface StoreCurrencyDTO {
-  id: string;
-  currency_code: string;
-  is_default: boolean;
-}
-
-export interface StoreLocaleDTO {
-  id: string;
-  locale_code: string;
-}
-
-export interface StoreDTO {
-  id: string;
-  name: string;
-  handle: string;
-  domain: string | null;
-  description: string | null;
-  logo_url: string | null;
-  status: StoreStatus;
-  timezone: string;
-  default_region_id: string | null;
-  default_sales_channel_id: string | null;
-  default_location_id: string | null;
-  supported_currencies: StoreCurrencyDTO[];
-  supported_locales: StoreLocaleDTO[];
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
 
 export function toStoreDTO(
   row: StoreRow,

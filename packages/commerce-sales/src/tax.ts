@@ -18,16 +18,8 @@ import {
   taxRateRule,
   taxRegion,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  TaxRateDTO,
-  TaxRateRuleDTO,
-  TaxRegionDTO,
-  TaxRateRow,
-  TaxRateRuleRow,
-  TaxRateRuleReference,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, TaxRateRow, TaxRateRuleRow } from "@edgecart/commerce-core";
+import type { TaxRateRuleReference, Metadata, TaxRateDTO, TaxRateRuleDTO, TaxRegionDTO, CreateTaxRegionRequest, CreateTaxRateRequest, CreateTaxRateRuleRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface ComputedTaxLine {
@@ -66,32 +58,8 @@ export interface CartTaxCalculationOptions {
 }
 
 /** Raw tax region create payload; untrusted, so every field is optional. */
-export interface CreateTaxRegionRequest {
-  country_code?: string;
-  province_code?: string;
-  provider_id?: string;
-  metadata?: Metadata;
-}
-
 /** Raw tax rate create payload; untrusted, so every field is optional. */
-export interface CreateTaxRateRequest {
-  tax_region_id?: string;
-  rate?: number;
-  name?: string;
-  code?: string;
-  is_default?: boolean;
-  is_combinable?: boolean;
-  metadata?: Metadata;
-}
-
 /** Raw tax rate rule create payload; untrusted, so every field is optional. */
-export interface CreateTaxRateRuleRequest {
-  tax_rate_id?: string;
-  reference?: TaxRateRuleReference;
-  reference_id?: string;
-  metadata?: Metadata;
-}
-
 // ---------------------------------------------------------------------------
 // tax regions
 // ---------------------------------------------------------------------------

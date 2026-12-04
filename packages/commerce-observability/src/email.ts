@@ -7,14 +7,8 @@ import {
   emailDelivery,
   order,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  EmailDeliveryDTO,
-  EmailDeliveryOutcome,
-  EmailDeliveryRow,
-  OutboxEventDTO,
-  EmailTemplate,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, EmailDeliveryRow } from "@edgecart/commerce-core";
+import type { EmailDeliveryDTO, EmailDeliveryOutcome, OutboxEventDTO, EmailTemplate } from "@edgecart/contract";
 
 export const EMAIL_MAX_ATTEMPTS = 5;
 export const EMAIL_BACKOFF_MS = 30_000;

@@ -6,14 +6,7 @@ export {
   deliverFulfillmentForStore,
   cancelFulfillmentForStore,
 } from "./fulfillments";
-export type {
-  FulfillmentListResult,
-  FulfillmentItemRequest,
-  FulfillmentLabelRequest,
-  FulfillmentAddressRequest,
-  CreateFulfillmentRequest,
-  ShipFulfillmentRequest,
-} from "./fulfillments";
+export type { FulfillmentListResult } from "./fulfillments";
 export {
   createShippingOptionForStore,
   listShippingOptionsForStore,
@@ -21,12 +14,6 @@ export {
   updateShippingOptionForStore,
   deleteShippingOptionForStore,
   listStoreShippingOptionsForStore,
-} from "./shipping-options";
-export type {
-  ShippingOptionListResult,
-  ShippingOptionFilters,
-  ShippingOptionPriceRequest,
-  ShippingOptionRequest,
 } from "./shipping-options";
 export {
   createFulfillmentSetForStore,
@@ -40,10 +27,4 @@ export {
   getShippingProfileForStore,
   createShippingOptionTypeForStore,
   listShippingOptionTypesForStore,
-} from "./sets";
-export type {
-  CreateFulfillmentSetRequest,
-  CreateServiceZoneRequest,
-  CreateShippingProfileRequest,
-  CreateShippingOptionTypeRequest,
 } from "./sets";

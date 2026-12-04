@@ -3,12 +3,8 @@ import {
   isSafeBlockUrl,
   jsonByteLength,
 } from "./blocks";
-import type {
-  PluginAdminSettingDefinition,
-  PluginAdminSettingOption,
-  PluginSettings,
-  PluginSettingsValue,
-} from "@edgecart/plugin-sdk";
+import type { PluginAdminSettingDefinition, PluginAdminSettingOption, PluginSettingsValue } from "@edgecart/plugin-sdk";
+import type { PluginSettings } from "@edgecart/contract";
 
 export const MAX_SETTING_FIELDS = 50;
 export const MAX_SETTINGS_BYTES = 32 * 1024;

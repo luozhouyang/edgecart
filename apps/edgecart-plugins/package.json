@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/contract": "workspace:*",
     "@edgecart/plugin-blocks": "workspace:*",
     "@edgecart/plugin-registry": "workspace:*",
     "@edgecart/plugin-runtime": "workspace:*",

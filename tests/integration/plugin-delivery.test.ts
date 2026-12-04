@@ -1,12 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { and, eq } from "drizzle-orm";
 
-import {
-  pluginDelivery,
-  type CommerceDatabase,
-  type OutboxEventDTO,
-  type PluginEventData,
-} from "../../packages/commerce-core/src/index.ts";
+import { pluginDelivery, type CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import type { OutboxEventDTO, PluginEventData } from "@edgecart/contract";
 import {
   computePluginTrustHash,
   parsePluginManifest,

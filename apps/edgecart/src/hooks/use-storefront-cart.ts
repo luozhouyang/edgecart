@@ -1,9 +1,9 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
-import type { CartDTO, UpdateCartRequest } from "@edgecart/commerce";
 import {
   StorefrontApiError,
-  type StorefrontCartResponse,
-  type StorefrontRequest,
+  type CartDTO,
+  type StorefrontApi,
+  type UpdateCartRequest,
 } from "@/lib/storefront/api";
 import {
   clearStoredCartId,
@@ -26,7 +26,7 @@ interface LoadedCart {
 
 async function loadStoredCart(
   storeHandle: string,
-  request: StorefrontRequest
+  api: StorefrontApi
 ): Promise<LoadedCart> {
   const cartId = getStoredCartId(storeHandle);
   if (!cartId) {
@@ -34,10 +34,8 @@ async function loadStoredCart(
   }
 
   try {
-    const response = await request<StorefrontCartResponse>(
-      `/store/carts/${cartId}`
-    );
-    return { cart: response.cart, cartId };
+    const cart = await api.carts.get(cartId);
+    return { cart, cartId };
   } catch (error) {
     // A stale id (cart deleted, different deployment data) must not wedge the
     // storefront; forget it and start fresh on the next add-to-cart.
@@ -55,14 +53,14 @@ async function loadStoredCart(
  * needed after a successful write.
  */
 export function useStorefrontCart() {
-  const { config, request } = useStorefront();
+  const { config, api } = useStorefront();
   const { mutate: globalMutate } = useSWRConfig();
   const storeHandle = config.store.handle;
   const key = storefrontCartKey(storeHandle);
 
   const { data, error, isLoading, mutate } = useSWR<LoadedCart>(
     key,
-    () => loadStoredCart(storeHandle, request),
+    () => loadStoredCart(storeHandle, api),
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
 
@@ -84,13 +82,11 @@ export function useStorefrontCart() {
         if (!options.createIfMissing) {
           throw new Error("Cart is empty");
         }
-        const response = await request<StorefrontCartResponse>("/store/carts", {
-          body: {
-            region_id: config.default_region?.id,
-            currency_code: config.default_region?.currency_code,
-          },
+        const cart = await api.carts.create({
+          region_id: config.default_region?.id,
+          currency_code: config.default_region?.currency_code,
         });
-        cartId = response.cart.id;
+        cartId = cart.id;
         storeCartId(storeHandle, cartId);
       }
 
@@ -98,64 +94,50 @@ export function useStorefrontCart() {
       await mutate({ cart, cartId }, { revalidate: false });
       return cart;
     },
-    [config.default_region, data?.cartId, mutate, request, storeHandle]
+    [api, config.default_region, data?.cartId, mutate, storeHandle]
   );
 
   const addItem = useCallback(
     async (variantId: string, quantity = 1) => {
       return mutateCart(
-        async (cartId) => {
-          const response = await request<StorefrontCartResponse>(
-            `/store/carts/${cartId}/line-items`,
-            { body: { variant_id: variantId, quantity } }
-          );
-          return response.cart;
-        },
+        async (cartId) =>
+          await api.carts.lineItems.add(cartId, {
+            variant_id: variantId,
+            quantity,
+          }),
         { createIfMissing: true }
       );
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const updateItem = useCallback(
     async (lineId: string, quantity: number) => {
-      return mutateCart(async (cartId) => {
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}/line-items/${lineId}`,
-          { body: { quantity } }
-        );
-        return response.cart;
-      });
+      return mutateCart(
+        async (cartId) =>
+          await api.carts.lineItems.update(cartId, lineId, { quantity })
+      );
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const removeItem = useCallback(
     async (lineId: string) => {
       return mutateCart(async (cartId) => {
-        await request(`/store/carts/${cartId}/line-items/${lineId}`, {
-          method: "DELETE",
-        });
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}`
-        );
-        return response.cart;
+        await api.carts.lineItems.remove(cartId, lineId);
+        return await api.carts.get(cartId);
       });
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const updateCart = useCallback(
     async (body: UpdateCartRequest) => {
-      return mutateCart(async (cartId) => {
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}`,
-          { body }
-        );
-        return response.cart;
-      });
+      return mutateCart(
+        async (cartId) => await api.carts.update(cartId, body)
+      );
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   /**
@@ -168,45 +150,33 @@ export function useStorefrontCart() {
     async (shippingOptionId: string, existingMethodIds: string[]) => {
       return mutateCart(async (cartId) => {
         for (const methodId of existingMethodIds) {
-          await request(
-            `/store/carts/${cartId}/shipping-methods/${methodId}`,
-            { method: "DELETE" }
-          );
+          await api.carts.shippingMethods.remove(cartId, methodId);
         }
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}/shipping-methods`,
-          { body: { shipping_option_id: shippingOptionId } }
-        );
-        return response.cart;
+        return await api.carts.shippingMethods.add(cartId, {
+          shipping_option_id: shippingOptionId,
+        });
       });
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const applyPromotion = useCallback(
     async (code: string) => {
-      return mutateCart(async (cartId) => {
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}/promotions`,
-          { body: { code } }
-        );
-        return response.cart;
-      });
+      return mutateCart(
+        async (cartId) => await api.carts.promotions.apply(cartId, { code })
+      );
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const removePromotion = useCallback(
     async (promotionId: string) => {
-      return mutateCart(async (cartId) => {
-        const response = await request<StorefrontCartResponse>(
-          `/store/carts/${cartId}/promotions/${promotionId}`,
-          { method: "DELETE" }
-        );
-        return response.cart;
-      });
+      return mutateCart(
+        async (cartId) =>
+          await api.carts.promotions.remove(cartId, promotionId)
+      );
     },
-    [mutateCart, request]
+    [api, mutateCart]
   );
 
   const refresh = useCallback(async () => {

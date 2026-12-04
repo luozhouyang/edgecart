@@ -22,18 +22,8 @@ import {
   webhookDelivery,
   webhookEndpoint,
 } from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  CommerceDatabase,
-  Metadata,
-  MetadataValue,
-  WebhookDeliveryDTO,
-  WebhookDeliveryRow,
-  WebhookEndpointDTO,
-  WebhookEndpointRow,
-  OutboxEventDTO,
-  WebhookDeliveryStatus,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, WebhookDeliveryRow, WebhookEndpointRow } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue, WebhookDeliveryDTO, WebhookEndpointDTO, OutboxEventDTO, WebhookDeliveryStatus, CreateWebhookEndpointRequest, UpdateWebhookEndpointRequest } from "@edgecart/contract";
 
 export const WEBHOOK_ENDPOINT_LIMIT = 50;
 export const WEBHOOK_MAX_ATTEMPTS = 5;
@@ -56,20 +46,6 @@ export interface WebhookEndpointListResult {
 export interface WebhookDeliveryListResult {
   webhookDeliveries: WebhookDeliveryDTO[];
   count: number;
-}
-
-export interface CreateWebhookEndpointRequest {
-  url?: MetadataValue;
-  events?: MetadataValue;
-  description?: MetadataValue;
-  active?: MetadataValue;
-}
-
-export interface UpdateWebhookEndpointRequest {
-  url?: MetadataValue;
-  events?: MetadataValue;
-  description?: MetadataValue;
-  active?: MetadataValue;
 }
 
 export async function createWebhookEndpointForStore(

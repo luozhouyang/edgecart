@@ -2,28 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    CommerceError,
-    PRODUCT_STATUSES,
-    buildFilterConditions,
-    createProductForStore,
-    createVariantForStore,
-    type CreateProductRequest,
-    deletedResponse,
-    deleteProductForStore,
-    deleteVariantForStore,
-    entityResponse,
-    getProductById,
-    listProductsForStore,
-    listResponse,
-    parseListParams,
-    product as productTable,
-    updateProductForStore,
-    updateVariantForStore,
-    type ProductStatus,
-    type UpdateProductRequest,
-    type VariantRequest,
-} from "@edgecart/commerce";
+import { CommerceError, PRODUCT_STATUSES, buildFilterConditions, createProductForStore, createVariantForStore, deletedResponse, deleteProductForStore, deleteVariantForStore, entityResponse, getProductById, listProductsForStore, listResponse, parseListParams, product as productTable, updateProductForStore, updateVariantForStore } from "@edgecart/commerce";
+import type { CreateProductRequest, ProductStatus, UpdateProductRequest, VariantRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

@@ -1,13 +1,5 @@
-import {
-  CommerceError,
-  ID_PREFIX,
-  newId,
-  pluginInvocation,
-  pluginUsage,
-  type CommerceDatabase,
-  type PluginReleaseRow,
-  type PluginSettings,
-} from "@edgecart/commerce-core";
+import { CommerceError, ID_PREFIX, newId, pluginInvocation, pluginUsage, type CommerceDatabase, type PluginReleaseRow } from "@edgecart/commerce-core";
+import type { PluginSettings } from "@edgecart/contract";
 import { sql } from "drizzle-orm";
 import {
   PLUGIN_HOOK_DEFINITIONS,

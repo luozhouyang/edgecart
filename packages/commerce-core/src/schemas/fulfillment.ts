@@ -11,12 +11,7 @@ import { stockLocation } from "./inventory";
 import { order, orderLineItem } from "./order";
 import { region } from "./region";
 import { store } from "./store";
-import type {
-  FulfillmentData,
-  GeoZone,
-  ShippingOptionData,
-} from "../common/data";
-import type { Metadata } from "../common/metadata";
+import type { FulfillmentData, GeoZone, ShippingOptionData, Metadata } from "@edgecart/contract";
 
 /**
  * Fulfillment module (Medusa v2 field semantics).

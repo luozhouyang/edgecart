@@ -2,19 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    API_KEY_TYPES,
-    CommerceError,
-    createApiKeyForStore,
-    deletedResponse,
-    deleteApiKeyForStore,
-    entityResponse,
-    listApiKeysForStore,
-    listResponse,
-    parseListParams,
-    type ApiKeyType,
-    type CreateApiKeyRequest,
-} from "@edgecart/commerce";
+import { API_KEY_TYPES, CommerceError, createApiKeyForStore, deletedResponse, deleteApiKeyForStore, entityResponse, listApiKeysForStore, listResponse, parseListParams } from "@edgecart/commerce";
+import type { CreateApiKeyRequest, ApiKeyType } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

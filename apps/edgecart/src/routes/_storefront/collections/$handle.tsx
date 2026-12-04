@@ -1,7 +1,5 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
-import type { StorefrontProductList } from "@/lib/storefront/api";
-import type { ProductCollectionDTO } from "@edgecart/commerce";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
 import useSWR from "swr";
@@ -13,35 +11,29 @@ export const Route = createFileRoute("/_storefront/collections/$handle")({
 
 function CollectionPage() {
   const { handle } = Route.useParams();
-  const { config, request, locale } = useStorefront();
+  const { config, api, locale } = useStorefront();
   const regionId = config.default_region?.id;
 
-  const { data: collectionData } = useSWR<{
-    collections: ProductCollectionDTO[];
-  }>(
+  const { data: collectionData } = useSWR(
     ["storefront-collections", locale],
-    () =>
-      request<{ collections: ProductCollectionDTO[] }>(
-        "/store/collections?limit=100"
-      ),
+    () => api.collections.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
   const collection =
     collectionData?.collections.find((entry) => entry.handle === handle) ??
     null;
 
-  const { data, error, isLoading } = useSWR<StorefrontProductList>(
+  const { data, error, isLoading } = useSWR(
     collection
       ? ["storefront-collection-products", collection.id, regionId, locale]
       : null,
-    () => {
-      const query = new URLSearchParams({ limit: "48", offset: "0" });
-      if (regionId) query.set("region_id", regionId);
-      query.set("collection_id", collection!.id);
-      return request<StorefrontProductList>(
-        `/store/products?${query.toString()}`
-      );
-    },
+    () =>
+      api.products.list({
+        limit: 48,
+        offset: 0,
+        region_id: regionId,
+        collection_id: collection!.id,
+      }),
     { revalidateOnFocus: false }
   );
 

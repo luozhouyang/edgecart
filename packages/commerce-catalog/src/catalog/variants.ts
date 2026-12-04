@@ -8,12 +8,12 @@ import {
   isUniqueViolation,
   mergeMetadata,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, ProductVariantDTO } from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { ProductVariantDTO, VariantRequest } from "@edgecart/contract";
 import { eq, and } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadProductOptionRecords, loadVariantDTO, getVariantRow } from "./_hydrate";
 import { parseVariantInput } from "./_inputs";
-import type { VariantRequest } from "./_inputs";
 import { getProductById } from "./products";
 
 export async function createVariantForStore(

@@ -7,15 +7,8 @@ import {
   campaign,
   promotion,
 } from "@edgecart/commerce-core";
-import type {
-  CartAdjustmentDTO,
-  PromotionType,
-  CommerceDatabase,
-  ApplicationMethodType,
-  ApplicationAllocation,
-  PromotionRow,
-  PromotionRuleRow,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PromotionRow, PromotionRuleRow } from "@edgecart/commerce-core";
+import type { PromotionType, ApplicationMethodType, ApplicationAllocation, CartAdjustmentDTO } from "@edgecart/contract";
 import { and, eq, asc, inArray, isNull, or } from "drizzle-orm";
 import { loadPromotionChildren } from "./_shared";
 import { computeBuyGetDiscounts } from "./buy-get";

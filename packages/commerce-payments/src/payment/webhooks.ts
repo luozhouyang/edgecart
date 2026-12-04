@@ -11,11 +11,8 @@ import {
   paymentWebhookEvent,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  PaymentWebhookEvent,
-  WebhookPayload,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentWebhookEvent } from "@edgecart/commerce-core";
+import type { WebhookPayload } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";

@@ -1,30 +1,9 @@
 import type { InferSelectModel } from "drizzle-orm";
+import type { RegionCountryDTO, RegionDTO } from "@edgecart/contract";
 import type { region, regionCountry } from "../schemas/region";
-import type { Metadata } from "../common/metadata";
 
 export type RegionRow = InferSelectModel<typeof region>;
 export type RegionCountryRow = InferSelectModel<typeof regionCountry>;
-
-export interface RegionCountryDTO {
-  id: string;
-  iso_2: string;
-  iso_3: string;
-  num_code: string;
-  name: string;
-  display_name: string;
-  metadata: Metadata;
-}
-
-export interface RegionDTO {
-  id: string;
-  name: string;
-  currency_code: string;
-  automatic_taxes: boolean;
-  countries: RegionCountryDTO[];
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
 
 export function toRegionCountryDTO(row: RegionCountryRow): RegionCountryDTO {
   return {

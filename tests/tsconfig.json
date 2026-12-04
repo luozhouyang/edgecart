@@ -6,7 +6,8 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["../apps/edgecart/src/*"]
+      "@/*": ["../apps/edgecart/src/*"],
+      "@edgecart/contract": ["../packages/contract/src/index.ts"]
     },
     "allowImportingTsExtensions": true
   },

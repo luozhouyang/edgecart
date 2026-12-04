@@ -7,18 +7,12 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { product, productVariant } from "./catalog";
-import type {
-  CartAdjustmentData,
-  ShippingMethodData,
-  TaxLineData,
-  VariantOptionValue,
-} from "../common/data";
+import type { CartAdjustmentData, ShippingMethodData, TaxLineData, VariantOptionValue, Metadata } from "@edgecart/contract";
 import { currency } from "./currency";
 import { customer } from "./customer";
 import { region } from "./region";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
 
 /**
  * Cart is open while `completed_at` is null. Totals are computed on read,

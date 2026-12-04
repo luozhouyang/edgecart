@@ -2,19 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createCategoryForStore,
-    type CreateCategoryRequest,
-    deletedResponse,
-    deleteCategoryForStore,
-    entityResponse,
-    getCategoryById,
-    listCategoriesForStore,
-    listResponse,
-    parseListParams,
-    type UpdateCategoryRequest,
-    updateCategoryForStore,
-} from "@edgecart/commerce";
+import { createCategoryForStore, deletedResponse, deleteCategoryForStore, entityResponse, getCategoryById, listCategoriesForStore, listResponse, parseListParams, updateCategoryForStore } from "@edgecart/commerce";
+import type { CreateCategoryRequest, UpdateCategoryRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

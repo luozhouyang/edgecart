@@ -1,11 +1,5 @@
-import {
-    CommerceError,
-    pluginPublisherKey,
-    pluginUsage,
-    toPluginUsageDTO,
-    type CommerceDatabase,
-    type PluginPublisherKeyDTO,
-} from "@edgecart/commerce";
+import { CommerceError, pluginPublisherKey, pluginUsage, toPluginUsageDTO, type CommerceDatabase } from "@edgecart/commerce";
+import type { PluginPublisherKeyDTO } from "@edgecart/contract";
 import {
     approvePluginRelease,
     createPluginPublisher,

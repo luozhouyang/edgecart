@@ -6,12 +6,12 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { PaymentCollectionStatus, PaymentSessionStatus, RefundStatus, ProviderData, WebhookPayload, Metadata } from "@edgecart/contract";
 import { cart } from "./cart";
 import { currency } from "./currency";
 import { order } from "./order";
 import { store } from "./store";
-import type { ProviderData, WebhookPayload } from "../common/data";
-import type { Metadata } from "../common/metadata";
+
 
 export const PAYMENT_COLLECTION_STATUSES = [
   "not_paid",
@@ -22,9 +22,7 @@ export const PAYMENT_COLLECTION_STATUSES = [
   "failed",
   "partially_captured",
   "completed",
-] as const;
-export type PaymentCollectionStatus =
-  (typeof PAYMENT_COLLECTION_STATUSES)[number];
+] as const satisfies readonly PaymentCollectionStatus[];
 
 export const PAYMENT_SESSION_STATUSES = [
   "pending",
@@ -33,17 +31,25 @@ export const PAYMENT_SESSION_STATUSES = [
   "error",
   "canceled",
   "pending_authorization",
-] as const;
-export type PaymentSessionStatus =
-  (typeof PAYMENT_SESSION_STATUSES)[number];
+] as const satisfies readonly PaymentSessionStatus[];
 
 export const REFUND_STATUSES = [
   "pending",
   "succeeded",
   "failed",
   "canceled",
-] as const;
-export type RefundStatus = (typeof REFUND_STATUSES)[number];
+] as const satisfies readonly RefundStatus[];
+
+type AssertNever<T extends never> = T;
+type _PaymentCollectionStatusesCovered = AssertNever<
+  Exclude<PaymentCollectionStatus, (typeof PAYMENT_COLLECTION_STATUSES)[number]>
+>;
+type _PaymentSessionStatusesCovered = AssertNever<
+  Exclude<PaymentSessionStatus, (typeof PAYMENT_SESSION_STATUSES)[number]>
+>;
+type _RefundStatusesCovered = AssertNever<
+  Exclude<RefundStatus, (typeof REFUND_STATUSES)[number]>
+>;
 
 export const paymentCollection = sqliteTable(
   "payment_collection",

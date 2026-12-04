@@ -7,7 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type { Metadata } from "@edgecart/contract";
 
 export const salesChannel = sqliteTable(
   "sales_channel",

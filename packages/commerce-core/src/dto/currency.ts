@@ -1,16 +1,8 @@
 import type { InferSelectModel } from "drizzle-orm";
+import type { CurrencyDTO } from "@edgecart/contract";
 import type { currency } from "../schemas/currency";
 
 export type CurrencyRow = InferSelectModel<typeof currency>;
-
-export interface CurrencyDTO {
-  code: string;
-  symbol: string;
-  symbol_native: string;
-  name: string;
-  decimal_digits: number;
-  rounding: number;
-}
 
 export function toCurrencyDTO(row: CurrencyRow): CurrencyDTO {
   return {

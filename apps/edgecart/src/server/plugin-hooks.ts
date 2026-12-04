@@ -1,11 +1,5 @@
-import {
-    CommerceError,
-    applyCartAdjustments,
-    isCommerceError,
-    type CartDTO,
-    type CommerceDatabase,
-    type MerchantRuleSetDTO,
-} from "@edgecart/commerce";
+import { CommerceError, applyCartAdjustments, isCommerceError, type CommerceDatabase } from "@edgecart/commerce";
+import type { CartDTO, MerchantRuleSetDTO } from "@edgecart/contract";
 import {
     evaluateMerchantRules,
     getActiveMerchantRuleSet,

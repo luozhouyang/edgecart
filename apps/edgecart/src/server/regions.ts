@@ -2,19 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createRegionForStore,
-    type CreateRegionRequest,
-    deletedResponse,
-    deleteRegionForStore,
-    entityResponse,
-    getRegionById,
-    listRegionsForStore,
-    listResponse,
-    parseListParams,
-    type UpdateRegionRequest,
-    updateRegionForStore,
-} from "@edgecart/commerce";
+import { createRegionForStore, deletedResponse, deleteRegionForStore, entityResponse, getRegionById, listRegionsForStore, listResponse, parseListParams, updateRegionForStore } from "@edgecart/commerce";
+import type { CreateRegionRequest, UpdateRegionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

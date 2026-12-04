@@ -6,16 +6,8 @@ import {
   lt,
   lte,
 } from "drizzle-orm";
-import {
-  appliedRowCount,
-  ID_PREFIX,
-  newId,
-  pluginDelivery,
-  type CommerceDatabase,
-  type OutboxEventDTO,
-  type PluginDeliveryRow,
-  type PluginEventData,
-} from "@edgecart/commerce-core";
+import { appliedRowCount, ID_PREFIX, newId, pluginDelivery, type CommerceDatabase, type PluginDeliveryRow } from "@edgecart/commerce-core";
+import type { OutboxEventDTO, PluginEventData } from "@edgecart/contract";
 import type { PluginHook } from "@edgecart/plugin-sdk";
 import { getActivePluginInstallationsForHook } from "./installations";
 

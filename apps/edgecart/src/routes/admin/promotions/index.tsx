@@ -1,7 +1,7 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { CampaignDTO, PromotionDTO } from "@edgecart/commerce";
+import type { CampaignDTO, PromotionDTO } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { BadgePercent, Megaphone, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";

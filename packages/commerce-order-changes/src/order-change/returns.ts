@@ -10,12 +10,8 @@ import {
   toOrderReturnDTO,
   orderItem,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  OrderReturnDTO,
-  PaymentProviderOptions,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { Metadata, OrderReturnDTO, ChangeItemRequest, ReceiveItemRequest, CreateReturnRequest, ReceiveReturnRequest, RefundReturnRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -43,27 +39,10 @@ import {
   getChangeRow,
 } from "./_shared";
 import { buildRequestedRevertStatements } from "./changes";
-import type { ChangeItemRequest, ReceiveItemRequest } from "./_shared";
 
 /** Raw body of `POST /orders/:id/returns`. */
-export interface CreateReturnRequest {
-  items?: ChangeItemRequest[];
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /returns/:id/receive`. */
-export interface ReceiveReturnRequest {
-  items?: ReceiveItemRequest[];
-}
-
 /** Raw body of `POST /returns/:id/refund`. */
-export interface RefundReturnRequest {
-  amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
-  metadata?: Metadata;
-}
-
 // ---------------------------------------------------------------------------
 // returns
 // ---------------------------------------------------------------------------

@@ -4,12 +4,8 @@ import type {
   FormField,
   PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
-import type {
-  PluginHookResultObject,
-  PluginHookResultValue,
-  PluginSettings,
-  PluginSettingsValue,
-} from "@edgecart/plugin-sdk";
+import type { PluginHookResultObject, PluginHookResultValue, PluginSettingsValue } from "@edgecart/plugin-sdk";
+import type { PluginSettings } from "@edgecart/contract";
 
 /**
  * Types and pure helpers shared by the storefront plugin UI route and the

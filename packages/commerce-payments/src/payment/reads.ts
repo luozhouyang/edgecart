@@ -8,16 +8,8 @@ import {
   refund,
   toPaymentDTO,
 } from "@edgecart/commerce-core";
-import type {
-  PaymentCollectionDTO,
-  CommerceDatabase,
-  ListParams,
-  PaymentDTO,
-  PaymentCollectionRow,
-  PaymentRow,
-  CaptureRow,
-  RefundRow,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams, PaymentCollectionRow, PaymentRow, CaptureRow, RefundRow } from "@edgecart/commerce-core";
+import type { PaymentCollectionDTO, PaymentDTO } from "@edgecart/contract";
 import { eq, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { getPaymentRow } from "./_shared";

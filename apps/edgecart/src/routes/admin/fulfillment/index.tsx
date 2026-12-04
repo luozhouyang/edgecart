@@ -1,13 +1,7 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type {
-  FulfillmentSetDTO,
-  ServiceZoneDTO,
-  ShippingOptionDTO,
-  TaxRateDTO,
-  TaxRegionDTO,
-} from "@edgecart/commerce";
+import type { FulfillmentSetDTO, ServiceZoneDTO, ShippingOptionDTO, TaxRateDTO, TaxRegionDTO } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Trash2, Truck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";

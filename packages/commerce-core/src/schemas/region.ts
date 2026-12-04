@@ -8,7 +8,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { currency } from "./currency";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type { Metadata } from "@edgecart/contract";
 
 export const region = sqliteTable(
   "region",

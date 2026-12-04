@@ -1,9 +1,7 @@
-import {
-  useAdminRequest,
-  useOrderFulfillments,
-} from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useOrderFulfillments } from "@/hooks/use-admin-orders";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { FulfillmentDTO, OrderDTO } from "@edgecart/commerce";
+import type { FulfillmentDTO, OrderDTO } from "@edgecart/contract";
 import { Loader2, PackageCheck, Truck } from "lucide-react";
 import { useState } from "react";
 
@@ -23,7 +21,7 @@ export function FulfillmentPanel({
   order: OrderDTO;
   onChanged: () => Promise<void>;
 }) {
-  const request = useAdminRequest().request;
+  const { api } = useAdminRequest();
   const {
     fulfillments,
     error: loadError,
@@ -34,7 +32,7 @@ export function FulfillmentPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [tracking, setTracking] = useState<Record<string, string>>({});
 
-  if (!request) {
+  if (!api) {
     return null;
   }
 
@@ -53,17 +51,15 @@ export function FulfillmentPanel({
   );
 
   async function createFulfillment() {
-    if (!request) return;
+    if (!api) return;
     setBusy("create");
     setError("");
     try {
-      await request(`/orders/${order.id}/fulfillments`, {
-        body: {
-          items: openItems.map((item) => ({
-            id: item.id,
-            quantity: item.remaining,
-          })),
-        },
+      await api.orders.fulfillments.create(order.id, {
+        items: openItems.map((item) => ({
+          id: item.id,
+          quantity: item.remaining,
+        })),
       });
       await Promise.all([mutateFulfillments(), onChanged()]);
     } catch (err) {
@@ -74,7 +70,7 @@ export function FulfillmentPanel({
   }
 
   async function ship(fulfillment: FulfillmentDTO) {
-    if (!request) return;
+    if (!api) return;
     const trackingNumber = (tracking[fulfillment.id] ?? "").trim();
     if (!trackingNumber) {
       setError("Enter a tracking number before marking a fulfillment shipped.");
@@ -83,8 +79,8 @@ export function FulfillmentPanel({
     setBusy(fulfillment.id);
     setError("");
     try {
-      await request(`/fulfillments/${fulfillment.id}/ship`, {
-        body: { tracking_numbers: [trackingNumber] },
+      await api.fulfillments.ship(fulfillment.id, {
+        tracking_numbers: [trackingNumber],
       });
       await Promise.all([mutateFulfillments(), onChanged()]);
     } catch (err) {
@@ -95,13 +91,11 @@ export function FulfillmentPanel({
   }
 
   async function deliver(fulfillment: FulfillmentDTO) {
-    if (!request) return;
+    if (!api) return;
     setBusy(fulfillment.id);
     setError("");
     try {
-      await request(`/fulfillments/${fulfillment.id}/deliver`, {
-        body: {},
-      });
+      await api.fulfillments.deliver(fulfillment.id);
       await Promise.all([mutateFulfillments(), onChanged()]);
     } catch (err) {
       setError(adminErrorMessage(err));

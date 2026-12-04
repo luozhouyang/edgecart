@@ -1,16 +1,8 @@
 import { beforeEach, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
-import type { OutboxEventDTO } from "../../packages/commerce-core/src/index.ts";
-import {
-  deliverPendingEmailDeliveries,
-  EMAIL_MAX_ATTEMPTS,
-  enqueueOrderConfirmationEmail,
-  fanOutEmailDeliveriesForEvent,
-  order as orderTable,
-  purgeEmailDeliveries,
-  type EmailDeliveryDTO,
-} from "../../packages/commerce/src/index.ts";
+import type { OutboxEventDTO, EmailDeliveryDTO } from "@edgecart/contract";
+import { deliverPendingEmailDeliveries, EMAIL_MAX_ATTEMPTS, enqueueOrderConfirmationEmail, fanOutEmailDeliveriesForEvent, order as orderTable, purgeEmailDeliveries } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
 beforeEach(resetDatabase);

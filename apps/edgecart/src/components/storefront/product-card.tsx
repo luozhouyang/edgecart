@@ -1,6 +1,6 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { formatMoney } from "@/lib/storefront/money";
-import type { ProductDTO } from "@edgecart/commerce";
+import type { ProductDTO } from "@edgecart/contract";
 import { Link } from "@tanstack/react-router";
 import { ImageOff } from "lucide-react";
 

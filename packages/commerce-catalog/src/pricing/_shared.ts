@@ -4,12 +4,8 @@ import {
   priceListRule,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  PriceRuleRow,
-  PriceListRuleRow,
-  PriceRuleOperator,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PriceRuleRow, PriceListRuleRow } from "@edgecart/commerce-core";
+import type { PriceRuleOperator } from "@edgecart/contract";
 import { and, eq, inArray, isNull, asc } from "drizzle-orm";
 
 // ---------------------------------------------------------------------------

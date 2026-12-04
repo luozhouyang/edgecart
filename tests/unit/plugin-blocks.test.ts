@@ -19,13 +19,8 @@ import {
   settingsForPlugin,
   validateSettingsValues,
 } from "../../packages/plugin-blocks/src/index.ts";
-import type {
-  PluginAdminManifest,
-  PluginAdminSettingDefinition,
-  PluginBlockDefinition,
-  PluginSettings,
-  PluginSettingsValue,
-} from "../../packages/plugin-sdk/src/index.ts";
+import type { PluginAdminManifest, PluginAdminSettingDefinition, PluginBlockDefinition, PluginSettingsValue } from "../../packages/plugin-sdk/src/index.ts";
+import type { PluginSettings } from "@edgecart/contract";
 
 function expectBlockError(fn: () => void, pattern: RegExp): void {
   try {

@@ -28,7 +28,7 @@ import type {
   PluginInstallationRpc,
   PluginReleaseRpc,
 } from "@edgecart/plugin-runtime";
-import type { PluginSettings } from "@edgecart/plugin-sdk";
+import type { PluginSettings } from "@edgecart/contract";
 import {
   validateSettingsValues,
   PluginBlockError,

@@ -11,33 +11,8 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    CommerceError,
-    addCartShippingMethod,
-    addLineItemToCart,
-    applyCartPromotion,
-    claimGuestOrderForStore,
-    completeCartForStore,
-    createCartForStore,
-    deleteCartLineItem,
-    deleteCartShippingMethod,
-    deletedResponse,
-    entityResponse,
-    getCartForStore,
-    getOrderForBuyer,
-    removeCartPromotion,
-    setCartCustomer,
-    updateCartForStore,
-    updateCartLineItem,
-    type AddLineItemRequest,
-    type ApplyPromotionRequest,
-    type CartCustomerRequest,
-    type CartDTO,
-    type CreateCartRequest,
-    type ShippingMethodRequest,
-    type UpdateCartRequest,
-    type UpdateLineItemRequest,
-} from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, removeCartPromotion, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import type { AddLineItemRequest, ApplyPromotionRequest, CartCustomerRequest, CreateCartRequest, ShippingMethodRequest, UpdateCartRequest, UpdateLineItemRequest, CartDTO } from "@edgecart/contract";
 import type { Context } from "hono";
 import { Hono } from "hono";
 

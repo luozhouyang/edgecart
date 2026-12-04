@@ -11,14 +11,8 @@ import {
   TRANSLATION_ENTITY_TYPES,
   translation,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  ProductCategoryDTO,
-  ProductCollectionDTO,
-  ProductDTO,
-  TranslationDTO,
-  TranslationEntityType,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { TranslationEntityType, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, TranslationDTO, TranslationValuesRequest, TranslationRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 /** Field names a translation payload may carry. */
@@ -32,22 +26,7 @@ export const TRANSLATION_FIELDS = [
 export type TranslationField = (typeof TRANSLATION_FIELDS)[number];
 
 /** API `translations` map on a translation upsert payload. */
-export interface TranslationValuesRequest {
-  title?: string;
-  subtitle?: string;
-  description?: string;
-  handle?: string;
-  name?: string;
-}
-
 /** API body of `POST /translations`. Untrusted fields, all optional. */
-export interface TranslationRequest {
-  entity_type?: TranslationEntityType;
-  entity_id?: string;
-  locale?: string;
-  translations?: TranslationValuesRequest | null;
-}
-
 const ALLOWED_FIELDS: Record<TranslationEntityType, readonly TranslationField[]> =
   {
     product: ["title", "subtitle", "description", "handle"],

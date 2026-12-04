@@ -1,24 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 
-import {
-  CommerceError,
-  type CartDTO,
-  type CartLineItemDTO,
-} from "../../packages/commerce-core/src/index.ts";
+import { CommerceError } from "../../packages/commerce-core/src/index.ts";
+import type { CartDTO, CartLineItemDTO, MerchantRule, MetadataValue } from "@edgecart/contract";
 import { applyCartAdjustments } from "../../packages/commerce-cart/src/plugin-adjustments.ts";
-import {
-  MERCHANT_RULES_MAX_ADJUSTMENTS,
-  MERCHANT_RULES_MAX_BYTES,
-  MerchantRuleError,
-  evaluateMerchantRules,
-  parseMerchantRuleDocument,
-  parseMerchantRuleList,
-  type MerchantRule,
-  type MerchantRuleDocumentInput,
-  type MerchantRuleInput,
-} from "../../packages/merchant-rules/src/index.ts";
-import type { MetadataValue } from "../../packages/commerce/src/index.ts";
+import { MERCHANT_RULES_MAX_ADJUSTMENTS, MERCHANT_RULES_MAX_BYTES, MerchantRuleError, evaluateMerchantRules, parseMerchantRuleDocument, parseMerchantRuleList } from "../../packages/merchant-rules/src/index.ts";
+import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
 
 const CURRENCY = "usd";
 const NOW = "2026-01-01T00:00:00.000Z";

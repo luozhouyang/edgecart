@@ -1,15 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import {
-  applyCartAdjustments,
-  type HostCartAdjustment,
-} from "../../packages/commerce-cart/src/index.ts";
-import type {
-  CartAdjustmentDTO,
-  CartDTO,
-  CartLineItemDTO,
-  CartShippingMethodDTO,
-} from "../../packages/commerce-core/src/index.ts";
+import { applyCartAdjustments } from "../../packages/commerce-cart/src/index.ts";
+import type { HostCartAdjustment } from "@edgecart/contract";
+import type { CartAdjustmentDTO, CartDTO, CartLineItemDTO, CartShippingMethodDTO } from "@edgecart/contract";
 
 function adjustment(
   amount: number,

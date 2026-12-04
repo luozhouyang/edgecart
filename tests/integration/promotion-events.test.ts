@@ -12,7 +12,7 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
-import type { CreatePromotionRequest } from "../../packages/commerce-sales/src/promotion/promotions.ts";
+import type { CreatePromotionRequest } from "@edgecart/contract";
 
 let db: CommerceDatabase;
 let storeId = "";

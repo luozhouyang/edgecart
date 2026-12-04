@@ -1,12 +1,5 @@
-import type {
-  PluginInstallationDTO,
-  PluginReleaseDTO,
-} from "@edgecart/commerce-core";
-import type {
-  PluginHook,
-  PluginManifest,
-  PluginSettings,
-} from "@edgecart/plugin-sdk";
+import type { PluginInstallationDTO, PluginReleaseDTO, PluginSettings } from "@edgecart/contract";
+import type { PluginHook, PluginManifest } from "@edgecart/plugin-sdk";
 
 /**
  * Wire contract between the app/outbox workers and the plugin kernel.

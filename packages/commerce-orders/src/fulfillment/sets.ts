@@ -14,15 +14,8 @@ import {
   optionalString,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  FulfillmentSetDTO,
-  GeoZone,
-  Metadata,
-  ServiceZoneDTO,
-  ShippingProfileDTO,
-  ShippingOptionTypeDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { FulfillmentSetDTO, GeoZone, Metadata, ServiceZoneDTO, ShippingProfileDTO, ShippingOptionTypeDTO, CreateFulfillmentSetRequest, CreateServiceZoneRequest, CreateShippingProfileRequest, CreateShippingOptionTypeRequest } from "@edgecart/contract";
 import { and, eq, isNull, asc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
@@ -34,35 +27,9 @@ import {
 } from "./_shared";
 
 /** Raw body of `POST /fulfillment-sets`. */
-export interface CreateFulfillmentSetRequest {
-  name?: string;
-  type?: string;
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /service-zones`. */
-export interface CreateServiceZoneRequest {
-  name?: string;
-  fulfillment_set_id?: string;
-  geo_zones?: GeoZone[];
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /shipping-profiles`. */
-export interface CreateShippingProfileRequest {
-  name?: string;
-  type?: string;
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /shipping-option-types`. */
-export interface CreateShippingOptionTypeRequest {
-  label?: string;
-  code?: string;
-  description?: string;
-  metadata?: Metadata;
-}
-
 // ---------------------------------------------------------------------------
 // fulfillment sets / service zones / profiles / option types
 // ---------------------------------------------------------------------------

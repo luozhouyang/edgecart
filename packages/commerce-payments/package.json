@@ -15,6 +15,7 @@
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/commerce-observability": "workspace:*",
     "@edgecart/commerce-orders": "workspace:*",
+    "@edgecart/contract": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {

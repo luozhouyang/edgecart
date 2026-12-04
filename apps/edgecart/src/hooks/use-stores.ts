@@ -1,7 +1,8 @@
 import useSWRMutation from "swr/mutation";
 
 import { useStoreStore } from "@/stores/use-store-store";
-import type { Store, UpdateStoreRequest } from "@/types/store";
+import type { Store } from "@/types/store";
+import type { UpdateStoreRequest } from "@edgecart/contract";
 
 interface UpdateStoreArg {
   id: string;

@@ -1,8 +1,6 @@
 import { PluginBlockError, isSafeBlockUrl, jsonByteLength } from "./blocks";
-import type {
-  PluginHookResultValue,
-  PluginSettings,
-} from "@edgecart/plugin-sdk";
+import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
+import type { PluginSettings } from "@edgecart/contract";
 
 /**
  * Admin console blocks.

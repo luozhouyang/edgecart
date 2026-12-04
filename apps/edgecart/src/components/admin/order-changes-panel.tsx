@@ -1,13 +1,7 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
-import type {
-  OrderChangeDTO,
-  OrderClaimDTO,
-  OrderDTO,
-  OrderExchangeDTO,
-  OrderReturnDTO,
-} from "@edgecart/commerce";
+import type { OrderChangeDTO, OrderClaimDTO, OrderDTO, OrderExchangeDTO, OrderReturnDTO } from "@edgecart/contract";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";

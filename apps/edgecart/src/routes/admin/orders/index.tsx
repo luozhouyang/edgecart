@@ -1,12 +1,10 @@
 import { useAdminOrders } from "@/hooks/use-admin-orders";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
+import { isOrderStatus } from "@/lib/order-status";
 import { formatMoney } from "@/lib/storefront/money";
-import {
-  ORDER_FULFILLMENT_STATUSES,
-  ORDER_PAYMENT_STATUSES,
-  ORDER_STATUSES,
-} from "@edgecart/commerce";
+import { ORDER_FULFILLMENT_STATUSES, ORDER_PAYMENT_STATUSES, ORDER_STATUSES } from "@edgecart/commerce";
+import type { OrderStatus } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PackageOpen } from "lucide-react";
 import { useState } from "react";
@@ -40,7 +38,7 @@ function StatusBadge({ value }: { value: string }) {
 
 function OrdersPage() {
   const { currentStore } = useCurrentStore();
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<OrderStatus | "">("");
   const [paymentStatus, setPaymentStatus] = useState("");
   const [fulfillmentStatus, setFulfillmentStatus] = useState("");
   const [page, setPage] = useState(0);
@@ -81,7 +79,8 @@ function OrdersPage() {
           <select
             value={status}
             onChange={(event) => {
-              setStatus(event.target.value);
+              const value = event.target.value;
+              setStatus(value === "" || isOrderStatus(value) ? value : "");
               setPage(0);
             }}
             className="h-8 rounded-md border bg-transparent px-2 text-sm"

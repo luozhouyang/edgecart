@@ -1,15 +1,10 @@
 import { useState } from "react";
 import useSWR from "swr";
 
-import type {
-  HostCartAdjustment,
-  MerchantRuleSetDTO,
-} from "@edgecart/commerce";
-import type {
-  MerchantRuleDocumentInput,
-  MerchantRuleInput,
-} from "@edgecart/merchant-rules";
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import type { HostCartAdjustment } from "@edgecart/contract";
+import type { MerchantRuleSetDTO } from "@edgecart/contract";
+import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 
 export interface MerchantRuleSetListResponse {
   rule_sets: MerchantRuleSetDTO[];

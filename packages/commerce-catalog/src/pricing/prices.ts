@@ -14,7 +14,8 @@ import {
   requiredString,
   optionalString,
 } from "@edgecart/commerce-core";
-import type { PriceDTO, CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { PriceDTO, PriceRuleRequest, CreatePriceRequest, UpdatePriceRequest } from "@edgecart/contract";
 import { eq, and, isNull, asc, like, count, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -22,7 +23,6 @@ import { loadPriceRules, parseOptionalInteger } from "./_shared";
 import type { ParsedRule } from "./_shared";
 import { getPriceListById } from "./price-lists";
 import { parsePriceRules } from "./rules";
-import type { PriceRuleRequest } from "./rules";
 import { assertRequestObject } from "../_request";
 
 export interface PriceListResult {
@@ -402,27 +402,7 @@ export async function loadPricesForVariantIds(
 }
 
 /** API body of `POST /variants/:id/prices`. Untrusted fields, all optional. */
-export interface CreatePriceRequest {
-  currency_code?: string;
-  amount?: number;
-  title?: string;
-  price_list_id?: string;
-  min_quantity?: number;
-  max_quantity?: number;
-  rules?: PriceRuleRequest[] | null;
-}
-
 /** API body of `POST /prices/:id`. Untrusted fields, all optional. */
-export interface UpdatePriceRequest {
-  currency_code?: string;
-  amount?: number;
-  title?: string | null;
-  price_list_id?: string | null;
-  min_quantity?: number | null;
-  max_quantity?: number | null;
-  rules?: PriceRuleRequest[] | null;
-}
-
 interface CreatePriceInput {
   currencyCode: string;
   amount: number;

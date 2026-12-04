@@ -14,13 +14,8 @@ import {
   salesChannel,
   store,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  ListParams,
-  CommerceDatabase,
-  SalesChannelDTO,
-  SalesChannelRow,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, SalesChannelRow } from "@edgecart/commerce-core";
+import type { Metadata, SalesChannelDTO, CreateSalesChannelRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface SalesChannelListResult {
@@ -29,13 +24,6 @@ export interface SalesChannelListResult {
 }
 
 /** Raw sales channel create payload; untrusted, so every field is optional. */
-export interface CreateSalesChannelRequest {
-  name?: string;
-  description?: string;
-  is_disabled?: boolean;
-  metadata?: Metadata;
-}
-
 export async function listSalesChannelsForStore(
   db: CommerceDatabase,
   storeId: string,

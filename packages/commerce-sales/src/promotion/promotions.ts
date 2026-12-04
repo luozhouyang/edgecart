@@ -24,18 +24,8 @@ import {
   PROMOTION_RULE_OPERATORS,
   outboxEvent,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  PromotionDTO,
-  PromotionStatus,
-  PromotionRuleDTO,
-  PromotionType,
-  ApplicationMethodType,
-  ApplicationTargetType,
-  ApplicationAllocation,
-  PromotionRuleOperator,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { PromotionStatus, PromotionType, ApplicationMethodType, ApplicationTargetType, ApplicationAllocation, PromotionRuleOperator, Metadata, PromotionDTO, PromotionRuleDTO, ApplicationMethodRequest, PromotionRuleRequest, CreatePromotionRequest, UpdatePromotionRequest, AddPromotionToCartRequest } from "@edgecart/contract";
 import { eq, isNull, and, asc } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadPromotionChildren } from "./_shared";
@@ -554,59 +544,10 @@ async function getCartRow(
 }
 
 /** Raw application method payload; untrusted, so every field is optional. */
-export interface ApplicationMethodRequest {
-  type?: ApplicationMethodType;
-  target_type?: ApplicationTargetType;
-  value?: number;
-  currency_code?: string;
-  max_quantity?: number;
-  buy_rules_min_quantity?: number;
-  apply_to_quantity?: number;
-  allocation?: ApplicationAllocation;
-  target_selection_strategy?: string;
-  metadata?: Metadata;
-}
-
 /** Raw promotion rule payload; untrusted, so every field is optional. */
-export interface PromotionRuleRequest {
-  attribute?: string;
-  operator?: PromotionRuleOperator;
-  values?: (string | number)[];
-  metadata?: Metadata;
-}
-
 /** Raw promotion create payload; untrusted, so every field is optional. */
-export interface CreatePromotionRequest {
-  code?: string;
-  is_automatic?: boolean;
-  is_tax_inclusive?: boolean;
-  limit?: number;
-  type?: PromotionType;
-  status?: PromotionStatus;
-  campaign_id?: string;
-  metadata?: Metadata;
-  application_method?: ApplicationMethodRequest;
-  rules?: PromotionRuleRequest[];
-}
-
 /** Raw promotion update payload; untrusted, so every field is optional. */
-export interface UpdatePromotionRequest {
-  code?: string;
-  is_automatic?: boolean;
-  is_tax_inclusive?: boolean;
-  limit?: number | null;
-  type?: PromotionType;
-  status?: PromotionStatus;
-  campaign_id?: string | null;
-  metadata?: Metadata;
-  application_method?: ApplicationMethodRequest;
-}
-
 /** Raw add-promotion-to-cart payload; untrusted, so the field is optional. */
-export interface AddPromotionToCartRequest {
-  code?: string;
-}
-
 interface ParsedApplicationMethod {
   type: ApplicationMethodType;
   targetType: ApplicationTargetType;

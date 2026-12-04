@@ -40,7 +40,8 @@ export interface AdminRequestOptions {
 }
 
 export interface AdminApiClientOptions {
-  storeId: string;
+  /** Omitted for session-only endpoints such as store bootstrap. */
+  storeId?: string;
   /** Defaults to `/api`; pass an absolute origin/api base for non-browser use. */
   apiBaseUrl?: string;
   fetch?: typeof fetch;
@@ -129,8 +130,10 @@ export function createAdminRequest(
       Accept: "application/json",
       ...(await resolveHeaders(options.headers)),
       ...(requestOptions.headers ?? {}),
-      "x-store-id": options.storeId,
     };
+    if (options.storeId) {
+      headers["x-store-id"] = options.storeId;
+    }
 
     const method =
       requestOptions.method ??
@@ -204,7 +207,7 @@ export async function uploadAdminImage(
       method: "POST",
       headers: {
         ...(await resolveHeaders(options.headers)),
-        "x-store-id": options.storeId,
+        ...(options.storeId ? { "x-store-id": options.storeId } : {}),
         "Content-Type": file.type,
       },
       credentials: options.credentials,

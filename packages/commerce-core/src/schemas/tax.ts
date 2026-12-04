@@ -8,7 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type { Metadata, TaxRateRuleReference } from "@edgecart/contract";
 
 /**
  * Tax module (Medusa v2 field semantics).
@@ -24,9 +24,12 @@ export const TAX_RATE_RULE_REFERENCES = [
   "product_type",
   "variant",
   "shipping_option",
-] as const;
-export type TaxRateRuleReference =
-  (typeof TAX_RATE_RULE_REFERENCES)[number];
+] as const satisfies readonly TaxRateRuleReference[];
+
+type AssertNever<T extends never> = T;
+type _TaxRateRuleReferencesCovered = AssertNever<
+  Exclude<TaxRateRuleReference, (typeof TAX_RATE_RULE_REFERENCES)[number]>
+>;
 
 export const taxRegion = sqliteTable(
   "tax_region",

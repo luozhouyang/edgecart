@@ -1,43 +1,9 @@
 import type { InferSelectModel } from "drizzle-orm";
+import type { AuditLogDTO, OutboxEventDTO } from "@edgecart/contract";
 import type { auditLog, outboxEvent } from "../schemas/observability";
-import type { Metadata } from "../common/metadata";
 
 export type AuditLogRow = InferSelectModel<typeof auditLog>;
 export type OutboxEventRow = InferSelectModel<typeof outboxEvent>;
-
-export interface AuditLogDTO {
-  id: string;
-  store_id: string | null;
-  actor_id: string | null;
-  actor_type: string | null;
-  method: string;
-  path: string;
-  resource: string | null;
-  resource_id: string | null;
-  status_code: number;
-  request_id: string | null;
-  ip: string | null;
-  user_agent: string | null;
-  metadata: Metadata;
-  created_at: string;
-}
-
-export interface OutboxEventDTO {
-  id: string;
-  store_id: string;
-  event_type: string;
-  aggregate_type: string;
-  aggregate_id: string;
-  payload: Metadata;
-  status: string;
-  attempts: number;
-  available_at: string;
-  processed_at: string | null;
-  error: string | null;
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
 
 export function toAuditLogDTO(row: AuditLogRow): AuditLogDTO {
   return {

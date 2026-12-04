@@ -3,22 +3,8 @@ import assert from "node:assert/strict";
 
 import { inChunks, CommerceError } from "../../packages/commerce-core/src/index.ts";
 
-import {
-  SUPPORTED_RULE_ATTRIBUTES,
-  choosePrice,
-  evaluatePriceListRule,
-  evaluatePriceListRules,
-  evaluatePriceRule,
-  evaluatePriceRules,
-  isPriceListActiveAt,
-  parsePriceListRuleValues,
-  parsePriceListRules,
-  parsePriceRules,
-  type PriceCandidate,
-  type PriceListRulesObjectRequest,
-  type PriceRuleEvaluationContext,
-  type PriceRuleInput,
-} from "../../packages/commerce-catalog/src/index.ts";
+import { SUPPORTED_RULE_ATTRIBUTES, choosePrice, evaluatePriceListRule, evaluatePriceListRules, evaluatePriceRule, evaluatePriceRules, isPriceListActiveAt, parsePriceListRuleValues, parsePriceListRules, parsePriceRules, type PriceCandidate, type PriceRuleEvaluationContext, type PriceRuleInput } from "../../packages/commerce-catalog/src/index.ts";
+import type { PriceListRulesObjectRequest } from "@edgecart/contract";
 
 function isInvalidDataError(error: Error): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";

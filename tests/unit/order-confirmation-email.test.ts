@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { renderOrderConfirmationEmail } from "../../apps/edgecart/src/lib/emails/order-confirmation";
-import type { OrderDTO } from "../../packages/commerce/src/index.ts";
+import type { OrderDTO } from "@edgecart/contract";
 
 function buildOrder(overrides: Partial<OrderDTO> = {}): OrderDTO {
   return {

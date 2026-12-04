@@ -5,12 +5,7 @@ import {
   useStorefront,
 } from "@/components/storefront/storefront-provider";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
-import type {
-  StorefrontCollectionResponse,
-  StorefrontOrderResponse,
-  StorefrontProviders,
-  StorefrontShippingOptionsResponse,
-} from "@/lib/storefront/api";
+import type { StorefrontProviders } from "@/lib/storefront/api";
 import { findActivePaymentSession } from "@/lib/storefront/api";
 import {
   clearCheckoutState,
@@ -26,11 +21,7 @@ import {
   storeOrderToken,
 } from "@/lib/storefront/session";
 import { getStripe, isStripeKey } from "@/lib/storefront/stripe";
-import type {
-  CartDTO,
-  PaymentCollectionDTO,
-  ShippingOptionDTO,
-} from "@edgecart/commerce";
+import type { CartDTO, PaymentCollectionDTO, ShippingOptionDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronLeft, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -92,7 +83,7 @@ function CheckoutPage() {
     updateCart,
     selectShippingOption,
   } = useStorefrontCart();
-  const { config, request, currencyCode } = useStorefront();
+  const { config, api, currencyCode } = useStorefront();
   const storeHandle = config.store.handle;
 
   const [step, setStep] = useState<Step>("details");
@@ -116,7 +107,7 @@ function CheckoutPage() {
 
   const { data: providers } = useSWR<StorefrontProviders>(
     "storefront-providers",
-    () => request<StorefrontProviders>("/store/payment-providers"),
+    () => api.paymentProviders.get(),
     { revalidateOnFocus: false }
   );
   const stripeKey =
@@ -148,22 +139,19 @@ function CheckoutPage() {
 
   const loadShippingOptions = useCallback(
     async (cartIdToUse: string) => {
-      const response = await request<StorefrontShippingOptionsResponse>(
-        `/store/shipping-options?cart_id=${encodeURIComponent(cartIdToUse)}`
-      );
-      setShippingOptions(response.shipping_options);
+      const options = await api.shippingOptions.list({
+        cart_id: cartIdToUse,
+      });
+      setShippingOptions(options);
       setSelectedOptionId((current) => {
-        if (
-          current &&
-          response.shipping_options.some((option) => option.id === current)
-        ) {
+        if (current && options.some((option) => option.id === current)) {
           return current;
         }
-        return response.shipping_options[0]?.id ?? null;
+        return options[0]?.id ?? null;
       });
-      return response.shipping_options;
+      return options;
     },
-    [request]
+    [api]
   );
 
   const finalizeOrder = useCallback(
@@ -177,11 +165,9 @@ function CheckoutPage() {
       let current: PaymentCollectionDTO | null = null;
       if (params.sessionIdToAuthorize) {
         try {
-          const response = await request<StorefrontCollectionResponse>(
-            `/store/payment-sessions/${params.sessionIdToAuthorize}/authorize`,
-            { method: "POST" }
+          current = await api.paymentCollections.sessions.authorize(
+            params.sessionIdToAuthorize
           );
-          current = response.payment_collection;
         } catch (err) {
           const status = (err as { status?: number } | null)?.status;
           // 409 means the intent is not authorized yet (async method or
@@ -199,10 +185,9 @@ function CheckoutPage() {
         let authorized = false;
         for (let attempt = 0; attempt < 40; attempt += 1) {
           if (!current) {
-            const response = await request<StorefrontCollectionResponse>(
-              `/store/payment-collections/${params.collectionIdToUse}`
+            current = await api.paymentCollections.get(
+              params.collectionIdToUse
             );
-            current = response.payment_collection;
           }
           if (
             current.authorized_amount >= total ||
@@ -229,23 +214,19 @@ function CheckoutPage() {
         }
       }
 
-      const order = await request<StorefrontOrderResponse>(
-        `/store/carts/${params.cartIdToUse}/complete`,
-        {
-          body: {},
-          idempotencyKey: getCheckoutIdempotencyKey(params.cartIdToUse),
-        }
-      );
+      const order = await api.carts.complete(params.cartIdToUse, {
+        idempotencyKey: getCheckoutIdempotencyKey(params.cartIdToUse),
+      });
 
-      if (order.order.guest_token) {
-        storeOrderToken(order.order.id, order.order.guest_token);
+      if (order.guest_token) {
+        storeOrderToken(order.id, order.guest_token);
       }
       clearCheckoutIdempotencyKey(params.cartIdToUse);
       clearCheckoutState(params.cartIdToUse);
       clearStoredCartId(storeHandle);
-      window.location.assign(`/order/${order.order.id}`);
+      window.location.assign(`/order/${order.id}`);
     },
-    [cart?.total, request, storeHandle]
+    [api, cart?.total, storeHandle]
   );
 
   // Resume after a redirect-based payment method returns to this page.
@@ -350,12 +331,11 @@ function CheckoutPage() {
       return;
     }
 
-    const collected = await request<StorefrontCollectionResponse>(
-      "/store/payment-collections",
-      { body: { cart_id: cartToPay.id } }
-    );
+    const collected = await api.paymentCollections.create({
+      cart_id: cartToPay.id,
+    });
 
-    let nextCollection = collected.payment_collection;
+    let nextCollection = collected;
 
     // Already authorized (for example the webhook landed while the page was
     // reloading, or the user pressed back after a successful confirmation):
@@ -387,11 +367,11 @@ function CheckoutPage() {
         return;
       }
 
-      const created = await request<StorefrontCollectionResponse>(
-        `/store/payment-collections/${nextCollection.id}/sessions`,
-        { body: { provider_id: "stripe" } }
+      const created = await api.paymentCollections.sessions.create(
+        nextCollection.id,
+        { provider_id: "stripe" }
       );
-      nextCollection = created.payment_collection;
+      nextCollection = created;
       active = findActivePaymentSession(nextCollection);
     }
 

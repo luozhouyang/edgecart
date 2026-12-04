@@ -1,73 +1,24 @@
 import type { InferSelectModel } from "drizzle-orm";
 import type {
+  PriceDTO,
+  PriceListDTO,
+  PriceListRuleDTO,
+  PriceRuleDTO,
+  PriceSetDTO,
+} from "@edgecart/contract";
+import type {
   price,
   priceList,
   priceListRule,
   priceRule,
   priceSet,
 } from "../schemas/pricing";
-import type {
-  PriceListStatus,
-  PriceListType,
-  PriceRuleOperator,
-} from "../schemas/pricing";
-import type { Metadata } from "../common/metadata";
 
 export type PriceRow = InferSelectModel<typeof price>;
 export type PriceRuleRow = InferSelectModel<typeof priceRule>;
 export type PriceListRow = InferSelectModel<typeof priceList>;
 export type PriceListRuleRow = InferSelectModel<typeof priceListRule>;
 export type PriceSetRow = InferSelectModel<typeof priceSet>;
-
-export interface PriceRuleDTO {
-  id: string;
-  attribute: string;
-  value: string;
-  operator: PriceRuleOperator;
-  priority: number;
-}
-
-export interface PriceDTO {
-  id: string;
-  price_set_id: string;
-  price_list_id: string | null;
-  title: string | null;
-  currency_code: string;
-  /** Integer minor units (USD 20.50 -> 2050). */
-  amount: number;
-  min_quantity: number | null;
-  max_quantity: number | null;
-  rules_count: number;
-  rules: PriceRuleDTO[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PriceListRuleDTO {
-  id: string;
-  attribute: string;
-  value: string[];
-}
-
-export interface PriceListDTO {
-  id: string;
-  title: string;
-  description: string | null;
-  status: PriceListStatus;
-  type: PriceListType;
-  starts_at: string | null;
-  ends_at: string | null;
-  rules_count: number;
-  rules: PriceListRuleDTO[];
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PriceSetDTO {
-  id: string;
-  prices: PriceDTO[];
-}
 
 function iso(value: Date | null): string | null {
   return value ? value.toISOString() : null;

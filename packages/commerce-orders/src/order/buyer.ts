@@ -1,5 +1,6 @@
 import { order, CommerceError, customer } from "@edgecart/commerce-core";
-import type { CommerceDatabase, OrderDTO } from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, isNull } from "drizzle-orm";
 import { loadOrderDTOs, getOrderById } from "./reads";

@@ -13,12 +13,8 @@ import {
   toProductCollectionDTO,
   productCollection,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  ListParams,
-  CommerceDatabase,
-  ProductCollectionDTO,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import type { Metadata, ProductCollectionDTO, CreateCollectionRequest, UpdateCollectionRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface CollectionListResult {
@@ -265,21 +261,7 @@ async function resolveCollectionHandle(
 }
 
 /** API body of `POST /collections`. All fields are untrusted and optional. */
-export interface CreateCollectionRequest {
-  title?: string;
-  handle?: string;
-  external_id?: string;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /collections/:id`. All fields are untrusted and optional. */
-export interface UpdateCollectionRequest {
-  title?: string;
-  handle?: string;
-  external_id?: string | null;
-  metadata?: Metadata;
-}
-
 function parseCreateCollectionInput(input: CreateCollectionRequest): {
   title: string;
   handle?: string;

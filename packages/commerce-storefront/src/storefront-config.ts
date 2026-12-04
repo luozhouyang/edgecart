@@ -15,38 +15,13 @@ import {
   storeLocale,
   storeMember,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, RegionDTO } from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { StorefrontConfig } from "@edgecart/contract";
 
 import { createApiKeyForStore } from "@edgecart/commerce-sales";
 import { listStorefrontRegions } from "./storefront";
 
-export interface StorefrontConfig {
-  store: {
-    id: string;
-    name: string;
-    handle: string;
-    description: string | null;
-    logo_url: string | null;
-  };
-  default_region: RegionDTO | null;
-  /**
-   * The store's default currency. Used for display before a region exists,
-   * so a fresh store priced in EUR is not formatted as USD.
-   */
-  default_currency_code: string | null;
-  /**
-   * Locale codes configured for the store. Empty means the storefront has no
-   * locale switcher and reads translations only when a locale header is sent.
-   */
-  supported_locales: string[];
-  /**
-   * The store's publishable API key. Publishable keys are public by design
-   * (they identify the sales channels a storefront may read), so returning
-   * them from an unauthenticated bootstrap route is safe. Secret keys are
-   * never stored in a readable form and never appear here.
-   */
-  publishable_key: string | null;
-}
+export type { StorefrontConfig };
 
 export type DeploymentStoreRow = typeof store.$inferSelect;
 

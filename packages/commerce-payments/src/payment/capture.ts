@@ -9,12 +9,8 @@ import {
   isUniqueViolation,
   optionalString,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  PaymentProviderOptions,
-  PaymentCollectionDTO,
-  ProviderData,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { PaymentCollectionDTO, ProviderData, CapturePaymentRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, sql, or } from "drizzle-orm";
@@ -28,12 +24,8 @@ import {
   resolveOrderId,
   orderPaymentStatusSql,
 } from "./_shared";
-import type { AmountRequest } from "./_shared";
 import { getPaymentCollectionForStore } from "./sessions";
 
-export interface CapturePaymentRequest extends AmountRequest {
-  idempotency_key?: string;
-}
 
 export async function capturePaymentForStore(
   db: CommerceDatabase,

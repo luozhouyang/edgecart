@@ -22,14 +22,8 @@ import {
   storeCurrency,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  CommerceDatabase,
-  ProductCategoryDTO,
-  ProductCollectionDTO,
-  ProductDTO,
-  RegionDTO,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import type { ProductCategoryDTO, ProductCollectionDTO, ProductDTO, RegionDTO } from "@edgecart/contract";
 
 import {
   getProductById,

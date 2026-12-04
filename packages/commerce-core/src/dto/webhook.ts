@@ -1,41 +1,15 @@
 import type { InferSelectModel } from "drizzle-orm";
 import type {
+  WebhookDeliveryDTO,
+  WebhookEndpointDTO,
+} from "@edgecart/contract";
+import type {
   webhookDelivery,
   webhookEndpoint,
 } from "../schemas/webhook";
-import type { WebhookDeliveryStatus } from "../schemas/webhook";
 
 export type WebhookEndpointRow = InferSelectModel<typeof webhookEndpoint>;
 export type WebhookDeliveryRow = InferSelectModel<typeof webhookDelivery>;
-
-export interface WebhookEndpointDTO {
-  id: string;
-  url: string;
-  description: string | null;
-  events: string[];
-  active: boolean;
-  /** Last four secret characters; the full secret is returned once. */
-  secret_redacted: string;
-  /** Present only on create and secret rotation responses. */
-  secret?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WebhookDeliveryDTO {
-  id: string;
-  endpoint_id: string;
-  event_id: string;
-  event_type: string;
-  status: WebhookDeliveryStatus;
-  attempts: number;
-  next_attempt_at: string;
-  last_attempt_at: string | null;
-  response_status: number | null;
-  error: string | null;
-  delivered_at: string | null;
-  created_at: string;
-}
 
 export function redactWebhookSecret(secret: string): string {
   return `whsec_...${secret.slice(-4)}`;

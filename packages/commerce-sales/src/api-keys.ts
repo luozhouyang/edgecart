@@ -24,13 +24,8 @@ import {
   salesChannel,
   store,
 } from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  CommerceDatabase,
-  ApiKeyCreatedDTO,
-  ApiKeyDTO,
-  ApiKeyType,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import type { ApiKeyCreatedDTO, ApiKeyDTO, ApiKeyType, CreateApiKeyRequest } from "@edgecart/contract";
 
 import { assertSalesChannelsForStore, ensureDefaultSalesChannel } from "./sales-channels";
 import { assertRequestObject } from "./_request";
@@ -41,12 +36,6 @@ export interface ApiKeyListResult {
 }
 
 /** Raw API key create payload; untrusted, so every field is optional. */
-export interface CreateApiKeyRequest {
-  title?: string;
-  type?: ApiKeyType;
-  sales_channel_ids?: string[];
-}
-
 export interface AuthenticatedPublishableKey {
   apiKeyId: string;
   storeId: string;

@@ -2,7 +2,7 @@ import {
   isSecretLikeSettingName,
   type SettingField,
 } from "@edgecart/plugin-blocks";
-import type { PluginSettings } from "@edgecart/commerce-core";
+import type { PluginSettings } from "@edgecart/contract";
 
 /**
  * Secret settings are encrypted at rest with AES-256-GCM. The envelope names

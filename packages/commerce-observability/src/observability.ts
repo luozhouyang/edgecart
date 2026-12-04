@@ -20,15 +20,8 @@ import {
   auditLog,
   outboxEvent,
 } from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  CommerceDatabase,
-  AuditLogDTO,
-  OutboxEventDTO,
-  OutboxEventRow,
-  OutboxStatus,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, OutboxEventRow, OutboxStatus } from "@edgecart/commerce-core";
+import type { AuditLogDTO, OutboxEventDTO, Metadata } from "@edgecart/contract";
 
 export interface AuditLogListResult {
   auditLogs: AuditLogDTO[];

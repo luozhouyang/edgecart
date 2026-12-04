@@ -8,12 +8,8 @@ import {
   pluginRelease,
   type CommerceDatabase,
 } from "../../packages/commerce-core/src/index.ts";
-import {
-  parsePluginManifest,
-  type PluginHookResultValue,
-  type PluginManifest,
-  type PluginSettings,
-} from "../../packages/plugin-sdk/src/index.ts";
+import { parsePluginManifest, type PluginHookResultValue, type PluginManifest } from "../../packages/plugin-sdk/src/index.ts";
+import type { PluginSettings } from "@edgecart/contract";
 import {
   REDACTED_SETTING_VALUE,
   redactSettingsValues,

@@ -12,7 +12,7 @@ import worker, {
   type OutboxWorkerEnv,
 } from "../../apps/edgecart/workers/outbox/src/index.ts";
 import { resetDatabase } from "./helpers";
-import type { Metadata, MetadataValue } from "../../packages/commerce/src/index.ts";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 
 /**
  * The outbox worker runs against the real bindings: queue handlers go through

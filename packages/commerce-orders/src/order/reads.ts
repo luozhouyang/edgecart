@@ -18,14 +18,8 @@ import {
   toOrderDTO,
   toOrderSummaryDTO,
 } from "@edgecart/commerce-core";
-import type {
-  OrderDTO,
-  CommerceDatabase,
-  ListParams,
-  OrderRow,
-  OrderSummaryRow,
-  OrderTotalsDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams, OrderRow, OrderSummaryRow } from "@edgecart/commerce-core";
+import type { OrderDTO, OrderTotalsDTO } from "@edgecart/contract";
 import { eq, isNull, and, like, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 

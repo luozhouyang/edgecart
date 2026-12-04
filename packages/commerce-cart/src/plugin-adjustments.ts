@@ -1,12 +1,5 @@
-import {
-  CommerceError,
-  computeAggregateTotals,
-  computeAmountTotals,
-  type CartAdjustmentDTO,
-  type CartDTO,
-  type CartLineItemDTO,
-  type CartShippingMethodDTO,
-} from "@edgecart/commerce-core";
+import { CommerceError, computeAggregateTotals, computeAmountTotals } from "@edgecart/commerce-core";
+import type { CartAdjustmentDTO, CartDTO, CartLineItemDTO, CartShippingMethodDTO, HostCartAdjustment, HostCartAdjustmentKind } from "@edgecart/contract";
 
 /**
  * Adjustment shape a plugin may return from `cart:calculate`. The kernel
@@ -19,17 +12,7 @@ export const HOST_CART_ADJUSTMENT_KINDS = [
   "line_discount",
   "order_discount",
   "shipping_discount",
-] as const;
-export type HostCartAdjustmentKind =
-  (typeof HOST_CART_ADJUSTMENT_KINDS)[number];
-
-export interface HostCartAdjustment {
-  kind: HostCartAdjustmentKind;
-  targetId?: string;
-  code?: string;
-  message?: string;
-  amount: { currency: string; minorUnits: number };
-}
+] as const satisfies readonly HostCartAdjustmentKind[];
 
 function invalid(message: string): never {
   throw new CommerceError("invalid_data", message);

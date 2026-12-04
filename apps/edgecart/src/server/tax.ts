@@ -2,24 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createTaxRateForStore,
-    createTaxRateRuleForStore,
-    createTaxRegionForStore,
-    type CreateTaxRateRequest,
-    type CreateTaxRateRuleRequest,
-    type CreateTaxRegionRequest,
-    deletedResponse,
-    deleteTaxRateForStore,
-    deleteTaxRateRuleForStore,
-    deleteTaxRegionForStore,
-    entityResponse,
-    getTaxRateForStore,
-    getTaxRegionForStore,
-    listTaxRateRulesForStore,
-    listTaxRatesForStore,
-    listTaxRegionsForStore,
-} from "@edgecart/commerce";
+import { createTaxRateForStore, createTaxRateRuleForStore, createTaxRegionForStore, deletedResponse, deleteTaxRateForStore, deleteTaxRateRuleForStore, deleteTaxRegionForStore, entityResponse, getTaxRateForStore, getTaxRegionForStore, listTaxRateRulesForStore, listTaxRatesForStore, listTaxRegionsForStore } from "@edgecart/commerce";
+import type { CreateTaxRateRequest, CreateTaxRateRuleRequest, CreateTaxRegionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

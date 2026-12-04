@@ -8,9 +8,9 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { ProductStatus, Metadata } from "@edgecart/contract";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
 
 /**
  * Catalog schema (Medusa v2 field semantics, D1 physical types).
@@ -20,13 +20,18 @@ import type { Metadata } from "../common/metadata";
  * - Soft delete: `deleted_at` is epoch ms; unique indexes are partial.
  */
 
+
 export const PRODUCT_STATUSES = [
   "draft",
   "proposed",
   "published",
   "rejected",
-] as const;
-export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+] as const satisfies readonly ProductStatus[];
+
+type AssertNever<T extends never> = T;
+type _ProductStatusesCovered = AssertNever<
+  Exclude<ProductStatus, (typeof PRODUCT_STATUSES)[number]>
+>;
 
 export const productType = sqliteTable(
   "product_type",

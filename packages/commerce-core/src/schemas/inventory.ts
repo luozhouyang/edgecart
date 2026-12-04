@@ -10,7 +10,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { productVariant } from "./catalog";
 import { store } from "./store";
-import type { Metadata } from "../common/metadata";
+import type { Metadata } from "@edgecart/contract";
 
 /**
  * Inventory module (Medusa v2 field semantics).

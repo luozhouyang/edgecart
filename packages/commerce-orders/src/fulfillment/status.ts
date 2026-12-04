@@ -6,12 +6,8 @@ import {
   reservationItem,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  MetadataValue,
-  OrderFulfillmentStatus,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, OrderFulfillmentStatus } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, isNull } from "drizzle-orm";
 
 export type InventoryAllocation = {

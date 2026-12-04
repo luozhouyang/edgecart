@@ -12,11 +12,7 @@ import {
     type PaymentWebhookVerificationInput,
 } from "@edgecart/commerce";
 import Stripe from "stripe";
-import type {
-    Metadata,
-    MetadataValue,
-    PaymentWebhookData,
-} from "@edgecart/commerce";
+import type { Metadata, MetadataValue, PaymentWebhookData } from "@edgecart/contract";
 
 function stringValue(value: MetadataValue | null | undefined): string | null {
     return typeof value === "string" && value.length > 0 ? value : null;

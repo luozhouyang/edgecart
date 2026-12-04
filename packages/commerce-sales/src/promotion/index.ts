@@ -16,10 +16,6 @@ export {
   getCampaignForStore,
   deleteCampaignForStore,
 } from "./campaigns";
-export type {
-  CampaignBudgetRequest,
-  CreateCampaignRequest,
-} from "./campaigns";
 export {
   createPromotionForStore,
   listPromotionsForStore,
@@ -31,13 +27,6 @@ export {
   deletePromotionRuleForStore,
   addPromotionToCartForStore,
   removePromotionFromCartForStore,
-} from "./promotions";
-export type {
-  ApplicationMethodRequest,
-  PromotionRuleRequest,
-  CreatePromotionRequest,
-  UpdatePromotionRequest,
-  AddPromotionToCartRequest,
 } from "./promotions";
 export {
   TARGET_SELECTION_STRATEGIES,

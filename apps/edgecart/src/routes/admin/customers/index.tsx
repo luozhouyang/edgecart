@@ -1,8 +1,8 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { CustomerDTO, CustomerGroupDTO } from "@edgecart/commerce";
+import type { CustomerDTO, CustomerGroupDTO } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Trash2, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";

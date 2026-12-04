@@ -2,36 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    createInventoryItemForStore,
-    createReservationForStore,
-    createStockLocationForStore,
-    type CreateInventoryItemRequest,
-    type CreateReservationRequest,
-    type CreateStockLocationRequest,
-    deletedResponse,
-    deleteInventoryItemForStore,
-    deleteReservationForStore,
-    deleteStockLocationForStore,
-    entityResponse,
-    getInventoryItemById,
-    getReservationById,
-    getStockLocationById,
-    type InventoryLevelRequest,
-    linkVariantInventoryItem,
-    listInventoryItemsForStore,
-    listReservationsForStore,
-    listResponse,
-    listStockLocationsForStore,
-    parseListParams,
-    setInventoryLevelForItem,
-    unlinkVariantInventoryItem,
-    type UpdateInventoryItemRequest,
-    type UpdateStockLocationRequest,
-    updateInventoryItemForStore,
-    updateStockLocationForStore,
-    type VariantInventoryLinkRequest,
-} from "@edgecart/commerce";
+import { createInventoryItemForStore, createReservationForStore, createStockLocationForStore, deletedResponse, deleteInventoryItemForStore, deleteReservationForStore, deleteStockLocationForStore, entityResponse, getInventoryItemById, getReservationById, getStockLocationById, linkVariantInventoryItem, listInventoryItemsForStore, listReservationsForStore, listResponse, listStockLocationsForStore, parseListParams, setInventoryLevelForItem, unlinkVariantInventoryItem, updateInventoryItemForStore, updateStockLocationForStore } from "@edgecart/commerce";
+import type { CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, VariantInventoryLinkRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

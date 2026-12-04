@@ -25,13 +25,8 @@ import {
   reservationItem,
   errorMatchesConstraint,
 } from "@edgecart/commerce-core";
-import type {
-  PaymentProviderOptions,
-  CommerceDatabase,
-  CartDTO,
-  OrderDTO,
-  OrderTotalsDTO,
-} from "@edgecart/commerce-core";
+import type { PaymentProviderOptions, CommerceDatabase } from "@edgecart/commerce-core";
+import type { CartDTO, OrderDTO, OrderTotalsDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";

@@ -1,4 +1,4 @@
-import type { MetadataValue } from "@edgecart/commerce-core";
+import type { MetadataValue } from "@edgecart/contract";
 import {
   MARKETPLACE_CONTRACT_VERSION,
   MARKETPLACE_MAX_BUNDLE_BYTES,

@@ -27,14 +27,8 @@ import {
   customer,
   customerAddress,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  ListParams,
-  CommerceDatabase,
-  CustomerAddressDTO,
-  CustomerAddressRow,
-  CustomerDTO,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase, CustomerAddressRow } from "@edgecart/commerce-core";
+import type { Metadata, CustomerAddressDTO, CustomerDTO, CustomerAddressRequest, CreateCustomerRequest, UpdateCustomerRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface CustomerListResult {
@@ -43,49 +37,8 @@ export interface CustomerListResult {
 }
 
 /** Raw customer address payload; untrusted, so every field is optional. */
-export interface CustomerAddressRequest {
-  address_name?: string | null;
-  is_default_shipping?: boolean;
-  is_default_billing?: boolean;
-  company?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  address_1?: string | null;
-  address_2?: string | null;
-  city?: string | null;
-  country_code?: string | null;
-  province?: string | null;
-  postal_code?: string | null;
-  phone?: string | null;
-  metadata?: Metadata;
-}
-
 /** Raw customer create payload; untrusted, so every field is optional. */
-export interface CreateCustomerRequest {
-  company_name?: string;
-  first_name?: string;
-  last_name?: string;
-  email?: string;
-  phone?: string;
-  has_account?: boolean;
-  created_by?: string;
-  auth_user_id?: string;
-  metadata?: Metadata;
-  addresses?: CustomerAddressRequest[];
-}
-
 /** Raw customer update payload; untrusted, so every field is optional. */
-export interface UpdateCustomerRequest {
-  company_name?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  email?: string | null;
-  phone?: string | null;
-  has_account?: boolean;
-  auth_user_id?: string | null;
-  metadata?: Metadata;
-}
-
 /**
  * Resolves the buyer record linked to a Better Auth user inside one store.
  * Used by storefront middleware to derive cart/order ownership from the

@@ -12,16 +12,8 @@ import {
   order,
   idempotencyKey,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  MetadataValue,
-  OrderPaymentStatus,
-  CartLineItemDTO,
-  OrderDTO,
-  CartAddressDTO,
-  CartShippingMethodDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, OrderPaymentStatus } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue, CartLineItemDTO, OrderDTO, CartAddressDTO, CartShippingMethodDTO } from "@edgecart/contract";
 import { and, eq, inArray, isNull, desc, sql } from "drizzle-orm";
 import { loadOrderDTOs } from "./reads";
 

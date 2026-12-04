@@ -1,10 +1,7 @@
 import { getDb } from "@/server/db";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    assertStoreMembership,
-    CommerceError,
-    type StoreRole,
-} from "@edgecart/commerce";
+import { assertStoreMembership, CommerceError } from "@edgecart/commerce";
+import type { StoreRole } from "@edgecart/contract";
 import { createMiddleware } from "hono/factory";
 
 export type StoreSource = "param" | "header";

@@ -1,25 +1,18 @@
-import {
-  CommerceError,
-  type CartDTO,
-  type CartLineItemDTO,
-  type LineDiscountPercentAction,
-  type MerchantRule,
-  type MerchantRuleAction,
-  type MerchantRuleConditions,
-  type MerchantRuleDocument,
-} from "@edgecart/commerce-core";
-import type { HostCartAdjustment } from "@edgecart/commerce-cart";
-
-export type {
-  BlockCheckoutAction,
+import { CommerceError } from "@edgecart/commerce-core";
+import type {
+  CartDTO,
+  CartLineItemDTO,
+  HostCartAdjustment,
   LineDiscountPercentAction,
   MerchantRule,
   MerchantRuleAction,
+  MerchantRuleActionInput,
   MerchantRuleConditions,
+  MerchantRuleConditionsInput,
   MerchantRuleDocument,
-  OrderDiscountAmountAction,
-  OrderDiscountPercentAction,
-} from "@edgecart/commerce-core";
+  MerchantRuleDocumentInput,
+  MerchantRuleInput,
+} from "@edgecart/contract";
 
 /**
  * Merchant rule DSL (P5).
@@ -57,41 +50,9 @@ export interface ParsedMerchantRuleDocument extends MerchantRuleDocument {
  * validated at runtime; objects are otherwise shaped like {@link
  * MerchantRuleDocument}.
  */
-export interface MerchantRuleDocumentInput {
-  rules?: MerchantRuleInput[];
-}
-
 /** Untrusted rule input; every field is optional. */
-export interface MerchantRuleInput {
-  id?: string;
-  name?: string;
-  enabled?: boolean;
-  when?: MerchantRuleConditionsInput;
-  then?: MerchantRuleActionInput;
-}
-
 /** Untrusted `when` input; every field is optional. */
-export interface MerchantRuleConditionsInput {
-  currency_code?: string;
-  subtotal_min?: number;
-  subtotal_max?: number;
-  item_count_min?: number;
-  item_count_max?: number;
-  product_ids?: string[];
-  variant_ids?: string[];
-}
-
 /** Untrusted `then` input; every field is optional. */
-export interface MerchantRuleActionInput {
-  type?: string;
-  percent?: number;
-  amount_minor?: number;
-  code?: string;
-  product_ids?: string[];
-  variant_ids?: string[];
-  reason?: string;
-}
-
 export interface MerchantRuleDrop {
   ruleId: string;
   reason: string;

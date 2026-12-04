@@ -2,31 +2,8 @@ import { readJson } from "@/server/http";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    CommerceError,
-    PROMOTION_STATUSES,
-    createCampaignForStore,
-    createPromotionForStore,
-    createPromotionRuleForStore,
-    deletedResponse,
-    deleteCampaignForStore,
-    deletePromotionForStore,
-    deletePromotionRuleForStore,
-    entityResponse,
-    getCampaignForStore,
-    getPromotionForStore,
-    listCampaignsForStore,
-    listPromotionsForStore,
-    type AddPromotionToCartRequest,
-    type ApplicationMethodRequest,
-    type CampaignBudgetRequest,
-    type CreateCampaignRequest,
-    type CreatePromotionRequest,
-    type PromotionRuleRequest,
-    type PromotionStatus,
-    type UpdatePromotionRequest,
-    updatePromotionForStore,
-} from "@edgecart/commerce";
+import { CommerceError, PROMOTION_STATUSES, createCampaignForStore, createPromotionForStore, createPromotionRuleForStore, deletedResponse, deleteCampaignForStore, deletePromotionForStore, deletePromotionRuleForStore, entityResponse, getCampaignForStore, getPromotionForStore, listCampaignsForStore, listPromotionsForStore, updatePromotionForStore } from "@edgecart/commerce";
+import type { AddPromotionToCartRequest, ApplicationMethodRequest, CampaignBudgetRequest, CreateCampaignRequest, CreatePromotionRequest, PromotionRuleRequest, PromotionStatus, UpdatePromotionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

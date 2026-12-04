@@ -1,15 +1,11 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useAdminProduct } from "@/hooks/use-admin-products";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
+import { isProductStatus } from "@/lib/product-status";
 import { formatMoney } from "@/lib/storefront/money";
-import {
-  PRODUCT_STATUSES,
-  type InventoryItemDTO,
-  type ProductCategoryDTO,
-  type ProductCollectionDTO,
-  type ProductDTO,
-} from "@edgecart/commerce";
+import { PRODUCT_STATUSES } from "@edgecart/commerce";
+import type { InventoryItemDTO, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductStatus } from "@edgecart/contract";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -25,7 +21,7 @@ interface ProductFormState {
   subtitle: string;
   description: string;
   handle: string;
-  status: string;
+  status: ProductStatus;
   thumbnail: string;
   tags: string;
   collectionId: string;
@@ -50,7 +46,7 @@ function ProductEditorPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const { currentStore, currentStoreId } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { request, api } = useAdminRequest();
   const { product, error, isLoading, mutate } = useAdminProduct(id);
   const [form, setForm] = useState<ProductFormState | null>(null);
   const [images, setImages] = useState<{ url: string; rank: number }[]>([]);
@@ -119,13 +115,15 @@ function ProductEditorPage() {
     setImages(product.images.map(({ url, rank }) => ({ url, rank })));
   }, [product?.id, product?.updated_at]);
 
-  if (!currentStoreId) {
+  if (!currentStoreId || !api) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
         Select a store to edit its products.
       </div>
     );
   }
+
+  const productApi = api.products;
 
   if (isLoading) {
     return <div className="p-8 text-sm text-muted-foreground">Loading…</div>;
@@ -159,25 +157,23 @@ function ProductEditorPage() {
     setMessage(null);
     setFormError(null);
     try {
-      await request!<{ product: ProductDTO }>(`/products/${id}`, {
-        body: {
-          title: form.title,
-          subtitle: form.subtitle || null,
-          description: form.description || null,
-          handle: form.handle,
-          status: form.status,
-          thumbnail: form.thumbnail || null,
-          tags: form.tags
-            .split(",")
-            .map((tag) => tag.trim())
-            .filter(Boolean),
-          category_ids: form.categoryIds,
-          collection_id: form.collectionId || null,
-          images: images.map((image, index) => ({
-            url: image.url,
-            rank: index,
-          })),
-        },
+      await productApi.update(id, {
+        title: form.title,
+        subtitle: form.subtitle || null,
+        description: form.description || null,
+        handle: form.handle,
+        status: form.status,
+        thumbnail: form.thumbnail || null,
+        tags: form.tags
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+        category_ids: form.categoryIds,
+        collection_id: form.collectionId || null,
+        images: images.map((image, index) => ({
+          url: image.url,
+          rank: index,
+        })),
       });
       await mutate();
       setMessage("Product saved.");
@@ -225,19 +221,14 @@ function ProductEditorPage() {
     setAddingVariant(true);
     setFormError(null);
     try {
-      const created = await request!<{ variant: { id: string } }>(
-        `/products/${id}/variants`,
-        {
-          body: {
-            title: variantTitle.trim(),
-            ...(variantSku.trim() ? { sku: variantSku.trim() } : {}),
-          },
-        }
-      );
+      const created = await productApi.variants.create(id, {
+        title: variantTitle.trim(),
+        ...(variantSku.trim() ? { sku: variantSku.trim() } : {}),
+      });
       if (amount !== null) {
         try {
           await request!(
-            `/products/${id}/variants/${created.variant.id}/prices`,
+            `/products/${id}/variants/${created.id}/prices`,
             {
               body: {
                 currency_code:
@@ -335,9 +326,7 @@ function ProductEditorPage() {
     if (!window.confirm("Delete this variant?")) return;
     setFormError(null);
     try {
-      await request!(`/products/${id}/variants/${variantId}`, {
-        method: "DELETE",
-      });
+      await productApi.variants.delete(id, variantId);
       await mutate();
     } catch (cause) {
       setFormError(adminErrorMessage(cause));
@@ -347,7 +336,7 @@ function ProductEditorPage() {
   async function removeProduct() {
     if (!window.confirm("Delete this product? This is a soft delete.")) return;
     try {
-      await request!(`/products/${id}`, { method: "DELETE" });
+      await productApi.delete(id);
       navigate({ to: "/admin/products" });
     } catch (cause) {
       setFormError(adminErrorMessage(cause));
@@ -427,9 +416,12 @@ function ProductEditorPage() {
               <span className="text-muted-foreground">Status</span>
               <select
                 value={form.status}
-                onChange={(event) =>
-                  setForm({ ...form, status: event.target.value })
-                }
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isProductStatus(value)) {
+                    setForm({ ...form, status: value });
+                  }
+                }}
                 className="h-9 rounded-md border bg-transparent px-2"
               >
                 {PRODUCT_STATUSES.map((value) => (

@@ -1,4 +1,5 @@
-import type { CommerceDatabase, StoreRole } from "@edgecart/commerce";
+import type { CommerceDatabase } from "@edgecart/commerce";
+import type { StoreRole } from "@edgecart/contract";
 import type { Session, User } from "better-auth";
 
 export type BetterAuthSession = {

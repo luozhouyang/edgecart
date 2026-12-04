@@ -1,36 +1,20 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
-import type { ProductDTO } from "@edgecart/commerce";
+import { useAdminRequest } from "@/hooks/use-admin-request";
+import type { ProductListQuery, ProductDTO, ProductListResponse } from "@edgecart/contract";
 import useSWR from "swr";
 
-export interface AdminProductListResponse {
-  products: ProductDTO[];
-  count: number;
-  offset: number;
-  limit: number;
-}
-
-export interface AdminProductResponse {
-  product: ProductDTO;
-}
-
-export function useAdminProducts(query: {
-  q?: string;
-  status?: string;
-  limit?: number;
-  offset?: number;
-}) {
-  const { storeId, request } = useAdminRequest();
-  const search = new URLSearchParams();
-  search.set("limit", String(query.limit ?? 20));
-  search.set("offset", String(query.offset ?? 0));
-  if (query.q) search.set("q", query.q);
-  if (query.status) search.set("status", query.status);
-  const key = search.toString();
+export function useAdminProducts(query: ProductListQuery) {
+  const { storeId, api } = useAdminRequest();
+  const key = JSON.stringify(query);
 
   const { data, error, isLoading, mutate } =
-    useSWR<AdminProductListResponse>(
-      storeId ? ["admin-products", storeId, key] : null,
-      () => request!<AdminProductListResponse>(`/products?${key}`),
+    useSWR<ProductListResponse>(
+      storeId && api ? ["admin-products", storeId, key] : null,
+      () => {
+        if (!api) {
+          throw new Error("Select a store before loading products");
+        }
+        return api.products.list(query);
+      },
       { revalidateOnFocus: false }
     );
 
@@ -38,11 +22,17 @@ export function useAdminProducts(query: {
 }
 
 export function useAdminProduct(productId: string | null) {
-  const { storeId, request } = useAdminRequest();
-  const { data, error, isLoading, mutate } = useSWR<AdminProductResponse>(
-    storeId && productId ? ["admin-product", storeId, productId] : null,
-    () => request!<AdminProductResponse>(`/products/${productId}`),
+  const { storeId, api } = useAdminRequest();
+  const { data, error, isLoading, mutate } = useSWR<ProductDTO>(
+    storeId && api && productId ? ["admin-product", storeId, productId] : null,
+    () => {
+      if (!api || !productId) {
+        throw new Error("Select a product before loading it");
+      }
+      return api.products.get(productId);
+    },
     { revalidateOnFocus: false }
   );
-  return { product: data?.product ?? null, error, isLoading, mutate };
+
+  return { product: data ?? null, error, isLoading, mutate };
 }

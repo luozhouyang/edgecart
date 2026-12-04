@@ -106,7 +106,7 @@ Client packages:
 
 ```text
 admin-api             framework-agnostic Admin API request client + image upload
-store-api             storefront request client + config bootstrap
+storefront-api        storefront request client + config bootstrap
 marketplace-contract  manifest/trust/signature, attestation and revocation contract
 marketplace-api       marketplace instance API client built on the contract
 ```

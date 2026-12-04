@@ -13,15 +13,8 @@ import {
   optionalString,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  PaymentProviderOptions,
-  PaymentCollectionDTO,
-  PaymentSessionRow,
-  PaymentCollectionRow,
-  Metadata,
-  ProviderData,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions, PaymentSessionRow, PaymentCollectionRow } from "@edgecart/commerce-core";
+import type { PaymentCollectionDTO, Metadata, ProviderData, CreatePaymentCollectionRequest, CreatePaymentSessionRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, isNull, inArray, sql } from "drizzle-orm";
@@ -35,19 +28,6 @@ import {
   paymentTargetIsTerminal,
 } from "./_shared";
 import { loadCollectionDTO } from "./reads";
-
-export interface CreatePaymentCollectionRequest {
-  cart_id?: string;
-  order_id?: string;
-  metadata?: Metadata;
-}
-
-export interface CreatePaymentSessionRequest {
-  provider_id?: string;
-  data?: ProviderData;
-  context?: ProviderData;
-  metadata?: Metadata;
-}
 
 export async function createPaymentCollectionForStore(
   db: CommerceDatabase,

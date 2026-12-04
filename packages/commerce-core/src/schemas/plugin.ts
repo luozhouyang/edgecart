@@ -8,15 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type {
-  AuditData,
-  PluginEventData,
-  PluginManifestDocument,
-  PluginSettings,
-  PluginStorageData,
-} from "../common/data";
-import type { MerchantRule } from "../common/merchant-rules";
-import type { Metadata, MetadataValue } from "../common/metadata";
+import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
 
 /**
  * Plugin control plane.

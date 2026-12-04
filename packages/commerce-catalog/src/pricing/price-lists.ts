@@ -14,24 +14,14 @@ import {
   PRICE_LIST_TYPES,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  PriceListDTO,
-  PriceListStatus,
-  PriceListType,
-  CommerceDatabase,
-  ListParams,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { PriceListDTO, PriceListStatus, PriceListType, Metadata, PriceListRuleRequest, PriceListRulesObjectRequest, CreatePriceListRequest, UpdatePriceListRequest } from "@edgecart/contract";
 import { eq, isNull, like, and, count, asc, desc, ne } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadPriceListRules } from "./_shared";
 import type { ParsedPriceListRule } from "./_shared";
 import { parsePriceListRules } from "./rules";
-import type {
-  PriceListRuleRequest,
-  PriceListRulesObjectRequest,
-} from "./rules";
 import { assertRequestObject } from "../_request";
 
 export interface PriceListListResult {
@@ -313,29 +303,7 @@ export async function deletePriceListForStore(
 }
 
 /** API body of `POST /price-lists`. All fields are untrusted and optional. */
-export interface CreatePriceListRequest {
-  title?: string;
-  description?: string;
-  status?: PriceListStatus;
-  type?: PriceListType;
-  starts_at?: string;
-  ends_at?: string;
-  metadata?: Metadata;
-  rules?: PriceListRuleRequest[] | PriceListRulesObjectRequest | null;
-}
-
 /** API body of `POST /price-lists/:id`. All fields are untrusted and optional. */
-export interface UpdatePriceListRequest {
-  title?: string;
-  description?: string | null;
-  status?: PriceListStatus;
-  type?: PriceListType;
-  starts_at?: string | null;
-  ends_at?: string | null;
-  metadata?: Metadata;
-  rules?: PriceListRuleRequest[] | PriceListRulesObjectRequest | null;
-}
-
 interface CreatePriceListInput {
   title: string;
   description?: string;

@@ -3,10 +3,8 @@ import { CommerceError } from "../common/errors";
 import { appliedRowCount } from "../common/rows";
 import type { CommerceDatabase } from "../db";
 import type { PaymentCollectionRow } from "../dto/payment";
-import {
-  paymentSession,
-  type PaymentSessionStatus,
-} from "../schemas/payment";
+import { paymentSession } from "../schemas/payment";
+import type { PaymentSessionStatus } from "@edgecart/contract";
 import type { PaymentProviderOptions } from "./payment-provider";
 
 const ACTIVE_SESSION_STATUSES: PaymentSessionStatus[] = [

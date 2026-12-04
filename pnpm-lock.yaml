@@ -41,6 +41,9 @@ importers:
       '@edgecart/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@edgecart/merchant-rules':
         specifier: workspace:*
         version: link:../../packages/merchant-rules
@@ -56,9 +59,9 @@ importers:
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      '@edgecart/store-api':
+      '@edgecart/storefront-api':
         specifier: workspace:*
-        version: link:../../packages/store-api
+        version: link:../../packages/storefront-api
       '@react-email/render':
         specifier: ^1.4.0
         version: 1.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -183,6 +186,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../../packages/commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@edgecart/plugin-blocks':
         specifier: workspace:*
         version: link:../../packages/plugin-blocks
@@ -210,6 +216,10 @@ importers:
         version: 4.167.0(@cloudflare/workers-types@5.20261124.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1)))
 
   packages/admin-api:
+    dependencies:
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261123.1
@@ -266,6 +276,9 @@ importers:
       '@edgecart/commerce-sales':
         specifier: workspace:*
         version: link:../commerce-sales
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -282,6 +295,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -295,6 +311,9 @@ importers:
 
   packages/commerce-core:
     dependencies:
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       decimal.js:
         specifier: ^10.4.3
         version: 10.6.0
@@ -317,6 +336,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -345,6 +367,9 @@ importers:
       '@edgecart/commerce-sales':
         specifier: workspace:*
         version: link:../commerce-sales
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -367,6 +392,9 @@ importers:
       '@edgecart/commerce-observability':
         specifier: workspace:*
         version: link:../commerce-observability
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -392,6 +420,9 @@ importers:
       '@edgecart/commerce-orders':
         specifier: workspace:*
         version: link:../commerce-orders
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -408,6 +439,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -430,6 +464,9 @@ importers:
       '@edgecart/commerce-sales':
         specifier: workspace:*
         version: link:../commerce-sales
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -441,11 +478,20 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  packages/contract:
+    devDependencies:
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   packages/marketplace-api:
     dependencies:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@edgecart/marketplace-contract':
         specifier: workspace:*
         version: link:../marketplace-contract
@@ -462,6 +508,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -481,6 +530,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@cloudflare/workers-types@5.20261124.1)(@prisma/client@5.22.0(prisma@5.22.0))(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@13.2.0)(kysely@0.29.9)(pg@8.16.3)(postgres@3.4.7)(prisma@5.22.0)
@@ -494,6 +546,9 @@ importers:
 
   packages/plugin-blocks:
     dependencies:
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -523,6 +578,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@edgecart/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -548,6 +606,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@edgecart/plugin-blocks':
         specifier: workspace:*
         version: link:../plugin-blocks
@@ -566,6 +627,10 @@ importers:
         version: 5.9.3
 
   packages/plugin-sdk:
+    dependencies:
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261123.1
@@ -574,11 +639,11 @@ importers:
         specifier: ^5
         version: 5.9.3
 
-  packages/store-api:
+  packages/storefront-api:
     dependencies:
-      '@edgecart/commerce-core':
+      '@edgecart/contract':
         specifier: workspace:*
-        version: link:../commerce-core
+        version: link:../contract
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261123.1

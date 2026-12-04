@@ -2,21 +2,8 @@ import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 
-import {
-  CommerceError,
-  addCartShippingMethod,
-  addLineItemToCart,
-  completeCartForStore,
-  createCartForStore,
-  errorBody,
-  getCartForStore,
-  isCommerceError,
-  merchantRuleSet,
-  order,
-  updateCartForStore,
-  type CommerceDatabase,
-  type CartDTO,
-} from "../../packages/commerce/src/index.ts";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, completeCartForStore, createCartForStore, errorBody, getCartForStore, isCommerceError, merchantRuleSet, order, updateCartForStore, type CommerceDatabase } from "../../packages/commerce/src/index.ts";
+import type { CartDTO } from "@edgecart/contract";
 import app from "../../apps/edgecart/src/server/app.ts";
 import { router as merchantRulesRouter } from "../../apps/edgecart/src/server/merchant-rules.ts";
 import {

@@ -28,14 +28,8 @@ import {
   regionCountry,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
-import type {
-  ListParams,
-  Iso3166Country,
-  Metadata,
-  CommerceDatabase,
-  RegionCountryRow,
-  RegionDTO,
-} from "@edgecart/commerce-core";
+import type { ListParams, Iso3166Country, CommerceDatabase, RegionCountryRow } from "@edgecart/commerce-core";
+import type { Metadata, RegionDTO, CreateRegionRequest, UpdateRegionRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface RegionListResult {
@@ -60,23 +54,7 @@ export interface UpdateRegionInput {
 }
 
 /** Raw region create payload; untrusted, so every field is optional. */
-export interface CreateRegionRequest {
-  name?: string;
-  currency_code?: string;
-  automatic_taxes?: boolean;
-  countries?: string[];
-  metadata?: Metadata;
-}
-
 /** Raw region update payload; untrusted, so every field is optional. */
-export interface UpdateRegionRequest {
-  name?: string;
-  currency_code?: string;
-  automatic_taxes?: boolean;
-  countries?: string[];
-  metadata?: Metadata;
-}
-
 export async function listRegionsForStore(
   db: CommerceDatabase,
   storeId: string,

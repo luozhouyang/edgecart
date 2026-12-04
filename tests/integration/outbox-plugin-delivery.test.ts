@@ -21,7 +21,7 @@ import {
   type ActionHookRpcResult,
 } from "../../packages/plugin-runtime/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
-import type { Metadata, MetadataValue } from "../../packages/commerce/src/index.ts";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 
 /** One kernel call plus the event payload parsed back out of its JSON. */
 type KernelCall = ActionHookInvocationInput & { payload: Metadata };

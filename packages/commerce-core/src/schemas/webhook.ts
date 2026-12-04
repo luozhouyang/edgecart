@@ -6,17 +6,19 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { WebhookDeliveryStatus, WebhookPayload, Metadata } from "@edgecart/contract";
 import { store } from "./store";
-import type { WebhookPayload } from "../common/data";
-import type { Metadata } from "../common/metadata";
 
 export const WEBHOOK_DELIVERY_STATUSES = [
   "pending",
   "delivered",
   "failed",
-] as const;
-export type WebhookDeliveryStatus =
-  (typeof WEBHOOK_DELIVERY_STATUSES)[number];
+] as const satisfies readonly WebhookDeliveryStatus[];
+
+type AssertNever<T extends never> = T;
+type _WebhookDeliveryStatusesCovered = AssertNever<
+  Exclude<WebhookDeliveryStatus, (typeof WEBHOOK_DELIVERY_STATUSES)[number]>
+>;
 
 export const webhookEndpoint = sqliteTable(
   "webhook_endpoint",

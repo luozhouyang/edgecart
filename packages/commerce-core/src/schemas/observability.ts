@@ -6,8 +6,7 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type { WebhookPayload } from "../common/data";
-import type { Metadata } from "../common/metadata";
+import type { WebhookPayload, Metadata } from "@edgecart/contract";
 
 /**
  * Audit + transactional outbox. Audit rows intentionally have no FK to

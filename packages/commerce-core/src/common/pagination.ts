@@ -1,4 +1,10 @@
+import type {
+  DeletedResponse,
+  EntityResponse,
+  ListResponse,
+} from "@edgecart/contract";
 import { CommerceError } from "./errors";
+
 
 export interface SortOrder {
   field: string;
@@ -95,25 +101,25 @@ export function listResponse<
   rows: T[],
   count: number,
   params: Pick<ListParams, "limit" | "offset">
-): { [P in K]: T[] } & { count: number; offset: number; limit: number } {
+): ListResponse<K, T> {
   return {
     [key]: rows,
     count,
     offset: params.offset,
     limit: params.limit,
-  } as { [P in K]: T[] } & { count: number; offset: number; limit: number };
+  } as ListResponse<K, T>;
 }
 
 export function entityResponse<K extends string, T>(
   key: K,
   entity: T
-): { [P in K]: T } {
-  return { [key]: entity } as { [P in K]: T };
+): EntityResponse<K, T> {
+  return { [key]: entity } as EntityResponse<K, T>;
 }
 
 export function deletedResponse(
   id: string,
   object: string
-): { id: string; object: string; deleted: true } {
+): DeletedResponse {
   return { id, object, deleted: true };
 }

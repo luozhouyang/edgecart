@@ -6,7 +6,7 @@ import {
   chunk,
   inChunks,
 } from "../../packages/commerce-core/src/index.ts";
-import type { RefundStatus } from "../../packages/commerce-core/src/index.ts";
+import type { RefundStatus } from "@edgecart/contract";
 
 import { resetDatabase } from "./helpers";
 

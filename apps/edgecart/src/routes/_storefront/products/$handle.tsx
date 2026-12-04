@@ -4,9 +4,8 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
-import type { StorefrontProductList } from "@/lib/storefront/api";
 import { formatMoney } from "@/lib/storefront/money";
-import type { ProductDTO, ProductVariantDTO } from "@edgecart/commerce";
+import type { ProductDTO, ProductVariantDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Check, ChevronLeft, ImageOff, ShoppingBag } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -35,7 +34,7 @@ function variantPrice(
 
 function ProductDetailPage() {
   const { handle } = Route.useParams();
-  const { config, request, currencyCode, locale } = useStorefront();
+  const { config, api, currencyCode, locale } = useStorefront();
   const { addItem } = useStorefrontCart();
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
     null
@@ -47,17 +46,14 @@ function ProductDetailPage() {
 
   const regionId = config.default_region?.id;
 
-  const { data, error: loadError, isLoading } = useSWR<StorefrontProductList>(
+  const { data, error: loadError, isLoading } = useSWR(
     ["storefront-product", handle, regionId, locale],
-    () => {
-      const query = new URLSearchParams({ handle, limit: "1" });
-      if (regionId) {
-        query.set("region_id", regionId);
-      }
-      return request<StorefrontProductList>(
-        `/store/products?${query.toString()}`
-      );
-    },
+    () =>
+      api.products.list({
+        handle,
+        limit: 1,
+        region_id: regionId,
+      }),
     { revalidateOnFocus: false }
   );
 

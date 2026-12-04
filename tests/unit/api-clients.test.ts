@@ -1,15 +1,17 @@
-import type { MetadataValue } from "../../packages/commerce-core/src/index.ts";
+import type { MetadataValue } from "@edgecart/contract";
 import { describe, expect, test } from "vitest";
 
 import {
   AdminApiError,
+  createAdminApi,
   createAdminRequest,
   uploadAdminImage,
 } from "../../packages/admin-api/src/index.ts";
 import {
+  createStorefrontApi,
   createStorefrontRequest,
   fetchStorefrontConfig,
-} from "../../packages/store-api/src/index.ts";
+} from "../../packages/storefront-api/src/index.ts";
 import {
   MarketplaceApi,
   MarketplaceApiError,
@@ -118,9 +120,178 @@ describe("admin-api", () => {
     expect(fake.calls[0].init?.body).toBe(file);
     expect(headersOf(fake.calls[0].init)["content-type"]).toBe("image/png");
   });
+
+  test("resource client builds paths and unwraps envelopes", async () => {
+    const fake = fakeFetch((url, init) => {
+      if (url.includes("?")) {
+        return jsonResponse({ products: [], count: 0, offset: 20, limit: 10 });
+      }
+      if (init?.method === "DELETE") {
+        return jsonResponse({ id: "prod_1", object: "product", deleted: true });
+      }
+      if (url.endsWith("/variants")) {
+        return jsonResponse({ variant: { id: "variant_1" } });
+      }
+      return jsonResponse({ product: { id: "prod_1" } });
+    });
+    const api = createAdminApi({
+      storeId: "store_1",
+      apiBaseUrl: "https://shop.test/api",
+      fetch: fake.fetch,
+    });
+
+    await expect(
+      api.products.list({ q: "cap", status: "draft", limit: 10, offset: 20 })
+    ).resolves.toMatchObject({ count: 0, offset: 20, limit: 10 });
+    expect(fake.calls[0].input).toBe(
+      "https://shop.test/api/products?q=cap&status=draft&limit=10&offset=20"
+    );
+
+    await expect(api.products.get("prod_1")).resolves.toEqual({ id: "prod_1" });
+    expect(fake.calls[1].input).toBe(
+      "https://shop.test/api/products/prod_1"
+    );
+
+    await expect(
+      api.products.create({ title: "Cap" })
+    ).resolves.toEqual({ id: "prod_1" });
+    expect(fake.calls[2].input).toBe("https://shop.test/api/products");
+    expect(fake.calls[2].init?.method).toBe("POST");
+    expect(fake.calls[2].init?.body).toBe(JSON.stringify({ title: "Cap" }));
+
+    await expect(
+      api.products.update("prod_1", { title: "Cap" })
+    ).resolves.toEqual({ id: "prod_1" });
+    expect(fake.calls[3].input).toBe(
+      "https://shop.test/api/products/prod_1"
+    );
+
+    await expect(api.products.delete("prod_1")).resolves.toEqual({
+      id: "prod_1",
+      object: "product",
+      deleted: true,
+    });
+    expect(fake.calls[4].init?.method).toBe("DELETE");
+
+    await expect(
+      api.products.variants.create("prod_1", { title: "Default" })
+    ).resolves.toEqual({ id: "variant_1" });
+    expect(fake.calls[5].input).toBe(
+      "https://shop.test/api/products/prod_1/variants"
+    );
+  });
+
+  test("order, fulfillment and payment resources", async () => {
+    const fake = fakeFetch((url, init) => {
+      if (url.includes("/orders?")) {
+        return jsonResponse({ orders: [], count: 0, offset: 0, limit: 10 });
+      }
+      if (url.endsWith("/orders/ord_1/cancel")) {
+        return jsonResponse({ order: { id: "ord_1", status: "canceled" } });
+      }
+      if (
+        url.endsWith("/orders/ord_1/fulfillments") &&
+        init?.method === "POST"
+      ) {
+        return jsonResponse({ fulfillment: { id: "ful_1" } });
+      }
+      if (url.endsWith("/orders/ord_1/fulfillments")) {
+        return jsonResponse({ fulfillments: [{ id: "ful_1" }] });
+      }
+      if (url.endsWith("/orders/ord_1")) {
+        return jsonResponse({ order: { id: "ord_1" } });
+      }
+      if (url.endsWith("/fulfillments/ful_1/ship")) {
+        return jsonResponse({ fulfillment: { id: "ful_1", status: "shipped" } });
+      }
+      if (url.includes("/payment-collections?")) {
+        return jsonResponse({
+          payment_collections: [{ id: "pc_1" }],
+          count: 1,
+          offset: 0,
+          limit: 1,
+        });
+      }
+      if (url.endsWith("/payments/pay_1/capture")) {
+        return jsonResponse({ payment_collection: { id: "pc_1" } });
+      }
+      return jsonResponse({});
+    });
+    const api = createAdminApi({
+      storeId: "store_1",
+      apiBaseUrl: "https://shop.test/api",
+      fetch: fake.fetch,
+    });
+
+    await expect(
+      api.orders.list({
+        status: "pending",
+        payment_status: "authorized",
+        limit: 10,
+      })
+    ).resolves.toMatchObject({ count: 0 });
+    expect(fake.calls[0].input).toBe(
+      "https://shop.test/api/orders?status=pending&payment_status=authorized&limit=10"
+    );
+
+    await expect(api.orders.get("ord_1")).resolves.toEqual({ id: "ord_1" });
+    expect(fake.calls[1].input).toBe("https://shop.test/api/orders/ord_1");
+
+    await expect(api.orders.cancel("ord_1")).resolves.toMatchObject({
+      status: "canceled",
+    });
+    expect(fake.calls[2].input).toBe(
+      "https://shop.test/api/orders/ord_1/cancel"
+    );
+
+    await expect(api.orders.fulfillments.list("ord_1")).resolves.toEqual([
+      { id: "ful_1" },
+    ]);
+    expect(fake.calls[3].input).toBe(
+      "https://shop.test/api/orders/ord_1/fulfillments"
+    );
+
+    await expect(
+      api.orders.fulfillments.create("ord_1", {
+        items: [{ id: "item_1", quantity: 1 }],
+      })
+    ).resolves.toEqual({ id: "ful_1" });
+    expect(fake.calls[4].input).toBe(
+      "https://shop.test/api/orders/ord_1/fulfillments"
+    );
+    expect(fake.calls[4].init?.method).toBe("POST");
+
+    await expect(
+      api.fulfillments.ship("ful_1", { tracking_numbers: ["TRACK"] })
+    ).resolves.toMatchObject({ status: "shipped" });
+    expect(fake.calls[5].input).toBe(
+      "https://shop.test/api/fulfillments/ful_1/ship"
+    );
+
+    const collections = await api.paymentCollections.list({
+      order_id: "ord_1",
+      limit: 1,
+    });
+    expect(collections.payment_collections[0]).toEqual({ id: "pc_1" });
+    expect(fake.calls[6].input).toBe(
+      "https://shop.test/api/payment-collections?order_id=ord_1&limit=1"
+    );
+
+    await expect(
+      api.payments.capture(
+        "pay_1",
+        { amount: 1000 },
+        { idempotencyKey: "idem_1" }
+      )
+    ).resolves.toEqual({ id: "pc_1" });
+    expect(fake.calls[7].input).toBe(
+      "https://shop.test/api/payments/pay_1/capture"
+    );
+    expect(headersOf(fake.calls[7].init)["idempotency-key"]).toBe("idem_1");
+  });
 });
 
-describe("store-api", () => {
+describe("storefront-api", () => {
   test("sends the publishable key and supports a custom api base", async () => {
     const fake = fakeFetch(() => jsonResponse({ products: [], count: 0 }));
     const request = createStorefrontRequest("pk_test", {
@@ -159,6 +330,82 @@ describe("store-api", () => {
     expect(headersOf(fake.calls[0].init)["x-publishable-api-key"]).toBe(
       undefined
     );
+  });
+
+  test("resource client builds paths and unwraps envelopes", async () => {
+    const fake = fakeFetch((url, init) => {
+      if (url.includes("/store/products?")) {
+        return jsonResponse({
+          products: [],
+          count: 0,
+          offset: 0,
+          limit: 10,
+        });
+      }
+      if (
+        url.endsWith("/store/carts/cart_1/line-items") &&
+        init?.method === "POST"
+      ) {
+        return jsonResponse({ cart: { id: "cart_1" } });
+      }
+      if (url.endsWith("/store/carts/cart_1/complete")) {
+        return jsonResponse({ order: { id: "ord_1" } });
+      }
+      if (url.endsWith("/store/payment-providers")) {
+        return jsonResponse({
+          payment_providers: [{ id: "manual" }],
+          publishable_key: null,
+        });
+      }
+      if (url.includes("/store/shipping-options?")) {
+        return jsonResponse({ shipping_options: [{ id: "so_1" }] });
+      }
+      return jsonResponse({ customer: null });
+    });
+    const api = createStorefrontApi({
+      publishableKey: "pk_test",
+      apiBaseUrl: "https://shop.test/api",
+      fetch: fake.fetch,
+    });
+
+    await expect(
+      api.products.list({ q: "cap", limit: 10 })
+    ).resolves.toMatchObject({ count: 0 });
+    expect(fake.calls[0].input).toBe(
+      "https://shop.test/api/store/products?q=cap&limit=10"
+    );
+    expect(headersOf(fake.calls[0].init)["x-publishable-api-key"]).toBe(
+      "pk_test"
+    );
+
+    await expect(
+      api.carts.lineItems.add("cart_1", { variant_id: "var_1", quantity: 2 })
+    ).resolves.toEqual({ id: "cart_1" });
+    expect(fake.calls[1].input).toBe(
+      "https://shop.test/api/store/carts/cart_1/line-items"
+    );
+    expect(fake.calls[1].init?.body).toBe(
+      JSON.stringify({ variant_id: "var_1", quantity: 2 })
+    );
+
+    await expect(
+      api.carts.complete("cart_1", { idempotencyKey: "idem_1" })
+    ).resolves.toEqual({ id: "ord_1" });
+    expect(
+      headersOf(fake.calls[2].init)["idempotency-key"]
+    ).toBe("idem_1");
+
+    await expect(api.paymentProviders.get()).resolves.toMatchObject({
+      payment_providers: [{ id: "manual" }],
+    });
+    await expect(
+      api.shippingOptions.list({ cart_id: "cart_1" })
+    ).resolves.toEqual([{ id: "so_1" }]);
+    expect(fake.calls[4].input).toBe(
+      "https://shop.test/api/store/shipping-options?cart_id=cart_1"
+    );
+
+    await expect(api.customers.get()).resolves.toBeNull();
   });
 });
 

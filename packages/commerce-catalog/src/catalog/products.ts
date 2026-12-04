@@ -17,12 +17,8 @@ import {
   isUniqueViolation,
   mergeMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  ProductDTO,
-  ProductStatus,
-  CommerceDatabase,
-  ListParams,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { ProductDTO, ProductStatus, CreateProductRequest, UpdateProductRequest } from "@edgecart/contract";
 import {
   eq,
   isNull,
@@ -47,10 +43,6 @@ import {
   assertSalesChannels,
   resolveTagRecords,
   parseUpdateProductInput,
-} from "./_inputs";
-import type {
-  CreateProductRequest,
-  UpdateProductRequest,
 } from "./_inputs";
 
 export interface ProductListResult {

@@ -25,12 +25,8 @@ import {
   optionalBoolean,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  FulfillmentDTO,
-  CommerceDatabase,
-  FulfillmentData,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { FulfillmentDTO, FulfillmentData, Metadata, CreateFulfillmentRequest, FulfillmentAddressRequest, FulfillmentItemRequest, FulfillmentLabelRequest, ShipFulfillmentRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, isNull, inArray, asc, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -42,6 +38,7 @@ import {
 } from "./status";
 import type { InventoryAllocation, ReservationRow } from "./status";
 
+
 export interface FulfillmentListResult {
   fulfillments: FulfillmentDTO[];
 }
@@ -50,53 +47,6 @@ type FulfillmentInputItem = {
   id: string;
   quantity: number;
 };
-
-/** One `items[]` entry as accepted by the create-fulfillment API. */
-export interface FulfillmentItemRequest {
-  id?: string;
-  quantity?: number;
-}
-
-/** One `labels[]` entry as accepted by the fulfillment APIs. */
-export interface FulfillmentLabelRequest {
-  tracking_number?: string;
-  tracking_url?: string;
-  label_url?: string;
-}
-
-/** Raw `delivery_address` object as accepted by the create API. */
-export interface FulfillmentAddressRequest {
-  company?: string;
-  first_name?: string;
-  last_name?: string;
-  address_1?: string;
-  address_2?: string;
-  city?: string;
-  country_code?: string;
-  province?: string;
-  postal_code?: string;
-  phone?: string;
-}
-
-/** Raw body of `POST /orders/:id/fulfillments`. */
-export interface CreateFulfillmentRequest {
-  items?: FulfillmentItemRequest[];
-  labels?: FulfillmentLabelRequest[];
-  location_id?: string;
-  shipping_option_id?: string;
-  provider_id?: string;
-  requires_shipping?: boolean;
-  data?: FulfillmentData;
-  metadata?: Metadata;
-  delivery_address?: FulfillmentAddressRequest;
-}
-
-/** Raw body of `POST /fulfillments/:id/ship`. */
-export interface ShipFulfillmentRequest {
-  labels?: FulfillmentLabelRequest[];
-  tracking_numbers?: string[];
-  marked_shipped_by?: string;
-}
 
 /** Mapped delivery address used when inserting `fulfillment_address`. */
 interface DeliveryAddressInput {

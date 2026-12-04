@@ -1,11 +1,6 @@
 import { and, count, eq, sql } from "drizzle-orm";
-import {
-  CommerceError,
-  pluginDocument,
-  pluginKv,
-  type CommerceDatabase,
-  type PluginStorageData,
-} from "@edgecart/commerce-core";
+import { CommerceError, pluginDocument, pluginKv, type CommerceDatabase } from "@edgecart/commerce-core";
+import type { PluginStorageData } from "@edgecart/contract";
 import type { PluginStorageValue } from "@edgecart/plugin-sdk";
 
 const MAX_KEY_LENGTH = 255;

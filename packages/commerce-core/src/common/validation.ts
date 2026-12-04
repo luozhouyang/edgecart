@@ -1,5 +1,6 @@
 import { CommerceError } from "./errors";
-import { normalizeMetadata, type Metadata, type MetadataValue } from "./metadata";
+import { normalizeMetadata } from "./metadata";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 
 export function requiredString<T extends object, K extends keyof T & string>(
   object: T,

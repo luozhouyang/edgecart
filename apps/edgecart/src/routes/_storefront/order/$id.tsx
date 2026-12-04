@@ -2,7 +2,6 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
-import type { StorefrontOrderResponse } from "@/lib/storefront/api";
 import { formatMoney } from "@/lib/storefront/money";
 import {
   clearOrderTokenHash,
@@ -10,7 +9,7 @@ import {
   readOrderTokenFromHash,
   storeOrderToken,
 } from "@/lib/storefront/session";
-import type { OrderDTO } from "@edgecart/commerce";
+import type { OrderDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Package, Receipt } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -60,7 +59,7 @@ function paymentLabel(order: OrderDTO): string {
 
 function OrderPage() {
   const { id } = Route.useParams();
-  const { request } = useStorefront();
+  const { api } = useStorefront();
   // A token arriving from an email link is persisted before the request so
   // the page works exactly like the tab that placed the order.
   const [linkedToken] = useState(readOrderTokenFromHash);
@@ -74,12 +73,9 @@ function OrderPage() {
     clearOrderTokenHash();
   }, [id, linkedToken]);
 
-  const { data, error, isLoading } = useSWR<StorefrontOrderResponse>(
+  const { data, error, isLoading } = useSWR<OrderDTO>(
     ["storefront-order", id, token],
-    () =>
-      request<StorefrontOrderResponse>(`/store/orders/${id}`, {
-        headers: token ? { "x-guest-token": token } : {},
-      }),
+    () => api.orders.get(id, { guestToken: token ?? undefined }),
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
 
@@ -105,7 +101,7 @@ function OrderPage() {
     );
   }
 
-  const order = data.order;
+  const order = data;
   // Amounts are formatted in the order currency, not the storefront's
   // current default, so a later region change does not relabel old orders.
   const currencyCode = order.currency_code;

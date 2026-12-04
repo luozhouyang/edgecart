@@ -4,13 +4,8 @@ import type {
   PluginManifest,
   PluginRuntime,
 } from "./manifest";
-import type {
-  PluginHookPayload,
-  PluginHookResultValue,
-  PluginLogValue,
-  PluginSettings,
-  PluginStorageValue,
-} from "./data";
+import type { PluginHookPayload, PluginHookResultValue, PluginLogValue, PluginStorageValue } from "./data";
+import type { PluginSettings } from "@edgecart/contract";
 
 export const PLUGIN_ERROR_CODES = [
   "HOOK_NOT_IMPLEMENTED",

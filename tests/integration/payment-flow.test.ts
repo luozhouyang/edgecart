@@ -32,7 +32,7 @@ import {
   seedPaymentCollection,
   seedPricedVariant,
 } from "./helpers";
-import type { Metadata } from "../../packages/commerce/src/index.ts";
+import type { Metadata } from "@edgecart/contract";
 
 beforeEach(async () => {
   await resetDatabase();

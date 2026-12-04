@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
 import app from "../../apps/edgecart/src/server/app.ts";
-import type { CommerceDatabase, PluginPublisherDTO } from "../../packages/commerce-core/src/index.ts";
+import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import type { PluginPublisherDTO, MetadataValue } from "@edgecart/contract";
 import {
   parsePluginManifest,
   type PluginManifest,
@@ -17,7 +18,6 @@ import type {
   AdminInteraction,
 } from "../../packages/plugin-blocks/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
-import type { MetadataValue } from "../../packages/commerce/src/index.ts";
 
 const PASSWORD = "{{SECRET_eadminhttp}}";
 const OWNER_EMAIL = "plugin-admin-owner@example.com";

@@ -6,25 +6,13 @@ import {
   manualPaymentProvider,
   optionalNumber,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  MetadataValue,
-  PaymentCollectionRow,
-  PaymentRow,
-  OrderPaymentStatus,
-  PaymentProviderOptions,
-  PaymentProvider,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentCollectionRow, PaymentRow, OrderPaymentStatus, PaymentProviderOptions, PaymentProvider } from "@edgecart/commerce-core";
+import type { Metadata, MetadataValue, AmountRequest } from "@edgecart/contract";
 import { and, eq, sql, isNull } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
-export const SUPPORTED_PAYMENT_PROVIDERS = ["manual", "stripe"] as const;
 
-/** Body fields shared by the money-movement endpoints. */
-export interface AmountRequest {
-  amount?: number;
-}
+export const SUPPORTED_PAYMENT_PROVIDERS = ["manual", "stripe"] as const;
 
 export function stringValue(value: MetadataValue): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;

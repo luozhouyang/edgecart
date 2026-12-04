@@ -1,24 +1,8 @@
-import {
-  CommerceError,
-  ID_PREFIX,
-  isUniqueViolation,
-  merchantRuleSet,
-  newId,
-  pluginAuditLog,
-  toMerchantRuleSetDTO,
-  type AuditData,
-  type CartDTO,
-  type CommerceDatabase,
-  type MerchantRuleSetDTO,
-} from "@edgecart/commerce-core";
+import { CommerceError, ID_PREFIX, isUniqueViolation, merchantRuleSet, newId, pluginAuditLog, toMerchantRuleSetDTO, type CommerceDatabase } from "@edgecart/commerce-core";
+import type { AuditData, CartDTO, MerchantRuleSetDTO } from "@edgecart/contract";
 import { and, desc, eq, max, ne, sql } from "drizzle-orm";
-import {
-  evaluateMerchantRules,
-  parseMerchantRuleList,
-  type MerchantRuleEvaluation,
-  type MerchantRuleDocumentInput,
-  type MerchantRuleInput,
-} from "./dsl";
+import { evaluateMerchantRules, parseMerchantRuleList, type MerchantRuleEvaluation } from "./dsl";
+import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
 
 /** Control-plane audit; merchant pricing changes are attributable. */
 async function recordRuleAudit(

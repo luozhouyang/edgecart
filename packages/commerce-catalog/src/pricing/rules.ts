@@ -4,10 +4,7 @@ import {
   optionalEnum,
   PRICE_RULE_OPERATORS,
 } from "@edgecart/commerce-core";
-import type {
-  MetadataValue,
-  PriceRuleOperator,
-} from "@edgecart/commerce-core";
+import type { MetadataValue, PriceRuleOperator, PriceRuleRequest, PriceListRuleRequest, PriceListRulesObjectRequest } from "@edgecart/contract";
 import { parseOptionalInteger } from "./_shared";
 import type { ParsedRule, ParsedPriceListRule } from "./_shared";
 import { assertRequestObject } from "../_request";
@@ -49,30 +46,11 @@ export interface PriceListRuleInput {
 }
 
 /** One entry of a price `rules` payload. All fields are untrusted/optional. */
-export interface PriceRuleRequest {
-  attribute?: string;
-  value?: string;
-  operator?: PriceRuleOperator;
-  priority?: number;
-}
-
 /** One entry of a price-list `rules` array payload. */
-export interface PriceListRuleRequest {
-  attribute?: string;
-  value?: string | string[];
-}
-
 /**
  * Price-list `rules` may also be an object keyed by supported attribute. The
  * supported set is closed, so the object form has a concrete shape.
  */
-export interface PriceListRulesObjectRequest {
-  "region.id"?: string | string[];
-  currency_code?: string | string[];
-  "customer.id"?: string | string[];
-  "customer.groups.id"?: string | string[];
-}
-
 /**
  * Values a rule is compared against. `currencyCode` is supplied by the
  * resolver rather than by callers because it always arrives as an argument.

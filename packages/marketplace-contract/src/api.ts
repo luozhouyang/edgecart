@@ -1,4 +1,4 @@
-import type { MetadataValue } from "@edgecart/commerce-core";
+import type { MetadataValue } from "@edgecart/contract";
 
 import type { PluginManifest } from "@edgecart/plugin-sdk";
 import type {

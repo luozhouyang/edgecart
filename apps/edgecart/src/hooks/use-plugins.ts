@@ -1,19 +1,15 @@
-import { useAdminRequest } from "@/hooks/use-admin-orders";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import {
   AdminApiError,
   createAdminRequest,
   type AdminRequestOptions,
 } from "@/lib/admin/api";
-import type { PluginInvocationDTO } from "@edgecart/commerce";
+import type { PluginInvocationDTO, PluginSettings } from "@edgecart/contract";
 import type {
   PluginInstallationRpc,
   PluginReleaseRpc,
 } from "@edgecart/plugin-runtime";
-import {
-  parsePluginManifest,
-  type PluginManifest,
-  type PluginSettings,
-} from "@edgecart/plugin-sdk";
+import { parsePluginManifest, type PluginManifest } from "@edgecart/plugin-sdk";
 import { useCallback } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";

@@ -10,14 +10,8 @@ import {
   toOrderExchangeDTO,
   requiredString,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  OrderExchangeDTO,
-  ExchangeItemType,
-  ReturnStatus,
-  PaymentProviderOptions,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ExchangeItemType, ReturnStatus, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { Metadata, OrderExchangeDTO, ChangeItemRequest, ReceiveItemRequest, AdditionalItemRequest, CreateExchangeRequest, ReceiveExchangeRequest, RefundExchangeRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -37,34 +31,11 @@ import {
   assertPaymentBelongsToOrder,
   parsePositiveInt,
 } from "./_shared";
-import type { ChangeItemRequest, ReceiveItemRequest } from "./_shared";
 
 /** One `additional_items[]` entry as accepted by the exchange API. */
-export interface AdditionalItemRequest {
-  variant_id?: string;
-  quantity?: number;
-}
-
 /** Raw body of `POST /orders/:id/exchanges`. */
-export interface CreateExchangeRequest {
-  return_items?: ChangeItemRequest[];
-  additional_items?: AdditionalItemRequest[];
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /exchanges/:id/receive`. */
-export interface ReceiveExchangeRequest {
-  items?: ReceiveItemRequest[];
-}
-
 /** Raw body of `POST /exchanges/:id/refund`. */
-export interface RefundExchangeRequest {
-  amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
-  metadata?: Metadata;
-}
-
 interface AdditionalItemInput {
   variantId: string;
   quantity: number;

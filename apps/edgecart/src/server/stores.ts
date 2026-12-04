@@ -3,21 +3,8 @@ import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import { ensureDeploymentStoreForUser } from "@/server/store-bootstrap";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import {
-    CommerceError,
-    createStoreForUser,
-    type CreateStoreRequest,
-    deletedResponse,
-    deleteStoreForUser,
-    entityResponse,
-    errorBody,
-    getStoreById,
-    listResponse,
-    listStoresForUser,
-    parseListParams,
-    type UpdateStoreRequest,
-    updateStoreForUser,
-} from "@edgecart/commerce";
+import { CommerceError, createStoreForUser, deletedResponse, deleteStoreForUser, entityResponse, errorBody, getStoreById, listResponse, listStoresForUser, parseListParams, updateStoreForUser } from "@edgecart/commerce";
+import type { CreateStoreRequest, UpdateStoreRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();

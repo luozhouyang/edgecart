@@ -8,8 +8,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { order, orderLineItem } from "./order";
 import { store } from "./store";
-import type { OrderChangeData } from "../common/data";
-import type { Metadata } from "../common/metadata";
+import type { OrderChangeData, Metadata } from "@edgecart/contract";
 
 /**
  * Order change module (Medusa v2 field semantics).

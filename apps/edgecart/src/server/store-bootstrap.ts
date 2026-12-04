@@ -1,13 +1,6 @@
-import {
-  CommerceError,
-  assertStoreMembership,
-  createStoreForUser,
-  findDeploymentStore,
-  getStoreById,
-  type CommerceDatabase,
-  type StoreDTO,
-  type StoreRole,
-} from "@edgecart/commerce";
+import { CommerceError, assertStoreMembership, createStoreForUser, findDeploymentStore, getStoreById, type CommerceDatabase } from "@edgecart/commerce";
+import type { StoreRole } from "@edgecart/contract";
+import type { StoreDTO } from "@edgecart/contract";
 
 export interface AdminBootstrapResult {
   store: StoreDTO;

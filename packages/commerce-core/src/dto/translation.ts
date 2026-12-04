@@ -1,20 +1,8 @@
 import type { InferSelectModel } from "drizzle-orm";
+import type { TranslationDTO } from "@edgecart/contract";
 import type { translation } from "../schemas/translation";
-import type { Metadata } from "../common/metadata";
 
 export type TranslationRow = InferSelectModel<typeof translation>;
-
-export interface TranslationDTO {
-  id: string;
-  entity_type: string;
-  entity_id: string;
-  locale: string;
-  field: string;
-  value: string;
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
 
 export function toTranslationDTO(row: TranslationRow): TranslationDTO {
   return {

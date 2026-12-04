@@ -19,16 +19,8 @@ import {
   toProductOptionValueDTO,
   CommerceError,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  ProductRow,
-  ProductRelations,
-  CalculatedPriceDTO,
-  PriceDTO,
-  ProductVariantInventoryItemDTO,
-  ProductVariantRow,
-  ProductVariantDTO,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ProductRow, ProductRelations, ProductVariantRow } from "@edgecart/commerce-core";
+import type { CalculatedPriceDTO, PriceDTO, ProductVariantInventoryItemDTO, ProductVariantDTO } from "@edgecart/contract";
 import { and, eq, inArray, isNull, asc } from "drizzle-orm";
 import { unique } from "./_shared";
 

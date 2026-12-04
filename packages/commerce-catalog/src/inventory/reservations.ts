@@ -11,12 +11,8 @@ import {
   optionalBoolean,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  ReservationItemDTO,
-  CommerceDatabase,
-  ListParams,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
+import type { ReservationItemDTO, Metadata, CreateReservationRequest } from "@edgecart/contract";
 import { eq, isNull, and, count, asc, desc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { assertInventoryItem, assertLocations, parseQuantity } from "./_shared";
@@ -192,19 +188,6 @@ export async function deleteReservationForStore(
 }
 
 /** API body of `POST /reservations`. Untrusted fields, all optional. */
-export interface CreateReservationRequest {
-  inventory_item_id?: string;
-  location_id?: string;
-  quantity?: number;
-  line_item_id?: string;
-  allow_backorder?: boolean;
-  raw_quantity?: Metadata | null;
-  external_id?: string;
-  description?: string;
-  created_by?: string;
-  metadata?: Metadata;
-}
-
 interface CreateReservationInput {
   inventoryItemId: string;
   locationId: string;

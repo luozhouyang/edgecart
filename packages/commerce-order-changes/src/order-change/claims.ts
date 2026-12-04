@@ -10,14 +10,8 @@ import {
   inChunks,
   toOrderClaimDTO,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-  OrderClaimDTO,
-  ClaimType,
-  ReturnStatus,
-  PaymentProviderOptions,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, ClaimType, ReturnStatus, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { Metadata, OrderClaimDTO, ChangeItemRequest, ReceiveItemRequest, CreateClaimRequest, ReceiveClaimRequest, RefundClaimRequest } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -36,28 +30,10 @@ import {
   parseRefundIdempotencyKey,
   assertPaymentBelongsToOrder,
 } from "./_shared";
-import type { ChangeItemRequest, ReceiveItemRequest } from "./_shared";
 
 /** Raw body of `POST /orders/:id/claims`. */
-export interface CreateClaimRequest {
-  items?: ChangeItemRequest[];
-  type?: string;
-  metadata?: Metadata;
-}
-
 /** Raw body of `POST /claims/:id/receive`. */
-export interface ReceiveClaimRequest {
-  items?: ReceiveItemRequest[];
-}
-
 /** Raw body of `POST /claims/:id/refund`. */
-export interface RefundClaimRequest {
-  amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
-  metadata?: Metadata;
-}
-
 // ---------------------------------------------------------------------------
 // claims
 // ---------------------------------------------------------------------------

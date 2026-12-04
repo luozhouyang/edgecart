@@ -29,15 +29,8 @@ import {
   inChunks,
   toOrderChangeDTO,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  OrderChangeDTO,
-  LineTotals,
-  OrderChangeRow,
-  OrderExchangeRow,
-  OrderChangeActionRow,
-  TotalsSnapshot,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase, OrderChangeRow, OrderExchangeRow, OrderChangeActionRow } from "@edgecart/commerce-core";
+import type { OrderChangeDTO, LineTotals, TotalsSnapshot } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import {
   getCustomerGroupIdsForCustomer,

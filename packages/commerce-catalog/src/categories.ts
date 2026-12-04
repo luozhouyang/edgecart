@@ -26,12 +26,8 @@ import {
   toProductCategoryDTO,
   productCategory,
 } from "@edgecart/commerce-core";
-import type {
-  Metadata,
-  ListParams,
-  CommerceDatabase,
-  ProductCategoryDTO,
-} from "@edgecart/commerce-core";
+import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import type { Metadata, ProductCategoryDTO, CreateCategoryRequest, UpdateCategoryRequest } from "@edgecart/contract";
 import { assertRequestObject } from "./_request";
 
 export interface CategoryListResult {
@@ -424,31 +420,7 @@ async function resolveCategoryHandle(
 }
 
 /** API body of `POST /categories`. All fields are untrusted and optional. */
-export interface CreateCategoryRequest {
-  name?: string;
-  handle?: string;
-  description?: string;
-  parent_category_id?: string;
-  is_active?: boolean;
-  is_internal?: boolean;
-  rank?: number;
-  external_id?: string;
-  metadata?: Metadata;
-}
-
 /** API body of `POST /categories/:id`. All fields are untrusted and optional. */
-export interface UpdateCategoryRequest {
-  name?: string;
-  handle?: string;
-  description?: string | null;
-  parent_category_id?: string | null;
-  is_active?: boolean;
-  is_internal?: boolean;
-  rank?: number;
-  external_id?: string | null;
-  metadata?: Metadata;
-}
-
 interface CreateCategoryInput {
   name: string;
   handle?: string;

@@ -18,27 +18,12 @@ import {
   paymentCollection,
   optionalMetadata,
 } from "@edgecart/commerce-core";
-import type {
-  CommerceDatabase,
-  Metadata,
-} from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { Metadata, ChangeItemRequest, ReceiveItemRequest } from "@edgecart/contract";
 import { and, eq, isNull, inArray, or, sql } from "drizzle-orm";
 
 /** One `items[]` entry as accepted by the return/claim/exchange APIs. */
-export interface ChangeItemRequest {
-  id?: string;
-  quantity?: number;
-  reason?: string;
-  note?: string;
-}
-
 /** One `items[]` entry as accepted by the receive APIs. */
-export interface ReceiveItemRequest {
-  id?: string;
-  quantity?: number;
-  damaged_quantity?: number;
-}
-
 /** Validated item consumed by the change services. */
 export type ChangeItemInput = {
   id: string;

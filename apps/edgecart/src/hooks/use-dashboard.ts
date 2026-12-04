@@ -1,6 +1,6 @@
 import { useCurrentStore } from "@/hooks/use-stores";
 import { createAdminRequest } from "@/lib/admin/api";
-import type { OrderDTO } from "@edgecart/commerce";
+import type { OrderDTO } from "@edgecart/contract";
 import { useMemo } from "react";
 import useSWR from "swr";
 

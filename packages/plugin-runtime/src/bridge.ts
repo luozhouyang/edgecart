@@ -1,16 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
-import {
-  CommerceError,
-  appliedRowCount,
-  createCommerceDatabase,
-  pluginInstallation,
-  pluginRelease,
-  type CommerceDatabase,
-  type PluginInstallationRow,
-  type PluginReleaseRow,
-  type PluginSettings,
-} from "@edgecart/commerce-core";
+import { CommerceError, appliedRowCount, createCommerceDatabase, pluginInstallation, pluginRelease, type CommerceDatabase, type PluginInstallationRow, type PluginReleaseRow } from "@edgecart/commerce-core";
+import type { PluginSettings } from "@edgecart/contract";
 import { getProductById } from "@edgecart/commerce-catalog";
 import { getCartForStore } from "@edgecart/commerce-cart";
 import {

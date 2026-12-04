@@ -1,5 +1,13 @@
 import type { InferSelectModel } from "drizzle-orm";
 import type {
+  CaptureDTO,
+  PaymentCollectionDTO,
+  PaymentDTO,
+  PaymentSessionDTO,
+  PaymentWebhookEventDTO,
+  RefundDTO,
+} from "@edgecart/contract";
+import type {
   capture,
   payment,
   paymentCollection,
@@ -7,12 +15,7 @@ import type {
   paymentWebhookEvent,
   refund,
 } from "../schemas/payment";
-import type {
-  PaymentCollectionStatus,
-  PaymentSessionStatus,
-  RefundStatus,
-} from "../schemas/payment";
-import type { Metadata } from "../common/metadata";
+
 
 export type PaymentCollectionRow = InferSelectModel<
   typeof paymentCollection
@@ -24,87 +27,6 @@ export type RefundRow = InferSelectModel<typeof refund>;
 export type PaymentWebhookEventRow = InferSelectModel<
   typeof paymentWebhookEvent
 >;
-
-export interface CaptureDTO {
-  id: string;
-  payment_id: string;
-  amount: number;
-  reference: string | null;
-  idempotency_key: string | null;
-  metadata: Metadata;
-  created_at: string;
-}
-
-export interface RefundDTO {
-  id: string;
-  payment_id: string;
-  amount: number;
-  reference: string | null;
-  idempotency_key: string | null;
-  status: RefundStatus;
-  error: string | null;
-  metadata: Metadata;
-  created_at: string;
-}
-
-export interface PaymentDTO {
-  id: string;
-  payment_collection_id: string;
-  payment_session_id: string | null;
-  amount: number;
-  currency_code: string;
-  provider_id: string;
-  data: Metadata;
-  metadata: Metadata;
-  captured_at: string | null;
-  canceled_at: string | null;
-  captures: CaptureDTO[];
-  refunds: RefundDTO[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PaymentSessionDTO {
-  id: string;
-  payment_collection_id: string;
-  currency_code: string;
-  amount: number;
-  provider_id: string;
-  data: Metadata;
-  context: Metadata;
-  status: PaymentSessionStatus;
-  authorized_at: string | null;
-  metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PaymentCollectionDTO {
-  id: string;
-  cart_id: string | null;
-  order_id: string | null;
-  currency_code: string;
-  amount: number;
-  authorized_amount: number;
-  captured_amount: number;
-  refunded_amount: number;
-  completed_at: string | null;
-  status: PaymentCollectionStatus;
-  metadata: Metadata;
-  sessions: PaymentSessionDTO[];
-  payments: PaymentDTO[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PaymentWebhookEventDTO {
-  id: string;
-  provider_id: string;
-  event_id: string;
-  type: string | null;
-  processed_at: string | null;
-  created_at: string;
-}
 
 export function toCaptureDTO(row: CaptureRow): CaptureDTO {
   return {

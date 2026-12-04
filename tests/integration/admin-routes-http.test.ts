@@ -2,14 +2,8 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
 import app from "../../apps/edgecart/src/server/app.ts";
-import {
-  cart,
-  order,
-  orderItem,
-  orderLineItem,
-  type FulfillmentDTO,
-  type FulfillmentLabelDTO,
-} from "../../packages/commerce/src/index.ts";
+import { cart, order, orderItem, orderLineItem } from "../../packages/commerce/src/index.ts";
+import type { FulfillmentDTO, FulfillmentLabelDTO } from "@edgecart/contract";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 /**

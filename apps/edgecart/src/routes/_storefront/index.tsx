@@ -1,10 +1,5 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
-import type { StorefrontProductList } from "@/lib/storefront/api";
-import type {
-  ProductCategoryDTO,
-  ProductCollectionDTO,
-} from "@edgecart/commerce";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PackageSearch, Search } from "lucide-react";
 import { useState } from "react";
@@ -18,47 +13,32 @@ export const Route = createFileRoute("/_storefront/")({
 const PAGE_SIZE = 24;
 
 function ProductListPage() {
-  const { config, request, locale } = useStorefront();
+  const { config, api, locale } = useStorefront();
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const regionId = config.default_region?.id;
 
-  const { data, error, isLoading } = useSWR<StorefrontProductList>(
+  const { data, error, isLoading } = useSWR(
     ["storefront-products", regionId, page, search, locale],
-    () => {
-      const query = new URLSearchParams({
-        limit: String(PAGE_SIZE),
-        offset: String(page * PAGE_SIZE),
-      });
-      if (regionId) {
-        query.set("region_id", regionId);
-      }
-      if (search) {
-        query.set("q", search);
-      }
-      return request<StorefrontProductList>(
-        `/store/products?${query.toString()}`
-      );
-    },
+    () =>
+      api.products.list({
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+        region_id: regionId,
+        q: search || undefined,
+      }),
     { revalidateOnFocus: false }
   );
 
-  const { data: categoryData } = useSWR<{
-    categories: ProductCategoryDTO[];
-  }>(
+  const { data: categoryData } = useSWR(
     ["storefront-categories", locale],
-    () => request<{ categories: ProductCategoryDTO[] }>("/store/categories?limit=100"),
+    () => api.categories.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
-  const { data: collectionData } = useSWR<{
-    collections: ProductCollectionDTO[];
-  }>(
+  const { data: collectionData } = useSWR(
     ["storefront-collections", locale],
-    () =>
-      request<{ collections: ProductCollectionDTO[] }>(
-        "/store/collections?limit=100"
-      ),
+    () => api.collections.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { Store, StoreRole } from "@/types/store";
+import type { Store } from "@/types/store";
+import type { StoreRole } from "@edgecart/contract";
 
 interface StoreStore {
   // State

@@ -5,6 +5,8 @@ import {
 } from "@/components/storefront/storefront-provider";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import { formatMoney } from "@/lib/storefront/money";
+import { useThemePageData } from "@/lib/storefront/page-data";
+import { selectInitialProductData } from "@/lib/storefront/page-data-select";
 import type { ProductDTO, ProductVariantDTO } from "@edgecart/contract";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
@@ -28,6 +30,8 @@ function variantPrice(
 
 export function ProductDetail({ context }: ThemeSectionProps) {
   const handle = context.route.params.handle;
+  const initialPage = useThemePageData();
+  const initial = selectInitialProductData(initialPage, handle);
   const { config, api, currencyCode, locale } = useStorefront();
   const { addItem } = useStorefrontCart();
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
@@ -48,7 +52,13 @@ export function ProductDetail({ context }: ThemeSectionProps) {
         limit: 1,
         regionId: regionId,
       }),
-    { revalidateOnFocus: false }
+    {
+      revalidateOnFocus: false,
+      fallbackData: initial
+        ? { products: [initial.product], count: 1, offset: 0, limit: 1 }
+        : undefined,
+      revalidateOnMount: initial ? false : undefined,
+    }
   );
 
   const product: ProductDTO | null = data?.products[0] ?? null;

@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ensureDefaultSalesChannel, product, productSalesChannel, salesChannel, store, storeCurrency, storeMember } from "../../packages/commerce/src/index.ts";
 import { loadIndexPageData, loadProductPageData } from "../../apps/edgecart/src/server/storefront-page-data.server.ts";
@@ -78,6 +79,15 @@ describe("storefront page data", () => {
         locale: null,
         handle: "missing",
       })
+    ).toBeNull();
+  });
+
+  it("loads a product page by handle and hides unpublished products", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    await db.update(product).set({ status: "draft" }).where(eq(product.id, seeded.productId));
+    expect(
+      await loadProductPageData(db, { locale: null, handle: "test-product" })
     ).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import {
 import type { CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
 
 import { createRegionForStore } from "../../packages/commerce-sales/src/index.ts";
+import { createRegionSchema } from "../../packages/api-schemas/src/index.ts";
 
 test("ISO 3166-1 dictionary covers the officially assigned alpha-2 codes", () => {
   const entries = Object.values(ISO_3166_COUNTRIES);
@@ -108,11 +109,15 @@ test("region creation rejects an unknown country code before writing", async () 
   });
 
   await assert.rejects(
-    createRegionForStore(db, "store_test", {
-      name: "North America",
-      currency_code: "usd",
-      countries: ["us", "xx"],
-    }),
+    createRegionForStore(
+      db,
+      "store_test",
+      createRegionSchema.parse({
+        name: "North America",
+        currency_code: "usd",
+        countries: ["us", "xx"],
+      })
+    ),
     (error) => {
       assert.ok(error instanceof CommerceError);
       assert.equal(error.type, "invalid_data");

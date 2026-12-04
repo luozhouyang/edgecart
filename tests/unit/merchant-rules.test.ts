@@ -4,8 +4,8 @@ import { describe, test } from "vitest";
 import { CommerceError } from "../../packages/commerce-core/src/index.ts";
 import type { CartDTO, CartLineItemDTO, MerchantRule, MetadataValue } from "@edgecart/contract";
 import { applyCartAdjustments } from "../../packages/commerce-cart/src/plugin-adjustments.ts";
-import { MERCHANT_RULES_MAX_ADJUSTMENTS, MERCHANT_RULES_MAX_BYTES, MerchantRuleError, evaluateMerchantRules, parseMerchantRuleDocument, parseMerchantRuleList } from "../../packages/merchant-rules/src/index.ts";
-import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
+import { MERCHANT_RULES_MAX_ADJUSTMENTS, evaluateMerchantRules } from "../../packages/merchant-rules/src/index.ts";
+import { MERCHANT_RULES_MAX_BYTES, createMerchantRuleSetSchema } from "../../packages/api-schemas/src/index.ts";
 
 const CURRENCY = "usd";
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -120,54 +120,58 @@ function rule(overrides: Partial<MerchantRule> = {}): MerchantRule {
 }
 
 /**
- * The parser validates an untrusted JSON body, so tests feed it arbitrary
- * `MetadataValue` shapes. The single assertion mirrors the HTTP
- * request-body boundary, where the parsed body is cast to the declared
- * request shape before the strict runtime validation.
+ * Rule documents are untrusted JSON at the HTTP boundary, so tests feed the
+ * schema arbitrary `MetadataValue` shapes. The schema is the same one the
+ * routes use, which is why these parsing tests now live here rather than in
+ * the merchant-rules service.
  */
-function untrustedRuleInput(
-  value: MetadataValue
-): MerchantRuleDocumentInput | MerchantRuleInput[] {
-  return value as MerchantRuleDocumentInput | MerchantRuleInput[];
-}
-
 function parse(rules: MetadataValue): MerchantRule[] {
-  return parseMerchantRuleList(untrustedRuleInput(rules));
+  return createMerchantRuleSetSchema.parse(rules).rules;
 }
 
 function isInvalidDataError(error: Error): boolean {
   return error instanceof CommerceError && error.type === "invalid_data";
 }
 
-function assertInvalid(input: MetadataValue, contains?: string): void {
-  assert.throws(
-    () => parseMerchantRuleList(untrustedRuleInput(input)),
-    (error) => {
-      assert.ok(error instanceof MerchantRuleError, "expected MerchantRuleError");
-      assert.equal(error.type, "invalid_data");
-      assert.equal(error.code, "merchant_rules_invalid");
-      if (contains !== undefined) {
-        assert.ok(
-          error.message.includes(contains),
-          `expected "${error.message}" to include "${contains}"`
-        );
-      }
-      return true;
-    }
-  );
+function assertInvalid(
+  input: MetadataValue,
+  expectation: { message?: string; path?: (string | number)[] } = {}
+): void {
+  const result = createMerchantRuleSetSchema.safeParse(input);
+  if (result.success) {
+    assert.fail("expected the rule document to be rejected");
+  }
+  if (expectation.message !== undefined) {
+    assert.ok(
+      result.error.issues.some((issue) =>
+        issue.message.includes(expectation.message!)
+      ),
+      `expected "${expectation.message}" in ${JSON.stringify(result.error.issues)}`
+    );
+  }
+  if (expectation.path !== undefined) {
+    const wanted = expectation.path.join(".");
+    assert.ok(
+      result.error.issues.some((issue) => issue.path.join(".") === wanted),
+      `expected an issue at "${wanted}" in ${JSON.stringify(result.error.issues)}`
+    );
+  }
 }
 
 describe("merchant rule parsing", () => {
   test("accepts an empty document and the bare rule array form", () => {
-    assert.deepEqual(parseMerchantRuleDocument({ rules: [] }).rules, []);
-    const parsed = parseMerchantRuleList([
+    assert.deepEqual(
+      createMerchantRuleSetSchema.parse({ rules: [] }).rules,
+      []
+    );
+    const parsed = createMerchantRuleSetSchema.parse([
       {
         id: "ten_off",
         name: "Ten percent off",
         when: { currency_code: "usd" },
         then: { type: "order_discount_percent", percent: 10, code: "TEN" },
       },
-    ]);
+    ]).rules;
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].enabled, true);
     assert.equal(parsed[0].name, "Ten percent off");
@@ -212,16 +216,16 @@ describe("merchant rule parsing", () => {
   });
 
   test("rejects unknown and malformed fields at every level", () => {
-    assertInvalid({ rules: [], extra: true }, "unknown field");
-    assertInvalid({}, "document.rules is required");
-    assertInvalid({ rules: {} }, "document.rules must be an array");
+    assertInvalid({ rules: [], extra: true }, { message: "Unrecognized key" });
+    assertInvalid({});
+    assertInvalid({ rules: {} });
     assertInvalid(
       [{ id: "r1", when: {}, then: { type: "block_checkout", reason: "x" }, nope: 1 }],
-      "unknown field"
+      { message: "Unrecognized key" }
     );
     assertInvalid(
       [{ id: "r1", when: { bogus: 1 }, then: { type: "block_checkout", reason: "x" } }],
-      "unknown field"
+      { message: "Unrecognized key" }
     );
     assertInvalid(
       [
@@ -231,36 +235,29 @@ describe("merchant rule parsing", () => {
           then: { type: "order_discount_percent", percent: 5, extra: true },
         },
       ],
-      "unknown field"
+      { message: "Unrecognized key" }
     );
-    assertInvalid(
-      [{ id: "r1", when: {}, then: { type: "unknown_action" } }],
-      "must be one of"
-    );
-    assertInvalid(
-      [{ id: "r1", when: {}, then: { type: "toString" } }],
-      "must be one of"
-    );
-    assertInvalid([{ id: "r1", when: {} }], "document.rules[0].then is required");
-    assertInvalid([{ id: "r1", then: { type: "block_checkout", reason: "x" } }], "when is required");
+    assertInvalid([{ id: "r1", when: {}, then: { type: "unknown_action" } }]);
+    assertInvalid([{ id: "r1", when: {}, then: { type: "toString" } }]);
+    assertInvalid([{ id: "r1", when: {} }]);
+    assertInvalid([{ id: "r1", then: { type: "block_checkout", reason: "x" } }]);
   });
 
   test("rejects invalid and duplicate ids", () => {
     for (const id of ["", "Upper", "1leading", "with space", "a".repeat(65)]) {
-      assertInvalid([
-        { id, when: {}, then: { type: "block_checkout", reason: "x" } },
-      ]);
+      assertInvalid(
+        [{ id, when: {}, then: { type: "block_checkout", reason: "x" } }],
+        { path: [0, "id"] }
+      );
     }
     assertInvalid(
       [
         { id: "same", when: {}, then: { type: "block_checkout", reason: "x" } },
         { id: "same", when: {}, then: { type: "block_checkout", reason: "x" } },
       ],
-      "duplicates rule id"
+      { message: 'duplicates rule id "same"' }
     );
-    assertInvalid([
-      { when: {}, then: { type: "block_checkout", reason: "x" } },
-    ], "id is required");
+    assertInvalid([{ when: {}, then: { type: "block_checkout", reason: "x" } }]);
   });
 
   test("rejects invalid percents, amounts and bounds", () => {
@@ -268,53 +265,66 @@ describe("merchant rule parsing", () => {
       { id: "r", when: {}, then: { type: "order_discount_percent", percent } },
     ];
     for (const percent of [0, -1, 100.01, Number.NaN, Infinity, "10"]) {
-      assertInvalid(percentAction(percent), "percent");
+      assertInvalid(percentAction(percent));
     }
     for (const amount_minor of [0, -5, 1.5, "100"]) {
       assertInvalid([
         { id: "r", when: {}, then: { type: "order_discount_amount", amount_minor } },
       ]);
     }
-    assertInvalid([{ id: "r", when: { subtotal_min: -1 }, then: { type: "block_checkout", reason: "x" } }]);
+    assertInvalid(
+      [{ id: "r", when: { subtotal_min: -1 }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "subtotal_min"] }
+    );
     assertInvalid([{ id: "r", when: { subtotal_min: 1.5 }, then: { type: "block_checkout", reason: "x" } }]);
-    assertInvalid([
-      {
-        id: "r",
-        when: { subtotal_min: 10, subtotal_max: 5 },
-        then: { type: "block_checkout", reason: "x" },
-      },
-    ]);
-    assertInvalid([
-      {
-        id: "r",
-        when: { item_count_min: 10, item_count_max: 5 },
-        then: { type: "block_checkout", reason: "x" },
-      },
-    ]);
-    assertInvalid([
-      { id: "r", when: { currency_code: "USD" }, then: { type: "block_checkout", reason: "x" } },
-    ], "currency_code");
-    assertInvalid([
-      { id: "r", when: { currency_code: "us" }, then: { type: "block_checkout", reason: "x" } },
-    ], "currency_code");
+    assertInvalid(
+      [
+        {
+          id: "r",
+          when: { subtotal_min: 10, subtotal_max: 5 },
+          then: { type: "block_checkout", reason: "x" },
+        },
+      ],
+      { path: [0, "when", "subtotal_min"], message: "must not be greater" }
+    );
+    assertInvalid(
+      [
+        {
+          id: "r",
+          when: { item_count_min: 10, item_count_max: 5 },
+          then: { type: "block_checkout", reason: "x" },
+        },
+      ],
+      { path: [0, "when", "item_count_min"], message: "must not be greater" }
+    );
+    assertInvalid(
+      [{ id: "r", when: { currency_code: "USD" }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "currency_code"] }
+    );
+    assertInvalid(
+      [{ id: "r", when: { currency_code: "us" }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "currency_code"] }
+    );
   });
 
   test("rejects invalid names, codes and block reasons", () => {
-    assertInvalid([
-      { id: "r", name: "n".repeat(101), when: {}, then: { type: "block_checkout", reason: "x" } },
-    ], "name");
-    assertInvalid([
-      { id: "r", when: {}, then: { type: "order_discount_percent", percent: 5, code: "c".repeat(101) } },
-    ], "code");
-    assertInvalid([
-      { id: "r", when: {}, then: { type: "block_checkout", reason: "" } },
-    ], "reason");
-    assertInvalid([
-      { id: "r", when: {}, then: { type: "block_checkout", reason: "r".repeat(501) } },
-    ], "reason");
-    assertInvalid([
-      { id: "r", when: {}, then: { type: "block_checkout" } },
-    ], "reason is required");
+    assertInvalid(
+      [{ id: "r", name: "n".repeat(101), when: {}, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "name"] }
+    );
+    assertInvalid(
+      [{ id: "r", when: {}, then: { type: "order_discount_percent", percent: 5, code: "c".repeat(101) } }],
+      { path: [0, "then", "code"] }
+    );
+    assertInvalid(
+      [{ id: "r", when: {}, then: { type: "block_checkout", reason: "" } }],
+      { path: [0, "then", "reason"] }
+    );
+    assertInvalid(
+      [{ id: "r", when: {}, then: { type: "block_checkout", reason: "r".repeat(501) } }],
+      { path: [0, "then", "reason"] }
+    );
+    assertInvalid([{ id: "r", when: {}, then: { type: "block_checkout" } }]);
   });
 
   test("rejects oversized targeting arrays and rule sets", () => {
@@ -325,28 +335,31 @@ describe("merchant rule parsing", () => {
         when: { product_ids: manyIds },
         then: { type: "block_checkout", reason: "x" },
       },
-    ], "at most 50");
+    ]);
     assertInvalid([
       {
         id: "r",
         when: {},
         then: { type: "line_discount_percent", percent: 5, product_ids: [42] },
       },
-    ], "non-empty string");
-    assertInvalid([
-      {
-        id: "r",
-        when: {},
-        then: { type: "line_discount_percent", percent: 5, variant_ids: [""] },
-      },
-    ], "non-empty string");
+    ]);
+    assertInvalid(
+      [
+        {
+          id: "r",
+          when: {},
+          then: { type: "line_discount_percent", percent: 5, variant_ids: [""] },
+        },
+      ],
+      { path: [0, "then", "variant_ids", 0] }
+    );
 
     const tooManyRules = Array.from({ length: 51 }, (_, index) => ({
       id: `rule_${index}`,
       when: {},
       then: { type: "block_checkout", reason: "x" },
     }));
-    assertInvalid(tooManyRules, "at most 50");
+    assertInvalid(tooManyRules);
 
     const wide = Array.from({ length: 50 }, (_, ruleIndex) => ({
       id: `rule_${ruleIndex}`,
@@ -366,7 +379,7 @@ describe("merchant rule parsing", () => {
       new TextEncoder().encode(JSON.stringify({ rules: wide })).length >
         MERCHANT_RULES_MAX_BYTES
     );
-    assertInvalid(wide, "32768");
+    assertInvalid(wide, { message: "32768" });
   });
 
   test("parses fifty small rules", () => {

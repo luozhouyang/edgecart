@@ -1,22 +1,10 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 
-import { inChunks, CommerceError } from "../../packages/commerce-core/src/index.ts";
+import { inChunks } from "../../packages/commerce-core/src/index.ts";
 
-import { SUPPORTED_RULE_ATTRIBUTES, choosePrice, evaluatePriceListRule, evaluatePriceListRules, evaluatePriceRule, evaluatePriceRules, isPriceListActiveAt, parsePriceListRuleValues, parsePriceListRules, parsePriceRules, type PriceCandidate, type PriceRuleEvaluationContext, type PriceRuleInput } from "../../packages/commerce-catalog/src/index.ts";
-import type { PriceListRulesObjectRequest } from "@edgecart/contract";
-
-function isInvalidDataError(error: Error): boolean {
-  return error instanceof CommerceError && error.type === "invalid_data";
-}
-
-function expectInvalidData(fn: () => void, message?: string): void {
-  assert.throws(
-    fn,
-    (error) => error instanceof Error && isInvalidDataError(error),
-    message
-  );
-}
+import { SUPPORTED_RULE_ATTRIBUTES, choosePrice, evaluatePriceListRule, evaluatePriceListRules, evaluatePriceRule, evaluatePriceRules, isPriceListActiveAt, parsePriceListRuleValues, type PriceCandidate, type PriceRuleEvaluationContext, type PriceRuleInput } from "../../packages/commerce-catalog/src/index.ts";
+import { createPriceSchema, updatePriceListSchema } from "../../packages/api-schemas/src/index.ts";
 
 function candidate(overrides: Partial<PriceCandidate> = {}): PriceCandidate {
   return {
@@ -329,59 +317,83 @@ test("price rule attributes are validated when prices are written", () => {
   ]);
 
   for (const attribute of SUPPORTED_RULE_ATTRIBUTES) {
-    const parsed = parsePriceRules([{ attribute, value: "value" }]);
-    assert.equal(parsed.length, 1);
-    assert.equal(parsed[0]?.attribute, attribute);
+    const parsed = createPriceSchema.parse({
+      currency_code: "usd",
+      amount: 100,
+      rules: [{ attribute, value: "value" }],
+    });
+    assert.equal(parsed.rules.length, 1);
+    assert.equal(parsed.rules[0]?.attribute, attribute);
+    assert.equal(parsed.rules[0]?.operator, "eq");
   }
 
-  assert.throws(
-    () => parsePriceRules([{ attribute: "customer.tier", value: "vip" }]),
-    (error) => error instanceof Error && isInvalidDataError(error)
+  assert.equal(
+    createPriceSchema.safeParse({
+      currency_code: "usd",
+      amount: 100,
+      rules: [{ attribute: "customer.tier", value: "vip" }],
+    }).success,
+    false
   );
-  assert.throws(
-    () => parsePriceRules([{ attribute: "Region.id", value: "reg_1" }]),
-    (error) => error instanceof Error && isInvalidDataError(error)
+  assert.equal(
+    createPriceSchema.safeParse({
+      currency_code: "usd",
+      amount: 100,
+      rules: [{ attribute: "Region.id", value: "reg_1" }],
+    }).success,
+    false
   );
-  assert.deepEqual(parsePriceRules(undefined), []);
+  assert.deepEqual(
+    createPriceSchema.parse({ currency_code: "usd", amount: 100 }).rules,
+    []
+  );
 });
 
 test("price list rule attributes are validated when lists are written", () => {
-  const accepted = parsePriceListRules(
-    [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => ({
-      attribute,
-      value: [`${attribute}-value`],
-    }))
-  );
+  const accepted =
+    updatePriceListSchema.parse({
+      rules: [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => ({
+        attribute,
+        value: [`${attribute}-value`],
+      })),
+    }).rules ?? [];
   assert.deepEqual(
     accepted.map((rule) => rule.attribute),
     [...SUPPORTED_RULE_ATTRIBUTES]
   );
 
-  const acceptedObject = parsePriceListRules(
-    Object.fromEntries(
-      [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => [
-        attribute,
-        [`${attribute}-value`],
-      ])
-    )
-  );
+  const acceptedObject =
+    updatePriceListSchema.parse({
+      rules: Object.fromEntries(
+        [...SUPPORTED_RULE_ATTRIBUTES].map((attribute) => [
+          attribute,
+          [`${attribute}-value`],
+        ])
+      ),
+    }).rules ?? [];
   assert.deepEqual(
-    acceptedObject.map((rule) => rule.attribute),
-    [...SUPPORTED_RULE_ATTRIBUTES]
+    acceptedObject.map((rule) => rule.attribute).sort(),
+    [...SUPPORTED_RULE_ATTRIBUTES].sort()
   );
 
-  expectInvalidData(() =>
-    parsePriceListRules([{ attribute: "customer.tier", value: ["vip"] }])
+  assert.equal(
+    updatePriceListSchema.safeParse({
+      rules: [{ attribute: "customer.tier", value: ["vip"] }],
+    }).success,
+    false
   );
-  const unsupportedAttribute: PriceListRulesObjectRequest & {
-    "customer.tier": string[];
-  } = { "customer.tier": ["vip"] };
-  expectInvalidData(() => parsePriceListRules(unsupportedAttribute));
-
-  const wrongCaseAttribute: PriceListRulesObjectRequest & {
-    "Region.id": string[];
-  } = { "Region.id": ["reg_1"] };
-  expectInvalidData(() => parsePriceListRules(wrongCaseAttribute));
+  assert.equal(
+    updatePriceListSchema.safeParse({
+      rules: { "customer.tier": ["vip"] },
+    }).success,
+    false
+  );
+  assert.equal(
+    updatePriceListSchema.safeParse({
+      rules: { "Region.id": ["reg_1"] },
+    }).success,
+    false
+  );
 });
 
 test("price lists are active at the start boundary and not at the end", () => {

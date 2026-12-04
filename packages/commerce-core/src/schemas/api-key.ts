@@ -8,18 +8,11 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import type { ApiKeyType } from "@edgecart/contract";
+import { API_KEY_TYPES } from "@edgecart/contract";
 import { store } from "./store";
 import { salesChannel } from "./sales-channel";
 
-export const API_KEY_TYPES = [
-  "publishable",
-  "secret",
-] as const satisfies readonly ApiKeyType[];
 
-type AssertNever<T extends never> = T;
-type _ApiKeyTypesCovered = AssertNever<
-  Exclude<ApiKeyType, (typeof API_KEY_TYPES)[number]>
->;
 
 export const apiKey = sqliteTable(
   "api_key",

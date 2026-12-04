@@ -3,7 +3,7 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { isOrderStatus } from "@/lib/order-status";
 import { formatMoney } from "@/lib/storefront/money";
-import { ORDER_FULFILLMENT_STATUSES, ORDER_PAYMENT_STATUSES, ORDER_STATUSES } from "@edgecart/commerce";
+import { ORDER_FULFILLMENT_STATUSES, ORDER_PAYMENT_STATUSES, ORDER_STATUSES } from "@edgecart/contract";
 import type { OrderStatus } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PackageOpen } from "lucide-react";

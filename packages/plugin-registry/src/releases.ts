@@ -1,4 +1,6 @@
-import { CommerceError, ID_PREFIX, PLUGIN_REVIEW_STATUSES, appliedRowCount, isUniqueViolation, newId, pluginPublisher, pluginInstallation, pluginRelease, pluginReview, toPluginPublisherDTO, toPluginReleaseDTO, toPluginReviewDTO, withPluginStoreLock, type CommerceDatabase, type PluginReleaseRow, type PluginReviewStatus } from "@edgecart/commerce-core";
+import { CommerceError, ID_PREFIX, appliedRowCount, isUniqueViolation, newId, pluginPublisher, pluginInstallation, pluginRelease, pluginReview, toPluginPublisherDTO, toPluginReleaseDTO, toPluginReviewDTO, withPluginStoreLock, type CommerceDatabase, type PluginReleaseRow } from "@edgecart/commerce-core";
+import { PLUGIN_REVIEW_STATUSES } from "@edgecart/contract";
+import type { PluginReviewStatus } from "@edgecart/contract";
 import type { PluginPublisherDTO, PluginManifestDocument, PluginReleaseDTO, PluginReviewDTO } from "@edgecart/contract";
 import {
   MAX_SYNC_PLUGINS_PER_HOOK,

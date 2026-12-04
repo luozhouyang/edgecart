@@ -18,6 +18,7 @@ import type {
   PromotionStatus,
   PromotionType,
 } from "@edgecart/contract";
+import { PROMOTION_TYPES, PROMOTION_STATUSES, APPLICATION_METHOD_TYPES, APPLICATION_TARGET_TYPES, APPLICATION_ALLOCATIONS, PROMOTION_RULE_OPERATORS } from "@edgecart/contract";
 
 /**
  * Promotion module (Medusa v2 field semantics).
@@ -26,64 +27,12 @@ import type {
  * budget counters are incremented atomically during checkout.
  */
 
-export const PROMOTION_TYPES = [
-  "standard",
-  "buyget",
-] as const satisfies readonly PromotionType[];
 
-export const PROMOTION_STATUSES = [
-  "draft",
-  "active",
-  "inactive",
-] as const satisfies readonly PromotionStatus[];
 
-export const APPLICATION_METHOD_TYPES = [
-  "fixed",
-  "percentage",
-] as const satisfies readonly ApplicationMethodType[];
 
-export const APPLICATION_TARGET_TYPES = [
-  "order",
-  "items",
-  "shipping_methods",
-] as const satisfies readonly ApplicationTargetType[];
 
-export const APPLICATION_ALLOCATIONS = [
-  "each",
-  "across",
-  "once",
-] as const satisfies readonly ApplicationAllocation[];
 
-export const PROMOTION_RULE_OPERATORS = [
-  "eq",
-  "ne",
-  "in",
-  "nin",
-  "gt",
-  "gte",
-  "lt",
-  "lte",
-] as const satisfies readonly PromotionRuleOperator[];
 
-type AssertNever<T extends never> = T;
-type _PromotionTypesCovered = AssertNever<
-  Exclude<PromotionType, (typeof PROMOTION_TYPES)[number]>
->;
-type _PromotionStatusesCovered = AssertNever<
-  Exclude<PromotionStatus, (typeof PROMOTION_STATUSES)[number]>
->;
-type _ApplicationMethodTypesCovered = AssertNever<
-  Exclude<ApplicationMethodType, (typeof APPLICATION_METHOD_TYPES)[number]>
->;
-type _ApplicationTargetTypesCovered = AssertNever<
-  Exclude<ApplicationTargetType, (typeof APPLICATION_TARGET_TYPES)[number]>
->;
-type _ApplicationAllocationsCovered = AssertNever<
-  Exclude<ApplicationAllocation, (typeof APPLICATION_ALLOCATIONS)[number]>
->;
-type _PromotionRuleOperatorsCovered = AssertNever<
-  Exclude<PromotionRuleOperator, (typeof PROMOTION_RULE_OPERATORS)[number]>
->;
 
 export const campaign = sqliteTable(
   "campaign",

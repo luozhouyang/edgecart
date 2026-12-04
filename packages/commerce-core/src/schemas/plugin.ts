@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
+import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, MERCHANT_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type MerchantRuleStatus } from "@edgecart/contract";
 
 /**
  * Plugin control plane.
@@ -18,54 +19,11 @@ import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings
  * granted explicitly and recorded as a consent row.
  */
 
-export const PLUGIN_INSTALLATION_STATUSES = [
-  "pending_consent",
-  "installing",
-  "active",
-  "disabled",
-  "upgrading",
-  "uninstalling",
-  "failed",
-  "removed",
-] as const;
-export type PluginInstallationStatus =
-  (typeof PLUGIN_INSTALLATION_STATUSES)[number];
 
-export const PLUGIN_DELIVERY_STATUSES = [
-  "pending",
-  "delivered",
-  "failed",
-  "skipped",
-] as const;
-export type PluginDeliveryStatus =
-  (typeof PLUGIN_DELIVERY_STATUSES)[number];
 
-export const PLUGIN_INVOCATION_STATUSES = [
-  "ok",
-  "error",
-  "timeout",
-  "rejected",
-] as const;
-export type PluginInvocationStatus =
-  (typeof PLUGIN_INVOCATION_STATUSES)[number];
 
-export const PLUGIN_PUBLISHER_STATUSES = ["active", "suspended"] as const;
-export type PluginPublisherStatus =
-  (typeof PLUGIN_PUBLISHER_STATUSES)[number];
 
-export const PLUGIN_REVIEW_STATUSES = [
-  "pending",
-  "approved",
-  "rejected",
-] as const;
-export type PluginReviewStatus = (typeof PLUGIN_REVIEW_STATUSES)[number];
 
-export const MERCHANT_RULE_STATUSES = [
-  "draft",
-  "active",
-  "archived",
-] as const;
-export type MerchantRuleStatus = (typeof MERCHANT_RULE_STATUSES)[number];
 
 /** A plugin publisher identity and its Ed25519 signing key (SPKI base64). */
 export const pluginPublisher = sqliteTable(

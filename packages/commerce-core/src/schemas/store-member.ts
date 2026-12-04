@@ -7,19 +7,10 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import type { StoreRole } from "@edgecart/contract";
+import { STORE_ROLES } from "@edgecart/contract";
 import { store } from "./store";
 
-export const STORE_ROLES = [
-  "owner",
-  "admin",
-  "member",
-  "viewer",
-] as const satisfies readonly StoreRole[];
 
-type AssertNever<T extends never> = T;
-type _StoreRolesCovered = AssertNever<
-  Exclude<StoreRole, (typeof STORE_ROLES)[number]>
->;
 
 export const storeMember = sqliteTable(
   "store_member",

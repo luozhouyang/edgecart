@@ -12,6 +12,7 @@ import { order, orderLineItem } from "./order";
 import { region } from "./region";
 import { store } from "./store";
 import type { FulfillmentData, GeoZone, ShippingOptionData, Metadata } from "@edgecart/contract";
+import { FULFILLMENT_STATUSES, type FulfillmentStatus } from "@edgecart/contract";
 
 /**
  * Fulfillment module (Medusa v2 field semantics).
@@ -20,17 +21,6 @@ import type { FulfillmentData, GeoZone, ShippingOptionData, Metadata } from "@ed
  * store API resolves a single currency/region amount per option.
  */
 
-export const FULFILLMENT_STATUSES = [
-  "not_fulfilled",
-  "partially_fulfilled",
-  "fulfilled",
-  "partially_shipped",
-  "shipped",
-  "partially_delivered",
-  "delivered",
-  "canceled",
-] as const;
-export type FulfillmentStatus = (typeof FULFILLMENT_STATUSES)[number];
 
 export const fulfillmentSet = sqliteTable(
   "fulfillment_set",

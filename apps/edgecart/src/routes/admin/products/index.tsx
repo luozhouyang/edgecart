@@ -1,10 +1,10 @@
 import { useAdminProducts } from "@/hooks/use-admin-products";
+import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { isProductStatus } from "@/lib/product-status";
-import { PRODUCT_STATUSES } from "@edgecart/commerce";
 import type { ProductStatus } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Package, Plus } from "lucide-react";

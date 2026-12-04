@@ -7,18 +7,10 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { StoreStatus, Metadata } from "@edgecart/contract";
+import { STORE_STATUSES } from "@edgecart/contract";
 import { currency } from "./currency";
 
-export const STORE_STATUSES = [
-  "active",
-  "inactive",
-  "suspended",
-] as const satisfies readonly StoreStatus[];
 
-type AssertNever<T extends never> = T;
-type _StoreStatusesCovered = AssertNever<
-  Exclude<StoreStatus, (typeof STORE_STATUSES)[number]>
->;
 
 export const store = sqliteTable(
   "store",

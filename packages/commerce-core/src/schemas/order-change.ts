@@ -9,6 +9,7 @@ import {
 import { order, orderLineItem } from "./order";
 import { store } from "./store";
 import type { OrderChangeData, Metadata } from "@edgecart/contract";
+import { ORDER_CHANGE_TYPES, ORDER_CHANGE_STATUSES, RETURN_STATUSES, CLAIM_TYPES, EXCHANGE_ITEM_TYPES, type OrderChangeType, type OrderChangeStatus, type ReturnStatus, type ClaimType, type ExchangeItemType } from "@edgecart/contract";
 
 /**
  * Order change module (Medusa v2 field semantics).
@@ -18,35 +19,10 @@ import type { OrderChangeData, Metadata } from "@edgecart/contract";
  * `order_item` versions, so historical rows stay untouched.
  */
 
-export const ORDER_CHANGE_TYPES = [
-  "edit",
-  "return",
-  "claim",
-  "exchange",
-] as const;
-export type OrderChangeType = (typeof ORDER_CHANGE_TYPES)[number];
 
-export const ORDER_CHANGE_STATUSES = [
-  "requested",
-  "confirmed",
-  "declined",
-  "canceled",
-] as const;
-export type OrderChangeStatus = (typeof ORDER_CHANGE_STATUSES)[number];
 
-export const RETURN_STATUSES = [
-  "requested",
-  "partially_received",
-  "received",
-  "canceled",
-] as const;
-export type ReturnStatus = (typeof RETURN_STATUSES)[number];
 
-export const CLAIM_TYPES = ["refund", "replace"] as const;
-export type ClaimType = (typeof CLAIM_TYPES)[number];
 
-export const EXCHANGE_ITEM_TYPES = ["return", "add"] as const;
-export type ExchangeItemType = (typeof EXCHANGE_ITEM_TYPES)[number];
 
 export const orderChange = sqliteTable(
   "order_change",

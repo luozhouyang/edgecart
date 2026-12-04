@@ -9,6 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { ProductStatus, Metadata } from "@edgecart/contract";
+import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { salesChannel } from "./sales-channel";
 import { store } from "./store";
 
@@ -21,17 +22,7 @@ import { store } from "./store";
  */
 
 
-export const PRODUCT_STATUSES = [
-  "draft",
-  "proposed",
-  "published",
-  "rejected",
-] as const satisfies readonly ProductStatus[];
 
-type AssertNever<T extends never> = T;
-type _ProductStatusesCovered = AssertNever<
-  Exclude<ProductStatus, (typeof PRODUCT_STATUSES)[number]>
->;
 
 export const productType = sqliteTable(
   "product_type",

@@ -8,23 +8,14 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { Metadata, TranslationEntityType } from "@edgecart/contract";
+import { TRANSLATION_ENTITY_TYPES } from "@edgecart/contract";
 
 /**
  * Localized field overrides for storefront entities. Translations are applied
  * on read when `x-medusa-locale` (or a `locale` query) is present.
  */
 
-export const TRANSLATION_ENTITY_TYPES = [
-  "product",
-  "product_variant",
-  "product_collection",
-  "product_category",
-] as const satisfies readonly TranslationEntityType[];
 
-type AssertNever<T extends never> = T;
-type _TranslationEntityTypesCovered = AssertNever<
-  Exclude<TranslationEntityType, (typeof TRANSLATION_ENTITY_TYPES)[number]>
->;
 
 export const translation = sqliteTable(
   "translation",

@@ -7,6 +7,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { WebhookPayload, Metadata } from "@edgecart/contract";
+import { OUTBOX_STATUSES, type OutboxStatus } from "@edgecart/contract";
 
 /**
  * Audit + transactional outbox. Audit rows intentionally have no FK to
@@ -46,8 +47,6 @@ export const auditLog = sqliteTable(
   ]
 );
 
-export const OUTBOX_STATUSES = ["pending", "processed", "failed"] as const;
-export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
 export const outboxEvent = sqliteTable(
   "outbox_event",

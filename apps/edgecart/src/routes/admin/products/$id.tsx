@@ -1,10 +1,10 @@
 import { useAdminRequest } from "@/hooks/use-admin-request";
+import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { useAdminProduct } from "@/hooks/use-admin-products";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
 import { isProductStatus } from "@/lib/product-status";
 import { formatMoney } from "@/lib/storefront/money";
-import { PRODUCT_STATUSES } from "@edgecart/commerce";
 import type { InventoryItemDTO, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductStatus } from "@edgecart/contract";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";

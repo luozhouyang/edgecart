@@ -9,6 +9,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { OrderStatus, ShippingMethodData, TaxLineData, VariantOptionValue, Metadata, TotalsSnapshot } from "@edgecart/contract";
+import { ORDER_STATUSES, ORDER_PAYMENT_STATUSES, ORDER_FULFILLMENT_STATUSES, type OrderPaymentStatus, type OrderFulfillmentStatus } from "@edgecart/contract";
 import { currency } from "./currency";
 import { customer } from "./customer";
 import { region } from "./region";
@@ -16,46 +17,9 @@ import { salesChannel } from "./sales-channel";
 import { store } from "./store";
 
 
-export const ORDER_STATUSES = [
-  "pending",
-  "completed",
-  "draft",
-  "archived",
-  "canceled",
-  "requires_action",
-] as const satisfies readonly OrderStatus[];
 
-type AssertNever<T extends never> = T;
-type _OrderStatusesCovered = AssertNever<
-  Exclude<OrderStatus, (typeof ORDER_STATUSES)[number]>
->;
 
-export const ORDER_PAYMENT_STATUSES = [
-  "not_paid",
-  "awaiting",
-  "authorized",
-  "partially_authorized",
-  "captured",
-  "partially_captured",
-  "partially_refunded",
-  "refunded",
-  "canceled",
-  "requires_action",
-] as const;
-export type OrderPaymentStatus = (typeof ORDER_PAYMENT_STATUSES)[number];
 
-export const ORDER_FULFILLMENT_STATUSES = [
-  "not_fulfilled",
-  "partially_fulfilled",
-  "fulfilled",
-  "partially_shipped",
-  "shipped",
-  "partially_delivered",
-  "delivered",
-  "canceled",
-] as const;
-export type OrderFulfillmentStatus =
-  (typeof ORDER_FULFILLMENT_STATUSES)[number];
 
 export const storeSequence = sqliteTable(
   "store_sequence",

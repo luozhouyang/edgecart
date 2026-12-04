@@ -40,7 +40,7 @@ import { Hono } from "hono";
 const router = new Hono<HonoRuntimeContext>();
 
 const MAX_THEME_PACKAGE_BYTES = 10 * 1024 * 1024;
-const PREVIEW_TTL_MS = 60 * 60 * 1000;
+const PREVIEW_TTL_MS = 15 * 60 * 1000;
 
 const KNOWN_SECTION_TYPES = Object.keys(baselineRegistry);
 const KNOWN_SLOTS = [

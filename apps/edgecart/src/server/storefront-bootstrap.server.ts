@@ -40,6 +40,10 @@ export interface LoadStorefrontBootstrapResult {
   previewCookie: "set" | "clear" | null;
 }
 
+function storefrontErrorName(error: unknown): string {
+  return error instanceof Error ? error.name : "UnknownError";
+}
+
 async function findStorefrontConfig(db: CommerceDatabase) {
   try {
     return await resolveStorefrontConfig(db);
@@ -115,19 +119,17 @@ export async function loadStorefrontBootstrap(
   const source = input.previewTokenSource ?? (token ? "url" : "none");
 
   if (!engineEnabled) {
-    if (token && source === "url") {
+    let preview: StorefrontPreview | null = null;
+    if (token) {
       const secret = input.previewSecret ?? themePreviewSecret(undefined);
-      try {
-        const claims = await verifyThemePreviewToken(secret, token);
-        if (claims.storeId !== config.store.id) {
-          throw new ThemePreviewError("TOKEN_INVALID", "preview store mismatch");
-        }
-      } catch (error) {
-        if (error instanceof ThemePreviewError) {
-          throw new StorefrontPreviewError();
-        }
-        throw error;
-      }
+      const previewResult = await resolvePreviewTheme(
+        db,
+        token,
+        secret,
+        source,
+        config.store.id
+      );
+      preview = previewResult.preview;
     }
 
     logStorefrontTiming("theme.bootstrap", startedAt, {
@@ -135,7 +137,7 @@ export async function loadStorefrontBootstrap(
       themeId: baselineActiveTheme.themeId,
       engineEnabled: false,
       themeFallback: false,
-      preview: "none",
+      preview: preview?.status ?? "none",
     });
 
     return {
@@ -144,7 +146,7 @@ export async function loadStorefrontBootstrap(
         theme: baselineActiveTheme,
         engineEnabled: false,
         locale,
-        preview: null,
+        preview,
         themeFallback: false,
       },
       previewCookie: token ? "clear" : null,
@@ -177,7 +179,10 @@ export async function loadStorefrontBootstrap(
     try {
       theme = await resolveActiveTheme(db, cache, { storeId: config.store.id });
     } catch (error) {
-      console.error("[storefront] theme resolution failed", error);
+      console.error("[storefront] theme resolution failed", {
+        storeId: config.store.id,
+        error: storefrontErrorName(error),
+      });
       themeFallback = true;
     }
     theme ??= baselineActiveTheme;

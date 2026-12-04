@@ -66,6 +66,7 @@ function ThemeAwareShell({
   if (!engineEnabled) {
     return (
       <>
+        <PreviewBanner preview={preview} />
         <StorefrontShell />
         <PluginSlot
           slot="storefront.footer"

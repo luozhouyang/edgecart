@@ -37,6 +37,7 @@ export const getStorefrontBootstrap = createServerFn({ method: "GET" })
       import("@/server/storefront-bootstrap.server"),
       import("@tanstack/react-start/server"),
     ]);
+    cookies.setResponseHeader("Cache-Control", "no-store");
 
     const cookieToken = cookies.getCookie(THEME_PREVIEW_COOKIE) ?? undefined;
     const previewToken = data.previewToken ?? cookieToken;

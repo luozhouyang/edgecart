@@ -213,8 +213,56 @@ describe("loadStorefrontBootstrap", () => {
 
     expect(result.bootstrap.theme.source).toBe("builtin");
     expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
-    expect(result.bootstrap.preview).toBeNull();
+    expect(result.bootstrap.preview).toEqual({
+      status: "published",
+      installationId,
+    });
     expect(result.previewCookie).toBe("clear");
+  });
+
+  it("clears an expired cookie preview token when the engine is off", async () => {
+    const { db, installationId, releaseId } = await seedActiveTheme();
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() - 1_000,
+    });
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "cookie",
+      previewSecret: SECRET,
+      engineEnabled: false,
+    });
+
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+    expect(result.bootstrap.preview).toEqual({ status: "expired" });
+    expect(result.previewCookie).toBe("clear");
+  });
+
+  it("rejects a valid URL preview token for a missing installation when the engine is off", async () => {
+    const { db, releaseId } = await seedActiveTheme();
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId: "inst_missing",
+      releaseId,
+      exp: Date.now() + 60_000,
+    });
+
+    await expect(
+      loadStorefrontBootstrap({
+        db,
+        cache: memoryThemeCache(),
+        previewToken: token,
+        previewTokenSource: "url",
+        previewSecret: SECRET,
+        engineEnabled: false,
+      })
+    ).rejects.toBeInstanceOf(StorefrontPreviewError);
   });
 
   it("returns the baseline theme when no theme is active", async () => {

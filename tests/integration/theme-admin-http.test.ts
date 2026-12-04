@@ -318,6 +318,13 @@ describe("admin theme HTTP API", () => {
       token: string;
       url: string;
     };
+    const claims = await verifyThemePreviewToken(
+      themePreviewSecret(env),
+      previewBody.token
+    );
+    const ttl = claims.exp - Date.now();
+    expect(ttl).toBeGreaterThan(14 * 60 * 1000);
+    expect(ttl).toBeLessThanOrEqual(15 * 60 * 1000);
     expect(previewBody.token.length).toBeGreaterThan(0);
     expect(previewBody.url).toBe(
       `/?themePreview=${encodeURIComponent(previewBody.token)}`

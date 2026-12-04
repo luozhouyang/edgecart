@@ -96,8 +96,8 @@ describe("plugin releases and installations", () => {
     const pluginManifest = manifest();
     const release = await publish(pluginManifest);
 
-    expect(release.plugin_id).toBe("acme.loyalty");
-    expect(release.trust_hash).toBe(
+    expect(release.pluginId).toBe("acme.loyalty");
+    expect(release.trustHash).toBe(
       await computePluginTrustHash(pluginManifest)
     );
 
@@ -106,11 +106,11 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
       actorId: "user_1",
     });
     expect(installed.status).toBe("active");
-    expect(installed.granted_capabilities).toEqual(
+    expect(installed.grantedCapabilities).toEqual(
       pluginManifest.capabilities
     );
 
@@ -187,7 +187,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
       actorId: "user_1",
     });
     expect(reinstalled.status).toBe("active");
@@ -202,7 +202,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     await expect(
@@ -238,7 +238,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: release.id,
         grantedCapabilities: definition.capabilities,
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
       });
     }
 
@@ -277,7 +277,7 @@ describe("plugin releases and installations", () => {
           storeId,
           releaseId: release.id,
           grantedCapabilities: definition.capabilities,
-          trustHash: release.trust_hash,
+          trustHash: release.trustHash,
         })
       )
     );
@@ -301,7 +301,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     await invokePluginHook({
       db,
@@ -341,7 +341,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     let limits: Parameters<PluginRunner["run"]>[0]["limits"] | undefined;
@@ -381,7 +381,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: definition.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     await expect(
       updatePluginInstallationSettings(db, storeId, installed.id, {
@@ -410,7 +410,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: definition.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     const longSecret = "x".repeat(3_500);
     await updatePluginInstallationSettings(
@@ -461,7 +461,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: definition.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     await updatePluginInstallationSettings(
       db,
@@ -510,7 +510,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: definition.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     await updatePluginInstallationSettings(db, storeId, installed.id, {
       api_key: "{{SECRET_legacy_plain}}",
@@ -551,7 +551,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: release.id,
         grantedCapabilities: ["discounts:propose"],
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
       })
     ).rejects.toMatchObject({ type: "invalid_data" });
 
@@ -560,7 +560,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     await expect(
@@ -569,7 +569,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: release.id,
         grantedCapabilities: pluginManifest.capabilities,
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
       })
     ).rejects.toMatchObject({ type: "conflict" });
   });
@@ -598,7 +598,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     await expect(
@@ -652,7 +652,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     const updated = await updatePluginInstallationSettings(
@@ -742,7 +742,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: release.id,
         grantedCapabilities: [],
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
       })
     ).rejects.toMatchObject({
       type: "invalid_data",
@@ -764,9 +764,9 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: uiRelease.id,
       grantedCapabilities: withUi.capabilities,
-      trustHash: uiRelease.trust_hash,
+      trustHash: uiRelease.trustHash,
     });
-    expect(installation.granted_capabilities).toEqual(["admin:ui"]);
+    expect(installation.grantedCapabilities).toEqual(["admin:ui"]);
   });
 
   test("requires storefront:action for a manifest-declared form", async () => {
@@ -794,7 +794,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: release.id,
         grantedCapabilities: formManifest.capabilities,
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
       })
     ).rejects.toMatchObject({
       type: "invalid_data",
@@ -819,7 +819,7 @@ describe("plugin releases and installations", () => {
         version: "1.0.0",
         status: "active",
         grantedCapabilities: [],
-        trustHash: firstRelease.trust_hash,
+        trustHash: firstRelease.trustHash,
         settings: {},
         createdAt: now,
         updatedAt: now,
@@ -839,7 +839,7 @@ describe("plugin releases and installations", () => {
         storeId,
         releaseId: extraRelease.id,
         grantedCapabilities: extraManifest.capabilities,
-        trustHash: extraRelease.trust_hash,
+        trustHash: extraRelease.trustHash,
       })
     ).rejects.toMatchObject({
       type: "conflict",
@@ -858,7 +858,7 @@ describe("plugin releases and installations", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     const runner: PluginRunner = {
@@ -941,7 +941,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
     await updatePluginInstallationSettings(db, storeId, installed.id, {
       percent: 5,
@@ -1023,7 +1023,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     await expect(
@@ -1067,7 +1067,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     await expect(
@@ -1104,7 +1104,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: pluginManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     let called = false;
@@ -1149,7 +1149,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: release.id,
       grantedCapabilities: gateManifest.capabilities,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
     });
 
     const runner: PluginRunner = {
@@ -1197,7 +1197,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: firstRelease.id,
       grantedCapabilities: firstManifest.capabilities,
-      trustHash: firstRelease.trust_hash,
+      trustHash: firstRelease.trustHash,
     });
     const secondRelease = await publish(secondManifest);
     await installPluginRelease({
@@ -1205,7 +1205,7 @@ describe("plugin hook dispatch", () => {
       storeId,
       releaseId: secondRelease.id,
       grantedCapabilities: secondManifest.capabilities,
-      trustHash: secondRelease.trust_hash,
+      trustHash: secondRelease.trustHash,
     });
 
     const runner: PluginRunner = {

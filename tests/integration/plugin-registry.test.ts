@@ -132,7 +132,7 @@ async function install(
     storeId,
     releaseId: release.id,
     grantedCapabilities: pluginManifest.capabilities,
-    trustHash: release.trust_hash,
+    trustHash: release.trustHash,
     actorId: "user_admin",
   });
 }
@@ -162,7 +162,7 @@ describe("registry publishers and API keys", () => {
       activeOnly: true,
     });
     expect(keys).toHaveLength(1);
-    expect(keys[0].last_used_at).not.toBeNull();
+    expect(keys[0].lastUsedAt).not.toBeNull();
 
     await expect(
       verifyPublisherApiKey(db, "ec_sk_this_key_does_not_exist")
@@ -211,8 +211,8 @@ describe("release review and visibility", () => {
   test("publishes pending, records review rows, and installs only after approval", async () => {
     const pluginManifest = manifest();
     const release = await publishSigned(pluginManifest);
-    expect(release.review_status).toBe("pending");
-    expect(release.publisher_id).toBe(publisherId);
+    expect(release.reviewStatus).toBe("pending");
+    expect(release.publisherId).toBe(publisherId);
     expect(release.signature).not.toBeNull();
 
     await expect(install(release, pluginManifest)).rejects.toMatchObject({
@@ -224,7 +224,7 @@ describe("release review and visibility", () => {
     });
     expect(pending.count).toBe(1);
     expect(pending.releases[0].publisher?.name).toBe("Acme");
-    expect(pending.releases[0].publisher?.public_key).toBe(
+    expect(pending.releases[0].publisher?.publicKey).toBe(
       signingKeys.publicKey
     );
 
@@ -232,11 +232,11 @@ describe("release review and visibility", () => {
       reviewerId: "user_admin",
       note: "approved",
     });
-    expect(decision.release.review_status).toBe("approved");
+    expect(decision.release.reviewStatus).toBe("approved");
     expect(decision.review).toMatchObject({
-      release_id: release.id,
+      releaseId: release.id,
       status: "approved",
-      reviewer_id: "user_admin",
+      reviewerId: "user_admin",
       note: "approved",
     });
 
@@ -311,7 +311,7 @@ describe("release review and visibility", () => {
       reviewerId: "user_admin",
       note: "unsafe storage access",
     });
-    expect(decision.release.review_status).toBe("rejected");
+    expect(decision.release.reviewStatus).toBe("rejected");
 
     await expect(install(release, pluginManifest)).rejects.toMatchObject({
       type: "conflict",
@@ -436,7 +436,7 @@ describe("release review and visibility", () => {
       pluginId: "acme.gate",
     });
     expect(filtered.count).toBe(1);
-    expect(filtered.releases[0].plugin_id).toBe("acme.gate");
+    expect(filtered.releases[0].pluginId).toBe("acme.gate");
 
     const clamped = await listRegistryReleases(db, { limit: 5_000 });
     expect(clamped.limit).toBe(100);
@@ -466,7 +466,7 @@ describe("kill switch and upgrades", () => {
     ).rejects.toMatchObject({ type: "conflict" });
 
     const reinstated = await reinstatePluginRelease(db, release.id);
-    expect(reinstated.yanked_at).toBeNull();
+    expect(reinstated.yankedAt).toBeNull();
     expect(
       await getActivePluginInstallationsForHook(db, storeId, "cart:calculate")
     ).toHaveLength(1);
@@ -517,12 +517,12 @@ describe("kill switch and upgrades", () => {
       storeId,
       installId: installed.id,
       releaseId: r2.id,
-      trustHash: r2.trust_hash,
+      trustHash: r2.trustHash,
       grantedCapabilities: v2.capabilities,
       actorId: "user_admin",
     });
     expect(upgraded.version).toBe("2.0.0");
-    expect(upgraded.release_id).toBe(r2.id);
+    expect(upgraded.releaseId).toBe(r2.id);
     expect(upgraded.settings).toEqual({ pointsPerUnit: 2 });
     expect(upgraded.status).toBe("active");
 
@@ -532,7 +532,7 @@ describe("kill switch and upgrades", () => {
         storeId,
         installId: installed.id,
         releaseId: r2.id,
-        trustHash: r2.trust_hash,
+        trustHash: r2.trustHash,
         grantedCapabilities: v2.capabilities,
       })
     ).rejects.toMatchObject({ type: "conflict" });
@@ -543,7 +543,7 @@ describe("kill switch and upgrades", () => {
         storeId,
         installId: installed.id,
         releaseId: r3.id,
-        trustHash: r3.trust_hash,
+        trustHash: r3.trustHash,
         grantedCapabilities: v3.capabilities,
       })
     ).rejects.toMatchObject({ type: "conflict" });
@@ -564,7 +564,7 @@ describe("kill switch and upgrades", () => {
       storeId,
       installId: installed.id,
       releaseId: r1.id,
-      trustHash: r1.trust_hash,
+      trustHash: r1.trustHash,
       grantedCapabilities: v1.capabilities,
       actorId: "user_admin",
     });
@@ -597,7 +597,7 @@ describe("kill switch and upgrades", () => {
       storeId,
       installId: installed.id,
       releaseId: r2.id,
-      trustHash: r2.trust_hash,
+      trustHash: r2.trustHash,
       grantedCapabilities: v2.capabilities,
       actorId: "user_admin",
     });
@@ -618,7 +618,7 @@ describe("kill switch and upgrades", () => {
         storeId,
         installId: installed.id,
         releaseId: r2.id,
-        trustHash: r2.trust_hash,
+        trustHash: r2.trustHash,
         grantedCapabilities: v2.capabilities,
       }),
       upgradePluginInstallation({
@@ -626,7 +626,7 @@ describe("kill switch and upgrades", () => {
         storeId,
         installId: installed.id,
         releaseId: r2.id,
-        trustHash: r2.trust_hash,
+        trustHash: r2.trustHash,
         grantedCapabilities: v2.capabilities,
       }),
     ]);

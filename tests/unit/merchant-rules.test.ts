@@ -13,51 +13,51 @@ const NOW = "2026-01-01T00:00:00.000Z";
 function line(
   overrides: Partial<CartLineItemDTO> & {
     id: string;
-    unit_price: number;
+    unitPrice: number;
     quantity: number;
   }
 ): CartLineItemDTO {
-  const { id, unit_price, quantity, ...rest } = overrides;
-  const subtotal = unit_price * quantity;
+  const { id, unitPrice, quantity, ...rest } = overrides;
+  const subtotal = unitPrice * quantity;
   return {
     id,
-    cart_id: "cart_test",
+    cartId: "cart_test",
     title: "Test item",
     subtitle: null,
     thumbnail: null,
     quantity,
-    variant_id: "variant_a",
-    product_id: "product_a",
-    product_title: "Test product",
-    product_description: null,
-    product_subtitle: null,
-    product_type: null,
-    product_type_id: null,
-    product_collection: null,
-    product_handle: null,
-    variant_sku: null,
-    variant_barcode: null,
-    variant_title: null,
-    variant_option_values: [],
-    requires_shipping: false,
-    is_discountable: true,
-    is_giftcard: false,
-    is_tax_inclusive: false,
-    is_custom_price: false,
-    compare_at_unit_price: null,
-    unit_price,
+    variantId: "variant_a",
+    productId: "product_a",
+    productTitle: "Test product",
+    productDescription: null,
+    productSubtitle: null,
+    productType: null,
+    productTypeId: null,
+    productCollection: null,
+    productHandle: null,
+    variantSku: null,
+    variantBarcode: null,
+    variantTitle: null,
+    variantOptionValues: [],
+    requiresShipping: false,
+    isDiscountable: true,
+    isGiftcard: false,
+    isTaxInclusive: false,
+    isCustomPrice: false,
+    compareAtUnitPrice: null,
+    unitPrice,
     subtotal,
-    discount_total: 0,
-    tax_total: 0,
+    discountTotal: 0,
+    taxTotal: 0,
     total: subtotal,
-    original_subtotal: subtotal,
-    original_total: subtotal,
-    original_tax_total: 0,
+    originalSubtotal: subtotal,
+    originalTotal: subtotal,
+    originalTaxTotal: 0,
     adjustments: [],
-    tax_lines: [],
+    taxLines: [],
     metadata: {},
-    created_at: NOW,
-    updated_at: NOW,
+    createdAt: NOW,
+    updatedAt: NOW,
     ...rest,
   };
 }
@@ -69,42 +69,42 @@ function cartWith(
   const itemSubtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
   return {
     id: "cart_test",
-    region_id: null,
-    customer_id: null,
-    sales_channel_id: null,
+    regionId: null,
+    customerId: null,
+    salesChannelId: null,
     email: null,
-    currency_code: CURRENCY,
+    currencyCode: CURRENCY,
     locale: null,
-    completed_at: null,
-    shipping_address_id: null,
-    billing_address_id: null,
-    shipping_address: null,
-    billing_address: null,
+    completedAt: null,
+    shippingAddressId: null,
+    billingAddressId: null,
+    shippingAddress: null,
+    billingAddress: null,
     items,
-    shipping_methods: [],
+    shippingMethods: [],
     promotions: [],
     metadata: {},
-    item_total: itemSubtotal,
-    item_subtotal: itemSubtotal,
-    item_tax_total: 0,
-    original_item_total: itemSubtotal,
-    original_item_subtotal: itemSubtotal,
-    original_item_tax_total: 0,
-    shipping_total: 0,
-    shipping_subtotal: 0,
-    shipping_tax_total: 0,
-    original_shipping_total: 0,
-    original_shipping_subtotal: 0,
-    original_shipping_tax_total: 0,
-    discount_total: 0,
-    discount_tax_total: 0,
-    gift_card_total: 0,
-    gift_card_tax_total: 0,
+    itemTotal: itemSubtotal,
+    itemSubtotal: itemSubtotal,
+    itemTaxTotal: 0,
+    originalItemTotal: itemSubtotal,
+    originalItemSubtotal: itemSubtotal,
+    originalItemTaxTotal: 0,
+    shippingTotal: 0,
+    shippingSubtotal: 0,
+    shippingTaxTotal: 0,
+    originalShippingTotal: 0,
+    originalShippingSubtotal: 0,
+    originalShippingTaxTotal: 0,
+    discountTotal: 0,
+    discountTaxTotal: 0,
+    giftCardTotal: 0,
+    giftCardTaxTotal: 0,
     total: itemSubtotal,
     subtotal: itemSubtotal,
-    tax_total: 0,
-    created_at: NOW,
-    updated_at: NOW,
+    taxTotal: 0,
+    createdAt: NOW,
+    updatedAt: NOW,
     ...overrides,
   };
 }
@@ -168,7 +168,7 @@ describe("merchant rule parsing", () => {
       {
         id: "ten_off",
         name: "Ten percent off",
-        when: { currency_code: "usd" },
+        when: { currencyCode: "usd" },
         then: { type: "order_discount_percent", percent: 10, code: "TEN" },
       },
     ]).rules;
@@ -188,7 +188,7 @@ describe("merchant rule parsing", () => {
       {
         id: "amount",
         when: {},
-        then: { type: "order_discount_amount", amount_minor: 500 },
+        then: { type: "order_discount_amount", amountMinor: 500 },
       },
       {
         id: "line",
@@ -196,13 +196,13 @@ describe("merchant rule parsing", () => {
         then: {
           type: "line_discount_percent",
           percent: 5,
-          product_ids: ["prod_1"],
-          variant_ids: ["var_1"],
+          productIds: ["prod_1"],
+          variantIds: ["var_1"],
         },
       },
       {
         id: "block",
-        when: { item_count_min: 1 },
+        when: { itemCountMin: 1 },
         then: { type: "block_checkout", reason: "Not today" },
       },
     ]);
@@ -210,8 +210,8 @@ describe("merchant rule parsing", () => {
     assert.deepEqual(parsed[2].then, {
       type: "line_discount_percent",
       percent: 5,
-      product_ids: ["prod_1"],
-      variant_ids: ["var_1"],
+      productIds: ["prod_1"],
+      variantIds: ["var_1"],
     });
   });
 
@@ -267,43 +267,43 @@ describe("merchant rule parsing", () => {
     for (const percent of [0, -1, 100.01, Number.NaN, Infinity, "10"]) {
       assertInvalid(percentAction(percent));
     }
-    for (const amount_minor of [0, -5, 1.5, "100"]) {
+    for (const amountMinor of [0, -5, 1.5, "100"]) {
       assertInvalid([
-        { id: "r", when: {}, then: { type: "order_discount_amount", amount_minor } },
+        { id: "r", when: {}, then: { type: "order_discount_amount", amountMinor } },
       ]);
     }
     assertInvalid(
-      [{ id: "r", when: { subtotal_min: -1 }, then: { type: "block_checkout", reason: "x" } }],
-      { path: [0, "when", "subtotal_min"] }
+      [{ id: "r", when: { subtotalMin: -1 }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "subtotalMin"] }
     );
-    assertInvalid([{ id: "r", when: { subtotal_min: 1.5 }, then: { type: "block_checkout", reason: "x" } }]);
+    assertInvalid([{ id: "r", when: { subtotalMin: 1.5 }, then: { type: "block_checkout", reason: "x" } }]);
     assertInvalid(
       [
         {
           id: "r",
-          when: { subtotal_min: 10, subtotal_max: 5 },
+          when: { subtotalMin: 10, subtotalMax: 5 },
           then: { type: "block_checkout", reason: "x" },
         },
       ],
-      { path: [0, "when", "subtotal_min"], message: "must not be greater" }
+      { path: [0, "when", "subtotalMin"], message: "must not be greater" }
     );
     assertInvalid(
       [
         {
           id: "r",
-          when: { item_count_min: 10, item_count_max: 5 },
+          when: { itemCountMin: 10, itemCountMax: 5 },
           then: { type: "block_checkout", reason: "x" },
         },
       ],
-      { path: [0, "when", "item_count_min"], message: "must not be greater" }
+      { path: [0, "when", "itemCountMin"], message: "must not be greater" }
     );
     assertInvalid(
-      [{ id: "r", when: { currency_code: "USD" }, then: { type: "block_checkout", reason: "x" } }],
-      { path: [0, "when", "currency_code"] }
+      [{ id: "r", when: { currencyCode: "USD" }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "currencyCode"] }
     );
     assertInvalid(
-      [{ id: "r", when: { currency_code: "us" }, then: { type: "block_checkout", reason: "x" } }],
-      { path: [0, "when", "currency_code"] }
+      [{ id: "r", when: { currencyCode: "us" }, then: { type: "block_checkout", reason: "x" } }],
+      { path: [0, "when", "currencyCode"] }
     );
   });
 
@@ -332,7 +332,7 @@ describe("merchant rule parsing", () => {
     assertInvalid([
       {
         id: "r",
-        when: { product_ids: manyIds },
+        when: { productIds: manyIds },
         then: { type: "block_checkout", reason: "x" },
       },
     ]);
@@ -340,7 +340,7 @@ describe("merchant rule parsing", () => {
       {
         id: "r",
         when: {},
-        then: { type: "line_discount_percent", percent: 5, product_ids: [42] },
+        then: { type: "line_discount_percent", percent: 5, productIds: [42] },
       },
     ]);
     assertInvalid(
@@ -348,10 +348,10 @@ describe("merchant rule parsing", () => {
         {
           id: "r",
           when: {},
-          then: { type: "line_discount_percent", percent: 5, variant_ids: [""] },
+          then: { type: "line_discount_percent", percent: 5, variantIds: [""] },
         },
       ],
-      { path: [0, "then", "variant_ids", 0] }
+      { path: [0, "then", "variantIds", 0] }
     );
 
     const tooManyRules = Array.from({ length: 51 }, (_, index) => ({
@@ -369,7 +369,7 @@ describe("merchant rule parsing", () => {
         type: "line_discount_percent",
         percent: 1,
         code: "c".repeat(100),
-        product_ids: Array.from(
+        productIds: Array.from(
           { length: 50 },
           (_, productIndex) => `product_identifier_${ruleIndex}_${productIndex}`
         ),
@@ -394,7 +394,7 @@ describe("merchant rule parsing", () => {
 
 describe("merchant rule evaluation", () => {
   test("an empty when matches and a percent discount rounds down", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 12_345, quantity: 1 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 12_345, quantity: 1 })]);
     const evaluation = evaluateMerchantRules([rule()], cart);
 
     assert.deepEqual(evaluation.matched, ["base_rule"]);
@@ -409,14 +409,14 @@ describe("merchant rule evaluation", () => {
 
     const adjusted = applyCartAdjustments(cart, evaluation.adjustments);
     assert.equal(adjusted.total, 11_111);
-    assert.equal(adjusted.discount_total, 1_234);
+    assert.equal(adjusted.discountTotal, 1_234);
   });
 
   test("conditions are ANDed and an empty result is neither matched nor dropped", () => {
     const cart = cartWith(
       [
-        line({ id: "line_1", unit_price: 4_000, quantity: 2, product_id: "prod_a", variant_id: "var_a" }),
-        line({ id: "line_2", unit_price: 2_000, quantity: 1, product_id: "prod_b", variant_id: "var_b" }),
+        line({ id: "line_1", unitPrice: 4_000, quantity: 2, productId: "prod_a", variantId: "var_a" }),
+        line({ id: "line_2", unitPrice: 2_000, quantity: 1, productId: "prod_b", variantId: "var_b" }),
       ]
     );
 
@@ -425,13 +425,13 @@ describe("merchant rule evaluation", () => {
         rule({
           id: "all_match",
           when: {
-            currency_code: "usd",
-            subtotal_min: 10_000,
-            subtotal_max: 10_000,
-            item_count_min: 3,
-            item_count_max: 3,
-            product_ids: ["prod_b"],
-            variant_ids: ["var_a"],
+            currencyCode: "usd",
+            subtotalMin: 10_000,
+            subtotalMax: 10_000,
+            itemCountMin: 3,
+            itemCountMax: 3,
+            productIds: ["prod_b"],
+            variantIds: ["var_a"],
           },
         }),
       ],
@@ -442,11 +442,11 @@ describe("merchant rule evaluation", () => {
 
     const noMatch = evaluateMerchantRules(
       [
-        rule({ id: "wrong_currency", when: { currency_code: "eur" } }),
-        rule({ id: "too_high", when: { subtotal_min: 10_001 } }),
-        rule({ id: "too_many_items", when: { item_count_min: 4 } }),
-        rule({ id: "missing_product", when: { product_ids: ["prod_missing"] } }),
-        rule({ id: "missing_variant", when: { variant_ids: ["var_missing"] } }),
+        rule({ id: "wrong_currency", when: { currencyCode: "eur" } }),
+        rule({ id: "too_high", when: { subtotalMin: 10_001 } }),
+        rule({ id: "too_many_items", when: { itemCountMin: 4 } }),
+        rule({ id: "missing_product", when: { productIds: ["prod_missing"] } }),
+        rule({ id: "missing_variant", when: { variantIds: ["var_missing"] } }),
       ],
       cart
     );
@@ -457,14 +457,14 @@ describe("merchant rule evaluation", () => {
 
   test("non-discountable lines are skipped and line discounts target matches", () => {
     const cart = cartWith([
-      line({ id: "discountable", unit_price: 5_000, quantity: 1, product_id: "prod_a", variant_id: "var_a" }),
+      line({ id: "discountable", unitPrice: 5_000, quantity: 1, productId: "prod_a", variantId: "var_a" }),
       line({
         id: "excluded",
-        unit_price: 5_000,
+        unitPrice: 5_000,
         quantity: 1,
-        product_id: "prod_b",
-        variant_id: "var_b",
-        is_discountable: false,
+        productId: "prod_b",
+        variantId: "var_b",
+        isDiscountable: false,
       }),
     ]);
 
@@ -478,7 +478,7 @@ describe("merchant rule evaluation", () => {
           then: {
             type: "line_discount_percent",
             percent: 10,
-            product_ids: ["prod_a"],
+            productIds: ["prod_a"],
           },
         }),
       ],
@@ -500,7 +500,7 @@ describe("merchant rule evaluation", () => {
           then: {
             type: "line_discount_percent",
             percent: 10,
-            variant_ids: ["var_b"],
+            variantIds: ["var_b"],
           },
         }),
       ],
@@ -516,7 +516,7 @@ describe("merchant rule evaluation", () => {
           then: {
             type: "line_discount_percent",
             percent: 10,
-            product_ids: ["prod_missing"],
+            productIds: ["prod_missing"],
           },
         }),
       ],
@@ -526,7 +526,7 @@ describe("merchant rule evaluation", () => {
   });
 
   test("a floor of one minor unit applies to tiny percentage bases", () => {
-    const cart = cartWith([line({ id: "cent", unit_price: 1, quantity: 1 })]);
+    const cart = cartWith([line({ id: "cent", unitPrice: 1, quantity: 1 })]);
     const evaluation = evaluateMerchantRules(
       [rule({ then: { type: "order_discount_percent", percent: 1 } })],
       cart
@@ -541,17 +541,17 @@ describe("merchant rule evaluation", () => {
     const cart = cartWith([
       line({
         id: "line_1",
-        unit_price: 5_000,
+        unitPrice: 5_000,
         quantity: 2,
         adjustments: [
           {
             id: "promo_1",
             code: "PROMO",
-            promotion_id: null,
+            promotionId: null,
             amount: 2_000,
-            is_tax_inclusive: false,
+            isTaxInclusive: false,
             description: null,
-            provider_id: "promotion",
+            providerId: "promotion",
           },
         ],
       }),
@@ -559,15 +559,15 @@ describe("merchant rule evaluation", () => {
     const evaluation = evaluateMerchantRules([rule()], cart);
     assert.equal(evaluation.adjustments[0].amount.minorUnits, 800);
     const adjusted = applyCartAdjustments(cart, evaluation.adjustments);
-    assert.equal(adjusted.discount_total, 2_800);
+    assert.equal(adjusted.discountTotal, 2_800);
     assert.equal(adjusted.total, 7_200);
   });
 
   test("order amount applies exactly and is dropped when the base is too small", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 5_000, quantity: 2 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 5_000, quantity: 2 })]);
 
     const exact = evaluateMerchantRules(
-      [rule({ id: "exact", then: { type: "order_discount_amount", amount_minor: 10_000 } })],
+      [rule({ id: "exact", then: { type: "order_discount_amount", amountMinor: 10_000 } })],
       cart
     );
     assert.deepEqual(exact.matched, ["exact"]);
@@ -575,7 +575,7 @@ describe("merchant rule evaluation", () => {
     assert.equal(applyCartAdjustments(cart, exact.adjustments).total, 0);
 
     const tooLarge = evaluateMerchantRules(
-      [rule({ id: "too_large", then: { type: "order_discount_amount", amount_minor: 10_001 } })],
+      [rule({ id: "too_large", then: { type: "order_discount_amount", amountMinor: 10_001 } })],
       cart
     );
     assert.deepEqual(tooLarge.adjustments, []);
@@ -585,7 +585,7 @@ describe("merchant rule evaluation", () => {
   });
 
   test("block_checkout always blocks, keeps discounts, and the first block wins", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 5_000, quantity: 2 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 5_000, quantity: 2 })]);
     const evaluation = evaluateMerchantRules(
       [
         rule({ id: "discount" }),
@@ -610,12 +610,12 @@ describe("merchant rule evaluation", () => {
   });
 
   test("multiple discounts stack against the remaining base", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 10_000, quantity: 1 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 10_000, quantity: 1 })]);
     const evaluation = evaluateMerchantRules(
       [
         rule({ id: "first", name: "First", then: { type: "order_discount_percent", percent: 10, code: "FIRST" } }),
         rule({ id: "second", then: { type: "order_discount_percent", percent: 10 } }),
-        rule({ id: "fixed", then: { type: "order_discount_amount", amount_minor: 500 } }),
+        rule({ id: "fixed", then: { type: "order_discount_amount", amountMinor: 500 } }),
       ],
       cart
     );
@@ -629,13 +629,13 @@ describe("merchant rule evaluation", () => {
     assert.equal(evaluation.adjustments[0].message, "First");
 
     const adjusted = applyCartAdjustments(cart, evaluation.adjustments);
-    assert.equal(adjusted.discount_total, 2_400);
+    assert.equal(adjusted.discountTotal, 2_400);
     assert.equal(adjusted.total, 7_600);
     assert.ok(adjusted.items[0].total >= 0);
   });
 
   test("stacking two one-hundred-percent rules drops the second and stays valid", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 2_500, quantity: 1 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 2_500, quantity: 1 })]);
     const evaluation = evaluateMerchantRules(
       [
         rule({ id: "all", then: { type: "order_discount_percent", percent: 100 } }),
@@ -654,7 +654,7 @@ describe("merchant rule evaluation", () => {
   });
 
   test("the host validator still rejects direct cumulative over-discounts", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 1_000, quantity: 1 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 1_000, quantity: 1 })]);
     assert.throws(
       () =>
         applyCartAdjustments(cart, [
@@ -677,7 +677,7 @@ describe("merchant rule evaluation", () => {
   });
 
   test("disabled rules are skipped without appearing in matched or dropped", () => {
-    const cart = cartWith([line({ id: "line_1", unit_price: 1_000, quantity: 1 })]);
+    const cart = cartWith([line({ id: "line_1", unitPrice: 1_000, quantity: 1 })]);
     const evaluation = evaluateMerchantRules(
       [rule({ id: "off", enabled: false })],
       cart
@@ -689,9 +689,9 @@ describe("merchant rule evaluation", () => {
 
   test("adjustments are capped at one hundred", () => {
     const cart = cartWith([
-      line({ id: "one", unit_price: 1_000, quantity: 1, product_id: "prod_1" }),
-      line({ id: "two", unit_price: 1_000, quantity: 1, product_id: "prod_2" }),
-      line({ id: "three", unit_price: 1_000, quantity: 1, product_id: "prod_3" }),
+      line({ id: "one", unitPrice: 1_000, quantity: 1, productId: "prod_1" }),
+      line({ id: "two", unitPrice: 1_000, quantity: 1, productId: "prod_2" }),
+      line({ id: "three", unitPrice: 1_000, quantity: 1, productId: "prod_3" }),
     ]);
     const rules = Array.from({ length: 40 }, (_, index) =>
       rule({
@@ -714,9 +714,9 @@ describe("merchant rule evaluation", () => {
 
   test("line discounts distribute across several matching lines", () => {
     const cart = cartWith([
-      line({ id: "a", unit_price: 1_000, quantity: 1, product_id: "prod_1" }),
-      line({ id: "b", unit_price: 2_001, quantity: 1, product_id: "prod_1" }),
-      line({ id: "c", unit_price: 999, quantity: 1, product_id: "prod_2" }),
+      line({ id: "a", unitPrice: 1_000, quantity: 1, productId: "prod_1" }),
+      line({ id: "b", unitPrice: 2_001, quantity: 1, productId: "prod_1" }),
+      line({ id: "c", unitPrice: 999, quantity: 1, productId: "prod_2" }),
     ]);
     const evaluation = evaluateMerchantRules(
       [
@@ -725,7 +725,7 @@ describe("merchant rule evaluation", () => {
           then: {
             type: "line_discount_percent",
             percent: 10,
-            product_ids: ["prod_1"],
+            productIds: ["prod_1"],
           },
         }),
       ],
@@ -743,7 +743,7 @@ describe("merchant rule evaluation", () => {
       ]
     );
     const adjusted = applyCartAdjustments(cart, evaluation.adjustments);
-    assert.equal(adjusted.discount_total, 300);
+    assert.equal(adjusted.discountTotal, 300);
     assert.equal(adjusted.total, 3_700);
   });
 });

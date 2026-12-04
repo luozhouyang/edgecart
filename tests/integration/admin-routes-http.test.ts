@@ -189,7 +189,7 @@ describe("admin fulfillment routes", () => {
       method: "POST",
       body: JSON.stringify({
         items: [{ id: lineId, quantity: 1 }],
-        requires_shipping: false,
+        requiresShipping: false,
       }),
     });
     expect(created.status).toBe(201);
@@ -206,16 +206,16 @@ describe("admin fulfillment routes", () => {
 
     const shipped = await adminRequest(`/fulfillments/${fulfillment.id}/ship`, {
       method: "POST",
-      body: JSON.stringify({ tracking_numbers: ["TRACK-HTTP"] }),
+      body: JSON.stringify({ trackingNumbers: ["TRACK-HTTP"] }),
     });
     expect(shipped.status).toBe(200);
     const shippedBody = (await shipped.json()) as {
       fulfillment: {
-        shipped_at: string | null;
+        shippedAt: string | null;
         labels: FulfillmentLabelDTO[];
       };
     };
-    expect(shippedBody.fulfillment.shipped_at).not.toBeNull();
+    expect(shippedBody.fulfillment.shippedAt).not.toBeNull();
     expect(shippedBody.fulfillment.labels).toHaveLength(1);
 
     const delivered = await adminRequest(
@@ -226,9 +226,9 @@ describe("admin fulfillment routes", () => {
 
     const orderAfter = await adminRequest("/orders/ord_admin_http");
     const orderBody = (await orderAfter.json()) as {
-      order: { fulfillment_status: string };
+      order: { fulfillmentStatus: string };
     };
-    expect(orderBody.order.fulfillment_status).toBe("delivered");
+    expect(orderBody.order.fulfillmentStatus).toBe("delivered");
   });
 
   test("over-fulfillment is rejected with a client error", async () => {
@@ -236,7 +236,7 @@ describe("admin fulfillment routes", () => {
       method: "POST",
       body: JSON.stringify({
         items: [{ id: lineId, quantity: 5 }],
-        requires_shipping: false,
+        requiresShipping: false,
       }),
     });
     expect(res.status).toBe(400);
@@ -258,7 +258,7 @@ describe("admin outbox drain", () => {
         "obx_manual_drain",
         storeId,
         "ord_admin_http",
-        JSON.stringify({ order_id: "ord_admin_http" }),
+        JSON.stringify({ orderId: "ord_admin_http" }),
         now - 1_000,
         now - 1_000,
         now - 1_000
@@ -296,7 +296,7 @@ describe("admin idempotency", () => {
         headers: { "Idempotency-Key": key },
         body: JSON.stringify({
           items: [{ id: lineId, quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         }),
       });
 
@@ -328,7 +328,7 @@ describe("admin idempotency", () => {
         headers: { "Idempotency-Key": key },
         body: JSON.stringify({
           items: [{ id: lineId, quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         }),
       }
     );
@@ -341,7 +341,7 @@ describe("admin idempotency", () => {
         headers: { "Idempotency-Key": key },
         body: JSON.stringify({
           items: [{ id: lineId, quantity: 2 }],
-          requires_shipping: false,
+          requiresShipping: false,
         }),
       }
     );
@@ -355,7 +355,7 @@ describe("admin idempotency", () => {
     // service; the second fails its own invariant rather than replaying.
     const body = JSON.stringify({
       items: [{ id: lineId, quantity: 1 }],
-      requires_shipping: false,
+      requiresShipping: false,
     });
     const first = await adminRequest("/orders/ord_admin_http/fulfillments", {
       method: "POST",

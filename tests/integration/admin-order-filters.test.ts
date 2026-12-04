@@ -25,8 +25,8 @@ function orderFilters(query: string) {
     extra: buildFilterConditions(
       new URLSearchParams(query),
       {
-        payment_status: { column: orderTable.paymentStatus },
-        fulfillment_status: { column: orderTable.fulfillmentStatus },
+        paymentStatus: { column: orderTable.paymentStatus },
+        fulfillmentStatus: { column: orderTable.fulfillmentStatus },
       },
       new Set(["limit", "offset", "order", "q", "fields"])
     ),
@@ -67,7 +67,7 @@ describe("listOrdersForStore status filters", () => {
       db,
       storeId,
       listParams,
-      orderFilters("payment_status=authorized")
+      orderFilters("paymentStatus=authorized")
     );
     expect(byPayment.orders.map((row) => row.id)).toEqual(["ord_authorized"]);
     expect(byPayment.count).toBe(1);
@@ -76,7 +76,7 @@ describe("listOrdersForStore status filters", () => {
       db,
       storeId,
       listParams,
-      orderFilters("fulfillment_status=fulfilled")
+      orderFilters("fulfillmentStatus=fulfilled")
     );
     expect(byFulfillment.orders.map((row) => row.id)).toEqual(["ord_captured"]);
     expect(byFulfillment.count).toBe(1);
@@ -85,7 +85,7 @@ describe("listOrdersForStore status filters", () => {
       db,
       storeId,
       listParams,
-      orderFilters("payment_status=captured&fulfillment_status=fulfilled")
+      orderFilters("paymentStatus=captured&fulfillmentStatus=fulfilled")
     );
     expect(combined.orders.map((row) => row.id)).toEqual(["ord_captured"]);
   });
@@ -109,7 +109,7 @@ describe("listOrdersForStore status filters", () => {
       db,
       storeId,
       listParams,
-      orderFilters("payment_status=refunded")
+      orderFilters("paymentStatus=refunded")
     );
     expect(result.orders).toEqual([]);
     expect(result.count).toBe(0);

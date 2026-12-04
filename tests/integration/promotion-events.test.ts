@@ -47,10 +47,10 @@ describe("promotion and campaign outbox events", () => {
       createPromotionSchema.parse({
         code: "SAVE10",
         status: "active",
-        campaign_id: campaign.id,
-        application_method: {
+        campaignId: campaign.id,
+        applicationMethod: {
           type: "percentage",
-          target_type: "order",
+          targetType: "order",
           value: 10,
         },
       })
@@ -92,9 +92,9 @@ describe("promotion and campaign outbox events", () => {
   test("rolls the event back with a duplicate promotion code", async () => {
     const body = createPromotionSchema.parse({
       code: "DUP",
-      application_method: {
+      applicationMethod: {
         type: "percentage",
-        target_type: "order",
+        targetType: "order",
         value: 5,
       },
     });

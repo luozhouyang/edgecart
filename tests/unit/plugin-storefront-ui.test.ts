@@ -29,8 +29,8 @@ function entry(
   textLength = 10
 ): StorefrontPluginUi {
   return {
-    install_id: `plin_${index}`,
-    plugin_id: `acme.plugin${index}`,
+    installId: `plin_${index}`,
+    pluginId: `acme.plugin${index}`,
     version: "1.0.0",
     slots: {
       "cart.footer": [
@@ -113,7 +113,7 @@ describe("storefront slot config", () => {
     );
     const response = capPluginUiResponse(entries);
     expect(response.plugins).toHaveLength(32);
-    expect(response.plugins[0].install_id).toBe("plin_0");
+    expect(response.plugins[0].installId).toBe("plin_0");
   });
 
   test("skips an oversized plugin without dropping later small ones", () => {
@@ -127,7 +127,7 @@ describe("storefront slot config", () => {
     );
 
     expect(
-      response.plugins.map((plugin) => plugin.install_id)
+      response.plugins.map((plugin) => plugin.installId)
     ).toEqual(["plin_1", "plin_2"]);
     expect(jsonByteLength(JSON.stringify(response))).toBeLessThanOrEqual(
       900
@@ -139,7 +139,7 @@ describe("storefront slot config", () => {
       entry(0, MAX_PLUGIN_UI_BYTES),
       entry(1, 10),
     ]);
-    expect(response.plugins.map((plugin) => plugin.plugin_id)).toEqual([
+    expect(response.plugins.map((plugin) => plugin.pluginId)).toEqual([
       "acme.plugin1",
     ]);
   });

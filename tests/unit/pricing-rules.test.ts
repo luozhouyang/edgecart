@@ -318,7 +318,7 @@ test("price rule attributes are validated when prices are written", () => {
 
   for (const attribute of SUPPORTED_RULE_ATTRIBUTES) {
     const parsed = createPriceSchema.parse({
-      currency_code: "usd",
+      currencyCode: "usd",
       amount: 100,
       rules: [{ attribute, value: "value" }],
     });
@@ -329,7 +329,7 @@ test("price rule attributes are validated when prices are written", () => {
 
   assert.equal(
     createPriceSchema.safeParse({
-      currency_code: "usd",
+      currencyCode: "usd",
       amount: 100,
       rules: [{ attribute: "customer.tier", value: "vip" }],
     }).success,
@@ -337,14 +337,14 @@ test("price rule attributes are validated when prices are written", () => {
   );
   assert.equal(
     createPriceSchema.safeParse({
-      currency_code: "usd",
+      currencyCode: "usd",
       amount: 100,
       rules: [{ attribute: "Region.id", value: "reg_1" }],
     }).success,
     false
   );
   assert.deepEqual(
-    createPriceSchema.parse({ currency_code: "usd", amount: 100 }).rules,
+    createPriceSchema.parse({ currencyCode: "usd", amount: 100 }).rules,
     []
   );
 });

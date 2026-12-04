@@ -124,8 +124,8 @@ test("checkout totals survive a D1 round-trip as integers", async () => {
   );
 
   expect(JSON.parse(stored.totals)).toEqual(totals);
-  expect(totals.item_subtotal).toBe(4100 + 2997);
-  expect(totals.shipping_total).toBe(541);
+  expect(totals.itemSubtotal).toBe(4100 + 2997);
+  expect(totals.shippingTotal).toBe(541);
   expect(Number.isInteger(totals.total)).toBe(true);
   expect(Object.values(totals).every((value) => Number.isInteger(value))).toBe(
     true

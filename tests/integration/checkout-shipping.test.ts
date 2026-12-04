@@ -91,7 +91,7 @@ describe("checkout shipping requirement", () => {
       requestMethod: "POST",
     });
     expect(order.total).toBe(0);
-    expect(order.shipping_methods).toHaveLength(0);
+    expect(order.shippingMethods).toHaveLength(0);
   });
 
   test("gift cards are exempt even when the line flags shipping", async () => {

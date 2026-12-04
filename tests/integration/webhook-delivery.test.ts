@@ -33,19 +33,19 @@ beforeEach(async () => {
 function event(overrides: Partial<OutboxEventDTO> = {}): OutboxEventDTO {
   return {
     id: "obx_1",
-    store_id: STORE_ID,
-    event_type: "order.created",
-    aggregate_type: "order",
-    aggregate_id: "order_1",
+    storeId: STORE_ID,
+    eventType: "order.created",
+    aggregateType: "order",
+    aggregateId: "order_1",
     payload: { order_id: "order_1", total: 1000 },
     status: "processed",
     attempts: 1,
-    available_at: "2026-01-01T00:00:00.000Z",
-    processed_at: "2026-01-01T00:00:00.000Z",
+    availableAt: "2026-01-01T00:00:00.000Z",
+    processedAt: "2026-01-01T00:00:00.000Z",
     error: null,
     metadata: {},
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -112,7 +112,7 @@ test("endpoint secrets are returned once, rotated, and redacted on reads", async
 
   expect(created.secret).toMatch(/^whsec_[0-9a-f]{64}$/);
   expect(created.events[0]).toBe("order.created");
-  expect(created.secret_redacted).not.toBe(created.secret);
+  expect(created.secretRedacted).not.toBe(created.secret);
 
   const rotated = await rotateWebhookEndpointSecretForStore(
     db,
@@ -124,7 +124,7 @@ test("endpoint secrets are returned once, rotated, and redacted on reads", async
 
   const fetched = await getWebhookEndpointForStore(db, STORE_ID, created.id);
   expect(fetched.secret).toBeUndefined();
-  expect(fetched.secret_redacted).toBe(
+  expect(fetched.secretRedacted).toBe(
     redactWebhookSecret(rotated.secret!)
   );
 });

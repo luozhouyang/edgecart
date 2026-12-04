@@ -81,12 +81,12 @@ describe("fulfillment lifecycle", () => {
         items: [{ id: lineId, quantity: 2 }],
         // The seed line needs no shipping; declaring it keeps the fulfillment
         // from demanding a delivery address.
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
     expect(created.items).toHaveLength(1);
     expect(created.items[0].quantity).toBe(2);
-    expect(created.shipped_at).toBeNull();
+    expect(created.shippedAt).toBeNull();
 
     const [afterCreate] = await db
       .select()
@@ -99,11 +99,11 @@ describe("fulfillment lifecycle", () => {
       storeId,
       created.id,
       shipFulfillmentSchema.parse({
-        tracking_numbers: ["TRACK-1"],
+        trackingNumbers: ["TRACK-1"],
       })
     );
-    expect(shipped.shipped_at).not.toBeNull();
-    expect(shipped.labels.map((label) => label.tracking_number)).toEqual([
+    expect(shipped.shippedAt).not.toBeNull();
+    expect(shipped.labels.map((label) => label.trackingNumber)).toEqual([
       "TRACK-1",
     ]);
 
@@ -118,7 +118,7 @@ describe("fulfillment lifecycle", () => {
       storeId,
       created.id
     );
-    expect(delivered.delivered_at).not.toBeNull();
+    expect(delivered.deliveredAt).not.toBeNull();
 
     const [afterDeliver] = await db
       .select()
@@ -140,7 +140,7 @@ describe("fulfillment lifecycle", () => {
         orderId,
         createFulfillmentSchema.parse({
           items: [{ id: lineId, quantity: 3 }],
-          requires_shipping: false,
+          requiresShipping: false,
         })
       )
     ).rejects.toMatchObject({ type: "invalid_data" });
@@ -152,7 +152,7 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 1 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
     expect(partial.items[0].quantity).toBe(1);
@@ -169,7 +169,7 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 1 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
     expect(second.id).not.toBe(partial.id);
@@ -182,7 +182,7 @@ describe("fulfillment lifecycle", () => {
         orderId,
         createFulfillmentSchema.parse({
           items: [{ id: lineId, quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         })
       )
     ).rejects.toMatchObject({ type: "invalid_data" });
@@ -190,7 +190,7 @@ describe("fulfillment lifecycle", () => {
 
   test("shipping requires a tracking number", () => {
     expect(() => shipFulfillmentSchema.parse({})).toThrow(
-      "labels or tracking_numbers are required"
+      "labels or trackingNumbers are required"
     );
   });
 
@@ -202,7 +202,7 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 1 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
 
@@ -219,7 +219,7 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 1 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
     await shipFulfillmentForStore(
@@ -227,7 +227,7 @@ describe("fulfillment lifecycle", () => {
       storeId,
       created.id,
       shipFulfillmentSchema.parse({
-        tracking_numbers: ["TRACK-2"],
+        trackingNumbers: ["TRACK-2"],
       })
     );
 
@@ -237,7 +237,7 @@ describe("fulfillment lifecycle", () => {
         storeId,
         created.id,
         shipFulfillmentSchema.parse({
-          tracking_numbers: ["TRACK-3"],
+          trackingNumbers: ["TRACK-3"],
         })
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -255,12 +255,12 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 2 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
 
     const canceled = await cancelFulfillmentForStore(db, storeId, created.id);
-    expect(canceled.canceled_at).not.toBeNull();
+    expect(canceled.canceledAt).not.toBeNull();
 
     const [afterCancel] = await db
       .select()
@@ -275,7 +275,7 @@ describe("fulfillment lifecycle", () => {
       orderId,
       createFulfillmentSchema.parse({
         items: [{ id: lineId, quantity: 2 }],
-        requires_shipping: false,
+        requiresShipping: false,
       })
     );
     expect(recreated.items[0].quantity).toBe(2);
@@ -295,7 +295,7 @@ describe("fulfillment lifecycle", () => {
         orderId,
         createFulfillmentSchema.parse({
           items: [{ id: lineId, quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         })
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -311,7 +311,7 @@ describe("fulfillment lifecycle", () => {
         orderId,
         createFulfillmentSchema.parse({
           items: [{ id: lineId, quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         })
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -327,7 +327,7 @@ describe("fulfillment lifecycle", () => {
         orderId,
         createFulfillmentSchema.parse({
           items: [{ id: "item_line_other", quantity: 1 }],
-          requires_shipping: false,
+          requiresShipping: false,
         })
       )
     ).rejects.toMatchObject({ type: "not_found" });

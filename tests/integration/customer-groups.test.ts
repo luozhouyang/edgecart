@@ -39,7 +39,7 @@ test("customer groups support CRUD and membership updates", async () => {
     metadata: { tier: "gold" },
   });
   expect(group.name).toBe("Wholesale");
-  expect(group.customers_count).toBe(0);
+  expect(group.customersCount).toBe(0);
   expect(group.metadata).toEqual({ tier: "gold" });
 
   const withCustomer = await updateCustomerGroupMembersForStore(
@@ -50,7 +50,7 @@ test("customer groups support CRUD and membership updates", async () => {
       add: [customerId, customerId],
     })
   );
-  expect(withCustomer.customers_count).toBe(1);
+  expect(withCustomer.customersCount).toBe(1);
 
   expect(
     await listCustomerGroupCustomerIdsForStore(db, storeId, group.id)
@@ -66,7 +66,7 @@ test("customer groups support CRUD and membership updates", async () => {
     { q: "Whole" }
   );
   expect(listed.count).toBe(1);
-  expect(listed.customerGroups[0].customers_count).toBe(1);
+  expect(listed.customerGroups[0].customersCount).toBe(1);
 
   const renamed = await updateCustomerGroupForStore(
     db,
@@ -85,7 +85,7 @@ test("customer groups support CRUD and membership updates", async () => {
       remove: [customerId],
     })
   );
-  expect(cleared.customers_count).toBe(0);
+  expect(cleared.customersCount).toBe(0);
   expect(
     await getCustomerGroupIdsForCustomer(db, storeId, customerId)
   ).toEqual([]);

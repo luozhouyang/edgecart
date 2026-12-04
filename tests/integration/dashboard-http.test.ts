@@ -83,16 +83,16 @@ describe("admin dashboard metrics", () => {
     const res = await dashboardRequest();
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      currency_code: string;
+      currencyCode: string;
       orders: { current: number; previous: number; trend: number };
       revenue: { current: number; previous: number; trend: number };
       customers: { total: number };
       products: { total: number; published: number };
       series: { date: string; revenue: number; orders: number }[];
-      recent_orders: { id: string }[];
+      recentOrders: { id: string }[];
     };
 
-    expect(body.currency_code).toBe("usd");
+    expect(body.currencyCode).toBe("usd");
     expect(body.orders.current).toBe(1);
     expect(body.orders.previous).toBe(1);
     expect(body.orders.trend).toBe(0);
@@ -107,7 +107,7 @@ describe("admin dashboard metrics", () => {
     expect(body.series.reduce((sum, point) => sum + point.revenue, 0)).toBe(
       5_000
     );
-    expect(body.recent_orders.length).toBeGreaterThan(0);
+    expect(body.recentOrders.length).toBeGreaterThan(0);
   });
 
   test("counts non-default-currency orders but keeps revenue in one currency", async () => {

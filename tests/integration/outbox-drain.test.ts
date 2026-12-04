@@ -257,7 +257,7 @@ test("drainAllPendingOutbox isolates one store's delivery failure", async () => 
 
   const result = await drainAllPendingOutbox(db, {
     deliver: async (event): Promise<void> => {
-      if (event.store_id === "store_2") {
+      if (event.storeId === "store_2") {
         throw new Error("downstream unavailable");
       }
     },
@@ -350,7 +350,7 @@ test("drainAllPendingOutbox rotates the store slice every minute", async () => {
       perStoreLimit: 1,
       nowMs,
       deliver: async (event): Promise<void> => {
-        drainedStoreIds.push(event.store_id);
+        drainedStoreIds.push(event.storeId);
       },
     });
 

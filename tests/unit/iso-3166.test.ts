@@ -114,7 +114,7 @@ test("region creation rejects an unknown country code before writing", async () 
       "store_test",
       createRegionSchema.parse({
         name: "North America",
-        currency_code: "usd",
+        currencyCode: "usd",
         countries: ["us", "xx"],
       })
     ),

@@ -11,63 +11,63 @@ function adjustment(
   return {
     id: `adj_${code}`,
     code,
-    promotion_id: null,
+    promotionId: null,
     amount,
-    is_tax_inclusive: false,
+    isTaxInclusive: false,
     description: null,
-    provider_id: null,
+    providerId: null,
   };
 }
 
 function line(overrides: Partial<CartLineItemDTO> = {}): CartLineItemDTO {
   return {
     id: "line_1",
-    cart_id: "cart_1",
+    cartId: "cart_1",
     title: "Test line",
     subtitle: null,
     thumbnail: null,
     quantity: 2,
-    variant_id: "var_1",
-    product_id: "prod_1",
-    product_title: "Test",
-    product_description: null,
-    product_subtitle: null,
-    product_type: null,
-    product_type_id: null,
-    product_collection: null,
-    product_handle: "test",
-    variant_sku: null,
-    variant_barcode: null,
-    variant_title: null,
-    variant_option_values: [],
-    requires_shipping: false,
-    is_discountable: true,
-    is_giftcard: false,
-    is_tax_inclusive: false,
-    is_custom_price: false,
-    compare_at_unit_price: null,
-    unit_price: 1_000,
+    variantId: "var_1",
+    productId: "prod_1",
+    productTitle: "Test",
+    productDescription: null,
+    productSubtitle: null,
+    productType: null,
+    productTypeId: null,
+    productCollection: null,
+    productHandle: "test",
+    variantSku: null,
+    variantBarcode: null,
+    variantTitle: null,
+    variantOptionValues: [],
+    requiresShipping: false,
+    isDiscountable: true,
+    isGiftcard: false,
+    isTaxInclusive: false,
+    isCustomPrice: false,
+    compareAtUnitPrice: null,
+    unitPrice: 1_000,
     subtotal: 2_000,
-    discount_total: 0,
-    tax_total: 200,
+    discountTotal: 0,
+    taxTotal: 200,
     total: 2_200,
-    original_subtotal: 2_000,
-    original_total: 2_200,
-    original_tax_total: 200,
+    originalSubtotal: 2_000,
+    originalTotal: 2_200,
+    originalTaxTotal: 200,
     adjustments: [],
-    tax_lines: [
+    taxLines: [
       {
         id: "tax_1",
         description: null,
         code: "VAT",
         rate: 10,
-        provider_id: null,
-        tax_rate_id: null,
+        providerId: null,
+        taxRateId: null,
       },
     ],
     metadata: {},
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -77,70 +77,70 @@ function method(
 ): CartShippingMethodDTO {
   return {
     id: "sm_1",
-    cart_id: "cart_1",
+    cartId: "cart_1",
     name: "Standard",
     description: null,
     amount: 500,
-    is_tax_inclusive: false,
-    shipping_option_id: null,
+    isTaxInclusive: false,
+    shippingOptionId: null,
     data: {},
     subtotal: 500,
-    discount_total: 0,
-    tax_total: 0,
+    discountTotal: 0,
+    taxTotal: 0,
     total: 500,
-    original_subtotal: 500,
-    original_total: 500,
-    original_tax_total: 0,
+    originalSubtotal: 500,
+    originalTotal: 500,
+    originalTaxTotal: 0,
     adjustments: [],
-    tax_lines: [],
+    taxLines: [],
     metadata: {},
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
 
 function cart(overrides: Partial<CartDTO> = {}): CartDTO {
   const items = overrides.items ?? [line()];
-  const methods = overrides.shipping_methods ?? [method()];
+  const methods = overrides.shippingMethods ?? [method()];
   return {
     id: "cart_1",
-    region_id: null,
-    customer_id: null,
-    sales_channel_id: null,
+    regionId: null,
+    customerId: null,
+    salesChannelId: null,
     email: null,
-    currency_code: "usd",
+    currencyCode: "usd",
     locale: null,
-    completed_at: null,
-    shipping_address_id: null,
-    billing_address_id: null,
-    shipping_address: null,
-    billing_address: null,
+    completedAt: null,
+    shippingAddressId: null,
+    billingAddressId: null,
+    shippingAddress: null,
+    billingAddress: null,
     items,
-    shipping_methods: methods,
+    shippingMethods: methods,
     promotions: [],
     metadata: {},
-    item_total: 2_000,
-    item_subtotal: 2_000,
-    item_tax_total: 200,
-    original_item_total: 2_000,
-    original_item_subtotal: 2_000,
-    original_item_tax_total: 200,
-    shipping_total: 500,
-    shipping_subtotal: 500,
-    shipping_tax_total: 0,
-    original_shipping_total: 500,
-    original_shipping_subtotal: 500,
-    original_shipping_tax_total: 0,
-    discount_total: 0,
-    discount_tax_total: 0,
-    gift_card_total: 0,
-    gift_card_tax_total: 0,
+    itemTotal: 2_000,
+    itemSubtotal: 2_000,
+    itemTaxTotal: 200,
+    originalItemTotal: 2_000,
+    originalItemSubtotal: 2_000,
+    originalItemTaxTotal: 200,
+    shippingTotal: 500,
+    shippingSubtotal: 500,
+    shippingTaxTotal: 0,
+    originalShippingTotal: 500,
+    originalShippingSubtotal: 500,
+    originalShippingTaxTotal: 0,
+    discountTotal: 0,
+    discountTaxTotal: 0,
+    giftCardTotal: 0,
+    giftCardTaxTotal: 0,
     total: 2_500,
     subtotal: 2_500,
-    tax_total: 200,
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
+    taxTotal: 200,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -156,12 +156,12 @@ describe("host cart adjustments", () => {
   test("recomputes line tax and aggregate totals from the discounted base", () => {
     const adjusted = applyCartAdjustments(cart(), [LINE_DISCOUNT]);
     expect(adjusted.items[0].subtotal).toBe(2_000);
-    expect(adjusted.items[0].discount_total).toBe(1_000);
-    expect(adjusted.items[0].tax_total).toBe(100);
+    expect(adjusted.items[0].discountTotal).toBe(1_000);
+    expect(adjusted.items[0].taxTotal).toBe(100);
     expect(adjusted.items[0].total).toBe(1_100);
-    expect(adjusted.discount_total).toBe(1_000);
+    expect(adjusted.discountTotal).toBe(1_000);
     expect(adjusted.total).toBe(1_600);
-    expect(adjusted.tax_total).toBe(100);
+    expect(adjusted.taxTotal).toBe(100);
   });
 
   test("accounts for promotion discounts before the plugin discount", () => {
@@ -170,7 +170,7 @@ describe("host cart adjustments", () => {
       LINE_DISCOUNT,
     ]);
     expect(adjusted.items[0].adjustments).toHaveLength(2);
-    expect(adjusted.items[0].discount_total).toBe(1_500);
+    expect(adjusted.items[0].discountTotal).toBe(1_500);
     expect(adjusted.items[0].total).toBe(550);
   });
 
@@ -182,26 +182,26 @@ describe("host cart adjustments", () => {
         amount: { currency: "usd", minorUnits: 500 },
       },
     ]);
-    expect(adjusted.shipping_methods[0].discount_total).toBe(500);
-    expect(adjusted.shipping_methods[0].total).toBe(0);
-    expect(adjusted.shipping_total).toBe(0);
+    expect(adjusted.shippingMethods[0].discountTotal).toBe(500);
+    expect(adjusted.shippingMethods[0].total).toBe(0);
+    expect(adjusted.shippingTotal).toBe(0);
     expect(adjusted.total).toBe(2_200);
   });
 
   test("distributes an order discount across lines exactly", () => {
-    const first = line({ id: "line_1", unit_price: 1_000, subtotal: 2_000 });
+    const first = line({ id: "line_1", unitPrice: 1_000, subtotal: 2_000 });
     const second = line({
       id: "line_2",
-      unit_price: 1_000,
+      unitPrice: 1_000,
       subtotal: 1_000,
       quantity: 1,
-      tax_total: 100,
+      taxTotal: 100,
       total: 1_100,
-      original_total: 1_100,
-      original_tax_total: 100,
+      originalTotal: 1_100,
+      originalTaxTotal: 100,
     });
     const adjusted = applyCartAdjustments(
-      cart({ items: [first, second], shipping_methods: [] }),
+      cart({ items: [first, second], shippingMethods: [] }),
       [
         {
           kind: "order_discount",
@@ -210,17 +210,17 @@ describe("host cart adjustments", () => {
         },
       ]
     );
-    expect(adjusted.discount_total).toBe(1_000);
+    expect(adjusted.discountTotal).toBe(1_000);
     expect(
-      adjusted.items.reduce((sum, item) => sum + item.discount_total, 0)
+      adjusted.items.reduce((sum, item) => sum + item.discountTotal, 0)
     ).toBe(1_000);
     expect(adjusted.total).toBe(2_200);
   });
 
   test("does not let non-discountable lines receive order discounts", () => {
-    const locked = line({ id: "line_locked", is_discountable: false });
+    const locked = line({ id: "line_locked", isDiscountable: false });
     expect(() =>
-      applyCartAdjustments(cart({ items: [locked], shipping_methods: [] }), [
+      applyCartAdjustments(cart({ items: [locked], shippingMethods: [] }), [
         {
           kind: "order_discount",
           amount: { currency: "usd", minorUnits: 100 },

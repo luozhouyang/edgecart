@@ -43,8 +43,8 @@ test("line totals apply discounts before tax and round once", () => {
   });
 
   assert.equal(result.subtotal, 4100);
-  assert.equal(result.discount_total, 410);
-  assert.equal(result.tax_total, 304);
+  assert.equal(result.discountTotal, 410);
+  assert.equal(result.taxTotal, 304);
   assert.equal(result.total, 3994);
 
   const inclusive = computeAmountTotals({
@@ -54,7 +54,7 @@ test("line totals apply discounts before tax and round once", () => {
     adjustments: [],
     taxLines: [{ rate: 10 }],
   });
-  assert.equal(inclusive.tax_total, 91);
+  assert.equal(inclusive.taxTotal, 91);
   assert.equal(inclusive.total, 1000);
 });
 
@@ -84,16 +84,16 @@ test("unique violation detection ignores trigger aborts", () => {
 test("aggregate totals sum lines without drift", () => {
   const items: LineTotals[] = Array.from({ length: 100 }, () => ({
     subtotal: 333,
-    discount_total: 0,
-    tax_total: 27,
+    discountTotal: 0,
+    taxTotal: 27,
     total: 360,
-    original_subtotal: 333,
-    original_total: 360,
-    original_tax_total: 27,
+    originalSubtotal: 333,
+    originalTotal: 360,
+    originalTaxTotal: 27,
   }));
   const totals = computeAggregateTotals(items, []);
-  assert.equal(totals.item_total, 36_000);
-  assert.equal(totals.tax_total, 2_700);
+  assert.equal(totals.itemTotal, 36_000);
+  assert.equal(totals.taxTotal, 2_700);
   assert.equal(totals.total, 36_000);
 });
 

@@ -103,7 +103,7 @@ beforeEach(async () => {
     role: "owner",
   });
   const config = await resolveStorefrontConfig(db);
-  key = config.publishable_key!;
+  key = config.publishableKey!;
   expect(key).toMatch(/^pk_/);
 });
 
@@ -150,7 +150,7 @@ async function installLegacyManifest(
     version: definition.version,
     status: "active",
     grantedCapabilities: definition.capabilities,
-    trustHash: release.trust_hash,
+    trustHash: release.trustHash,
     settings: {},
   });
 }
@@ -163,8 +163,8 @@ async function getUi(path: string): Promise<Response> {
 
 interface UiBody {
   plugins: {
-    install_id: string;
-    plugin_id: string;
+    installId: string;
+    pluginId: string;
     version: string;
     slots: Record<string, Block[]>;
   }[];
@@ -187,8 +187,8 @@ describe("GET /api/store/plugins/ui", () => {
     const body = (await response.json()) as UiBody;
     expect(body.plugins).toHaveLength(1);
     expect(body.plugins[0]).toMatchObject({
-      install_id: installId,
-      plugin_id: "acme.reviews",
+      installId: installId,
+      pluginId: "acme.reviews",
       version: "1.0.0",
     });
     expect(Object.keys(body.plugins[0].slots)).toEqual([
@@ -289,7 +289,7 @@ describe("GET /api/store/plugins/ui", () => {
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as UiBody;
-    expect(body.plugins.map((plugin) => plugin.plugin_id)).toEqual([
+    expect(body.plugins.map((plugin) => plugin.pluginId)).toEqual([
       "acme.reviews",
     ]);
   });

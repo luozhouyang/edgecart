@@ -104,7 +104,7 @@ describe("admin-api", () => {
     const uploaded = {
       key: "stores/s/a.png",
       url: "/api/uploads/s/a.png",
-      content_type: "image/png",
+      contentType: "image/png",
       size: 3,
     };
     const fake = fakeFetch(() => jsonResponse({ upload: uploaded }));
@@ -206,14 +206,14 @@ describe("admin-api", () => {
       }
       if (url.includes("/payment-collections?")) {
         return jsonResponse({
-          payment_collections: [{ id: "pc_1" }],
+          paymentCollections: [{ id: "pc_1" }],
           count: 1,
           offset: 0,
           limit: 1,
         });
       }
       if (url.endsWith("/payments/pay_1/capture")) {
-        return jsonResponse({ payment_collection: { id: "pc_1" } });
+        return jsonResponse({ paymentCollection: { id: "pc_1" } });
       }
       return jsonResponse({});
     });
@@ -226,12 +226,12 @@ describe("admin-api", () => {
     await expect(
       api.orders.list({
         status: "pending",
-        payment_status: "authorized",
+        paymentStatus: "authorized",
         limit: 10,
       })
     ).resolves.toMatchObject({ count: 0 });
     expect(fake.calls[0].input).toBe(
-      "https://shop.test/api/orders?status=pending&payment_status=authorized&limit=10"
+      "https://shop.test/api/orders?status=pending&paymentStatus=authorized&limit=10"
     );
 
     await expect(api.orders.get("ord_1")).resolves.toEqual({ id: "ord_1" });
@@ -262,19 +262,19 @@ describe("admin-api", () => {
     expect(fake.calls[4].init?.method).toBe("POST");
 
     await expect(
-      api.fulfillments.ship("ful_1", { tracking_numbers: ["TRACK"] })
+      api.fulfillments.ship("ful_1", { trackingNumbers: ["TRACK"] })
     ).resolves.toMatchObject({ status: "shipped" });
     expect(fake.calls[5].input).toBe(
       "https://shop.test/api/fulfillments/ful_1/ship"
     );
 
     const collections = await api.paymentCollections.list({
-      order_id: "ord_1",
+      orderId: "ord_1",
       limit: 1,
     });
-    expect(collections.payment_collections[0]).toEqual({ id: "pc_1" });
+    expect(collections.paymentCollections[0]).toEqual({ id: "pc_1" });
     expect(fake.calls[6].input).toBe(
-      "https://shop.test/api/payment-collections?order_id=ord_1&limit=1"
+      "https://shop.test/api/payment-collections?orderId=ord_1&limit=1"
     );
 
     await expect(
@@ -313,10 +313,10 @@ describe("storefront-api", () => {
           name: "Demo",
           handle: "demo",
           description: null,
-          logo_url: null,
+          logoUrl: null,
         },
-        default_region: null,
-        default_currency_code: null,
+        defaultRegion: null,
+        defaultCurrencyCode: null,
       })
     );
     const config = await fetchStorefrontConfig("demo", {
@@ -353,12 +353,12 @@ describe("storefront-api", () => {
       }
       if (url.endsWith("/store/payment-providers")) {
         return jsonResponse({
-          payment_providers: [{ id: "manual" }],
-          publishable_key: null,
+          paymentProviders: [{ id: "manual" }],
+          publishableKey: null,
         });
       }
       if (url.includes("/store/shipping-options?")) {
-        return jsonResponse({ shipping_options: [{ id: "so_1" }] });
+        return jsonResponse({ shippingOptions: [{ id: "so_1" }] });
       }
       return jsonResponse({ customer: null });
     });
@@ -379,13 +379,13 @@ describe("storefront-api", () => {
     );
 
     await expect(
-      api.carts.lineItems.add("cart_1", { variant_id: "var_1", quantity: 2 })
+      api.carts.lineItems.add("cart_1", { variantId: "var_1", quantity: 2 })
     ).resolves.toEqual({ id: "cart_1" });
     expect(fake.calls[1].input).toBe(
       "https://shop.test/api/store/carts/cart_1/line-items"
     );
     expect(fake.calls[1].init?.body).toBe(
-      JSON.stringify({ variant_id: "var_1", quantity: 2 })
+      JSON.stringify({ variantId: "var_1", quantity: 2 })
     );
 
     await expect(
@@ -396,13 +396,13 @@ describe("storefront-api", () => {
     ).toBe("idem_1");
 
     await expect(api.paymentProviders.get()).resolves.toMatchObject({
-      payment_providers: [{ id: "manual" }],
+      paymentProviders: [{ id: "manual" }],
     });
     await expect(
-      api.shippingOptions.list({ cart_id: "cart_1" })
+      api.shippingOptions.list({ cartId: "cart_1" })
     ).resolves.toEqual([{ id: "so_1" }]);
     expect(fake.calls[4].input).toBe(
-      "https://shop.test/api/store/shipping-options?cart_id=cart_1"
+      "https://shop.test/api/store/shipping-options?cartId=cart_1"
     );
 
     await expect(api.customers.get()).resolves.toBeNull();

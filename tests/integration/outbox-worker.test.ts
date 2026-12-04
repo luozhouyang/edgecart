@@ -59,10 +59,10 @@ test("queue consumer acks valid and unknown event types with one log line each",
       attempts: 1,
       body: {
         id: "obx_1",
-        event_type: "order.placed",
-        store_id: "store_1",
-        aggregate_type: "order",
-        aggregate_id: "order_1",
+        eventType: "order.placed",
+        storeId: "store_1",
+        aggregateType: "order",
+        aggregateId: "order_1",
         attempts: 1,
       },
     },
@@ -73,10 +73,10 @@ test("queue consumer acks valid and unknown event types with one log line each",
       body: {
         // Unknown event types must stay forward compatible (ack, don't retry).
         id: "obx_2",
-        event_type: "future.event",
-        store_id: "store_2",
-        aggregate_type: "future",
-        aggregate_id: "future_1",
+        eventType: "future.event",
+        storeId: "store_2",
+        aggregateType: "future",
+        aggregateId: "future_1",
       },
     },
   ]);
@@ -92,17 +92,17 @@ test("queue consumer acks valid and unknown event types with one log line each",
 
   const first: Metadata = JSON.parse(logs[0]);
   expect(first.event).toBe("outbox.queue.delivered");
-  expect(first.event_id).toBe("obx_1");
-  expect(first.event_type).toBe("order.placed");
-  expect(first.store_id).toBe("store_1");
-  expect(first.aggregate_type).toBe("order");
-  expect(first.aggregate_id).toBe("order_1");
+  expect(first.eventId).toBe("obx_1");
+  expect(first.eventType).toBe("order.placed");
+  expect(first.storeId).toBe("store_1");
+  expect(first.aggregateType).toBe("order");
+  expect(first.aggregateId).toBe("order_1");
   expect(first.attempts).toBe(1);
 
   const second: Metadata = JSON.parse(logs[1]);
-  expect(second.event_id).toBe("obx_2");
-  expect(second.event_type).toBe("future.event");
-  expect(second.store_id).toBe("store_2");
+  expect(second.eventId).toBe("obx_2");
+  expect(second.eventType).toBe("future.event");
+  expect(second.storeId).toBe("store_2");
 
   expect(result.explicitAcks).toEqual(["msg_1", "msg_2"]);
   expect(result.ackAll).toBe(false);
@@ -118,8 +118,8 @@ test("queue consumer throws on malformed payloads so they retry or DLQ", async (
       attempts: 1,
       body: {
         id: "obx_ok",
-        event_type: "order.placed",
-        store_id: "store_1",
+        eventType: "order.placed",
+        storeId: "store_1",
       },
     },
     {
@@ -128,8 +128,8 @@ test("queue consumer throws on malformed payloads so they retry or DLQ", async (
       timestamp: Date.now(),
       attempts: 1,
       body: {
-        event_type: "order.placed",
-        store_id: "store_2",
+        eventType: "order.placed",
+        storeId: "store_2",
       },
     },
     {
@@ -160,9 +160,9 @@ test("queue consumer throws on malformed payloads so they retry or DLQ", async (
   expect(errors.length).toBe(2);
   const firstError: Metadata = JSON.parse(errors[0]);
   expect(firstError.event).toBe("outbox.queue.invalid");
-  expect(firstError.message_id).toBe("msg_missing_id");
+  expect(firstError.messageId).toBe("msg_missing_id");
   const secondError: Metadata = JSON.parse(errors[1]);
-  expect(secondError.message_id).toBe("msg_not_object");
+  expect(secondError.messageId).toBe("msg_not_object");
 });
 
 test("scheduled handler drains pending outbox events into processed rows", async () => {
@@ -254,9 +254,9 @@ test("scheduled handler drains pending outbox events into processed rows", async
   expect(drainLog).toMatchObject({
     stores: 1,
     drained: 2,
-    webhook_deliveries: 0,
-    error_count: 0,
-    failed_store_ids: [],
+    webhookDeliveries: 0,
+    errorCount: 0,
+    failedStoreIds: [],
   });
   const deliverLog = logs
     .map((line): Metadata => JSON.parse(line))

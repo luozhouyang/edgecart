@@ -27,8 +27,8 @@ test("cart line pricing applies a matching region price rule", async () => {
   });
 
   expect(updated.items).toHaveLength(1);
-  expect(updated.items[0].unit_price).toBe(4_000);
-  expect(updated.item_subtotal).toBe(8_000);
+  expect(updated.items[0].unitPrice).toBe(4_000);
+  expect(updated.itemSubtotal).toBe(8_000);
 });
 
 test("cart line pricing falls back to the base price without matching context", async () => {
@@ -43,8 +43,8 @@ test("cart line pricing falls back to the base price without matching context", 
   });
 
   expect(updated.items).toHaveLength(1);
-  expect(updated.items[0].unit_price).toBe(5_000);
-  expect(updated.item_subtotal).toBe(10_000);
+  expect(updated.items[0].unitPrice).toBe(5_000);
+  expect(updated.itemSubtotal).toBe(10_000);
 });
 
 test("customer group price rules apply and reprice an existing line", async () => {
@@ -59,11 +59,11 @@ test("customer group price rules apply and reprice an existing line", async () =
     variantId: variantId,
     quantity: 1,
   });
-  expect(added.items[0].unit_price).toBe(4_000);
+  expect(added.items[0].unitPrice).toBe(4_000);
 
   const withCustomer = await setCartCustomer(db, storeId, cart.id, {
     customerId: customerId,
   });
-  expect(withCustomer.items[0].unit_price).toBe(3_000);
-  expect(withCustomer.item_subtotal).toBe(3_000);
+  expect(withCustomer.items[0].unitPrice).toBe(3_000);
+  expect(withCustomer.itemSubtotal).toBe(3_000);
 });

@@ -70,13 +70,13 @@ describe("GET /api/storefront-config", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as StorefrontConfig;
     expect(Object.keys(body).sort()).toEqual([
-      "default_currency_code",
-      "default_region",
-      "publishable_key",
+      "defaultCurrencyCode",
+      "defaultRegion",
+      "publishableKey",
       "store",
-      "supported_locales",
+      "supportedLocales",
     ]);
-    expect(body.publishable_key).toMatch(/^pk_/);
+    expect(body.publishableKey).toMatch(/^pk_/);
 
     const storeBody = body.store;
     expect(storeBody.handle).toBe("test-store");
@@ -90,8 +90,8 @@ describe("GET /api/storefront-config", () => {
   test("the returned key authenticates the storefront API", async () => {
     await seedStore();
     const config = await app.request("http://localhost/api/storefront-config");
-    const { publishable_key: key } = (await config.json()) as {
-      publishable_key: string;
+    const { publishableKey: key } = (await config.json()) as {
+      publishableKey: string;
     };
 
     const res = await app.request(
@@ -126,8 +126,8 @@ describe("GET /api/storefront-config", () => {
     const res = await app.request("http://localhost/api/storefront-config");
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { publishable_key: string | null };
-    expect(body.publishable_key).toBeNull();
+    const body = (await res.json()) as { publishableKey: string | null };
+    expect(body.publishableKey).toBeNull();
   });
 
   test("the key-free route never mints a second key", async () => {
@@ -135,10 +135,10 @@ describe("GET /api/storefront-config", () => {
 
     const first = await app.request("http://localhost/api/storefront-config");
     const second = await app.request("http://localhost/api/storefront-config");
-    const firstKey = ((await first.json()) as { publishable_key: string })
-      .publishable_key;
-    const secondKey = ((await second.json()) as { publishable_key: string })
-      .publishable_key;
+    const firstKey = ((await first.json()) as { publishableKey: string })
+      .publishableKey;
+    const secondKey = ((await second.json()) as { publishableKey: string })
+      .publishableKey;
     expect(secondKey).toBe(firstKey);
 
     const keys = await db.select({ id: apiKey.id }).from(apiKey);

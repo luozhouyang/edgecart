@@ -69,19 +69,19 @@ function event(storeId: string, overrides: Partial<OutboxEventDTO> = {}) {
   const now = new Date().toISOString();
   return {
     id: "evt_order_1",
-    store_id: storeId,
-    event_type: "order.created",
-    aggregate_type: "order",
-    aggregate_id: "ord_1",
+    storeId: storeId,
+    eventType: "order.created",
+    aggregateType: "order",
+    aggregateId: "ord_1",
     payload: { order_id: "ord_1", total: 4_000, currency_code: "usd" },
     status: "pending",
     attempts: 0,
-    available_at: now,
-    processed_at: null,
+    availableAt: now,
+    processedAt: null,
     error: null,
     metadata: {},
-    created_at: now,
-    updated_at: now,
+    createdAt: now,
+    updatedAt: now,
     ...overrides,
   } satisfies OutboxEventDTO;
 }
@@ -241,13 +241,13 @@ describe("plugin action delivery", () => {
     expect(
       await fanOutPluginDeliveriesForEvent(
         db,
-        event(storeId, { id: "evt_2", event_type: "payment.captured" })
+        event(storeId, { id: "evt_2", eventType: "payment.captured" })
       )
     ).toBe(0);
     expect(
       await fanOutPluginDeliveriesForEvent(
         db,
-        event(storeId, { id: "evt_3", event_type: "order.created" })
+        event(storeId, { id: "evt_3", eventType: "order.created" })
       )
     ).toBe(1);
   });

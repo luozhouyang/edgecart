@@ -52,7 +52,7 @@ describe("manual payment provider", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "manual" })
+      createPaymentSessionSchema.parse({ providerId: "manual" })
     );
     const session = awaiting.sessions[0];
     expect(session.status).toBe("pending");
@@ -62,41 +62,41 @@ describe("manual payment provider", () => {
       storeId,
       session.id
     );
-    expect(authorized.authorized_amount).toBe(10_000);
+    expect(authorized.authorizedAmount).toBe(10_000);
     expect(authorized.status).toBe("authorized");
     expect(authorized.payments).toHaveLength(1);
     const paymentId = authorized.payments[0].id;
 
     const captured = await capturePaymentForStore(db, storeId, paymentId, capturePaymentSchema.parse({
       amount: 10_000,
-      idempotency_key: "cap-1",
+      idempotencyKey: "cap-1",
     }));
-    expect(captured.captured_amount).toBe(10_000);
+    expect(captured.capturedAmount).toBe(10_000);
     expect(captured.status).toBe("completed");
     expect(captured.payments[0].captures).toHaveLength(1);
-    expect(captured.payments[0].captures[0].idempotency_key).toBe("cap-1");
+    expect(captured.payments[0].captures[0].idempotencyKey).toBe("cap-1");
 
     const captureReplay = await capturePaymentForStore(
       db,
       storeId,
       paymentId,
-      capturePaymentSchema.parse({ amount: 10_000, idempotency_key: "cap-1" })
+      capturePaymentSchema.parse({ amount: 10_000, idempotencyKey: "cap-1" })
     );
-    expect(captureReplay.captured_amount).toBe(10_000);
+    expect(captureReplay.capturedAmount).toBe(10_000);
     expect(captureReplay.payments[0].captures).toHaveLength(1);
 
     const refunded = await refundPaymentForStore(db, storeId, paymentId, refundPaymentSchema.parse({
       amount: 4_000,
-      idempotency_key: "ref-1",
+      idempotencyKey: "ref-1",
     }));
-    expect(refunded.refunded_amount).toBe(4_000);
+    expect(refunded.refundedAmount).toBe(4_000);
     expect(refunded.payments[0].refunds).toHaveLength(1);
 
     const refundReplay = await refundPaymentForStore(db, storeId, paymentId, refundPaymentSchema.parse({
       amount: 4_000,
-      idempotency_key: "ref-1",
+      idempotencyKey: "ref-1",
     }));
-    expect(refundReplay.refunded_amount).toBe(4_000);
+    expect(refundReplay.refundedAmount).toBe(4_000);
     expect(refundReplay.payments[0].refunds).toHaveLength(1);
   });
 
@@ -128,11 +128,11 @@ describe("manual payment provider", () => {
     await Promise.all([
       refundPaymentForStore(db, storeId, paymentId, refundPaymentSchema.parse({
         amount: 2_500,
-        idempotency_key: "ref-concurrent",
+        idempotencyKey: "ref-concurrent",
       })),
       refundPaymentForStore(db, storeId, paymentId, refundPaymentSchema.parse({
         amount: 2_500,
-        idempotency_key: "ref-concurrent",
+        idempotencyKey: "ref-concurrent",
       })),
     ]);
 
@@ -141,7 +141,7 @@ describe("manual payment provider", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(2_500);
+    expect(collection.refundedAmount).toBe(2_500);
     expect(collection.payments[0].refunds).toHaveLength(1);
   });
 });
@@ -159,7 +159,7 @@ describe("external payment provider", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     expect(fake.calls.created).toBe(1);
@@ -184,7 +184,7 @@ describe("external payment provider", () => {
     );
     expect(fake.calls.captured).toBe(1);
     expect(captured.payments[0].captures).toHaveLength(1);
-    expect(captured.payments[0].captures[0].idempotency_key).toBe(
+    expect(captured.payments[0].captures[0].idempotencyKey).toBe(
       `capture:${paymentId}:10000`
     );
 
@@ -202,12 +202,12 @@ describe("external payment provider", () => {
       db,
       storeId,
       paymentId,
-      refundPaymentSchema.parse({ amount: 3_000, idempotency_key: "refund-key-1" }),
+      refundPaymentSchema.parse({ amount: 3_000, idempotencyKey: "refund-key-1" }),
       options
     );
     expect(fake.calls.refunded).toBe(1);
     expect(refunded.payments[0].refunds).toHaveLength(1);
-    expect(refunded.payments[0].refunds[0].idempotency_key).toBe(
+    expect(refunded.payments[0].refunds[0].idempotencyKey).toBe(
       "refund-key-1"
     );
 
@@ -215,7 +215,7 @@ describe("external payment provider", () => {
       db,
       storeId,
       paymentId,
-      refundPaymentSchema.parse({ amount: 3_000, idempotency_key: "refund-key-1" }),
+      refundPaymentSchema.parse({ amount: 3_000, idempotencyKey: "refund-key-1" }),
       options
     );
     expect(fake.calls.refunded).toBe(1);
@@ -225,11 +225,11 @@ describe("external payment provider", () => {
       db,
       storeId,
       paymentId,
-      refundPaymentSchema.parse({ amount: 3_000, idempotency_key: "refund-key-2" }),
+      refundPaymentSchema.parse({ amount: 3_000, idempotencyKey: "refund-key-2" }),
       options
     );
     expect(fake.calls.refunded).toBe(2);
-    expect(secondRefund.refunded_amount).toBe(6_000);
+    expect(secondRefund.refundedAmount).toBe(6_000);
     expect(secondRefund.payments[0].refunds).toHaveLength(2);
   });
 
@@ -245,7 +245,7 @@ describe("external payment provider", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -269,7 +269,7 @@ describe("external payment provider", () => {
         db,
         storeId,
         paymentId,
-        capturePaymentSchema.parse({ amount: 4_000, idempotency_key: "new-key" }),
+        capturePaymentSchema.parse({ amount: 4_000, idempotencyKey: "new-key" }),
         options
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -288,7 +288,7 @@ describe("external payment provider", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -332,7 +332,7 @@ describe("payment terminal states", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -355,7 +355,7 @@ describe("payment terminal states", () => {
         db,
         storeId,
         paymentId,
-        refundPaymentSchema.parse({ amount: 2_500, idempotency_key: "pending-refund" }),
+        refundPaymentSchema.parse({ amount: 2_500, idempotencyKey: "pending-refund" }),
         options
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -365,7 +365,7 @@ describe("payment terminal states", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(0);
+    expect(collection.refundedAmount).toBe(0);
     expect(collection.payments[0].refunds).toHaveLength(0);
     expect(fake.calls.refunded).toBe(1);
   });
@@ -382,7 +382,7 @@ describe("payment terminal states", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -405,7 +405,7 @@ describe("payment terminal states", () => {
         db,
         storeId,
         paymentId,
-        refundPaymentSchema.parse({ amount: 2_500, idempotency_key: "retry-failed-refund" }),
+        refundPaymentSchema.parse({ amount: 2_500, idempotencyKey: "retry-failed-refund" }),
         options
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -443,7 +443,7 @@ describe("payment terminal states", () => {
         db,
         storeId,
         paymentId,
-        refundPaymentSchema.parse({ amount: 2_500, idempotency_key: "retry-failed-refund" }),
+        refundPaymentSchema.parse({ amount: 2_500, idempotencyKey: "retry-failed-refund" }),
         options
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -454,7 +454,7 @@ describe("payment terminal states", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(0);
+    expect(collection.refundedAmount).toBe(0);
   });
 
   test("rejects capture after the collection is canceled", async () => {
@@ -469,7 +469,7 @@ describe("payment terminal states", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -508,7 +508,7 @@ test("canceling an order voids the provider authorization", async () => {
     db,
     storeId,
     collectionId,
-    createPaymentSessionSchema.parse({ provider_id: "fake" }),
+    createPaymentSessionSchema.parse({ providerId: "fake" }),
     options
   );
   await authorizePaymentSessionForStore(
@@ -544,8 +544,8 @@ test("canceling an order voids the provider authorization", async () => {
     collectionId
   );
   expect(collection.status).toBe("canceled");
-  expect(collection.authorized_amount).toBe(0);
-  expect(collection.payments[0].canceled_at).not.toBeNull();
+  expect(collection.authorizedAmount).toBe(0);
+  expect(collection.payments[0].canceledAt).not.toBeNull();
 
   const [orderRow] = await db
     .select()
@@ -594,7 +594,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const sessionId = awaiting.sessions[0].id;
@@ -612,7 +612,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(authorized.authorized_amount).toBe(10_000);
+    expect(authorized.authorizedAmount).toBe(10_000);
     expect(authorized.payments).toHaveLength(1);
 
     const duplicate = await handlePaymentWebhookEvent(
@@ -627,7 +627,7 @@ describe("stripe webhook reconciliation", () => {
       collectionId
     );
     expect(stillAuthorized.payments).toHaveLength(1);
-    expect(stillAuthorized.authorized_amount).toBe(10_000);
+    expect(stillAuthorized.authorizedAmount).toBe(10_000);
 
     await handlePaymentWebhookEvent(
       db,
@@ -645,7 +645,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(captured.captured_amount).toBe(10_000);
+    expect(captured.capturedAmount).toBe(10_000);
     expect(captured.payments[0].captures).toHaveLength(1);
     expect(captured.payments[0].captures[0].reference).toBe("ch_webhook");
   });
@@ -662,7 +662,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const sessionId = awaiting.sessions[0].id;
@@ -684,7 +684,7 @@ describe("stripe webhook reconciliation", () => {
       collectionId
     );
     expect(collection.status).toBe("canceled");
-    expect(collection.authorized_amount).toBe(0);
+    expect(collection.authorizedAmount).toBe(0);
     expect(collection.payments).toHaveLength(0);
   });
 
@@ -700,7 +700,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const sessionId = awaiting.sessions[0].id;
@@ -738,7 +738,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const sessionId = awaiting.sessions[0].id;
@@ -785,7 +785,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(refunded.refunded_amount).toBe(2_500);
+    expect(refunded.refundedAmount).toBe(2_500);
     expect(refunded.payments[0].refunds).toHaveLength(1);
     expect(refunded.payments[0].refunds[0].id).toBe("ref_webhook");
     expect(refunded.payments[0].refunds[0].reference).toBe("re_webhook");
@@ -800,7 +800,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(stillRefunded.refunded_amount).toBe(2_500);
+    expect(stillRefunded.refundedAmount).toBe(2_500);
     expect(stillRefunded.payments[0].refunds).toHaveLength(1);
   });
 
@@ -816,7 +816,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -880,7 +880,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(2_500);
+    expect(collection.refundedAmount).toBe(2_500);
     let [returnRow] = await db
       .select()
       .from(orderReturn)
@@ -909,7 +909,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(0);
+    expect(collection.refundedAmount).toBe(0);
     expect(collection.payments[0].refunds[0].status).toBe("failed");
     expect(collection.payments[0].refunds[0].error).toBe(
       "expired_or_canceled_card"
@@ -943,7 +943,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(0);
+    expect(collection.refundedAmount).toBe(0);
     expect(collection.payments[0].refunds).toHaveLength(1);
 
     // The failed audit row no longer consumes the refundable balance.
@@ -951,10 +951,10 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       paymentId,
-      refundPaymentSchema.parse({ amount: 10_000, idempotency_key: "refund-after-failure" }),
+      refundPaymentSchema.parse({ amount: 10_000, idempotencyKey: "refund-after-failure" }),
       options
     );
-    expect(afterFailure.refunded_amount).toBe(10_000);
+    expect(afterFailure.refundedAmount).toBe(10_000);
     expect(afterFailure.payments[0].refunds).toHaveLength(2);
   });
 
@@ -970,7 +970,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1070,7 +1070,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1118,7 +1118,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(0);
+    expect(collection.refundedAmount).toBe(0);
     expect(collection.payments[0].refunds[0].status).toBe("failed");
 
     await handlePaymentWebhookEvent(db, "stripe", {
@@ -1137,7 +1137,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(1_500);
+    expect(collection.refundedAmount).toBe(1_500);
     expect(collection.payments[0].refunds[0].status).toBe("succeeded");
     expect(collection.payments[0].refunds[0].error).toBeNull();
   });
@@ -1154,7 +1154,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1218,7 +1218,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(6_000);
+    expect(collection.refundedAmount).toBe(6_000);
     expect(
       collection.payments[0].refunds.map((row) => row.status).sort()
     ).toEqual(["failed", "succeeded"]);
@@ -1242,7 +1242,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1292,7 +1292,7 @@ describe("stripe webhook reconciliation", () => {
     expect(unprocessed.processedAt).toBeNull();
     expect(
       (await getPaymentCollectionForStore(db, storeId, collectionId))
-        .refunded_amount
+        .refundedAmount
     ).toBe(0);
 
     // The capture is recorded, then the provider retries the same event id.
@@ -1316,7 +1316,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(2_500);
+    expect(collection.refundedAmount).toBe(2_500);
     expect(collection.payments[0].refunds).toHaveLength(1);
   });
 
@@ -1332,7 +1332,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1373,7 +1373,7 @@ describe("stripe webhook reconciliation", () => {
       storeId,
       collectionId
     );
-    expect(collection.refunded_amount).toBe(1_000);
+    expect(collection.refundedAmount).toBe(1_000);
     expect(collection.payments[0].refunds).toHaveLength(1);
     expect(collection.payments[0].refunds[0].reference).toBe("re_dashboard");
 
@@ -1400,7 +1400,7 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const authorized = await authorizePaymentSessionForStore(
@@ -1466,11 +1466,11 @@ describe("stripe webhook reconciliation", () => {
       db,
       storeId,
       paymentId,
-      refundPaymentSchema.parse({ amount: 2_500, idempotency_key: "return:ret_test" }),
+      refundPaymentSchema.parse({ amount: 2_500, idempotencyKey: "return:ret_test" }),
       options
     );
     expect(fake.calls.refunded).toBe(0);
-    expect(replay.refunded_amount).toBe(2_500);
+    expect(replay.refundedAmount).toBe(2_500);
     expect(replay.payments[0].refunds).toHaveLength(1);
 
     const [stillReturn] = await db
@@ -1534,14 +1534,14 @@ describe("checkout payment gate", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
 
@@ -1564,14 +1564,14 @@ describe("checkout payment gate", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     const awaiting = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     await authorizePaymentSessionForStore(
@@ -1587,7 +1587,7 @@ describe("checkout payment gate", () => {
       ...options,
     });
     expect(completed.total).toBe(4_000);
-    expect(completed.payment_status).toBe("authorized");
+    expect(completed.paymentStatus).toBe("authorized");
 
     const [collectionRow] = await db
       .select()
@@ -1609,7 +1609,7 @@ describe("checkout payment gate", () => {
       requestMethod: "POST",
     });
     expect(completed.total).toBe(0);
-    expect(completed.payment_status).toBe("not_paid");
+    expect(completed.paymentStatus).toBe("not_paid");
   });
 
   test("reloading after authorization reports the funded collection instead of allowing a second session", async () => {
@@ -1622,14 +1622,14 @@ describe("checkout payment gate", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     const awaiting = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     await authorizePaymentSessionForStore(
@@ -1644,19 +1644,19 @@ describe("checkout payment gate", () => {
     const refreshed = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     expect(refreshed.amount).toBe(4_000);
     expect(refreshed.status).toBe("authorized");
-    expect(refreshed.authorized_amount).toBe(refreshed.amount);
+    expect(refreshed.authorizedAmount).toBe(refreshed.amount);
 
     await expect(
       createPaymentSessionForStore(
         db,
         storeId,
         collection.id,
-        createPaymentSessionSchema.parse({ provider_id: "fake" }),
+        createPaymentSessionSchema.parse({ providerId: "fake" }),
         options
       )
     ).rejects.toMatchObject({ type: "conflict" });
@@ -1666,7 +1666,7 @@ describe("checkout payment gate", () => {
       requestMethod: "POST",
       ...options,
     });
-    expect(completed.payment_status).toBe("authorized");
+    expect(completed.paymentStatus).toBe("authorized");
   });
 
   test("rejects an explicitly canceled collection", async () => {
@@ -1674,7 +1674,7 @@ describe("checkout payment gate", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id })
+      createPaymentCollectionSchema.parse({ cartId: cart.id })
     );
     await db
       .update(paymentCollection)
@@ -1712,7 +1712,7 @@ describe("payment collection amount changes", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     expect(collection.amount).toBe(4_000);
@@ -1721,7 +1721,7 @@ describe("payment collection amount changes", () => {
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     expect(withSession.sessions[0].status).toBe("pending_authorization");
@@ -1733,7 +1733,7 @@ describe("payment collection amount changes", () => {
     const refreshed = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     expect(refreshed.amount).toBe(8_000);
@@ -1752,7 +1752,7 @@ describe("payment collection amount changes", () => {
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     expect(recreated.sessions).toHaveLength(2);
@@ -1792,14 +1792,14 @@ describe("payment collection amount changes", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     const awaiting = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     expect(fake.calls.created).toBe(1);
@@ -1828,16 +1828,16 @@ describe("payment collection amount changes", () => {
     const refreshed = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     expect(refreshed.amount).toBe(8_000);
-    expect(refreshed.authorized_amount).toBe(4_000);
+    expect(refreshed.authorizedAmount).toBe(4_000);
     const remainder = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     expect(remainder.sessions.at(-1)!.amount).toBe(4_000);
@@ -1859,7 +1859,7 @@ describe("payment collection amount changes", () => {
       }
     );
     expect(completed.total).toBe(8_000);
-    expect(completed.payment_status).toBe("authorized");
+    expect(completed.paymentStatus).toBe("authorized");
 
     const [collectionRow] = await db
       .select()
@@ -1891,7 +1891,7 @@ describe("declined payment retries", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const session = awaiting.sessions[0];
@@ -1953,7 +1953,7 @@ describe("declined payment retries", () => {
       collectionId
     );
     expect(collection.status).toBe("authorized");
-    expect(collection.authorized_amount).toBe(10_000);
+    expect(collection.authorizedAmount).toBe(10_000);
     expect(collection.payments).toHaveLength(1);
   });
 
@@ -1969,7 +1969,7 @@ describe("declined payment retries", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     const session = awaiting.sessions[0];
@@ -2000,7 +2000,7 @@ describe("declined payment retries", () => {
       storeId,
       collectionId
     );
-    expect(collection.captured_amount).toBe(6_000);
+    expect(collection.capturedAmount).toBe(6_000);
     const [paymentRow] = collection.payments;
     expect(paymentRow.captures[0].amount).toBe(6_000);
     // Only 6,000 was actually taken, so a refund cannot exceed it.
@@ -2009,7 +2009,7 @@ describe("declined payment retries", () => {
         db,
         storeId,
         paymentRow.id,
-        refundPaymentSchema.parse({ amount: 7_000, idempotency_key: "over-refund" }),
+        refundPaymentSchema.parse({ amount: 7_000, idempotencyKey: "over-refund" }),
         options
       )
     ).rejects.toMatchObject({ type: "invalid_data" });
@@ -2049,14 +2049,14 @@ describe("checkout retries and capture caps", () => {
     const collection = await createPaymentCollectionForStore(
       db,
       storeId,
-      createPaymentCollectionSchema.parse({ cart_id: cart.id }),
+      createPaymentCollectionSchema.parse({ cartId: cart.id }),
       options
     );
     const awaiting = await createPaymentSessionForStore(
       db,
       storeId,
       collection.id,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
     await authorizePaymentSessionForStore(
@@ -2076,7 +2076,7 @@ describe("checkout retries and capture caps", () => {
       requestMethod: "POST",
       ...options,
     });
-    expect(first.guest_token).toMatch(/^gt_/);
+    expect(first.guestToken).toMatch(/^gt_/);
 
     // The response was lost; the buyer retries the same request.
     const retry = await completeCartForStore(db, storeId, cart.id, {
@@ -2085,7 +2085,7 @@ describe("checkout retries and capture caps", () => {
       ...options,
     });
     expect(retry.id).toBe(first.id);
-    expect(retry.guest_token).toBe(first.guest_token);
+    expect(retry.guestToken).toBe(first.guestToken);
   });
 
   test("capture is capped by the order total after the cart shrinks", async () => {
@@ -2116,7 +2116,7 @@ describe("checkout retries and capture caps", () => {
         db,
         storeId,
         payments[0].id,
-        capturePaymentSchema.parse({ amount: 5_000, idempotency_key: "over-capture" }),
+        capturePaymentSchema.parse({ amount: 5_000, idempotencyKey: "over-capture" }),
         options
       )
     ).rejects.toMatchObject({ type: "invalid_data" });
@@ -2126,10 +2126,10 @@ describe("checkout retries and capture caps", () => {
       db,
       storeId,
       payments[0].id,
-      capturePaymentSchema.parse({ amount: 4_000, idempotency_key: "exact-capture" }),
+      capturePaymentSchema.parse({ amount: 4_000, idempotencyKey: "exact-capture" }),
       options
     );
-    expect(captured.captured_amount).toBe(4_000);
+    expect(captured.capturedAmount).toBe(4_000);
     void variantId;
   });
 });
@@ -2163,7 +2163,7 @@ describe("stuck payment sessions", () => {
       db,
       storeId,
       collectionId,
-      createPaymentSessionSchema.parse({ provider_id: "fake" }),
+      createPaymentSessionSchema.parse({ providerId: "fake" }),
       options
     );
 

@@ -102,9 +102,9 @@ describe("returns", () => {
     expect(created.status).toBe("requested");
     expect(created.items).toHaveLength(1);
     expect(created.items[0]).toMatchObject({
-      item_id: LINE_ID,
+      itemId: LINE_ID,
       quantity: 1,
-      received_quantity: 0,
+      receivedQuantity: 0,
       reason: "damaged",
     });
 
@@ -116,7 +116,7 @@ describe("returns", () => {
 
     const changes = await listOrderChangesForStore(db, storeId, ORDER_ID);
     expect(changes[0]).toMatchObject({
-      id: created.order_change_id,
+      id: created.orderChangeId,
       type: "return",
       status: "requested",
     });
@@ -135,11 +135,11 @@ describe("returns", () => {
     const confirmed = await confirmOrderChangeForStore(
       db,
       storeId,
-      created.order_change_id!,
+      created.orderChangeId!,
       "admin_1"
     );
     expect(confirmed.status).toBe("confirmed");
-    expect(confirmed.confirmed_by).toBe("admin_1");
+    expect(confirmed.confirmedBy).toBe("admin_1");
     expect((await latestOrderItem()).returnRequestedQuantity).toBe(1);
   });
 
@@ -155,7 +155,7 @@ describe("returns", () => {
     await confirmOrderChangeForStore(
       db,
       storeId,
-      created.order_change_id!,
+      created.orderChangeId!,
       "admin_1"
     );
 
@@ -171,7 +171,7 @@ describe("returns", () => {
     const change = await getOrderChangeForStore(
       db,
       storeId,
-      created.order_change_id!
+      created.orderChangeId!
     );
     expect(change.status).toBe("canceled");
   });
@@ -228,7 +228,7 @@ describe("claims", () => {
     const canceled = await cancelOrderChangeForStore(
       db,
       storeId,
-      claim.order_change_id!,
+      claim.orderChangeId!,
       "admin_1"
     );
     expect(canceled.status).toBe("canceled");
@@ -245,13 +245,13 @@ describe("exchanges", () => {
       storeId,
       ORDER_ID,
       createExchangeSchema.parse({
-        return_items: [{ id: LINE_ID, quantity: 1 }],
+        returnItems: [{ id: LINE_ID, quantity: 1 }],
       }),
       "user_1"
     );
     expect(exchange.status).toBe("requested");
-    expect(exchange.return_items).toHaveLength(1);
-    expect(exchange.additional_items).toHaveLength(0);
+    expect(exchange.returnItems).toHaveLength(1);
+    expect(exchange.additionalItems).toHaveLength(0);
 
     const fetched = await getExchangeForStore(db, storeId, exchange.id);
     expect(fetched.id).toBe(exchange.id);
@@ -259,7 +259,7 @@ describe("exchanges", () => {
     const confirmed = await confirmOrderChangeForStore(
       db,
       storeId,
-      exchange.order_change_id!,
+      exchange.orderChangeId!,
       "admin_1"
     );
     expect(confirmed.status).toBe("confirmed");

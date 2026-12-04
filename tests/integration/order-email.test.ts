@@ -40,19 +40,19 @@ function outboxEvent(
 ): OutboxEventDTO {
   return {
     id: "obx_1",
-    store_id: STORE_ID,
-    event_type: "order.created",
-    aggregate_type: "order",
-    aggregate_id: "order_email_1",
+    storeId: STORE_ID,
+    eventType: "order.created",
+    aggregateType: "order",
+    aggregateId: "order_email_1",
     payload: { order_id: "order_email_1" },
     status: "processed",
     attempts: 1,
-    available_at: "2026-01-01T00:00:00.000Z",
-    processed_at: "2026-01-01T00:00:00.000Z",
+    availableAt: "2026-01-01T00:00:00.000Z",
+    processedAt: "2026-01-01T00:00:00.000Z",
     error: null,
     metadata: {},
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -134,7 +134,7 @@ test("ignores events other than order.created", async () => {
   expect(
     await fanOutEmailDeliveriesForEvent(
       db,
-      outboxEvent({ event_type: "order.canceled" })
+      outboxEvent({ eventType: "order.canceled" })
     )
   ).toBe(0);
   expect(await emailRows()).toHaveLength(0);
@@ -158,7 +158,7 @@ test("delivers a due email once and records the provider message id", async () =
   expect(result).toEqual({ attempted: 1, sent: 1, failed: 0, skipped: 0 });
   expect(delivered[0]).toMatchObject({
     recipient: "buyer@example.com",
-    order_id: "order_email_1",
+    orderId: "order_email_1",
     template: "order_confirmation",
   });
 

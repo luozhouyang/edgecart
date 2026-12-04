@@ -104,7 +104,7 @@ async function insertOrderCreatedEvent(db: OutboxWorkerEnv["DB"]) {
       JSON.stringify({
         order_id: "ord_plugin_1",
         total: 4_000,
-        currency_code: "usd",
+        currencyCode: "usd",
       }),
       now - 1_000,
       now - 1_000,
@@ -169,7 +169,7 @@ describe("outbox plugin action delivery", () => {
       payload: {
         order_id: "ord_plugin_1",
         total: 4_000,
-        currency_code: "usd",
+        currencyCode: "usd",
       },
     });
 

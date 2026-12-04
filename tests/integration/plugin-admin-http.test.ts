@@ -114,7 +114,7 @@ beforeEach(async () => {
     storeId,
     releaseId: release.id,
     grantedCapabilities: definition.capabilities,
-    trustHash: release.trust_hash,
+    trustHash: release.trustHash,
   });
   installId = installation.id;
 });
@@ -219,10 +219,10 @@ describe("plugin admin console HTTP API", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = (await response.json()) as {
-      plugin_admin: AdminBlockResponse;
+      pluginAdmin: AdminBlockResponse;
     };
-    expect(body.plugin_admin.blocks).toHaveLength(1);
-    expect(body.plugin_admin.toast).toEqual({
+    expect(body.pluginAdmin.blocks).toHaveLength(1);
+    expect(body.pluginAdmin.toast).toEqual({
       type: "success",
       message: "Loaded",
     });

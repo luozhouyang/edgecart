@@ -14,10 +14,10 @@ import {
 describe("api-schemas", () => {
   test("validates cart bodies and strips unknown keys", () => {
     expect(
-      createCartSchema.parse({ region_id: " reg_1 ", unknown: true })
+      createCartSchema.parse({ regionId: " reg_1 ", unknown: true })
     ).toEqual({ regionId: "reg_1" });
     const result = addLineItemSchema.safeParse({
-      variant_id: "var_1",
+      variantId: "var_1",
       quantity: 0,
     });
     expect(result.success).toBe(false);
@@ -46,7 +46,7 @@ describe("api-schemas", () => {
     ).toBe(true);
     expect(shipFulfillmentSchema.safeParse({ labels: [] }).success).toBe(false);
     expect(
-      shipFulfillmentSchema.safeParse({ tracking_numbers: ["TRACK"] }).success
+      shipFulfillmentSchema.safeParse({ trackingNumbers: ["TRACK"] }).success
     ).toBe(true);
   });
 
@@ -57,9 +57,9 @@ describe("api-schemas", () => {
     expect(
       createPromotionSchema.safeParse({
         code: "SAVE",
-        application_method: {
+        applicationMethod: {
           type: "percentage",
-          target_type: "order",
+          targetType: "order",
           value: 10,
         },
       }).success
@@ -73,16 +73,16 @@ describe("api-schemas", () => {
 
   test("does not trim translation values", () => {
     const parsed = translationSchema.parse({
-      entity_type: "product",
-      entity_id: "prod_1",
+      entityType: "product",
+      entityId: "prod_1",
       locale: "en-US",
       translations: { title: "  padded  " },
     });
     expect(parsed.translations.title).toBe("  padded  ");
     expect(
       translationSchema.safeParse({
-        entity_type: "unknown",
-        entity_id: "prod_1",
+        entityType: "unknown",
+        entityId: "prod_1",
         locale: "en-US",
         translations: {},
       }).success

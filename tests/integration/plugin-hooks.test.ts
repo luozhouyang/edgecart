@@ -56,7 +56,7 @@ async function openCart(quantity = 1) {
 describe("host cart adjustment validation", () => {
   test("applies line and order discounts and recomputes every total", async () => {
     const { cart, lineId } = await openCart(2);
-    expect(cart.item_subtotal).toBe(8_000);
+    expect(cart.itemSubtotal).toBe(8_000);
     expect(cart.total).toBe(8_000);
 
     const adjusted = applyCartAdjustments(cart, [
@@ -75,8 +75,8 @@ describe("host cart adjustment validation", () => {
 
     expect(adjusted.total).toBe(6_700);
     expect(adjusted.subtotal).toBe(8_000);
-    expect(adjusted.discount_total).toBe(1_300);
-    expect(adjusted.item_total).toBe(6_700);
+    expect(adjusted.discountTotal).toBe(1_300);
+    expect(adjusted.itemTotal).toBe(6_700);
     expect(adjusted.items[0].adjustments).toHaveLength(2);
     expect(adjusted.items[0].adjustments.map((entry) => entry.code)).toEqual([
       "LINE10",
@@ -84,7 +84,7 @@ describe("host cart adjustment validation", () => {
     ]);
     expect(
       adjusted.items[0].adjustments.every(
-        (entry) => entry.provider_id === "plugin"
+        (entry) => entry.providerId === "plugin"
       )
     ).toBe(true);
   });
@@ -179,7 +179,7 @@ describe("checkout plugin hooks", () => {
               kind: "order_discount",
               code: "FULL100",
               amount: {
-                currency: current.currency_code,
+                currency: current.currencyCode,
                 minorUnits: current.total,
               },
             },
@@ -188,7 +188,7 @@ describe("checkout plugin hooks", () => {
     );
 
     expect(completed.total).toBe(0);
-    expect(completed.discount_total).toBe(cart.total);
+    expect(completed.discountTotal).toBe(cart.total);
     expect(completed.items).toHaveLength(1);
     expect(
       completed.items[0].adjustments.some(
@@ -219,6 +219,6 @@ describe("checkout plugin hooks", () => {
 
     expect(await db.select().from(order)).toHaveLength(0);
     const stillOpen = await getCartForStore(db, storeId, cart.id);
-    expect(stillOpen.completed_at).toBeNull();
+    expect(stillOpen.completedAt).toBeNull();
   });
 });

@@ -99,7 +99,7 @@ async function install(pluginManifest: PluginManifest) {
     storeId,
     releaseId: release.id,
     grantedCapabilities: pluginManifest.capabilities,
-    trustHash: release.trust_hash,
+    trustHash: release.trustHash,
     actorId: "user_1",
   });
   return { release, installation };
@@ -387,7 +387,7 @@ describe("admin console interactions", () => {
       storeId,
       installId: installation.id,
       releaseId: release.id,
-      trustHash: release.trust_hash,
+      trustHash: release.trustHash,
       grantedCapabilities: v2.capabilities,
       actorId: "user_1",
     });
@@ -437,7 +437,7 @@ describe("admin console installation requirements", () => {
         storeId,
         releaseId: capabilityRelease.id,
         grantedCapabilities: missingCapability.capabilities,
-        trustHash: capabilityRelease.trust_hash,
+        trustHash: capabilityRelease.trustHash,
       })
     ).rejects.toMatchObject({
       type: "invalid_data",
@@ -455,7 +455,7 @@ describe("admin console installation requirements", () => {
         storeId,
         releaseId: hookRelease.id,
         grantedCapabilities: missingHook.capabilities,
-        trustHash: hookRelease.trust_hash,
+        trustHash: hookRelease.trustHash,
       })
     ).rejects.toMatchObject({
       type: "invalid_data",
@@ -544,7 +544,7 @@ describe("plugin settings bridge helpers", () => {
     });
     const { installation } = await install(pluginManifest);
     const fetched = await getPluginInstallation(db, storeId, installation.id);
-    expect(fetched.granted_capabilities).toEqual(["admin:ui"]);
+    expect(fetched.grantedCapabilities).toEqual(["admin:ui"]);
     const schema = settingsSchemaForManifest(pluginManifest);
     expect(schema).toEqual([]);
     expect(() => assertPluginSettingsSchema(schema)).toThrow(

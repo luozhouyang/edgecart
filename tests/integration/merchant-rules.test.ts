@@ -95,8 +95,8 @@ describe("merchant rule set versions", () => {
     );
     expect(first.version).toBe(1);
     expect(first.status).toBe("draft");
-    expect(first.store_id).toBe(storeId);
-    expect(first.created_by).toBe("user_1");
+    expect(first.storeId).toBe(storeId);
+    expect(first.createdBy).toBe("user_1");
 
     const second = await createMerchantRuleSet(
       db,
@@ -195,7 +195,7 @@ describe("merchant rule set versions", () => {
     const evaluation = simulateMerchantRules(
       simulateMerchantRulesSchema.parse({
         rules: TEN_PERCENT.rules,
-        cart_id: cart.id,
+        cartId: cart.id,
       }),
       cart
     );
@@ -213,7 +213,7 @@ describe("merchant rule set versions", () => {
     // The DB cart is untouched by simulation.
     const stored = await getCartForStore(db, storeId, cart.id);
     expect(stored.total).toBe(8_000);
-    expect(stored.discount_total).toBe(0);
+    expect(stored.discountTotal).toBe(0);
   });
 
   test("simulation reports blocks and droppable discounts", async () => {
@@ -224,15 +224,15 @@ describe("merchant rule set versions", () => {
           {
             id: "big_fixed",
             when: {},
-            then: { type: "order_discount_amount", amount_minor: 900_000 },
+            then: { type: "order_discount_amount", amountMinor: 900_000 },
           },
           {
             id: "blocked",
-            when: { item_count_min: 2 },
+            when: { itemCountMin: 2 },
             then: { type: "block_checkout", reason: "Wholesale only" },
           },
         ],
-        cart_id: cart.id,
+        cartId: cart.id,
       }),
       cart
     );
@@ -259,7 +259,7 @@ describe("merchant rules in the cart and checkout flow", () => {
     await activateMerchantRuleSet(db, storeId, draft.id);
 
     const displayed = await applyMerchantCartHooks(db, { storeId, cart });
-    expect(displayed.discount_total).toBe(800);
+    expect(displayed.discountTotal).toBe(800);
     expect(displayed.total).toBe(7_200);
     expect(displayed.items[0].adjustments).toHaveLength(1);
     expect(displayed.items[0].adjustments[0].code).toBe("TEN");
@@ -290,7 +290,7 @@ describe("merchant rules in the cart and checkout flow", () => {
           ...TEN_PERCENT.rules,
           {
             id: "block_bulk",
-            when: { item_count_min: 2 },
+            when: { itemCountMin: 2 },
             then: {
               type: "block_checkout",
               reason: "Bulk orders need approval",
@@ -401,7 +401,7 @@ describe("merchant rules in the cart and checkout flow", () => {
     const simulated = simulateMerchantRules(
       simulateMerchantRulesSchema.parse({
         rules: active!.rules,
-        cart_id: cart.id,
+        cartId: cart.id,
       }),
       cart
     );
@@ -504,7 +504,7 @@ describe("merchant rules admin API", () => {
 
     const empty = await adminRequest(cookie, "/merchant-rules");
     expect(empty.status).toBe(200);
-    expect(await empty.json()).toEqual({ rule_sets: [], active: null });
+    expect(await empty.json()).toEqual({ ruleSets: [], active: null });
 
     const createdResponse = await adminRequest(cookie, "/merchant-rules", {
       method: "POST",
@@ -512,10 +512,10 @@ describe("merchant rules admin API", () => {
     });
     expect(createdResponse.status).toBe(201);
     const created = (await createdResponse.json()) as {
-      merchant_rule_set: { id: string; version: number; status: string };
+      merchantRuleSet: { id: string; version: number; status: string };
     };
-    expect(created.merchant_rule_set.version).toBe(1);
-    expect(created.merchant_rule_set.status).toBe("draft");
+    expect(created.merchantRuleSet.version).toBe(1);
+    expect(created.merchantRuleSet.status).toBe("draft");
 
     const invalidResponse = await adminRequest(cookie, "/merchant-rules", {
       method: "POST",
@@ -536,13 +536,13 @@ describe("merchant rules admin API", () => {
 
     const activatedResponse = await adminRequest(
       cookie,
-      `/merchant-rules/${created.merchant_rule_set.id}/activate`,
+      `/merchant-rules/${created.merchantRuleSet.id}/activate`,
       { method: "POST" }
     );
     expect(activatedResponse.status).toBe(200);
     expect(await activatedResponse.json()).toMatchObject({
-      merchant_rule_set: {
-        id: created.merchant_rule_set.id,
+      merchantRuleSet: {
+        id: created.merchantRuleSet.id,
         status: "active",
       },
     });
@@ -553,8 +553,8 @@ describe("merchant rules admin API", () => {
       {
         method: "POST",
         body: JSON.stringify({
-          rule_set_id: created.merchant_rule_set.id,
-          cart_id: cart.id,
+          ruleSetId: created.merchantRuleSet.id,
+          cartId: cart.id,
         }),
       }
     );
@@ -564,7 +564,7 @@ describe("merchant rules admin API", () => {
       dropped: MerchantRuleDrop[];
       block: MerchantRuleBlock | null;
       adjustments: { amount: { minorUnits: number } }[];
-      totals: { subtotal: number; discount_total: number; total: number };
+      totals: { subtotal: number; discountTotal: number; total: number };
     };
     expect(simulated.matched).toEqual(["ten_percent"]);
     expect(simulated.dropped).toEqual([]);
@@ -572,7 +572,7 @@ describe("merchant rules admin API", () => {
     expect(simulated.adjustments[0].amount.minorUnits).toBe(800);
     expect(simulated.totals).toMatchObject({
       subtotal: 8_000,
-      discount_total: 800,
+      discountTotal: 800,
       total: 7_200,
     });
 
@@ -581,7 +581,7 @@ describe("merchant rules admin API", () => {
       "/merchant-rules/simulate",
       {
         method: "POST",
-        body: JSON.stringify({ rules: TEN_PERCENT.rules, cart_id: cart.id }),
+        body: JSON.stringify({ rules: TEN_PERCENT.rules, cartId: cart.id }),
       }
     );
     expect(simulatedRulesResponse.status).toBe(200);
@@ -593,7 +593,7 @@ describe("merchant rules admin API", () => {
         method: "POST",
         body: JSON.stringify({
           rules: TEN_PERCENT.rules,
-          cart_id: "cart_missing",
+          cartId: "cart_missing",
         }),
       }
     );
@@ -602,20 +602,20 @@ describe("merchant rules admin API", () => {
     const listed = (await (
       await adminRequest(cookie, "/merchant-rules")
     ).json()) as {
-      rule_sets: { id: string; status: string }[];
+      ruleSets: { id: string; status: string }[];
       active: { id: string } | null;
     };
-    expect(listed.rule_sets).toHaveLength(1);
-    expect(listed.active?.id).toBe(created.merchant_rule_set.id);
+    expect(listed.ruleSets).toHaveLength(1);
+    expect(listed.active?.id).toBe(created.merchantRuleSet.id);
 
     const archivedResponse = await adminRequest(
       cookie,
-      `/merchant-rules/${created.merchant_rule_set.id}`,
+      `/merchant-rules/${created.merchantRuleSet.id}`,
       { method: "DELETE" }
     );
     expect(archivedResponse.status).toBe(200);
     expect(await archivedResponse.json()).toMatchObject({
-      merchant_rule_set: { status: "archived" },
+      merchantRuleSet: { status: "archived" },
     });
 
     expect(await getActiveMerchantRuleSet(db, storeId)).toBeNull();

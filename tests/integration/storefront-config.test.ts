@@ -46,20 +46,20 @@ describe("resolveStorefrontConfig", () => {
 
     expect(config.store.id).toBe(storeId);
     expect(config.store.handle).toBe("test-store");
-    expect(config.default_region?.id).toBe(regionId);
-    expect(config.default_currency_code).toBeNull();
-    expect(config.publishable_key).toMatch(/^pk_/);
+    expect(config.defaultRegion?.id).toBe(regionId);
+    expect(config.defaultCurrencyCode).toBeNull();
+    expect(config.publishableKey).toMatch(/^pk_/);
 
     const auth = await authenticatePublishableKey(
       db,
-      config.publishable_key!
+      config.publishableKey!
     );
     expect(auth.storeId).toBe(storeId);
     expect(auth.salesChannelIds.length).toBeGreaterThan(0);
 
     // The raw token is stored separately so later reads keep working.
     const second = await resolveStorefrontConfig(db);
-    expect(second.publishable_key).toBe(config.publishable_key);
+    expect(second.publishableKey).toBe(config.publishableKey);
   });
 
   test("returns the store's configured locales for the switcher", async () => {
@@ -81,7 +81,7 @@ describe("resolveStorefrontConfig", () => {
     ]);
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.supported_locales).toEqual(["fr-FR", "en-US"]);
+    expect(config.supportedLocales).toEqual(["fr-FR", "en-US"]);
   });
 
   test("reports the store's default currency when no region exists", async () => {
@@ -95,8 +95,8 @@ describe("resolveStorefrontConfig", () => {
     });
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.default_region?.id).toBe("reg_test");
-    expect(config.default_currency_code).toBe("usd");
+    expect(config.defaultRegion?.id).toBe("reg_test");
+    expect(config.defaultCurrencyCode).toBe("usd");
   });
 
   test("returns the newest live publishable key and ignores revoked keys", async () => {
@@ -126,7 +126,7 @@ describe("resolveStorefrontConfig", () => {
       .where(eq(apiKey.id, revoked.id));
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.publishable_key).toBe(older.token);
+    expect(config.publishableKey).toBe(older.token);
   });
 
   test("does not mint a replacement when the only key is a legacy key without a public token", async () => {
@@ -145,7 +145,7 @@ describe("resolveStorefrontConfig", () => {
     const before = await db.select({ id: apiKey.id }).from(apiKey);
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.publishable_key).toBeNull();
+    expect(config.publishableKey).toBeNull();
 
     const after = await db.select({ id: apiKey.id }).from(apiKey);
     expect(after).toHaveLength(before.length);
@@ -178,7 +178,7 @@ describe("resolveStorefrontConfig", () => {
       .where(eq(apiKey.id, readable.id));
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.publishable_key).toBe(readable.token);
+    expect(config.publishableKey).toBe(readable.token);
   });
 
   test("binds a provisioned key to an enabled sales channel", async () => {
@@ -205,7 +205,7 @@ describe("resolveStorefrontConfig", () => {
     const config = await resolveStorefrontConfig(db);
     const auth = await authenticatePublishableKey(
       db,
-      config.publishable_key!
+      config.publishableKey!
     );
     expect(auth.salesChannelIds).toEqual(["sc_active"]);
   });
@@ -230,7 +230,7 @@ describe("resolveStorefrontConfig", () => {
     );
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.publishable_key).toBe(publishable.token);
+    expect(config.publishableKey).toBe(publishable.token);
 
     const [secretRow] = await db
       .select({ publicToken: apiKey.publicToken })
@@ -244,7 +244,7 @@ describe("resolveStorefrontConfig", () => {
     const { db } = await seedStorefront({ owner: false });
 
     const config = await resolveStorefrontConfig(db);
-    expect(config.publishable_key).toBeNull();
+    expect(config.publishableKey).toBeNull();
     expect(config.store.handle).toBe("test-store");
   });
 

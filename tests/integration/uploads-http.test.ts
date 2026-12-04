@@ -44,9 +44,9 @@ describe("product image uploads", () => {
     );
     expect(res.status).toBe(201);
     const body = (await res.json()) as {
-      upload: { url: string; content_type: string; size: number };
+      upload: { url: string; contentType: string; size: number };
     };
-    expect(body.upload.content_type).toBe("image/png");
+    expect(body.upload.contentType).toBe("image/png");
     expect(body.upload.size).toBe(bytes.byteLength);
 
     const image = await app.request(`http://localhost${body.upload.url}`);

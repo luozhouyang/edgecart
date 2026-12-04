@@ -64,6 +64,9 @@ export async function getMarketplaceCatalog(input: {
     const config = marketplaceConfig(input.env);
     return await client.getInstanceCatalog({
       ...input.query,
+      // v1 only imports stable releases; filter the list so the UI cannot
+      // offer an install the kernel would reject.
+      channel: input.query.channel ?? "stable",
       compat: input.query.compat ?? config.edgecartVersion,
     });
   } catch (error) {

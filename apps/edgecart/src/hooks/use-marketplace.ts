@@ -307,8 +307,10 @@ export function useMarketplace() {
           }
         );
         await loadUpdates();
+        return true;
       } catch (requestError) {
         setError(adminErrorMessage(asAdminApiError(requestError)));
+        return false;
       } finally {
         setBusy(false);
       }

@@ -8,7 +8,7 @@ import type { MarketplaceRevocationBatch } from "./revocations";
 
 export const MARKETPLACE_API_VERSION = 1 as const;
 export const MARKETPLACE_CONTRACT_VERSION = "1.0.0" as const;
-/** Major version sent on the wire; marketplaces reject other majors. */
+/** Major version of the wire contract; incompatible majors are rejected. */
 export const MARKETPLACE_CONTRACT_MAJOR = 1 as const;
 
 export const MARKETPLACE_SCOPES = [
@@ -311,8 +311,9 @@ export interface MarketplaceTokenResponse {
   access_token: string;
   token_type: "Bearer";
   expires_in: number;
-  refresh_token: string;
-  refresh_expires_in: number;
+  /** Omitted when the authorization server does not rotate refresh tokens. */
+  refresh_token?: string;
+  refresh_expires_in?: number;
   scope: string;
   connection: MarketplaceConnectionSummary;
   marketplace: {

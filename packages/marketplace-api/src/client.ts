@@ -1,5 +1,6 @@
 import type { MetadataValue } from "@edgecart/contract";
 import {
+  MARKETPLACE_CONTRACT_MAJOR,
   MARKETPLACE_CONTRACT_VERSION,
   MARKETPLACE_MAX_BUNDLE_BYTES,
   computePluginManifestHash,
@@ -311,6 +312,17 @@ export class MarketplaceApi {
     return (await response.json()) as T;
   }
 
+  private assertContractVersion(version: string | undefined): void {
+    const major = version?.split(".")[0];
+    if (major !== String(MARKETPLACE_CONTRACT_MAJOR)) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_contract_incompatible",
+        `Marketplace contract ${version ?? "unknown"} is incompatible with this EdgeCart instance`
+      );
+    }
+  }
+
   private querySuffix<T extends object>(query: T): string {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
@@ -370,9 +382,11 @@ export class MarketplaceApi {
   }
 
   async getInstanceMe(): Promise<MarketplaceInstanceMe> {
-    return await this.json<MarketplaceInstanceMe>("/instance/me", {
+    const response = await this.json<MarketplaceInstanceMe>("/instance/me", {
       auth: true,
     });
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
   }
 
   async getInstanceCatalog(
@@ -470,11 +484,16 @@ export class MarketplaceApi {
   async checkUpdates(
     input: MarketplaceUpdatesRequest
   ): Promise<MarketplaceUpdatesResponse> {
-    return await this.json<MarketplaceUpdatesResponse>("/instance/updates", {
-      method: "POST",
-      bodyValue: input,
-      auth: true,
-    });
+    const response = await this.json<MarketplaceUpdatesResponse>(
+      "/instance/updates",
+      {
+        method: "POST",
+        bodyValue: input,
+        auth: true,
+      }
+    );
+    this.assertContractVersion(response.contract_version);
+    return response;
   }
 
   async getRevocations(
@@ -566,22 +585,32 @@ export class MarketplaceApi {
     deviceCode: string,
     clientId = "edgecart-instance"
   ): Promise<MarketplaceTokenResponse> {
-    return await this.form<MarketplaceTokenResponse>("/oauth/token", {
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: deviceCode,
-      client_id: clientId,
-    });
+    const response = await this.form<MarketplaceTokenResponse>(
+      "/oauth/token",
+      {
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        device_code: deviceCode,
+        client_id: clientId,
+      }
+    );
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
   }
 
   async refreshToken(
     refreshToken: string,
     clientId = "edgecart-instance"
   ): Promise<MarketplaceTokenResponse> {
-    return await this.form<MarketplaceTokenResponse>("/oauth/token", {
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-      client_id: clientId,
-    });
+    const response = await this.form<MarketplaceTokenResponse>(
+      "/oauth/token",
+      {
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: clientId,
+      }
+    );
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
   }
 
   async revokeToken(
@@ -614,7 +643,9 @@ export class MarketplaceApi {
       `${this.origin}/.well-known/edgecart-marketplace-keys.json`,
       { auth: false }
     );
-    return (await response.json()) as MarketplaceKeySet;
+    const keySet = (await response.json()) as MarketplaceKeySet;
+    this.assertContractVersion(keySet.contract_version);
+    return keySet;
   }
 
   /**
@@ -662,9 +693,12 @@ export class MarketplaceApi {
     if (
       payload.plugin_id !== release.plugin_id ||
       payload.version !== release.version ||
+      payload.listing_id !== release.listing_id ||
+      payload.channel !== release.channel ||
       payload.trust_hash !== release.trust_hash ||
       payload.bundle_hash !== release.bundle_hash ||
-      payload.bundle_size !== release.bundle_size
+      payload.bundle_size !== release.bundle_size ||
+      payload.publisher.namespace !== release.publisher.namespace
     ) {
       throw new MarketplaceApiError(
         0,

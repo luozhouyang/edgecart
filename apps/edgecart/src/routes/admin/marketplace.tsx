@@ -454,12 +454,12 @@ function MarketplacePage() {
           onCancel={() => setPendingUpdate(null)}
           onConfirm={async () => {
             const release = pendingUpdate.preflight.release;
-            await marketplace.applyUpdate({
+            const applied = await marketplace.applyUpdate({
               pluginId: pendingUpdate.update.pluginId,
               trustHash: release.trust_hash,
               grantedCapabilities: release.manifest.capabilities,
             });
-            setPendingUpdate(null);
+            if (applied) setPendingUpdate(null);
           }}
         />
       )}

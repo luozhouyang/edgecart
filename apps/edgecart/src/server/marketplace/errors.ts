@@ -44,8 +44,15 @@ export function marketplaceError(error: unknown): CommerceError {
 }
 
 export function isMarketplaceAuthError(error: unknown): boolean {
-  return (
+  if (
     error instanceof MarketplaceApiError &&
     (error.status === 401 || error.code === "marketplace_auth_required")
+  ) {
+    return true;
+  }
+  // `marketplaceError` translates marketplace 401s before the sync loop sees
+  // them; keep the reauth transition working for the translated error too.
+  return (
+    error instanceof CommerceError && error.code === "marketplace_auth_failed"
   );
 }

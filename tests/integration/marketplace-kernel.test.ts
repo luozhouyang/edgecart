@@ -20,7 +20,13 @@ import {
   signMarketplaceReleaseAttestation,
   type MarketplaceReleaseAttestation,
 } from "../../packages/marketplace-contract/src/index.ts";
-import { createCommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import {
+  createCommerceDatabase,
+  store,
+} from "../../packages/commerce-core/src/index.ts";
+import {
+  pluginMarketplaceRevocation,
+} from "../../packages/commerce-core/src/schemas/index.ts";
 import {
   reinstatePluginRelease,
   yankPluginRelease,
@@ -340,10 +346,176 @@ describe("marketplace kernel import", () => {
         reasonCode: "malware",
       },
     });
-    expect(marketplaceYank?.yankSource).toBe("marketplace");
+    expect(marketplaceYank?.yankSource).toBe("operator");
+    expect(marketplaceYank?.marketplaceRevokedAt).not.toBeNull();
 
     const afterOperatorReinstate = await reinstatePluginRelease(db, release.id);
-    expect(afterOperatorReinstate.yankSource).toBe("marketplace");
+    expect(afterOperatorReinstate.yankSource).toBe("operator");
     expect(afterOperatorReinstate.yankedAt).not.toBeNull();
+    expect(afterOperatorReinstate.marketplaceRevokedAt).not.toBeNull();
+
+    const afterFinalMarketplaceReinstate = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 3,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(afterFinalMarketplaceReinstate?.yankSource).toBe("operator");
+    expect(afterFinalMarketplaceReinstate?.yankedAt).not.toBeNull();
+    expect(afterFinalMarketplaceReinstate?.marketplaceRevokedAt).toBeNull();
+  });
+
+  test("marketplace reinstate does not clear an operator yank", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: input(data),
+    });
+
+    const marketplaceYank = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 1,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+        reasonCode: "malware",
+      },
+    });
+    expect(marketplaceYank?.yankSource).toBe("marketplace");
+
+    const operatorYank = await yankPluginRelease(db, release.id);
+    expect(operatorYank.yankSource).toBe("operator");
+
+    const reinstated = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 2,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(reinstated?.yankSource).toBe("operator");
+    expect(reinstated?.yankedAt).not.toBeNull();
+    expect(reinstated?.marketplaceRevokedAt).toBeNull();
+  });
+
+  test("applies a revocation consumed before the release was imported", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const storeId = "str_tombstone";
+    await db.insert(store).values({
+      id: storeId,
+      name: "Tombstone store",
+      handle: "tombstone-store",
+    });
+    await db.insert(pluginMarketplaceRevocation).values({
+      id: "mprev_tombstone",
+      storeId,
+      marketplaceOrigin: ORIGIN,
+      seq: 3,
+      remoteReleaseId: "mrel_1",
+      pluginId: "acme.loyalty",
+      version: "1.2.0",
+      action: "yank",
+      reasonCode: "malware",
+      status: "ignored",
+    });
+
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: { ...input(data), storeId },
+    });
+    expect(release.yankSource).toBe("marketplace");
+    expect(release.yankedAt).not.toBeNull();
+    expect(release.marketplaceRevocationSeq).toBe(3);
+  });
+
+  test("ignores a revocation event older than the applied sequence", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: input(data),
+    });
+
+    const yanked = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 5,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+      },
+    });
+    expect(yanked?.yankedAt).not.toBeNull();
+
+    const staleReinstate = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 4,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(staleReinstate?.yankSource).toBe("marketplace");
+    expect(staleReinstate?.yankedAt).not.toBeNull();
+
+    const currentReinstate = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        seq: 6,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(currentReinstate?.yankSource).toBeNull();
+    expect(currentReinstate?.yankedAt).toBeNull();
   });
 });

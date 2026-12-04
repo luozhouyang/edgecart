@@ -4,14 +4,20 @@ import { eq } from "drizzle-orm";
 
 import {
   disconnectMarketplaceConnection,
+  marketplaceConnectionClient,
   pollMarketplaceConnection,
   startMarketplaceConnection,
 } from "../../apps/edgecart/src/server/marketplace/connection.ts";
+import {
+  decryptMarketplaceToken,
+  encryptMarketplaceToken,
+} from "../../packages/marketplace-api/src/index.ts";
 import {
   createCommerceDatabase,
   store,
 } from "../../packages/commerce-core/src/index.ts";
 import {
+  pluginRelease,
   storeMarketplaceConnection,
 } from "../../packages/commerce-core/src/schemas/index.ts";
 import { resetDatabase } from "./helpers";
@@ -155,5 +161,208 @@ describe("marketplace device flow", () => {
         );
       }
     );
+  });
+
+  test("accepts a token response without a refresh token", async () => {
+    const db = createCommerceDatabase(env.DB);
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/device_authorization")) {
+          return json({
+            device_code: "dev_code_2",
+            user_code: "EFGH-5678",
+            verification_uri: `${ORIGIN}/activate`,
+            verification_uri_complete: `${ORIGIN}/activate?user_code=EFGH-5678`,
+            expires_in: 900,
+            interval: 5,
+          });
+        }
+        return json({
+          access_token: "access_short",
+          token_type: "Bearer",
+          expires_in: 2700,
+          scope: "catalog:read artifact:read updates:read revocations:read",
+          connection: {
+            id: "mpconn_short",
+            marketplace_origin: ORIGIN,
+            instance_origin: "https://shop.test",
+            store_id: STORE_ID,
+            store_label: "Marketplace store",
+            status: "active",
+            scopes: [
+              "catalog:read",
+              "artifact:read",
+              "updates:read",
+              "revocations:read",
+            ],
+          },
+          marketplace: {
+            name: "EdgeCart Marketplace",
+            origin: ORIGIN,
+            contract_version: "1.0.0",
+          },
+        });
+      },
+      async () => {
+        await startMarketplaceConnection({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        const polled = await pollMarketplaceConnection({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        expect(polled.status).toBe("connected");
+        const rows = await db
+          .select()
+          .from(storeMarketplaceConnection)
+          .where(eq(storeMarketplaceConnection.storeId, STORE_ID));
+        expect(rows[0]?.refreshTokenCipher).toBeNull();
+        expect(rows[0]?.refreshExpiresAt).toBeNull();
+      }
+    );
+  });
+
+  test("rotates the refresh token under the refresh lock", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const key = "test-marketplace-token-key";
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_refresh",
+      storeId: STORE_ID,
+      marketplaceOrigin: ORIGIN,
+      remoteConnectionId: "mpconn_remote",
+      status: "active",
+      scopes: ["catalog:read", "artifact:read"],
+      accessTokenCipher: await encryptMarketplaceToken(key, "old_access"),
+      refreshTokenCipher: await encryptMarketplaceToken(key, "old_refresh"),
+      accessExpiresAt: new Date(Date.now() - 60_000),
+      refreshExpiresAt: new Date(Date.now() + 86_400_000),
+    });
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/token")) {
+          return json({
+            access_token: "new_access",
+            token_type: "Bearer",
+            expires_in: 2700,
+            refresh_token: "new_refresh",
+            refresh_expires_in: 5_184_000,
+            scope: "catalog:read artifact:read",
+            connection: {
+              id: "mpconn_remote",
+              marketplace_origin: ORIGIN,
+              instance_origin: "https://shop.test",
+              store_id: STORE_ID,
+              store_label: "Marketplace store",
+              status: "active",
+              scopes: ["catalog:read", "artifact:read"],
+            },
+            marketplace: {
+              name: "EdgeCart Marketplace",
+              origin: ORIGIN,
+              contract_version: "1.0.0",
+            },
+          });
+        }
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        await marketplaceConnectionClient({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        const rows = await db
+          .select()
+          .from(storeMarketplaceConnection)
+          .where(eq(storeMarketplaceConnection.id, "mpconn_refresh"));
+        expect(rows[0]?.status).toBe("active");
+        expect(
+          await decryptMarketplaceToken(key, rows[0]!.refreshTokenCipher!)
+        ).toBe("new_refresh");
+        expect(
+          await decryptMarketplaceToken(key, rows[0]!.accessTokenCipher!)
+        ).toBe("new_access");
+        expect(rows[0]?.refreshLockUntil).toBeNull();
+      }
+    );
+  });
+
+  test("marks the connection reauth_required on invalid_grant", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const key = "test-marketplace-token-key";
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_expired",
+      storeId: STORE_ID,
+      marketplaceOrigin: ORIGIN,
+      remoteConnectionId: "mpconn_remote",
+      status: "active",
+      scopes: ["catalog:read"],
+      accessTokenCipher: await encryptMarketplaceToken(key, "old_access"),
+      refreshTokenCipher: await encryptMarketplaceToken(key, "old_refresh"),
+      accessExpiresAt: new Date(Date.now() - 60_000),
+      refreshExpiresAt: new Date(Date.now() + 86_400_000),
+    });
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/token")) {
+          return json(
+            { error: "invalid_grant", error_description: "expired" },
+            400
+          );
+        }
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        await expect(
+          marketplaceConnectionClient({
+            db,
+            env: testEnv(),
+            storeId: STORE_ID,
+          })
+        ).rejects.toMatchObject({ code: "marketplace_auth_failed" });
+        const rows = await db
+          .select()
+          .from(storeMarketplaceConnection)
+          .where(eq(storeMarketplaceConnection.id, "mpconn_expired"));
+        expect(rows[0]?.status).toBe("reauth_required");
+        expect(rows[0]?.accessTokenCipher).toBeNull();
+        expect(rows[0]?.refreshTokenCipher).toBeNull();
+      }
+    );
+  });
+
+  test("refuses to move an existing connection to a new origin", async () => {
+    const db = createCommerceDatabase(env.DB);
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_old",
+      storeId: STORE_ID,
+      marketplaceOrigin: "https://old-marketplace.test",
+      status: "disconnected",
+    });
+    await db.insert(pluginRelease).values({
+      id: "plrel_old",
+      pluginId: "old.plugin",
+      version: "1.0.0",
+      manifest: {} as never,
+      trustHash: "a".repeat(64),
+      source: "marketplace",
+      bundleKey: "old/bundle.js",
+      bundleHash: "b".repeat(64),
+      publisherId: null,
+      reviewStatus: "approved",
+      publishedAt: new Date(),
+      marketplaceOrigin: "https://old-marketplace.test",
+      marketplaceReleaseId: "mrel_old",
+    });
+    await expect(
+      startMarketplaceConnection({
+        db,
+        env: testEnv(),
+        storeId: STORE_ID,
+      })
+    ).rejects.toMatchObject({ code: "marketplace_origin_changed" });
   });
 });

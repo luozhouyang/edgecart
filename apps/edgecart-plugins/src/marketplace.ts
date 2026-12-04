@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   CommerceError,
   isUniqueViolation,
@@ -24,6 +24,7 @@ import {
   type MarketplaceReleaseAttestation,
 } from "@edgecart/marketplace-contract";
 import {
+  pluginMarketplaceRevocation,
   pluginRelease,
   pluginReview,
 } from "@edgecart/commerce-core/schema";
@@ -34,6 +35,7 @@ import type {
 
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const REVOKE_ACTIONS = new Set(["yank", "takedown", "publisher_suspend"]);
 
 export interface MarketplaceKernelEnv {
   DB: D1Database;
@@ -98,6 +100,56 @@ function bundleKey(
   return `marketplace/${host}/${pluginId}/${version}/${bundleHash}.js`;
 }
 
+async function latestRevocationReceipt(input: {
+  db: CommerceDatabase;
+  storeId: string;
+  marketplaceOrigin: string;
+  pluginId: string;
+  version: string;
+}): Promise<{
+  action: string;
+  seq: number;
+  effectiveAt: Date | null;
+  reasonCode: string | null;
+  reason: string | null;
+} | null> {
+  const rows = await input.db
+    .select({
+      action: pluginMarketplaceRevocation.action,
+      seq: pluginMarketplaceRevocation.seq,
+      effectiveAt: pluginMarketplaceRevocation.effectiveAt,
+      reasonCode: pluginMarketplaceRevocation.reasonCode,
+      reason: pluginMarketplaceRevocation.reason,
+    })
+    .from(pluginMarketplaceRevocation)
+    .where(
+      and(
+        eq(pluginMarketplaceRevocation.storeId, input.storeId),
+        eq(
+          pluginMarketplaceRevocation.marketplaceOrigin,
+          input.marketplaceOrigin
+        ),
+        eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
+        eq(pluginMarketplaceRevocation.version, input.version)
+      )
+    )
+    .orderBy(desc(pluginMarketplaceRevocation.seq))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+async function getById(
+  db: CommerceDatabase,
+  releaseId: string
+): Promise<PluginReleaseRow | null> {
+  const rows = await db
+    .select()
+    .from(pluginRelease)
+    .where(eq(pluginRelease.id, releaseId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 async function getByRemote(
   db: CommerceDatabase,
   marketplaceOrigin: string,
@@ -126,6 +178,44 @@ export async function getMarketplaceImport(input: {
     input.marketplaceOrigin,
     input.remoteReleaseId
   );
+}
+
+async function applyConsumedReceipt(input: {
+  db: CommerceDatabase;
+  storeId: string | undefined;
+  marketplaceOrigin: string;
+  remoteReleaseId: string;
+  pluginId: string;
+  version: string;
+  release: PluginReleaseRow;
+}): Promise<PluginReleaseRow> {
+  if (!input.storeId) return input.release;
+  const receipt = await latestRevocationReceipt({
+    db: input.db,
+    storeId: input.storeId,
+    marketplaceOrigin: input.marketplaceOrigin,
+    pluginId: input.pluginId,
+    version: input.version,
+  });
+  if (!receipt || !REVOKE_ACTIONS.has(receipt.action)) return input.release;
+  const updated = await applyMarketplaceRevocation({
+    db: input.db,
+    data: {
+      marketplaceOrigin: input.marketplaceOrigin,
+      seq: receipt.seq,
+      remoteReleaseId: input.remoteReleaseId,
+      pluginId: input.pluginId,
+      version: input.version,
+      action: receipt.action as
+        | "yank"
+        | "takedown"
+        | "publisher_suspend",
+      reasonCode: receipt.reasonCode ?? undefined,
+      reason: receipt.reason ?? undefined,
+      effectiveAt: receipt.effectiveAt?.toISOString(),
+    },
+  });
+  return updated ?? input.release;
 }
 
 export async function importMarketplaceRelease(input: {
@@ -349,7 +439,15 @@ export async function importMarketplaceRelease(input: {
       existingRemote.bundleHash === bundleHash &&
       existingRemote.manifestHash === manifestHash
     ) {
-      return existingRemote;
+      return await applyConsumedReceipt({
+        db: input.db,
+        storeId: data.storeId,
+        marketplaceOrigin: data.marketplaceOrigin,
+        remoteReleaseId: data.remoteReleaseId,
+        pluginId: manifest.id,
+        version: manifest.version,
+        release: existingRemote,
+      });
     }
     throw new CommerceError(
       "conflict",
@@ -531,7 +629,15 @@ export async function importMarketplaceRelease(input: {
       "marketplace_import_failed"
     );
   }
-  return release;
+  return await applyConsumedReceipt({
+    db: input.db,
+    storeId: data.storeId,
+    marketplaceOrigin: data.marketplaceOrigin,
+    remoteReleaseId: data.remoteReleaseId,
+    pluginId: manifest.id,
+    version: manifest.version,
+    release,
+  });
 }
 
 export async function applyMarketplaceRevocation(input: {
@@ -585,34 +691,39 @@ export async function applyMarketplaceRevocation(input: {
   const revoke = data.action === "yank" ||
     data.action === "takedown" ||
     data.action === "publisher_suspend";
+  const inOrder = or(
+    isNull(pluginRelease.marketplaceRevocationSeq),
+    lt(pluginRelease.marketplaceRevocationSeq, data.seq)
+  );
+  const reason = data.reasonCode ?? data.reason ?? data.action;
   if (revoke) {
+    // An operator yank is an independent local kill switch. Evaluate the
+    // predicate inside the UPDATE so a concurrent operator yank that lands
+    // between the read and the write still wins.
     const rows = await input.db
       .update(pluginRelease)
       .set({
         marketplaceRevokedAt: effectiveAt,
         marketplaceRevocationSeq: data.seq,
-        yankedAt: now,
-        yankSource: "marketplace",
-        yankReason: data.reasonCode ?? data.reason ?? data.action,
+        yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else ${now.getTime()} end`,
+        yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else 'marketplace' end`,
+        yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else ${reason} end`,
       })
-      .where(eq(pluginRelease.id, release.id))
+      .where(and(eq(pluginRelease.id, release.id), inOrder))
       .returning();
-    return rows[0] ?? null;
+    return rows[0] ?? (await getById(input.db, release.id)) ?? release;
   }
 
-  if (release.yankSource !== "marketplace") {
-    return release;
-  }
   const rows = await input.db
     .update(pluginRelease)
     .set({
       marketplaceRevokedAt: null,
       marketplaceRevocationSeq: data.seq,
-      yankedAt: null,
-      yankSource: null,
-      yankReason: null,
+      yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else null end`,
+      yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else null end`,
+      yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else null end`,
     })
-    .where(eq(pluginRelease.id, release.id))
+    .where(and(eq(pluginRelease.id, release.id), inOrder))
     .returning();
-  return rows[0] ?? null;
+  return rows[0] ?? (await getById(input.db, release.id)) ?? release;
 }

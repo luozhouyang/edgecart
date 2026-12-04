@@ -728,8 +728,10 @@ Marketplace:
   `MARKETPLACE_TOKEN_KEY`, and keeps them scoped to one store.
 - The catalog and release preflight are proxied through
   `/api/marketplace/*`. Preflight verifies the marketplace attestation,
-  manifest/trust/bundle hashes, publisher key fingerprint and publisher
-  signature before returning data.
+  manifest/trust hashes, listing/channel, publisher namespace/key fingerprint
+  and publisher signature. Bundle bytes are hashed and size-checked on
+  download, then verified again by the kernel before the release row is
+  written.
 - `POST /api/marketplace/installs` downloads the artifact, imports it through
   the kernel (`importMarketplaceRelease`), then reuses the normal install
   (`POST /api/plugins/installs`) with the same trust hash and capabilities.

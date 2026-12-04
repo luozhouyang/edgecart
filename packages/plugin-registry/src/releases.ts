@@ -423,8 +423,10 @@ export async function yankPluginRelease(
     .update(pluginRelease)
     .set({
       yankedAt,
-      yankSource: row.yankSource === "marketplace" ? "marketplace" : "operator",
-      yankReason: row.yankSource === "marketplace" ? row.yankReason : null,
+      // The operator kill switch always wins the label; marketplace state is
+      // tracked separately in marketplaceRevokedAt.
+      yankSource: "operator",
+      yankReason: null,
     })
     .where(eq(pluginRelease.id, releaseId));
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
@@ -437,8 +439,11 @@ export async function reinstatePluginRelease(
   const row = await getPluginReleaseRow(db, releaseId);
   if (!row.yankedAt) return toPluginReleaseDTO(row);
   // A marketplace revocation is authoritative; local reinstate must not
-  // resurrect a release the marketplace yanked/took down.
-  if (row.yankSource === "marketplace") return toPluginReleaseDTO(row);
+  // resurrect a release the marketplace yanked/took down, even if the
+  // operator also yanked it locally.
+  if (row.marketplaceRevokedAt || row.yankSource === "marketplace") {
+    return toPluginReleaseDTO(row);
+  }
   const observedYankedAt = row.yankedAt;
 
   // Reinstating makes every active installation of this release effective

@@ -43,7 +43,27 @@ export async function syncMarketplaceConnections(input: {
   let updated = 0;
   let revoked = 0;
   let failed = 0;
+  let claimedStores = 0;
   for (const connection of due) {
+    // Claim the store for this tick so an overlapping cron/manual sync cannot
+    // process the same connection twice. The lease is short; a crashed tick
+    // simply becomes due again.
+    const leaseUntil = new Date(now.getTime() + 2 * 60_000);
+    const claimed = await input.db
+      .update(storeMarketplaceConnection)
+      .set({ nextSyncAt: leaseUntil })
+      .where(
+        and(
+          eq(storeMarketplaceConnection.id, connection.id),
+          or(
+            isNull(storeMarketplaceConnection.nextSyncAt),
+            lte(storeMarketplaceConnection.nextSyncAt, now)
+          )
+        )
+      )
+      .returning({ id: storeMarketplaceConnection.id });
+    if (!claimed[0]) continue;
+    claimedStores += 1;
     let firstError: unknown = null;
     try {
       const updates = await checkMarketplaceUpdates({
@@ -98,5 +118,5 @@ export async function syncMarketplaceConnections(input: {
       })
       .where(eq(storeMarketplaceConnection.id, connection.id));
   }
-  return { stores: due.length, updated, revoked, failed };
+  return { stores: claimedStores, updated, revoked, failed };
 }

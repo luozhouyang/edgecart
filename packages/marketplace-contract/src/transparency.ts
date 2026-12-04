@@ -119,7 +119,9 @@ export function parseMarketplaceTransparencyCheckpoint(
     tree_size: treeSize,
     last_entry_hash: requiredHash(input, "last_entry_hash"),
     root_hash: requiredHash(input, "root_hash"),
-    issued_at: new Date(issuedAt).toISOString(),
+    // Preserve the exact signed representation; normalizing here would make
+    // signatures over non-millisecond timestamps fail verification.
+    issued_at: issuedAt,
     key_id: keyId,
   };
 }

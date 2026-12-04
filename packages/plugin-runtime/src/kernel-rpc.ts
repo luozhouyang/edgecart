@@ -48,6 +48,8 @@ export interface MarketplacePublisherRpc {
  */
 export interface ImportMarketplaceReleaseRpcInput {
   marketplaceOrigin: string;
+  /** Store whose revocation receipts must be applied to the imported row. */
+  storeId?: string;
   remoteReleaseId: string;
   listingId: string;
   manifestJson: string;

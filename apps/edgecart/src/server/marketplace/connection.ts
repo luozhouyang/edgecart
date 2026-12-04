@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { CommerceDatabase } from "@edgecart/commerce";
 import { CommerceError } from "@edgecart/commerce";
 import {
@@ -22,6 +22,9 @@ import {
   type MarketplaceConnectionRow,
 } from "@edgecart/commerce";
 import {
+  pluginMarketplaceRevocation,
+  pluginMarketplaceUpdate,
+  pluginRelease,
   store,
   storeMarketplaceConnectAttempt,
   storeMarketplaceConnection,
@@ -38,6 +41,7 @@ const DEFAULT_SCOPES = [
 ] as const;
 const ACCESS_REFRESH_WINDOW_MS = 60_000;
 const REFRESH_LOCK_MS = 30_000;
+const EXCHANGE_STALE_MS = 60_000;
 
 export async function getMarketplaceConnection(
   db: CommerceDatabase,
@@ -57,6 +61,23 @@ export async function getMarketplaceConnectionDTO(
 ): Promise<MarketplaceConnectionDTO | null> {
   const row = await getMarketplaceConnection(db, storeId);
   return row ? toMarketplaceConnectionDTO(row) : null;
+}
+
+async function hasMarketplaceReleases(
+  db: CommerceDatabase,
+  origin: string
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: pluginRelease.id })
+    .from(pluginRelease)
+    .where(
+      and(
+        eq(pluginRelease.source, "marketplace"),
+        eq(pluginRelease.marketplaceOrigin, origin)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 async function storeLabel(
@@ -86,6 +107,17 @@ export async function startMarketplaceConnection(input: {
       "marketplace_already_connected"
     );
   }
+  if (
+    existing &&
+    existing.marketplaceOrigin !== config.origin &&
+    (await hasMarketplaceReleases(input.db, existing.marketplaceOrigin))
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reset this store's marketplace connection",
+      "marketplace_origin_changed"
+    );
+  }
 
   const now = new Date();
   await input.db
@@ -94,7 +126,10 @@ export async function startMarketplaceConnection(input: {
     .where(
       and(
         eq(storeMarketplaceConnectAttempt.storeId, input.storeId),
-        eq(storeMarketplaceConnectAttempt.status, "pending")
+        inArray(storeMarketplaceConnectAttempt.status, [
+          "pending",
+          "exchanging",
+        ])
       )
     );
 
@@ -140,15 +175,23 @@ export async function startMarketplaceConnection(input: {
   });
 }
 
-async function markAttempt(
+async function finishAttempt(
   db: CommerceDatabase,
   attemptId: string,
-  status: "approved" | "denied" | "expired" | "cancelled"
-): Promise<void> {
-  await db
+  status: "approved" | "denied" | "expired" | "cancelled",
+  from: Array<"pending" | "exchanging"> = ["pending", "exchanging"]
+): Promise<boolean> {
+  const rows = await db
     .update(storeMarketplaceConnectAttempt)
     .set({ status })
-    .where(eq(storeMarketplaceConnectAttempt.id, attemptId));
+    .where(
+      and(
+        eq(storeMarketplaceConnectAttempt.id, attemptId),
+        inArray(storeMarketplaceConnectAttempt.status, from)
+      )
+    )
+    .returning({ id: storeMarketplaceConnectAttempt.id });
+  return rows.length > 0;
 }
 
 export async function pollMarketplaceConnection(input: {
@@ -163,7 +206,10 @@ export async function pollMarketplaceConnection(input: {
     .where(
       and(
         eq(storeMarketplaceConnectAttempt.storeId, input.storeId),
-        eq(storeMarketplaceConnectAttempt.status, "pending")
+        inArray(storeMarketplaceConnectAttempt.status, [
+          "pending",
+          "exchanging",
+        ])
       )
     )
     .orderBy(desc(storeMarketplaceConnectAttempt.createdAt))
@@ -185,7 +231,7 @@ export async function pollMarketplaceConnection(input: {
     );
   }
   if (attempt.marketplaceOrigin !== config.origin) {
-    await markAttempt(input.db, attempt.id, "cancelled");
+    await finishAttempt(input.db, attempt.id, "cancelled");
     throw new CommerceError(
       "conflict",
       "MARKETPLACE_ORIGIN changed; start a new marketplace connection",
@@ -193,13 +239,76 @@ export async function pollMarketplaceConnection(input: {
     );
   }
   if (attempt.expiresAt.getTime() <= Date.now()) {
-    await markAttempt(input.db, attempt.id, "expired");
+    await finishAttempt(input.db, attempt.id, "expired");
     return toMarketplaceConnectPollDTO({
       status: "expired",
       intervalSeconds: 0,
       connection: null,
     });
   }
+  if (attempt.status === "exchanging") {
+    // A previous invocation died between claiming the device code and
+    // recording the result. Give it a bounded window, then reclaim.
+    if (Date.now() - attempt.updatedAt.getTime() < EXCHANGE_STALE_MS) {
+      return toMarketplaceConnectPollDTO({
+        status: "pending",
+        intervalSeconds: attempt.intervalSeconds,
+        connection: null,
+      });
+    }
+    const reclaimed = await input.db
+      .update(storeMarketplaceConnectAttempt)
+      .set({ status: "pending" })
+      .where(
+        and(
+          eq(storeMarketplaceConnectAttempt.id, attempt.id),
+          eq(storeMarketplaceConnectAttempt.status, "exchanging")
+        )
+      )
+      .returning({ id: storeMarketplaceConnectAttempt.id });
+    if (!reclaimed[0]) {
+      return toMarketplaceConnectPollDTO({
+        status: "pending",
+        intervalSeconds: attempt.intervalSeconds,
+        connection: null,
+      });
+    }
+  }
+
+  const claimed = await input.db
+    .update(storeMarketplaceConnectAttempt)
+    .set({ status: "exchanging" })
+    .where(
+      and(
+        eq(storeMarketplaceConnectAttempt.id, attempt.id),
+        eq(storeMarketplaceConnectAttempt.status, "pending")
+      )
+    )
+    .returning({ id: storeMarketplaceConnectAttempt.id });
+  if (!claimed[0]) {
+    return toMarketplaceConnectPollDTO({
+      status: "pending",
+      intervalSeconds: attempt.intervalSeconds,
+      connection: null,
+    });
+  }
+
+  const retryPending = async (intervalSeconds: number) => {
+    await input.db
+      .update(storeMarketplaceConnectAttempt)
+      .set({ status: "pending", intervalSeconds })
+      .where(
+        and(
+          eq(storeMarketplaceConnectAttempt.id, attempt.id),
+          eq(storeMarketplaceConnectAttempt.status, "exchanging")
+        )
+      );
+    return toMarketplaceConnectPollDTO({
+      status: "pending",
+      intervalSeconds,
+      connection: null,
+    });
+  };
 
   let tokens: MarketplaceTokenResponse;
   try {
@@ -210,45 +319,38 @@ export async function pollMarketplaceConnection(input: {
     );
     tokens = await marketplaceClient(config).pollDeviceToken(deviceCode);
   } catch (error) {
-    if (error instanceof MarketplaceApiError) {
-      if (error.code === "authorization_pending" || error.code === "slow_down") {
-        const intervalSeconds =
-          error.code === "slow_down"
-            ? Math.min(attempt.intervalSeconds + 5, 60)
-            : attempt.intervalSeconds;
-        if (intervalSeconds !== attempt.intervalSeconds) {
-          await input.db
-            .update(storeMarketplaceConnectAttempt)
-            .set({ intervalSeconds })
-            .where(eq(storeMarketplaceConnectAttempt.id, attempt.id));
-        }
-        return toMarketplaceConnectPollDTO({
-          status: "pending",
-          intervalSeconds,
-          connection: null,
-        });
-      }
-      if (error.code === "access_denied") {
-        await markAttempt(input.db, attempt.id, "denied");
-        return toMarketplaceConnectPollDTO({
-          status: "denied",
-          intervalSeconds: 0,
-          connection: null,
-        });
-      }
-      if (
-        error.code === "expired_token" ||
-        error.code === "invalid_grant" ||
-        error.code === "invalid_client"
-      ) {
-        await markAttempt(input.db, attempt.id, "expired");
-        return toMarketplaceConnectPollDTO({
-          status: "expired",
-          intervalSeconds: 0,
-          connection: null,
-        });
-      }
+    if (error instanceof MarketplaceApiError && error.code === "authorization_pending") {
+      return await retryPending(attempt.intervalSeconds);
     }
+    if (error instanceof MarketplaceApiError && error.code === "slow_down") {
+      return await retryPending(Math.min(attempt.intervalSeconds + 5, 60));
+    }
+    if (error instanceof MarketplaceApiError && error.code === "access_denied") {
+      await finishAttempt(input.db, attempt.id, "denied", ["exchanging"]);
+      return toMarketplaceConnectPollDTO({
+        status: "denied",
+        intervalSeconds: 0,
+        connection: null,
+      });
+    }
+    if (
+      error instanceof MarketplaceApiError &&
+      (error.code === "expired_token" ||
+        error.code === "invalid_grant" ||
+        error.code === "invalid_client")
+    ) {
+      await finishAttempt(input.db, attempt.id, "expired", ["exchanging"]);
+      return toMarketplaceConnectPollDTO({
+        status: "expired",
+        intervalSeconds: 0,
+        connection: null,
+      });
+    }
+    if (error instanceof CommerceError) {
+      await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
+      throw error;
+    }
+    await retryPending(attempt.intervalSeconds);
     throw marketplaceError(error);
   }
 
@@ -257,7 +359,7 @@ export async function pollMarketplaceConnection(input: {
     tokens.connection.marketplace_origin !== config.origin ||
     tokens.marketplace.origin !== config.origin
   ) {
-    await markAttempt(input.db, attempt.id, "cancelled");
+    await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
     throw new CommerceError(
       "conflict",
       "Marketplace returned a token for a different store or origin",
@@ -267,26 +369,59 @@ export async function pollMarketplaceConnection(input: {
 
   const now = new Date();
   const accessExpiresAt = new Date(now.getTime() + tokens.expires_in * 1000);
-  const refreshExpiresAt = new Date(
-    now.getTime() + tokens.refresh_expires_in * 1000
-  );
+  const refreshExpiresAt =
+    tokens.refresh_expires_in !== undefined
+      ? new Date(now.getTime() + tokens.refresh_expires_in * 1000)
+      : null;
   const scopes = tokens.connection.scopes?.length
     ? tokens.connection.scopes
     : tokens.scope.split(/\s+/).filter(Boolean);
   const existing = await getMarketplaceConnection(input.db, input.storeId);
+  const originChanged =
+    existing !== null && existing.marketplaceOrigin !== config.origin;
+  if (
+    existing &&
+    originChanged &&
+    (await hasMarketplaceReleases(input.db, existing.marketplaceOrigin))
+  ) {
+    await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
+    throw new CommerceError(
+      "conflict",
+      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reset this store's marketplace connection",
+      "marketplace_origin_changed"
+    );
+  }
+  if (existing && originChanged) {
+    // Nothing was imported from the old origin, so its receipts and update
+    // rows are safe to discard and the new feed starts at cursor 0.
+    await input.db
+      .delete(pluginMarketplaceRevocation)
+      .where(
+        and(
+          eq(pluginMarketplaceRevocation.storeId, input.storeId),
+          eq(
+            pluginMarketplaceRevocation.marketplaceOrigin,
+            existing.marketplaceOrigin
+          )
+        )
+      );
+    await input.db
+      .delete(pluginMarketplaceUpdate)
+      .where(eq(pluginMarketplaceUpdate.storeId, input.storeId));
+  }
   const values = {
     marketplaceOrigin: config.origin,
     remoteConnectionId: tokens.connection.id,
     status: "active" as const,
+    ...(originChanged ? { revocationCursor: 0 } : {}),
     scopes,
     accessTokenCipher: await encryptMarketplaceToken(
       config.tokenKey,
       tokens.access_token
     ),
-    refreshTokenCipher: await encryptMarketplaceToken(
-      config.tokenKey,
-      tokens.refresh_token
-    ),
+    refreshTokenCipher: tokens.refresh_token
+      ? await encryptMarketplaceToken(config.tokenKey, tokens.refresh_token)
+      : null,
     accessExpiresAt,
     refreshExpiresAt,
     refreshLockUntil: null,
@@ -316,10 +451,13 @@ export async function pollMarketplaceConnection(input: {
         storeId: input.storeId,
         ...values,
       })
+      .onConflictDoNothing()
       .returning();
-    connection = rows[0];
+    connection =
+      rows[0] ?? (await getMarketplaceConnection(input.db, input.storeId)) ?? undefined;
   }
   if (!connection) {
+    await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
     throw new CommerceError(
       "unexpected_state",
       "Marketplace connection could not be saved",
@@ -327,14 +465,17 @@ export async function pollMarketplaceConnection(input: {
     );
   }
 
-  await markAttempt(input.db, attempt.id, "approved");
+  await finishAttempt(input.db, attempt.id, "approved", ["exchanging"]);
   await input.db
     .update(storeMarketplaceConnectAttempt)
     .set({ status: "cancelled" })
     .where(
       and(
         eq(storeMarketplaceConnectAttempt.storeId, input.storeId),
-        eq(storeMarketplaceConnectAttempt.status, "pending"),
+        inArray(storeMarketplaceConnectAttempt.status, [
+          "pending",
+          "exchanging",
+        ]),
         ne(storeMarketplaceConnectAttempt.id, attempt.id)
       )
     );
@@ -356,7 +497,10 @@ export async function cancelMarketplaceConnection(
     .where(
       and(
         eq(storeMarketplaceConnectAttempt.storeId, storeId),
-        eq(storeMarketplaceConnectAttempt.status, "pending")
+        inArray(storeMarketplaceConnectAttempt.status, [
+          "pending",
+          "exchanging",
+        ])
       )
     );
 }
@@ -413,6 +557,29 @@ export async function markMarketplaceReauthRequired(
     .where(eq(storeMarketplaceConnection.storeId, storeId));
 }
 
+const PERMANENT_REFRESH_ERROR_CODES = new Set([
+  "invalid_grant",
+  "invalid_client",
+  "unauthorized_client",
+  "expired_token",
+]);
+
+async function releaseRefreshLock(
+  db: CommerceDatabase,
+  connectionId: string,
+  lockUntil: Date
+): Promise<void> {
+  await db
+    .update(storeMarketplaceConnection)
+    .set({ refreshLockUntil: null })
+    .where(
+      and(
+        eq(storeMarketplaceConnection.id, connectionId),
+        eq(storeMarketplaceConnection.refreshLockUntil, lockUntil)
+      )
+    );
+}
+
 async function refreshAccessToken(input: {
   db: CommerceDatabase;
   env: Env;
@@ -432,29 +599,66 @@ async function refreshAccessToken(input: {
       )
     )
     .returning();
-  if (!claimed[0]) {
+  const fresh = claimed[0];
+  if (!fresh) {
     throw new CommerceError(
       "conflict",
       "Marketplace token refresh is already in progress",
       "marketplace_refresh_in_progress"
     );
   }
-  if (!input.connection.refreshTokenCipher) {
-    await markMarketplaceReauthRequired(
-      input.db,
-      input.storeId,
-      new Error("Marketplace refresh token is missing")
-    );
+  // Re-read under the lock: an earlier request may have rotated the refresh
+  // token while this request was waiting for the lock.
+  if (fresh.status !== "active") {
+    await releaseRefreshLock(input.db, fresh.id, lockUntil);
     throw new CommerceError(
       "conflict",
       "Marketplace connection must be reauthorized",
       "marketplace_auth_failed"
     );
   }
+  if (fresh.marketplaceOrigin !== input.config.origin) {
+    await releaseRefreshLock(input.db, fresh.id, lockUntil);
+    throw new CommerceError(
+      "conflict",
+      "MARKETPLACE_ORIGIN changed; reconnect this store",
+      "marketplace_origin_changed"
+    );
+  }
+  const usedCipher = fresh.refreshTokenCipher;
+  if (!usedCipher) {
+    const marked = await input.db
+      .update(storeMarketplaceConnection)
+      .set({
+        status: "reauth_required",
+        lastError: "Marketplace refresh token is missing",
+        accessTokenCipher: null,
+        refreshTokenCipher: null,
+        accessExpiresAt: null,
+        refreshExpiresAt: null,
+        refreshLockUntil: null,
+      })
+      .where(
+        and(
+          eq(storeMarketplaceConnection.id, fresh.id),
+          isNull(storeMarketplaceConnection.refreshTokenCipher)
+        )
+      )
+      .returning({ id: storeMarketplaceConnection.id });
+    if (!marked[0]) {
+      await releaseRefreshLock(input.db, fresh.id, lockUntil);
+    }
+    throw new CommerceError(
+      "conflict",
+      "Marketplace connection must be reauthorized",
+      "marketplace_auth_failed"
+    );
+  }
+
   try {
     const refreshToken = await decryptMarketplaceToken(
       input.config.tokenKey,
-      input.connection.refreshTokenCipher,
+      usedCipher,
       input.config.previousTokenKeys
     );
     const tokens = await marketplaceClient(input.config).refreshToken(
@@ -464,7 +668,7 @@ async function refreshAccessToken(input: {
       tokens.connection.store_id !== input.storeId ||
       tokens.connection.marketplace_origin !== input.config.origin ||
       tokens.marketplace.origin !== input.config.origin ||
-      tokens.connection.id !== input.connection.remoteConnectionId
+      tokens.connection.id !== fresh.remoteConnectionId
     ) {
       throw new CommerceError(
         "conflict",
@@ -472,53 +676,105 @@ async function refreshAccessToken(input: {
         "marketplace_token_mismatch"
       );
     }
-    const accessExpiresAt = new Date(
-      Date.now() + tokens.expires_in * 1000
-    );
-    const refreshExpiresAt = new Date(
-      Date.now() + tokens.refresh_expires_in * 1000
-    );
-    await input.db
+    const accessExpiresAt = new Date(Date.now() + tokens.expires_in * 1000);
+    const nextRefreshCipher = tokens.refresh_token
+      ? await encryptMarketplaceToken(input.config.tokenKey, tokens.refresh_token)
+      : usedCipher;
+    const nextRefreshExpiresAt =
+      tokens.refresh_expires_in !== undefined
+        ? new Date(Date.now() + tokens.refresh_expires_in * 1000)
+        : fresh.refreshExpiresAt;
+    const nextScopes = tokens.connection.scopes?.length
+      ? tokens.connection.scopes
+      : fresh.scopes;
+    const updated = await input.db
       .update(storeMarketplaceConnection)
       .set({
         accessTokenCipher: await encryptMarketplaceToken(
           input.config.tokenKey,
           tokens.access_token
         ),
-        refreshTokenCipher: await encryptMarketplaceToken(
-          input.config.tokenKey,
-          tokens.refresh_token
-        ),
+        refreshTokenCipher: nextRefreshCipher,
         accessExpiresAt,
-        refreshExpiresAt,
+        refreshExpiresAt: nextRefreshExpiresAt,
         refreshLockUntil: null,
         status: "active",
         lastError: null,
         remoteConnectionId: tokens.connection.id,
-        scopes: tokens.connection.scopes?.length
-          ? tokens.connection.scopes
-          : input.connection.scopes,
+        scopes: nextScopes,
         telemetryEnabled:
-          (tokens.connection.scopes?.length
-            ? tokens.connection.scopes
-            : input.connection.scopes
-          ).includes("telemetry:write") && input.connection.telemetryEnabled,
+          nextScopes.includes("telemetry:write") && fresh.telemetryEnabled,
       })
-      .where(eq(storeMarketplaceConnection.id, input.connection.id));
+      .where(
+        and(
+          eq(storeMarketplaceConnection.id, fresh.id),
+          eq(storeMarketplaceConnection.refreshLockUntil, lockUntil)
+        )
+      )
+      .returning({ id: storeMarketplaceConnection.id });
+    if (!updated[0]) {
+      // Another refresh won the lock expiry race. Prefer the token it wrote;
+      // our rotated token cannot be persisted without overwriting theirs.
+      const current = await getMarketplaceConnection(input.db, input.storeId);
+      if (current?.accessTokenCipher) {
+        return await decryptMarketplaceToken(
+          input.config.tokenKey,
+          current.accessTokenCipher,
+          input.config.previousTokenKeys
+        );
+      }
+      throw new CommerceError(
+        "conflict",
+        "Marketplace token refresh was superseded; retry the request",
+        "marketplace_refresh_superseded"
+      );
+    }
     return tokens.access_token;
   } catch (error) {
-    if (isMarketplaceAuthError(error) || (error instanceof MarketplaceApiError && error.status === 400)) {
-      await markMarketplaceReauthRequired(input.db, input.storeId, error);
+    const permanent =
+      isMarketplaceAuthError(error) ||
+      (error instanceof MarketplaceApiError &&
+        PERMANENT_REFRESH_ERROR_CODES.has(error.code)) ||
+      (error instanceof CommerceError &&
+        error.code === "marketplace_token_mismatch");
+    if (permanent) {
+      const marked = await input.db
+        .update(storeMarketplaceConnection)
+        .set({
+          status: "reauth_required",
+          lastError:
+            error instanceof Error
+              ? error.message
+              : "Marketplace authorization expired",
+          accessTokenCipher: null,
+          refreshTokenCipher: null,
+          accessExpiresAt: null,
+          refreshExpiresAt: null,
+          refreshLockUntil: null,
+        })
+        .where(
+          and(
+            eq(storeMarketplaceConnection.id, fresh.id),
+            eq(storeMarketplaceConnection.refreshTokenCipher, usedCipher)
+          )
+        )
+        .returning({ id: storeMarketplaceConnection.id });
+      if (!marked[0]) {
+        // A concurrent refresh already stored a newer token; do not clear it.
+        await releaseRefreshLock(input.db, fresh.id, lockUntil);
+        throw new CommerceError(
+          "conflict",
+          "Marketplace token refresh was superseded; retry the request",
+          "marketplace_refresh_superseded"
+        );
+      }
       throw new CommerceError(
         "conflict",
         "Marketplace connection must be reauthorized",
         "marketplace_auth_failed"
       );
     }
-    await input.db
-      .update(storeMarketplaceConnection)
-      .set({ refreshLockUntil: null })
-      .where(eq(storeMarketplaceConnection.id, input.connection.id));
+    await releaseRefreshLock(input.db, fresh.id, lockUntil);
     throw marketplaceError(error);
   }
 }
@@ -650,7 +906,10 @@ export async function expireMarketplaceAttempts(
     .set({ status: "expired" })
     .where(
       and(
-        eq(storeMarketplaceConnectAttempt.status, "pending"),
+        inArray(storeMarketplaceConnectAttempt.status, [
+          "pending",
+          "exchanging",
+        ]),
         lt(storeMarketplaceConnectAttempt.expiresAt, now)
       )
     );

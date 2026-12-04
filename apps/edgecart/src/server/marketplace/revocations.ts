@@ -3,6 +3,8 @@ import { CommerceError, type CommerceDatabase } from "@edgecart/commerce";
 import { newId, ID_PREFIX } from "@edgecart/commerce";
 import {
   pluginMarketplaceRevocation,
+  pluginMarketplaceUpdate,
+  pluginRelease,
   storeMarketplaceConnection,
 } from "@edgecart/commerce/schema";
 import { marketplaceConnectionClient } from "./connection";
@@ -60,11 +62,40 @@ export async function syncMarketplaceRevocations(input: {
     );
   }
 
+  if (batch.reset) {
+    // The feed restarted from seq 0. Receipts and the per-release sequence
+    // guard belong to the old epoch, so clear both and replay the new feed in
+    // order; the cursor advances one bounded batch per tick.
+    await input.db
+      .delete(pluginMarketplaceRevocation)
+      .where(
+        and(
+          eq(pluginMarketplaceRevocation.storeId, input.storeId),
+          eq(pluginMarketplaceRevocation.marketplaceOrigin, batch.marketplace)
+        )
+      );
+    await input.db
+      .update(pluginRelease)
+      .set({ marketplaceRevocationSeq: null })
+      .where(
+        and(
+          eq(pluginRelease.source, "marketplace"),
+          eq(pluginRelease.marketplaceOrigin, batch.marketplace)
+        )
+      );
+    await input.db
+      .delete(pluginMarketplaceUpdate)
+      .where(eq(pluginMarketplaceUpdate.storeId, input.storeId));
+  }
+
   let applied = 0;
   let ignored = 0;
   for (const event of batch.events) {
     const existing = await input.db
-      .select({ id: pluginMarketplaceRevocation.id })
+      .select({
+        id: pluginMarketplaceRevocation.id,
+        status: pluginMarketplaceRevocation.status,
+      })
       .from(pluginMarketplaceRevocation)
       .where(
         and(
@@ -74,6 +105,14 @@ export async function syncMarketplaceRevocations(input: {
         )
       )
       .limit(1);
+    if (
+      existing[0]?.status === "applied" ||
+      existing[0]?.status === "ignored"
+    ) {
+      // A previous tick applied this event but failed to advance the cursor.
+      ignored += 1;
+      continue;
+    }
     let receiptId = existing[0]?.id;
     if (!receiptId) {
       receiptId = newId(ID_PREFIX.marketplaceRevocation);

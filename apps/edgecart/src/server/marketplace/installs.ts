@@ -1,6 +1,7 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import { CommerceError, type CommerceDatabase } from "@edgecart/commerce";
 import {
+  isUniqueViolation,
   newId,
   ID_PREFIX,
   toMarketplaceUpdateDTO,
@@ -16,6 +17,7 @@ import type {
 } from "@edgecart/contract";
 import {
   pluginInstallation,
+  pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
   pluginRelease,
   storeMarketplaceConnection,
@@ -135,6 +137,7 @@ async function importRelease(input: {
 
   const imported = await kernel(input.env).importMarketplaceRelease({
     marketplaceOrigin: marketplaceConfig(input.env).origin,
+    storeId: input.storeId,
     remoteReleaseId: release.remote_release_id,
     listingId: release.listing_id,
     manifestJson: JSON.stringify(release.manifest),
@@ -169,6 +172,13 @@ export async function installMarketplaceRelease(input: {
   pluginInstallation: PluginInstallationDTO;
 }> {
   const preflight = await fetchPreflight(input);
+  await assertReleaseNotRevoked({
+    db: input.db,
+    storeId: input.storeId,
+    marketplaceOrigin: marketplaceConfig(input.env).origin,
+    pluginId: preflight.release.plugin_id,
+    version: preflight.release.version,
+  });
   const result = await importRelease({
     ...input,
     preflight,
@@ -185,6 +195,49 @@ export async function installMarketplaceRelease(input: {
     pluginReleaseId: result.releaseId,
     pluginInstallation: installation,
   };
+}
+
+const REVOKE_ACTIONS = new Set([
+  "yank",
+  "takedown",
+  "publisher_suspend",
+]);
+
+/**
+ * A revocation can be consumed before the release is imported (the sync loop
+ * marks it ignored). Re-check the latest receipt before importing/upgrading so
+ * a tombstoned release cannot be installed later.
+ */
+async function assertReleaseNotRevoked(input: {
+  db: CommerceDatabase;
+  storeId: string;
+  marketplaceOrigin: string;
+  pluginId: string;
+  version: string;
+}): Promise<void> {
+  const rows = await input.db
+    .select({ action: pluginMarketplaceRevocation.action })
+    .from(pluginMarketplaceRevocation)
+    .where(
+      and(
+        eq(pluginMarketplaceRevocation.storeId, input.storeId),
+        eq(
+          pluginMarketplaceRevocation.marketplaceOrigin,
+          input.marketplaceOrigin
+        ),
+        eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
+        eq(pluginMarketplaceRevocation.version, input.version)
+      )
+    )
+    .orderBy(desc(pluginMarketplaceRevocation.seq))
+    .limit(1);
+  if (rows[0] && REVOKE_ACTIONS.has(rows[0].action)) {
+    throw new CommerceError(
+      "conflict",
+      "This release was revoked by the marketplace",
+      "marketplace_release_revoked"
+    );
+  }
 }
 
 function changedCapabilities(
@@ -245,6 +298,7 @@ async function upsertUpdate(input: {
       id: pluginMarketplaceUpdate.id,
       availableReleaseId: pluginMarketplaceUpdate.availableReleaseId,
       dismissedAt: pluginMarketplaceUpdate.dismissedAt,
+      status: pluginMarketplaceUpdate.status,
     })
     .from(pluginMarketplaceUpdate)
     .where(
@@ -261,21 +315,42 @@ async function upsertUpdate(input: {
       .update(pluginMarketplaceUpdate)
       .set({
         ...values,
-        // A new target release is a fresh decision, even if the previous
-        // target was dismissed. Re-checking the same release keeps the
-        // operator's dismissal.
-        ...(superseded
-          ? { dismissedAt: null, discoveredAt: now }
-          : {}),
+        // Re-checking the same target keeps a dismissal; a new target is a
+        // fresh decision even if the previous one was dismissed.
+        status:
+          superseded || existing[0].status !== "dismissed"
+            ? "available"
+            : "dismissed",
+        ...(superseded ? { dismissedAt: null, discoveredAt: now } : {}),
       })
       .where(eq(pluginMarketplaceUpdate.id, existing[0].id));
     return;
   }
-  await input.db.insert(pluginMarketplaceUpdate).values({
-    id: newId(ID_PREFIX.marketplaceUpdate),
-    ...values,
-    discoveredAt: now,
-  });
+  try {
+    await input.db.insert(pluginMarketplaceUpdate).values({
+      id: newId(ID_PREFIX.marketplaceUpdate),
+      ...values,
+      discoveredAt: now,
+    });
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    // A concurrent update check inserted the row first; merge into it.
+    const raced = await input.db
+      .select({ id: pluginMarketplaceUpdate.id })
+      .from(pluginMarketplaceUpdate)
+      .where(
+        and(
+          eq(pluginMarketplaceUpdate.storeId, input.storeId),
+          eq(pluginMarketplaceUpdate.pluginId, input.result.plugin_id)
+        )
+      )
+      .limit(1);
+    if (!raced[0]) throw error;
+    await input.db
+      .update(pluginMarketplaceUpdate)
+      .set(values)
+      .where(eq(pluginMarketplaceUpdate.id, raced[0].id));
+  }
 }
 
 export async function checkMarketplaceUpdates(input: {
@@ -404,7 +479,12 @@ export async function listMarketplaceUpdates(
   const rows = await db
     .select()
     .from(pluginMarketplaceUpdate)
-    .where(eq(pluginMarketplaceUpdate.storeId, storeId));
+    .where(
+      and(
+        eq(pluginMarketplaceUpdate.storeId, storeId),
+        ne(pluginMarketplaceUpdate.status, "dismissed")
+      )
+    );
   return rows.map(toMarketplaceUpdateDTO);
 }
 
@@ -473,6 +553,13 @@ export async function applyMarketplaceUpdate(input: {
       "marketplace_release_revoked"
     );
   }
+  if (update.status !== "available") {
+    throw new CommerceError(
+      "conflict",
+      "This update is no longer available; check for updates again",
+      "marketplace_update_stale"
+    );
+  }
   const preflight = await fetchPreflight({
     db: input.db,
     env: input.env,
@@ -486,6 +573,13 @@ export async function applyMarketplaceUpdate(input: {
       "marketplace_trust_changed"
     );
   }
+  await assertReleaseNotRevoked({
+    db: input.db,
+    storeId: input.storeId,
+    marketplaceOrigin: marketplaceConfig(input.env).origin,
+    pluginId: preflight.release.plugin_id,
+    version: preflight.release.version,
+  });
   let installationId = update.installationId;
   if (!installationId) {
     const installRows = await input.db
@@ -508,6 +602,37 @@ export async function applyMarketplaceUpdate(input: {
       "plugin_not_installed"
     );
   }
+  const currentRows = await input.db
+    .select({ installation: pluginInstallation, release: pluginRelease })
+    .from(pluginInstallation)
+    .innerJoin(
+      pluginRelease,
+      eq(pluginInstallation.releaseId, pluginRelease.id)
+    )
+    .where(
+      and(
+        eq(pluginInstallation.id, installationId),
+        eq(pluginInstallation.storeId, input.storeId),
+        isNull(pluginInstallation.deletedAt)
+      )
+    )
+    .limit(1);
+  const current = currentRows[0];
+  if (
+    !current ||
+    current.installation.pluginId !== input.pluginId ||
+    current.installation.version !== update.currentVersion ||
+    (update.currentReleaseId !== null &&
+      current.release.id !== update.currentReleaseId) ||
+    preflight.release.plugin_id !== input.pluginId ||
+    preflight.release.version === current.installation.version
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "The installed plugin changed since the update check; check for updates again",
+      "marketplace_update_stale"
+    );
+  }
 
   const imported = await importRelease({
     db: input.db,
@@ -523,10 +648,7 @@ export async function applyMarketplaceUpdate(input: {
     installId: installationId,
     releaseId: imported.releaseId,
     trustHash: preflight.release.trust_hash,
-    grantedCapabilities:
-      input.grantedCapabilities.length > 0
-        ? input.grantedCapabilities
-        : preflight.release.manifest.capabilities,
+    grantedCapabilities: input.grantedCapabilities,
     actorId: input.actorId,
   });
   await deleteMarketplaceUpdate(input.db, input.storeId, input.pluginId);

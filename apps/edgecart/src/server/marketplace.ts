@@ -214,7 +214,7 @@ router.post("/marketplace/updates/:pluginId/apply", async (c) => {
     pluginId: c.req.param("pluginId"),
     trustHash: requiredString(body.trustHash, "trustHash"),
     grantedCapabilities: stringArray(
-      body.grantedCapabilities ?? [],
+      body.grantedCapabilities,
       "grantedCapabilities"
     ),
     actorId: c.get("session")?.user.id,

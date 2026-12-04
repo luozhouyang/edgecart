@@ -7,11 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { PluginManifestDocument } from "@edgecart/contract";
-import type {
-  MarketplaceAttestationEnvelope,
-  MarketplaceChannel,
-  MarketplacePublisherDetail,
-} from "@edgecart/marketplace-contract";
+import type { MarketplaceChannel } from "@edgecart/marketplace-contract";
 import { store } from "./store";
 import { pluginInstallation } from "./plugin";
 
@@ -26,6 +22,7 @@ export type MarketplaceConnectionStatus =
 
 export const MARKETPLACE_CONNECT_ATTEMPT_STATUSES = [
   "pending",
+  "exchanging",
   "approved",
   "denied",
   "expired",
@@ -146,54 +143,6 @@ export const storeMarketplaceConnectAttempt = sqliteTable(
   ]
 );
 
-/** Immutable cache of a remote release imported (or about to be imported). */
-export const pluginMarketplaceRelease = sqliteTable(
-  "plugin_marketplace_release",
-  {
-    id: text("id").primaryKey().notNull(),
-    marketplaceOrigin: text("marketplace_origin").notNull(),
-    remoteReleaseId: text("remote_release_id").notNull(),
-    remoteListingId: text("remote_listing_id").notNull(),
-    pluginId: text("plugin_id").notNull(),
-    version: text("version").notNull(),
-    channel: text("channel").$type<MarketplaceChannel>().notNull(),
-    manifest: text("manifest", { mode: "json" })
-      .$type<PluginManifestDocument>()
-      .notNull(),
-    manifestHash: text("manifest_hash").notNull(),
-    trustHash: text("trust_hash").notNull(),
-    bundleHash: text("bundle_hash").notNull(),
-    bundleSize: integer("bundle_size").notNull(),
-    publisher: text("publisher", { mode: "json" })
-      .$type<MarketplacePublisherDetail>()
-      .notNull(),
-    publisherSignature: text("publisher_signature").notNull(),
-    attestation: text("attestation", { mode: "json" })
-      .$type<MarketplaceAttestationEnvelope>()
-      .notNull(),
-    releaseStatus: text("release_status").notNull(),
-    publishedAt: integer("published_at", { mode: "timestamp_ms" }),
-    fetchedAt: integer("fetched_at", { mode: "timestamp_ms" })
-      .default(sql`(unixepoch() * 1000)`)
-      .notNull(),
-  },
-  (table) => [
-    uniqueIndex("uq_plugin_marketplace_release_remote").on(
-      table.marketplaceOrigin,
-      table.remoteReleaseId
-    ),
-    uniqueIndex("uq_plugin_marketplace_release_version").on(
-      table.marketplaceOrigin,
-      table.pluginId,
-      table.version
-    ),
-    index("ix_plugin_marketplace_release_plugin").on(
-      table.marketplaceOrigin,
-      table.pluginId
-    ),
-  ]
-);
-
 /** One available update row per store/plugin. */
 export const pluginMarketplaceUpdate = sqliteTable(
   "plugin_marketplace_update",
@@ -209,10 +158,6 @@ export const pluginMarketplaceUpdate = sqliteTable(
     ),
     currentReleaseId: text("current_release_id"),
     currentVersion: text("current_version").notNull(),
-    availableCacheId: text("available_cache_id").references(
-      () => pluginMarketplaceRelease.id,
-      { onDelete: "set null" }
-    ),
     availableReleaseId: text("available_release_id"),
     availableVersion: text("available_version"),
     channel: text("channel").$type<MarketplaceChannel>().default("stable").notNull(),

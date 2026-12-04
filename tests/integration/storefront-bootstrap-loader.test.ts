@@ -1,0 +1,193 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
+
+import {
+  store,
+  type CommerceDatabase,
+} from "../../packages/commerce/src/index.ts";
+import {
+  validateThemePackage,
+  type ThemePackageFile,
+} from "../../packages/theme-package/src/index.ts";
+import {
+  acceptThemeConsent,
+  activateTheme,
+  createThemeRelease,
+  createThemePreviewToken,
+  installTheme,
+  memoryThemeCache,
+  updateThemeSettings,
+} from "../../packages/theme-runtime/src/index.ts";
+import type { ThemeManifest } from "../../packages/theme-sdk/src/index.ts";
+import {
+  loadStorefrontBootstrap,
+  StorefrontPreviewError,
+} from "../../apps/edgecart/src/server/storefront-bootstrap.server.ts";
+import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
+
+const encoder = new TextEncoder();
+const SECRET = "bootstrap-preview-secret";
+const STORE_ID = "str_test";
+
+async function seedActiveTheme(): Promise<{
+  db: CommerceDatabase;
+  installationId: string;
+  releaseId: string;
+}> {
+  const db = testDb();
+  const manifest: ThemeManifest = {
+    schemaVersion: 1,
+    kind: "theme",
+    id: "acme.bootstrap",
+    name: "Bootstrap",
+    version: "1.0.0",
+    engines: { edgecart: "^0.1.0" },
+    runtime: "declarative",
+    capabilities: [],
+    allowedHosts: [],
+    settings: [
+      { type: "color", name: "brand.color", label: "Brand", default: "#112233" },
+    ],
+    templates: ["index"],
+    slots: [],
+    assets: { css: "assets/theme.css", js: null },
+  };
+  const files: ThemePackageFile[] = [
+    { path: "theme.json", bytes: encoder.encode(JSON.stringify(manifest)) },
+    {
+      path: "templates/index.json",
+      bytes: encoder.encode(
+        JSON.stringify({ key: "index", sections: [{ id: "hero", type: "hero" }] })
+      ),
+    },
+    { path: "assets/theme.css", bytes: encoder.encode("body{}") },
+  ];
+  const report = await validateThemePackage(files, { knownSectionTypes: ["hero"] });
+  if (!report.ok) throw new Error(JSON.stringify(report.issues));
+  const release = await createThemeRelease(
+    db,
+    (env as unknown as { THEMES: R2Bucket }).THEMES,
+    { storeId: STORE_ID, files, bundle: encoder.encode("bootstrap"), report }
+  );
+  const installation = await installTheme(db, {
+    storeId: STORE_ID,
+    releaseId: release.id,
+    actorId: "user_1",
+  });
+  await acceptThemeConsent(db, {
+    storeId: STORE_ID,
+    installationId: installation.id,
+    actorId: "user_1",
+  });
+  await activateTheme(db, memoryThemeCache(), {
+    storeId: STORE_ID,
+    installationId: installation.id,
+    actorId: "user_1",
+  });
+  return { db, installationId: installation.id, releaseId: release.id };
+}
+
+beforeEach(async () => {
+  await resetDatabase();
+  const seeded = await seedPricedVariant();
+  expect(seeded.storeId).toBe(STORE_ID);
+});
+
+describe("loadStorefrontBootstrap", () => {
+  it("returns the active theme and config", async () => {
+    const { db } = await seedActiveTheme();
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.themeId).toBe("acme.bootstrap");
+    expect(result.bootstrap.engineEnabled).toBe(true);
+    expect(result.bootstrap.preview).toBeNull();
+    expect(result.bootstrap.themeFallback).toBe(false);
+    expect(result.previewCookie).toBeNull();
+  });
+
+  it("returns a draft theme and asks the wrapper to set the cookie", async () => {
+    const { db, installationId, releaseId } = await seedActiveTheme();
+    await updateThemeSettings(db, memoryThemeCache(), {
+      storeId: STORE_ID,
+      installationId,
+      settings: { "brand.color": "#abcdef" },
+      mode: "draft",
+    });
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      draft: true,
+      exp: Date.now() + 60_000,
+    });
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "url",
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.preview).toEqual({
+      status: "draft",
+      installationId,
+    });
+    expect(result.bootstrap.theme.settings["brand.color"]).toBe("#abcdef");
+    expect(result.previewCookie).toBe("set");
+  });
+
+  it("clears an expired cookie preview and falls back to the active theme", async () => {
+    const { db, installationId, releaseId } = await seedActiveTheme();
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() - 1_000,
+    });
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "cookie",
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.preview).toEqual({ status: "expired" });
+    expect(result.bootstrap.theme.themeId).toBe("acme.bootstrap");
+    expect(result.previewCookie).toBe("clear");
+  });
+
+  it("rejects an invalid URL preview token", async () => {
+    const { db } = await seedActiveTheme();
+    await expect(
+      loadStorefrontBootstrap({
+        db,
+        cache: memoryThemeCache(),
+        previewToken: "not-a-token",
+        previewTokenSource: "url",
+        previewSecret: SECRET,
+        engineEnabled: true,
+      })
+    ).rejects.toBeInstanceOf(StorefrontPreviewError);
+  });
+
+  it("returns the baseline theme when the engine is off", async () => {
+    const { db } = await seedActiveTheme();
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: false,
+    });
+    expect(result.bootstrap.theme.source).toBe("builtin");
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+    expect(result.bootstrap.engineEnabled).toBe(false);
+  });
+});

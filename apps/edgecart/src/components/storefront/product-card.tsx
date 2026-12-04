@@ -31,7 +31,7 @@ export function productPrice(
 }
 
 export function ProductCard({ product }: { product: ProductDTO }) {
-  const { currencyCode } = useStorefront();
+  const { currencyCode, locale } = useStorefront();
   const price = productPrice(product, currencyCode);
   const image = [...product.images].sort((a, b) => a.rank - b.rank)[0] ?? null;
 
@@ -65,7 +65,7 @@ export function ProductCard({ product }: { product: ProductDTO }) {
         <div className="mt-auto pt-2 text-sm font-semibold">
           {price === null
             ? "Unavailable"
-            : formatMoney(price, currencyCode)}
+            : formatMoney(price, currencyCode, locale ?? undefined)}
         </div>
       </div>
     </Link>

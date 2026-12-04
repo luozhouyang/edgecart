@@ -19,7 +19,9 @@ export function CartPage(_props: ThemeSectionProps) {
     applyPromotion,
     removePromotion,
   } = useStorefrontCart();
-  const { currencyCode } = useStorefront();
+  const { currencyCode, locale } = useStorefront();
+  const money = (amount: number) =>
+    formatMoney(amount, currencyCode, locale ?? undefined);
   const [pendingLine, setPendingLine] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [promoCode, setPromoCode] = useState("");
@@ -118,7 +120,7 @@ export function CartPage(_props: ThemeSectionProps) {
                         )}
                       </div>
                       <p className="font-medium">
-                        {formatMoney(item.total, currencyCode)}
+                        {money(item.total)}
                       </p>
                     </div>
 
@@ -198,7 +200,7 @@ export function CartPage(_props: ThemeSectionProps) {
                 >
                   <span>{promotion.code ?? "Promotion"}</span>
                   <span className="text-muted-foreground">
-                    −{formatMoney(promotion.amount, currencyCode)}
+                    −{money(promotion.amount)}
                   </span>
                   <button
                     type="button"
@@ -221,29 +223,29 @@ export function CartPage(_props: ThemeSectionProps) {
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Subtotal</dt>
-              <dd>{formatMoney(cart.itemSubtotal, currencyCode)}</dd>
+              <dd>{money(cart.itemSubtotal)}</dd>
             </div>
             {cart.discountTotal > 0 && (
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Discounts</dt>
-                <dd>−{formatMoney(cart.discountTotal, currencyCode)}</dd>
+                <dd>−{money(cart.discountTotal)}</dd>
               </div>
             )}
             {cart.shippingTotal > 0 && (
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Shipping</dt>
-                <dd>{formatMoney(cart.shippingTotal, currencyCode)}</dd>
+                <dd>{money(cart.shippingTotal)}</dd>
               </div>
             )}
             {cart.taxTotal > 0 && (
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Tax</dt>
-                <dd>{formatMoney(cart.taxTotal, currencyCode)}</dd>
+                <dd>{money(cart.taxTotal)}</dd>
               </div>
             )}
             <div className="flex justify-between border-t pt-2 text-base font-semibold">
               <dt>Total</dt>
-              <dd>{formatMoney(cart.total, currencyCode)}</dd>
+              <dd>{money(cart.total)}</dd>
             </div>
           </dl>
 

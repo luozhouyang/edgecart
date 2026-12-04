@@ -18,7 +18,7 @@ interface AccountData {
 }
 
 function AccountPage() {
-  const { api } = useStorefront();
+  const { api, locale } = useStorefront();
   const { data: session, isPending } = useSession();
   const signedIn = Boolean(session?.user);
   const { data, error, mutate, isLoading } = useSWR<AccountData>(
@@ -107,7 +107,7 @@ function AccountPage() {
                       </span>
                     </span>
                     <span className="font-medium">
-                      {formatMoney(order.total, order.currencyCode)}
+                      {formatMoney(order.total, order.currencyCode, locale ?? undefined)}
                     </span>
                   </Link>
                 ))}

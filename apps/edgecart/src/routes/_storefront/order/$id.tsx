@@ -59,7 +59,7 @@ function paymentLabel(order: OrderDTO): string {
 
 function OrderPage() {
   const { id } = Route.useParams();
-  const { api } = useStorefront();
+  const { api, locale } = useStorefront();
   // A token arriving from an email link is persisted before the request so
   // the page works exactly like the tab that placed the order.
   const [linkedToken] = useState(readOrderTokenFromHash);
@@ -105,6 +105,8 @@ function OrderPage() {
   // Amounts are formatted in the order currency, not the storefront's
   // current default, so a later region change does not relabel old orders.
   const currencyCode = order.currencyCode;
+  const money = (amount: number) =>
+    formatMoney(amount, currencyCode, locale ?? undefined);
   const address = order.shippingAddress;
 
   return (
@@ -144,36 +146,36 @@ function OrderPage() {
                   {item.quantity}
                 </span>
               </span>
-              <span>{formatMoney(item.total, currencyCode)}</span>
+              <span>{money(item.total)}</span>
             </li>
           ))}
         </ul>
         <dl className="space-y-2 border-t px-5 py-4 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{formatMoney(order.itemSubtotal, currencyCode)}</dd>
+            <dd>{money(order.itemSubtotal)}</dd>
           </div>
           {order.discountTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{formatMoney(order.discountTotal, currencyCode)}</dd>
+              <dd>−{money(order.discountTotal)}</dd>
             </div>
           )}
           {order.shippingTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{formatMoney(order.shippingTotal, currencyCode)}</dd>
+              <dd>{money(order.shippingTotal)}</dd>
             </div>
           )}
           {order.taxTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Tax</dt>
-              <dd>{formatMoney(order.taxTotal, currencyCode)}</dd>
+              <dd>{money(order.taxTotal)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">
             <dt>Total</dt>
-            <dd>{formatMoney(order.total, currencyCode)}</dd>
+            <dd>{money(order.total)}</dd>
           </div>
         </dl>
       </section>

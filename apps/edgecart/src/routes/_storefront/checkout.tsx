@@ -83,7 +83,9 @@ function CheckoutPage() {
     updateCart,
     selectShippingOption,
   } = useStorefrontCart();
-  const { config, api, currencyCode } = useStorefront();
+  const { config, api, currencyCode, locale } = useStorefront();
+  const money = (amount: number) =>
+    formatMoney(amount, currencyCode, locale ?? undefined);
   const storeHandle = config.store.handle;
 
   const [step, setStep] = useState<Step>("details");
@@ -701,7 +703,7 @@ function CheckoutPage() {
                             <span className="font-medium">
                               {amount === 0
                                 ? "Free"
-                                : formatMoney(amount, currencyCode)}
+                                : money(amount)}
                             </span>
                           </label>
                         </li>
@@ -763,6 +765,7 @@ function CheckoutPage() {
               clientSecret={clientSecret}
               amount={cart.total}
               currencyCode={currencyCode}
+              locale={locale ?? undefined}
               returnUrl={returnUrl}
               onConfirmed={handlePaymentConfirmed}
             />
@@ -791,36 +794,36 @@ function CheckoutPage() {
                   {item.quantity}
                 </span>
               </span>
-              <span>{formatMoney(item.total, currencyCode)}</span>
+              <span>{money(item.total)}</span>
             </li>
           ))}
         </ul>
         <dl className="space-y-2 border-t pt-3 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{formatMoney(cart.itemSubtotal, currencyCode)}</dd>
+            <dd>{money(cart.itemSubtotal)}</dd>
           </div>
           {cart.discountTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{formatMoney(cart.discountTotal, currencyCode)}</dd>
+              <dd>−{money(cart.discountTotal)}</dd>
             </div>
           )}
           {cart.shippingTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{formatMoney(cart.shippingTotal, currencyCode)}</dd>
+              <dd>{money(cart.shippingTotal)}</dd>
             </div>
           )}
           {cart.taxTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Tax</dt>
-              <dd>{formatMoney(cart.taxTotal, currencyCode)}</dd>
+              <dd>{money(cart.taxTotal)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">
             <dt>Total</dt>
-            <dd>{formatMoney(cart.total, currencyCode)}</dd>
+            <dd>{money(cart.total)}</dd>
           </div>
         </dl>
         {cart.shippingMethods.length > 0 && (
@@ -828,7 +831,7 @@ function CheckoutPage() {
             {cart.shippingMethods.map((method) => (
               <div key={method.id} className="flex justify-between">
                 <span>{method.name}</span>
-                <span>{formatMoney(method.total, currencyCode)}</span>
+                <span>{money(method.total)}</span>
               </div>
             ))}
           </div>

@@ -160,7 +160,7 @@ export function ProductDetail({ context }: ThemeSectionProps) {
               <p className="mt-1 text-muted-foreground">{product.subtitle}</p>
             )}
             <p className="mt-3 text-xl font-semibold">
-              {price === null ? "Unavailable" : formatMoney(price, currencyCode)}
+              {price === null ? "Unavailable" : formatMoney(price, currencyCode, locale ?? undefined)}
             </p>
           </div>
 

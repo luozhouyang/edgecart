@@ -24,6 +24,7 @@ export function StripePaymentForm({
   clientSecret,
   amount,
   currencyCode,
+  locale,
   returnUrl,
   onConfirmed,
 }: {
@@ -31,6 +32,7 @@ export function StripePaymentForm({
   clientSecret: string;
   amount: number;
   currencyCode: string;
+  locale?: string;
   returnUrl: string;
   onConfirmed: (result: ConfirmResult) => void;
 }) {
@@ -45,6 +47,7 @@ export function StripePaymentForm({
       <PaymentFormInner
         amount={amount}
         currencyCode={currencyCode}
+        locale={locale}
         returnUrl={returnUrl}
         onConfirmed={onConfirmed}
       />
@@ -55,11 +58,13 @@ export function StripePaymentForm({
 function PaymentFormInner({
   amount,
   currencyCode,
+  locale,
   returnUrl,
   onConfirmed,
 }: {
   amount: number;
   currencyCode: string;
+  locale?: string;
   returnUrl: string;
   onConfirmed: (result: ConfirmResult) => void;
 }) {
@@ -114,7 +119,7 @@ function PaymentFormInner({
       >
         {submitting
           ? "Confirming payment..."
-          : `Pay ${formatMoney(amount, currencyCode)}`}
+          : `Pay ${formatMoney(amount, currencyCode, locale)}`}
       </button>
 
       <p className="text-center text-xs text-muted-foreground">

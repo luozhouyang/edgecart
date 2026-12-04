@@ -1,25 +1,16 @@
-import { baselineActiveTheme } from "@/lib/theme/builtin";
+import { StorefrontPreviewError } from "@/lib/storefront/bootstrap-types";
 import { THEME_PREVIEW_COOKIE } from "@/lib/theme/preview-cookie";
-import {
-  themeBucket,
-  themeCache,
-  themePreviewSecret,
-} from "@/server/bindings";
+import { themeBucket } from "@/server/bindings";
 import { getDb } from "@/server/db";
+import { loadStorefrontBootstrap } from "@/server/storefront-bootstrap.server";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
   CommerceError,
   findDeploymentStore,
 } from "@edgecart/commerce";
-import {
-  ThemePreviewError,
-  resolveActiveTheme,
-  resolveThemeInstallation,
-  serveThemeAsset,
-  verifyThemePreviewToken,
-} from "@edgecart/theme-runtime";
+import { serveThemeAsset } from "@edgecart/theme-runtime";
 import { Hono } from "hono";
-import { deleteCookie } from "hono/cookie";
+import { deleteCookie, getCookie } from "hono/cookie";
 
 const router = new Hono<HonoRuntimeContext>();
 
@@ -29,50 +20,33 @@ router.get("/storefront/theme-preview/exit", (c) => {
 });
 
 /**
- * Public theme payload for the storefront. A preview token resolves a specific
- * installation for its owning store; otherwise the active theme is used, with
- * the built-in baseline as the fallback. The response is the renderer's
- * ActiveTheme shape and contains no secrets.
+ * Public theme payload for the storefront. Resolution is shared with SSR:
+ * a preview token (query or cookie) resolves its installation, including draft
+ * claims; otherwise the active theme is used, with the built-in baseline as the
+ * fallback. The response is the renderer's ActiveTheme shape and contains no
+ * secrets.
  */
 router.get("/storefront/theme", async (c) => {
-  const db = getDb();
-  const store = await findDeploymentStore(db, { activeOnly: true });
-  if (!store) {
-    throw new CommerceError("not_found", "Store not found");
-  }
-
-  const preview = c.req.query("themePreview");
-  if (preview) {
-    try {
-      const claims = await verifyThemePreviewToken(
-        themePreviewSecret(c.env),
-        preview
-      );
-      if (claims.storeId !== store.id) {
-        throw new CommerceError("not_found", "Preview not found");
-      }
-      const theme = await resolveThemeInstallation(db, {
-        storeId: store.id,
-        installationId: claims.installationId,
-      });
-      if (!theme || theme.releaseId !== claims.releaseId) {
-        throw new CommerceError("not_found", "Preview not found");
-      }
-      c.header("Cache-Control", "no-store");
-      return c.json(theme);
-    } catch (error) {
-      if (error instanceof ThemePreviewError) {
-        throw new CommerceError("not_found", "Preview not found");
-      }
-      throw error;
+  const queryToken = c.req.query("themePreview");
+  const cookieToken = getCookie(c, THEME_PREVIEW_COOKIE);
+  const previewToken = queryToken ?? cookieToken;
+  try {
+    const { bootstrap } = await loadStorefrontBootstrap({
+      previewToken: previewToken ?? undefined,
+      previewTokenSource: queryToken
+        ? "url"
+        : cookieToken
+          ? "cookie"
+          : "none",
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json(bootstrap.theme);
+  } catch (error) {
+    if (error instanceof StorefrontPreviewError) {
+      throw new CommerceError("not_found", "Preview not found");
     }
+    throw error;
   }
-
-  const theme = await resolveActiveTheme(db, themeCache(c.env), {
-    storeId: store.id,
-  });
-  c.header("Cache-Control", "no-store");
-  return c.json(theme ?? baselineActiveTheme);
 });
 
 /** Versioned assets are immutable, so they can be cached for a year. */

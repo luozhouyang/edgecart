@@ -1,9 +1,13 @@
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
-import type { CommerceDatabase } from "../../packages/commerce/src/index.ts";
+import {
+  themeInstallation,
+  type CommerceDatabase,
+} from "../../packages/commerce/src/index.ts";
 import {
   validateThemePackage,
   type ThemePackageFile,
@@ -39,7 +43,10 @@ interface ThemeResponse {
   version: string;
   manifest: { id: string; version: string };
   settings: Record<string, unknown>;
-  templates: Record<string, { sections: unknown[] }>;
+  templates: Record<
+    string,
+    { sections: Array<{ id: string; [key: string]: unknown }> }
+  >;
   assetBaseUrl: string;
 }
 
@@ -203,6 +210,39 @@ describe("GET /api/storefront/theme preview", () => {
       "http://localhost/api/storefront/theme?themePreview=not-a-token"
     );
     expect(rejected.status).toBe(404);
+  });
+
+  test("serves the draft theme for a draft preview token", async () => {
+    const seeded = await seedActiveTheme();
+    await testDb()
+      .update(themeInstallation)
+      .set({
+        draftSettings: {},
+        draftTemplateOverrides: {
+          index: {
+            key: "index",
+            sections: [{ id: "draft", type: "hero", settings: { heading: "Draft" } }],
+          },
+        },
+      })
+      .where(eq(themeInstallation.id, seeded.installationId));
+    const token = await createThemePreviewToken(
+      themePreviewSecret(env),
+      {
+        v: 1,
+        storeId,
+        installationId: seeded.installationId,
+        releaseId: seeded.releaseId,
+        draft: true,
+        exp: Date.now() + 60_000,
+      }
+    );
+    const response = await app.request(
+      `http://localhost/api/storefront/theme?themePreview=${encodeURIComponent(token)}`
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ThemeResponse;
+    expect(body.templates.index.sections[0]?.id).toBe("draft");
   });
 });
 

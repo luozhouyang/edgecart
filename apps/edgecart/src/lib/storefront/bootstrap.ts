@@ -30,43 +30,75 @@ const inputSchema = z.object({
   previewToken: z.string().max(THEME_PREVIEW_TOKEN_MAX_LENGTH).optional(),
 });
 
+type StartServerModule = typeof import("@tanstack/react-start/server");
+
+export interface StorefrontBootstrapResponseDeps {
+  loadStorefrontBootstrap: (input: {
+    previewToken?: string;
+    previewTokenSource: "url" | "cookie" | "none";
+    locale: string | null;
+  }) => Promise<{
+    bootstrap: StorefrontBootstrap;
+    previewCookie: "set" | "clear" | null;
+  }>;
+  server: Pick<
+    StartServerModule,
+    "getCookie" | "setCookie" | "deleteCookie" | "setResponseHeader"
+  >;
+  isProduction: boolean;
+}
+
+/**
+ * Assembles the bootstrap server-function response: cache policy, preview
+ * cookie transport, and locale, around the server-only loader.
+ */
+export async function buildStorefrontBootstrapResponse(
+  data: z.infer<typeof inputSchema>,
+  deps: StorefrontBootstrapResponseDeps
+): Promise<Serializable<StorefrontBootstrap>> {
+  deps.server.setResponseHeader("Cache-Control", "no-store");
+
+  const cookieToken = deps.server.getCookie(THEME_PREVIEW_COOKIE) ?? undefined;
+  const previewToken = data.previewToken ?? cookieToken;
+  const previewTokenSource = data.previewToken
+    ? "url"
+    : cookieToken
+      ? "cookie"
+      : "none";
+  const locale = deps.server.getCookie(STOREFRONT_LOCALE_COOKIE) ?? null;
+
+  const result = await deps.loadStorefrontBootstrap({
+    previewToken,
+    previewTokenSource,
+    locale,
+  });
+
+  if (result.previewCookie === "set" && previewToken) {
+    deps.server.setCookie(THEME_PREVIEW_COOKIE, previewToken, {
+      httpOnly: true,
+      secure: deps.isProduction,
+      sameSite: "lax",
+      path: "/",
+      maxAge: THEME_PREVIEW_COOKIE_MAX_AGE,
+    });
+  }
+  if (result.previewCookie === "clear") {
+    deps.server.deleteCookie(THEME_PREVIEW_COOKIE, { path: "/" });
+  }
+
+  return result.bootstrap as Serializable<StorefrontBootstrap>;
+}
+
 export const getStorefrontBootstrap = createServerFn({ method: "GET" })
   .validator(inputSchema)
   .handler(async ({ data }): Promise<Serializable<StorefrontBootstrap>> => {
-    const [{ loadStorefrontBootstrap }, cookies] = await Promise.all([
+    const [{ loadStorefrontBootstrap }, server] = await Promise.all([
       import("@/server/storefront-bootstrap.server"),
       import("@tanstack/react-start/server"),
     ]);
-    cookies.setResponseHeader("Cache-Control", "no-store");
-
-    const cookieToken = cookies.getCookie(THEME_PREVIEW_COOKIE) ?? undefined;
-    const previewToken = data.previewToken ?? cookieToken;
-    const previewTokenSource = data.previewToken
-      ? "url"
-      : cookieToken
-        ? "cookie"
-        : "none";
-    const locale =
-      cookies.getCookie(STOREFRONT_LOCALE_COOKIE) ?? null;
-
-    const result = await loadStorefrontBootstrap({
-      previewToken,
-      previewTokenSource,
-      locale,
+    return await buildStorefrontBootstrapResponse(data, {
+      loadStorefrontBootstrap,
+      server,
+      isProduction: import.meta.env.PROD,
     });
-
-    if (result.previewCookie === "set" && previewToken) {
-      cookies.setCookie(THEME_PREVIEW_COOKIE, previewToken, {
-        httpOnly: true,
-        secure: import.meta.env.PROD,
-        sameSite: "lax",
-        path: "/",
-        maxAge: THEME_PREVIEW_COOKIE_MAX_AGE,
-      });
-    }
-    if (result.previewCookie === "clear") {
-      cookies.deleteCookie(THEME_PREVIEW_COOKIE, { path: "/" });
-    }
-
-    return result.bootstrap as Serializable<StorefrontBootstrap>;
   });

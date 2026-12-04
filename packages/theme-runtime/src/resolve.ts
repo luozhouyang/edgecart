@@ -10,6 +10,7 @@ import {
 import {
   parseThemeManifest,
   validateThemeSettings,
+  type ThemeManifest,
   type ThemeTemplate,
   type ThemeTemplateKey,
 } from "@edgecart/theme-sdk";
@@ -28,25 +29,55 @@ export function warnOnUnsupportedExtends(
   );
 }
 
+interface BuildActiveThemeOptions {
+  useDraft?: boolean;
+}
+
 function templatesOf(
-  value: unknown
+  value: unknown,
+  fallback: Partial<Record<ThemeTemplateKey, ThemeTemplate>> = {}
 ): Partial<Record<ThemeTemplateKey, ThemeTemplate>> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {};
+    return fallback;
   }
   return value as Partial<Record<ThemeTemplateKey, ThemeTemplate>>;
 }
 
-function buildActiveTheme(
+function resolveSettings(
   installation: ThemeInstallationRow,
-  release: ThemeReleaseRow
-): ActiveTheme {
-  const manifest = parseThemeManifest(release.manifest);
-  warnOnUnsupportedExtends(manifest, `${release.themeId}@${release.version}`);
-  const validation = validateThemeSettings(
+  manifest: ThemeManifest,
+  useDraft: boolean
+): Record<string, unknown> {
+  const draft =
+    useDraft && installation.draftSettings ? installation.draftSettings : null;
+  const source = draft ?? installation.settings;
+  const validation = validateThemeSettings(manifest.settings, source);
+  if (validation.ok) return validation.values;
+  if (!draft) return {};
+  console.warn(
+    `[theme-runtime] invalid draft settings for ${installation.id}; using published settings`
+  );
+  const published = validateThemeSettings(
     manifest.settings,
     installation.settings
   );
+  return published.ok ? published.values : {};
+}
+
+function buildActiveTheme(
+  installation: ThemeInstallationRow,
+  release: ThemeReleaseRow,
+  options: BuildActiveThemeOptions = {}
+): ActiveTheme {
+  const manifest = parseThemeManifest(release.manifest);
+  warnOnUnsupportedExtends(
+    manifest,
+    `${release.themeId}@${release.version}`
+  );
+  const publishedTemplates = templatesOf(installation.templateOverrides);
+  const draftTemplates = options.useDraft
+    ? templatesOf(installation.draftTemplateOverrides)
+    : {};
   return {
     source: "installed",
     installationId: installation.id,
@@ -54,10 +85,11 @@ function buildActiveTheme(
     themeId: release.themeId,
     version: release.version,
     manifest,
-    settings: validation.ok ? validation.values : {},
+    settings: resolveSettings(installation, manifest, options.useDraft === true),
     templates: {
       ...templatesOf(release.templates),
-      ...templatesOf(installation.templateOverrides),
+      ...publishedTemplates,
+      ...draftTemplates,
     },
     assetBaseUrl: `/api/storefront/themes/${release.id}/assets`,
   };
@@ -66,6 +98,7 @@ function buildActiveTheme(
 export interface ResolveThemeInstallationInput {
   storeId: string;
   installationId: string;
+  useDraft?: boolean;
 }
 
 export async function resolveThemeInstallation(
@@ -97,7 +130,9 @@ export async function resolveThemeInstallation(
     .limit(1);
   if (!release) return null;
 
-  return buildActiveTheme(installation, release);
+  return buildActiveTheme(installation, release, {
+    useDraft: input.useDraft === true,
+  });
 }
 
 export interface ResolveActiveThemeInput {

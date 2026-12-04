@@ -74,6 +74,24 @@ describe("theme preview tokens", () => {
       verifyThemePreviewToken(SECRET, "not-a-token")
     ).rejects.toThrow(/invalid/);
   });
+
+  it("carries the optional draft flag", async () => {
+    const token = await createThemePreviewToken(
+      SECRET,
+      claims({ draft: true })
+    );
+    expect((await verifyThemePreviewToken(SECRET, token)).draft).toBe(true);
+  });
+
+  it("rejects a non-boolean draft flag", async () => {
+    const token = await createThemePreviewToken(
+      SECRET,
+      claims({ draft: "yes" } as unknown as Partial<ThemePreviewClaims>)
+    );
+    await expect(verifyThemePreviewToken(SECRET, token)).rejects.toThrow(
+      /invalid/
+    );
+  });
 });
 
 describe("theme preview secret resolution", () => {

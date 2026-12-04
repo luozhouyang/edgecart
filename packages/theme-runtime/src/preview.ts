@@ -73,7 +73,8 @@ function isClaims(value: unknown): value is ThemePreviewClaims {
     typeof claims.installationId === "string" &&
     typeof claims.releaseId === "string" &&
     typeof claims.exp === "number" &&
-    Number.isFinite(claims.exp)
+    Number.isFinite(claims.exp) &&
+    (claims.draft === undefined || typeof claims.draft === "boolean")
   );
 }
 

@@ -28,4 +28,5 @@ export interface ThemePreviewClaims {
   installationId: string;
   releaseId: string;
   exp: number;
+  draft?: boolean;
 }

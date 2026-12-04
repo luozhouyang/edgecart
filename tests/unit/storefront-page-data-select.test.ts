@@ -1,16 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  indexPageTitle,
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
+  shouldLoadStorefrontPageData,
 } from "@/lib/storefront/page-data-select";
 import type { ThemePageData } from "@/lib/storefront/page-data";
-import { getIndexPageData } from "@/lib/storefront/page-data-functions";
-import { Route } from "@/routes/_storefront/index";
-
-vi.mock("@/lib/storefront/page-data-functions", () => ({
-  getIndexPageData: vi.fn(),
-}));
 
 const indexData = {
   pageType: "index",
@@ -56,20 +52,16 @@ describe("page data selection", () => {
   });
 });
 
-describe("index route data guard", () => {
-  it("returns null without invoking page data when no publishable key is configured", async () => {
-    vi.mocked(getIndexPageData).mockClear();
-    const result = await Route.options.loader!({
-      context: { storefront: { config: { publishableKey: null } } },
-    } as never);
-
-    expect(result).toBeNull();
-    expect(getIndexPageData).not.toHaveBeenCalled();
+describe("index page data guards", () => {
+  it("loads page data only when a publishable key is configured", () => {
+    expect(shouldLoadStorefrontPageData({ publishableKey: null })).toBe(false);
+    expect(shouldLoadStorefrontPageData({ publishableKey: "pk_test" })).toBe(
+      true
+    );
   });
 
-  it("uses the Shop title when loader data is null", async () => {
-    const result = await Route.options.head!({ loaderData: null } as never);
-
-    expect(result.meta).toEqual([{ title: "Shop" }]);
+  it("uses the Shop title when loader data is null", () => {
+    expect(indexPageTitle(null)).toBe("Shop");
+    expect(indexPageTitle({ title: "Store" })).toBe("Store — Shop");
   });
 });

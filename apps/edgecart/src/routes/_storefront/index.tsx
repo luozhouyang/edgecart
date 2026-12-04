@@ -5,6 +5,10 @@ import {
   useTheme,
 } from "@/components/storefront/theme/theme-provider";
 import { getIndexPageData } from "@/lib/storefront/page-data-functions";
+import {
+  indexPageTitle,
+  shouldLoadStorefrontPageData,
+} from "@/lib/storefront/page-data-select";
 import { readSectionPageSize } from "@/lib/theme/page-size";
 import { ThemePageDataProvider } from "@/lib/storefront/page-data";
 import { ThemeTemplate } from "@edgecart/theme-renderer";
@@ -12,7 +16,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_storefront/")({
   loader: ({ context }) => {
-    if (!context.storefront.config.publishableKey) return null;
+    if (!shouldLoadStorefrontPageData(context.storefront.config)) return null;
     return getIndexPageData({
       data: {
         limit: readSectionPageSize(
@@ -25,7 +29,7 @@ export const Route = createFileRoute("/_storefront/")({
     });
   },
   head: ({ loaderData }) => ({
-    meta: [{ title: loaderData ? `${loaderData.title} — Shop` : "Shop" }],
+    meta: [{ title: indexPageTitle(loaderData ?? null) }],
   }),
   component: ProductListPage,
 });

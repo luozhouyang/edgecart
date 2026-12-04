@@ -5,6 +5,16 @@ import type {
   ThemeTaxonomyPageData,
 } from "./page-data";
 
+export function shouldLoadStorefrontPageData(config: {
+  publishableKey: string | null;
+}): boolean {
+  return config.publishableKey !== null;
+}
+
+export function indexPageTitle(data: { title: string } | null): string {
+  return data ? `${data.title} — Shop` : "Shop";
+}
+
 export function selectInitialIndexData(
   data: ThemePageData | null,
   page: number,

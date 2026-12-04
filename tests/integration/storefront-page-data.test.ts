@@ -62,7 +62,7 @@ describe("storefront page data", () => {
     );
     expect(Array.isArray(data.categories)).toBe(true);
     expect(Array.isArray(data.collections)).toBe(true);
-    expect(data.productCount).toBeGreaterThan(0);
+    expect(data.productCount).toBe(1);
     expect(data.pageSize).toBe(24);
   });
 

@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { customerAddressSchema } from "@edgecart/api-schemas";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -113,7 +114,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             customerId,
-            await readJson<CustomerAddressRequest>(c)
+            await readJsonWithSchema(c, customerAddressSchema)
         );
         return c.json(entityResponse("address", address), 201);
     }
@@ -130,7 +131,7 @@ router.post(
             c.get("storeId")!,
             customerId,
             c.req.param("id"),
-            await readJson<CustomerAddressRequest>(c)
+            await readJsonWithSchema(c, customerAddressSchema)
         );
         return c.json(entityResponse("address", address));
     }

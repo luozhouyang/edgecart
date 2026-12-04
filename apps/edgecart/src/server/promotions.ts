@@ -1,8 +1,10 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createCampaignSchema, createPromotionSchema, promotionRuleCreateSchema, updatePromotionSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, PROMOTION_STATUSES, createCampaignForStore, createPromotionForStore, createPromotionRuleForStore, deletedResponse, deleteCampaignForStore, deletePromotionForStore, deletePromotionRuleForStore, entityResponse, getCampaignForStore, getPromotionForStore, listCampaignsForStore, listPromotionsForStore, updatePromotionForStore } from "@edgecart/commerce";
+import { CommerceError, createCampaignForStore, createPromotionForStore, createPromotionRuleForStore, deletedResponse, deleteCampaignForStore, deletePromotionForStore, deletePromotionRuleForStore, entityResponse, getCampaignForStore, getPromotionForStore, listCampaignsForStore, listPromotionsForStore, updatePromotionForStore } from "@edgecart/commerce";
+import { PROMOTION_STATUSES } from "@edgecart/contract";
 import type { AddPromotionToCartRequest, ApplicationMethodRequest, CampaignBudgetRequest, CreateCampaignRequest, CreatePromotionRequest, PromotionRuleRequest, PromotionStatus, UpdatePromotionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -42,7 +44,7 @@ router.post(
         const campaign = await createCampaignForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<CreateCampaignRequest>(c)
+            await readJsonWithSchema(c, createCampaignSchema)
         );
         return c.json(entityResponse("campaign", campaign), 201);
     }
@@ -98,7 +100,7 @@ router.post(
         const promotion = await createPromotionForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<CreatePromotionRequest>(c)
+            await readJsonWithSchema(c, createPromotionSchema)
         );
         return c.json(entityResponse("promotion", promotion), 201);
     }
@@ -127,7 +129,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<UpdatePromotionRequest>(c)
+            await readJsonWithSchema(c, updatePromotionSchema)
         );
         return c.json(entityResponse("promotion", promotion));
     }
@@ -153,7 +155,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<PromotionRuleRequest>(c)
+            await readJsonWithSchema(c, promotionRuleCreateSchema)
         );
         return c.json(entityResponse("promotion_rule", rule), 201);
     }

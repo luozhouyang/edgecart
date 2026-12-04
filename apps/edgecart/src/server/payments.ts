@@ -1,5 +1,6 @@
 import { getDb } from "@/server/db";
-import { readJson, readJsonWithIdempotency } from "@/server/http";
+import { readJsonWithSchema, readJsonWithIdempotencyWithSchema } from "@/server/http";
+import { capturePaymentSchema, createPaymentCollectionSchema, createPaymentSessionSchema, refundPaymentSchema, webhookPayloadSchema } from "@edgecart/api-schemas";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
@@ -41,7 +42,7 @@ router.post(
     "/store/payment-collections",
     requirePublishableKey,
     async (c) => {
-        const body = await readJson<CreatePaymentCollectionRequest>(c);
+        const body = await readJsonWithSchema(c, createPaymentCollectionSchema);
         const collection = await createPaymentCollectionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -72,7 +73,7 @@ router.post(
     "/store/payment-collections/:id/sessions",
     requirePublishableKey,
     async (c) => {
-        const body = await readJson<CreatePaymentSessionRequest>(c);
+        const body = await readJsonWithSchema(c, createPaymentSessionSchema);
         const collection = await createPaymentSessionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -220,7 +221,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonWithIdempotency<CapturePaymentRequest>(c);
+        const body = await readJsonWithIdempotencyWithSchema(c, capturePaymentSchema);
         const collection = await capturePaymentForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -239,7 +240,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonWithIdempotency<RefundPaymentRequest>(c);
+        const body = await readJsonWithIdempotencyWithSchema(c, refundPaymentSchema);
         const collection = await refundPaymentForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -300,7 +301,7 @@ router.post("/payments/webhooks/:provider", async (c) => {
         throw new CommerceError("unauthorized", "Invalid webhook secret");
     }
 
-    const payload = await readJson<WebhookPayload>(c);
+    const payload = await readJsonWithSchema(c, webhookPayloadSchema);
     const eventId =
         typeof payload.id === "string" && payload.id
             ? payload.id

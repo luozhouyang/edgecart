@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createCustomerSchema, customerAddressSchema, updateCustomerSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -55,7 +56,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateCustomerRequest>(c);
+        const body = await readJsonWithSchema(c, createCustomerSchema);
         const customer = await createCustomerForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -85,7 +86,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateCustomerRequest>(c);
+        const body = await readJsonWithSchema(c, updateCustomerSchema);
         const customer = await updateCustomerForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -115,7 +116,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CustomerAddressRequest>(c);
+        const body = await readJsonWithSchema(c, customerAddressSchema);
         const address = await createCustomerAddress(
             c.get("db"),
             c.get("storeId")!,
@@ -146,7 +147,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CustomerAddressRequest>(c);
+        const body = await readJsonWithSchema(c, customerAddressSchema);
         const address = await updateCustomerAddress(
             c.get("db"),
             c.get("storeId")!,

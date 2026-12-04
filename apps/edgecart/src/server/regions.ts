@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createRegionSchema, updateRegionSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -36,7 +37,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateRegionRequest>(c);
+        const body = await readJsonWithSchema(c, createRegionSchema);
         const region = await createRegionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -65,7 +66,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateRegionRequest>(c);
+        const body = await readJsonWithSchema(c, updateRegionSchema);
         const region = await updateRegionForStore(
             c.get("db"),
             c.get("storeId")!,

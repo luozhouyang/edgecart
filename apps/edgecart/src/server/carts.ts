@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { addLineItemSchema, applyPromotionSchema, createCartSchema, shippingMethodSchema, updateCartSchema, updateLineItemSchema } from "@edgecart/api-schemas";
 import {
     resolveCustomer,
     resolveOrCreateCustomer,
@@ -12,7 +13,7 @@ import {
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, removeCartPromotion, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
-import type { AddLineItemRequest, ApplyPromotionRequest, CartCustomerRequest, CreateCartRequest, ShippingMethodRequest, UpdateCartRequest, UpdateLineItemRequest, CartDTO } from "@edgecart/contract";
+import type { CartDTO } from "@edgecart/contract";
 import type { Context } from "hono";
 import { Hono } from "hono";
 
@@ -58,13 +59,11 @@ router.use("/store/carts", requirePublishableKey);
 router.use("/store/orders/*", requirePublishableKey);
 
 router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
-    const body = await readJson<CreateCartRequest>(c);
+    const body = await readJsonWithSchema(c, createCartSchema);
     const customerId = c.get("customerId");
     // A signed-in buyer's cart is linked at creation so checkout copies the
     // customer onto the order. The session decides the identity.
-    const input: CreateCartRequest = customerId
-        ? { ...body, customer_id: customerId }
-        : body;
+    const input = customerId ? { ...body, customerId } : body;
     const cart = await createCartForStore(
         c.get("db"),
         c.get("storeId")!,
@@ -84,7 +83,7 @@ router.get("/store/carts/:id", async (c) => {
 });
 
 router.post("/store/carts/:id", async (c) => {
-    const body = await readJson<UpdateCartRequest>(c);
+    const body = await readJsonWithSchema(c, updateCartSchema);
     const cart = await updateCartForStore(
         c.get("db"),
         c.get("storeId")!,
@@ -95,7 +94,7 @@ router.post("/store/carts/:id", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items", async (c) => {
-    const body = await readJson<AddLineItemRequest>(c);
+    const body = await readJsonWithSchema(c, addLineItemSchema);
     const cart = await addLineItemToCart(
         c.get("db"),
         c.get("storeId")!,
@@ -107,7 +106,7 @@ router.post("/store/carts/:id/line-items", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items/:lineId", async (c) => {
-    const body = await readJson<UpdateLineItemRequest>(c);
+    const body = await readJsonWithSchema(c, updateLineItemSchema);
     const cart = await updateCartLineItem(
         c.get("db"),
         c.get("storeId")!,
@@ -129,7 +128,7 @@ router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
 });
 
 router.post("/store/carts/:id/shipping-methods", async (c) => {
-    const body = await readJson<ShippingMethodRequest>(c);
+    const body = await readJsonWithSchema(c, shippingMethodSchema);
     const cart = await addCartShippingMethod(
         c.get("db"),
         c.get("storeId")!,
@@ -153,7 +152,7 @@ router.delete(
 );
 
 router.post("/store/carts/:id/promotions", async (c) => {
-    const body = await readJson<ApplyPromotionRequest>(c);
+    const body = await readJsonWithSchema(c, applyPromotionSchema);
     const cart = await applyCartPromotion(
         c.get("db"),
         c.get("storeId")!,
@@ -186,12 +185,11 @@ router.post(
         }
 
         // The buyer identity comes from the session, never from the body.
-        const customer: CartCustomerRequest = { customer_id: customerId };
         const cart = await setCartCustomer(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            customer
+            { customerId }
         );
         return cartResponse(c, cart);
     }
@@ -230,7 +228,7 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                         c.get("db"),
                         storeId,
                         prepared.id,
-                        { customer_id: customerId }
+                        { customerId }
                     );
                 }
                 return applyPluginCartHooks(c.env, {

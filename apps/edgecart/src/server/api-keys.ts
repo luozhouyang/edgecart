@@ -1,8 +1,10 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { API_KEY_TYPES } from "@edgecart/contract";
+import { createApiKeySchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { API_KEY_TYPES, CommerceError, createApiKeyForStore, deletedResponse, deleteApiKeyForStore, entityResponse, listApiKeysForStore, listResponse, parseListParams } from "@edgecart/commerce";
+import { CommerceError, createApiKeyForStore, deletedResponse, deleteApiKeyForStore, entityResponse, listApiKeysForStore, listResponse, parseListParams } from "@edgecart/commerce";
 import type { CreateApiKeyRequest, ApiKeyType } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -50,7 +52,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateApiKeyRequest>(c);
+        const body = await readJsonWithSchema(c, createApiKeySchema);
         const apiKey = await createApiKeyForStore(
             c.get("db"),
             c.get("storeId")!,

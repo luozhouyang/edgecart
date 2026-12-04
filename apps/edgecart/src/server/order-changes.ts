@@ -1,4 +1,5 @@
-import { readJson, readJsonWithIdempotency } from "@/server/http";
+import { readJsonWithSchema, readJsonWithIdempotencyWithSchema } from "@/server/http";
+import { createClaimSchema, createExchangeSchema, createReturnSchema, receiveClaimSchema, receiveExchangeSchema, receiveReturnSchema, refundClaimSchema, refundExchangeSchema, refundReturnSchema } from "@edgecart/api-schemas";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
@@ -32,7 +33,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<CreateReturnRequest>(c),
+            await readJsonWithSchema(c, createReturnSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("return", orderReturn), 201);
@@ -62,7 +63,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<ReceiveReturnRequest>(c)
+            await readJsonWithSchema(c, receiveReturnSchema)
         );
         return c.json(entityResponse("return", orderReturn));
     }
@@ -77,7 +78,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJsonWithIdempotency<RefundReturnRequest>(c),
+            await readJsonWithIdempotencyWithSchema(c, refundReturnSchema),
             {
                 resolveProvider: (providerId) =>
                     resolvePaymentProvider(providerId, c.env),
@@ -125,7 +126,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<CreateClaimRequest>(c),
+            await readJsonWithSchema(c, createClaimSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("claim", claim), 201);
@@ -155,7 +156,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<ReceiveClaimRequest>(c)
+            await readJsonWithSchema(c, receiveClaimSchema)
         );
         return c.json(entityResponse("claim", claim));
     }
@@ -170,7 +171,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJsonWithIdempotency<RefundClaimRequest>(c),
+            await readJsonWithIdempotencyWithSchema(c, refundClaimSchema),
             {
                 resolveProvider: (providerId) =>
                     resolvePaymentProvider(providerId, c.env),
@@ -203,7 +204,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<CreateExchangeRequest>(c),
+            await readJsonWithSchema(c, createExchangeSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("exchange", exchange), 201);
@@ -233,7 +234,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJson<ReceiveExchangeRequest>(c)
+            await readJsonWithSchema(c, receiveExchangeSchema)
         );
         return c.json(entityResponse("exchange", exchange));
     }
@@ -248,7 +249,7 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            await readJsonWithIdempotency<RefundExchangeRequest>(c),
+            await readJsonWithIdempotencyWithSchema(c, refundExchangeSchema),
             {
                 resolveProvider: (providerId) =>
                     resolvePaymentProvider(providerId, c.env),

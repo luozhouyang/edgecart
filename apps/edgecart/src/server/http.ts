@@ -1,8 +1,35 @@
 import { CommerceError } from "@edgecart/commerce";
 import type { Context } from "hono";
+import type { ZodType } from "zod";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 
 const DEFAULT_JSON_BODY_BYTES = 64 * 1024;
+
+function schemaErrorMessage(error: { issues: { path: PropertyKey[]; message: string }[] }): string {
+    const issue = error.issues[0];
+    if (!issue) {
+        return "Request body is invalid";
+    }
+    const path = issue.path.map(String).join(".");
+    return path ? `${path}: ${issue.message}` : issue.message;
+}
+
+/** Validates an already-parsed value with a shared request schema. */
+export function parseRequest<T>(schema: ZodType<T>, value: unknown): T {
+    const result = schema.safeParse(value);
+    if (!result.success) {
+        throw new CommerceError("invalid_data", schemaErrorMessage(result.error));
+    }
+    return result.data;
+}
+
+/** Parses and validates a JSON request body against the shared schema. */
+export async function readJsonWithSchema<T>(
+    c: Context<HonoRuntimeContext>,
+    schema: ZodType<T>
+): Promise<T> {
+    return parseRequest(schema, await readJson<unknown>(c));
+}
 
 export async function readJson<T>(
     c: Context<HonoRuntimeContext>
@@ -74,6 +101,17 @@ export async function readJsonLimited<T>(
     }
 }
 
+export async function readJsonLimitedWithSchema<T>(
+    c: Context<HonoRuntimeContext>,
+    schema: ZodType<T>,
+    maxBytes = DEFAULT_JSON_BODY_BYTES
+): Promise<T> {
+    return parseRequest(
+        schema,
+        await readJsonLimited<unknown>(c, maxBytes)
+    );
+}
+
 /** JSON body that must be an object, for the API's object request bodies. */
 export async function readJsonObject<T extends object>(
     c: Context<HonoRuntimeContext>,
@@ -87,6 +125,17 @@ export async function readJsonObject<T extends object>(
         );
     }
     return body;
+}
+
+export async function readJsonObjectWithSchema<T>(
+    c: Context<HonoRuntimeContext>,
+    schema: ZodType<T>,
+    maxBytes = DEFAULT_JSON_BODY_BYTES
+): Promise<T> {
+    return parseRequest(
+        schema,
+        await readJsonObject<object>(c, maxBytes)
+    );
 }
 
 /**
@@ -106,4 +155,14 @@ export async function readJsonWithIdempotency<
         return body;
     }
     return { ...body, idempotency_key: header };
+}
+
+export async function readJsonWithIdempotencyWithSchema<T>(
+    c: Context<HonoRuntimeContext>,
+    schema: ZodType<T>
+): Promise<T> {
+    const body = await readJsonWithIdempotency<
+        { idempotency_key?: string } & Record<string, unknown>
+    >(c);
+    return parseRequest(schema, body);
 }

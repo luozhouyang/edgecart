@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { translationSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -34,7 +35,7 @@ router.post(
         const translations = await upsertTranslationsForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<TranslationRequest>(c)
+            await readJsonWithSchema(c, translationSchema)
         );
         return c.json(entityResponse("translations", translations), 201);
     }

@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createCustomerGroupSchema, updateCustomerGroupMembersSchema, updateCustomerGroupSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -41,7 +42,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateCustomerGroupRequest>(c);
+        const body = await readJsonWithSchema(c, createCustomerGroupSchema);
         const group = await createCustomerGroupForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -70,7 +71,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateCustomerGroupRequest>(c);
+        const body = await readJsonWithSchema(c, updateCustomerGroupSchema);
         const group = await updateCustomerGroupForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -117,7 +118,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateCustomerGroupMembersRequest>(c);
+        const body = await readJsonWithSchema(c, updateCustomerGroupMembersSchema);
         const group = await updateCustomerGroupMembersForStore(
             c.get("db"),
             c.get("storeId")!,

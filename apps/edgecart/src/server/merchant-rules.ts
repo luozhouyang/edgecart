@@ -1,26 +1,14 @@
 import { CommerceError, applyCartAdjustments, getCartForStore, isCommerceError } from "@edgecart/commerce";
 import type { CartDTO, CartTotalsDTO, MerchantRule } from "@edgecart/contract";
-import { activateMerchantRuleSet, archiveMerchantRuleSet, createMerchantRuleSet, evaluateMerchantRules, getActiveMerchantRuleSet, getMerchantRuleSet, listMerchantRuleSets, parseMerchantRuleList } from "@edgecart/merchant-rules";
-import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
-import { readJsonObject } from "@/server/http";
+import { activateMerchantRuleSet, archiveMerchantRuleSet, createMerchantRuleSet, evaluateMerchantRules, getActiveMerchantRuleSet, getMerchantRuleSet, listMerchantRuleSets } from "@edgecart/merchant-rules";
+import { readJsonObjectWithSchema } from "@/server/http";
+import { createMerchantRuleSetSchema, simulateMerchantRulesSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
-
-type CreateMerchantRuleSetRequest =
-    | MerchantRuleDocumentInput
-    | MerchantRuleInput[];
-
-interface SimulateMerchantRulesRequest {
-    rules?: MerchantRuleInput[];
-    rule_set_id?: string;
-    cart_id?: string;
-}
-
-const SIMULATE_KEYS = new Set(["rules", "rule_set_id", "cart_id"]);
 
 const TOTALS_FIELDS = [
     "item_total",
@@ -37,19 +25,6 @@ function pickTotals(totals: CartTotalsDTO) {
     return Object.fromEntries(
         TOTALS_FIELDS.map((field) => [field, totals[field]])
     );
-}
-
-function requiredString(
-    value: string | undefined,
-    field: string
-): string {
-    if (typeof value !== "string" || value.length === 0) {
-        throw new CommerceError(
-            "invalid_data",
-            `${field} must be a non-empty string`
-        );
-    }
-    return value;
 }
 
 router.get(
@@ -74,7 +49,7 @@ router.post(
         const ruleSet = await createMerchantRuleSet(
             c.get("db"),
             c.get("storeId")!,
-            await readJsonObject<CreateMerchantRuleSetRequest>(c),
+            await readJsonObjectWithSchema(c, createMerchantRuleSetSchema),
             c.get("session")?.user.id
         );
         return c.json({ merchant_rule_set: ruleSet }, 201);
@@ -86,38 +61,21 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonObject<SimulateMerchantRulesRequest>(c);
-        for (const key of Object.keys(body)) {
-            if (!SIMULATE_KEYS.has(key)) {
-                throw new CommerceError(
-                    "invalid_data",
-                    `body contains unknown field "${key}"`
-                );
-            }
-        }
-
-        const cartId = requiredString(body.cart_id, "cart_id");
-        const hasRules = body.rules !== undefined;
-        const hasRuleSetId = body.rule_set_id !== undefined;
-        if (hasRules === hasRuleSetId) {
-            throw new CommerceError(
-                "invalid_data",
-                "Provide exactly one of rules or rule_set_id"
-            );
-        }
+        const body = await readJsonObjectWithSchema(c, simulateMerchantRulesSchema);
+        const cartId = body.cartId;
 
         let rules: MerchantRule[];
         let ruleSetId: string | null = null;
-        if (hasRuleSetId) {
-            ruleSetId = requiredString(body.rule_set_id, "rule_set_id");
+        if (body.ruleSetId !== undefined) {
+            ruleSetId = body.ruleSetId;
             const stored = await getMerchantRuleSet(
                 c.get("db"),
                 c.get("storeId")!,
                 ruleSetId
             );
-            rules = parseMerchantRuleList({ rules: stored.rules });
+            rules = stored.rules;
         } else {
-            rules = parseMerchantRuleList({ rules: body.rules });
+            rules = body.rules!;
         }
 
         // Loading through the store-scoped cart service also proves the cart

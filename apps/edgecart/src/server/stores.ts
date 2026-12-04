@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createStoreSchema, updateStoreSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import { ensureDeploymentStoreForUser } from "@/server/store-bootstrap";
@@ -38,7 +39,7 @@ router.get(
 );
 
 router.post("/stores", requireSession, async (c) => {
-    const body = await readJson<CreateStoreRequest>(c);
+    const body = await readJsonWithSchema(c, createStoreSchema);
     const store = await createStoreForUser(
         c.get("db"),
         c.get("session")!.user.id,
@@ -81,7 +82,7 @@ router.post(
     requireSession,
     requireStore("param", "admin"),
     async (c) => {
-        const body = await readJson<UpdateStoreRequest>(c);
+        const body = await readJsonWithSchema(c, updateStoreSchema);
         const store = await updateStoreForUser(
             c.get("db"),
             c.get("storeId")!,

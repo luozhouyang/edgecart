@@ -1,8 +1,10 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createProductSchema, updateProductSchema, variantCreateSchema, variantUpdateSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, PRODUCT_STATUSES, buildFilterConditions, createProductForStore, createVariantForStore, deletedResponse, deleteProductForStore, deleteVariantForStore, entityResponse, getProductById, listProductsForStore, listResponse, parseListParams, product as productTable, updateProductForStore, updateVariantForStore } from "@edgecart/commerce";
+import { CommerceError, buildFilterConditions, createProductForStore, createVariantForStore, deletedResponse, deleteProductForStore, deleteVariantForStore, entityResponse, getProductById, listProductsForStore, listResponse, parseListParams, product as productTable, updateProductForStore, updateVariantForStore } from "@edgecart/commerce";
+import { PRODUCT_STATUSES } from "@edgecart/contract";
 import type { CreateProductRequest, ProductStatus, UpdateProductRequest, VariantRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -86,7 +88,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateProductRequest>(c);
+        const body = await readJsonWithSchema(c, createProductSchema);
         const product = await createProductForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -115,7 +117,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateProductRequest>(c);
+        const body = await readJsonWithSchema(c, updateProductSchema);
         const product = await updateProductForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -145,7 +147,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<VariantRequest>(c);
+        const body = await readJsonWithSchema(c, variantCreateSchema);
         const variant = await createVariantForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -161,7 +163,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<VariantRequest>(c);
+        const body = await readJsonWithSchema(c, variantUpdateSchema);
         const variant = await updateVariantForStore(
             c.get("db"),
             c.get("storeId")!,

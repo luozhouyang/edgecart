@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createTaxRateRuleSchema, createTaxRateSchema, createTaxRegionSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -30,7 +31,7 @@ router.post(
         const region = await createTaxRegionForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<CreateTaxRegionRequest>(c),
+            await readJsonWithSchema(c, createTaxRegionSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_region", region), 201);
@@ -84,7 +85,7 @@ router.post(
         const rate = await createTaxRateForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<CreateTaxRateRequest>(c),
+            await readJsonWithSchema(c, createTaxRateSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_rate", rate), 201);
@@ -138,7 +139,7 @@ router.post(
         const rule = await createTaxRateRuleForStore(
             c.get("db"),
             c.get("storeId")!,
-            await readJson<CreateTaxRateRuleRequest>(c),
+            await readJsonWithSchema(c, createTaxRateRuleSchema),
             c.get("session")?.user.id
         );
         return c.json(entityResponse("tax_rate_rule", rule), 201);

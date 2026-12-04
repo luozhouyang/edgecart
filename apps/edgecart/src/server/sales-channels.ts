@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createSalesChannelSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -41,7 +42,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateSalesChannelRequest>(c);
+        const body = await readJsonWithSchema(c, createSalesChannelSchema);
         const channel = await createSalesChannelForStore(
             c.get("db"),
             c.get("storeId")!,

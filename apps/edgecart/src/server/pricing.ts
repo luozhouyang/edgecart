@@ -1,8 +1,10 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createPriceListSchema, createPriceSchema, updatePriceListSchema, updatePriceSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, PRICE_LIST_STATUSES, PRICE_LIST_TYPES, addPriceForVariant, createPriceListForStore, deletedResponse, deletePriceForStore, deletePriceListForStore, entityResponse, getPriceListById, listPriceListsForStore, listPricesForStore, listResponse, parseListParams, updatePriceForStore, updatePriceListForStore } from "@edgecart/commerce";
+import { CommerceError, addPriceForVariant, createPriceListForStore, deletedResponse, deletePriceForStore, deletePriceListForStore, entityResponse, getPriceListById, listPriceListsForStore, listPricesForStore, listResponse, parseListParams, updatePriceForStore, updatePriceListForStore } from "@edgecart/commerce";
+import { PRICE_LIST_STATUSES, PRICE_LIST_TYPES } from "@edgecart/contract";
 import type { CreatePriceListRequest, CreatePriceRequest, UpdatePriceListRequest, UpdatePriceRequest, PriceListStatus, PriceListType } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -75,7 +77,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreatePriceListRequest>(c);
+        const body = await readJsonWithSchema(c, createPriceListSchema);
         const priceList = await createPriceListForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -104,7 +106,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdatePriceListRequest>(c);
+        const body = await readJsonWithSchema(c, updatePriceListSchema);
         const priceList = await updatePriceListForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -162,7 +164,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreatePriceRequest>(c);
+        const body = await readJsonWithSchema(c, createPriceSchema);
         const price = await addPriceForVariant(
             c.get("db"),
             c.get("storeId")!,
@@ -179,7 +181,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdatePriceRequest>(c);
+        const body = await readJsonWithSchema(c, updatePriceSchema);
         const price = await updatePriceForStore(
             c.get("db"),
             c.get("storeId")!,

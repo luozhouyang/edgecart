@@ -1,4 +1,5 @@
 import { CommerceError, assertStoreMembership, createStoreForUser, findDeploymentStore, getStoreById, type CommerceDatabase } from "@edgecart/commerce";
+import { createStoreSchema } from "@edgecart/api-schemas";
 import type { StoreRole } from "@edgecart/contract";
 import type { StoreDTO } from "@edgecart/contract";
 
@@ -13,13 +14,13 @@ export interface AdminBootstrapResult {
  * owns the deployment's only store. The store is created lazily here instead
  * of during sign-up so unverified accounts cannot claim it.
  */
-const DEFAULT_STORE = {
+const DEFAULT_STORE = createStoreSchema.parse({
   name: "My Store",
   handle: "my-store",
   currency_code: "usd",
   locale_code: "en-US",
   timezone: "UTC",
-} as const;
+});
 
 export async function ensureDeploymentStoreForUser(
   db: CommerceDatabase,

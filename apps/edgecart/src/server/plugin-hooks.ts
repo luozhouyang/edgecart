@@ -3,7 +3,6 @@ import type { CartDTO, MerchantRuleSetDTO } from "@edgecart/contract";
 import {
     evaluateMerchantRules,
     getActiveMerchantRuleSet,
-    parseMerchantRuleList,
     type MerchantRuleEvaluation,
 } from "@edgecart/merchant-rules";
 import type {
@@ -63,7 +62,7 @@ export async function applyMerchantCartHooks(
         if (!active) {
             return input.cart;
         }
-        const rules = parseMerchantRuleList({ rules: active.rules });
+        const rules = active.rules;
         const evaluation = evaluateMerchantRules(rules, input.cart);
         return applyCartAdjustments(input.cart, evaluation.adjustments);
     } catch (error) {
@@ -107,7 +106,7 @@ export async function validateMerchantCheckout(
 
     let evaluation: MerchantRuleEvaluation;
     try {
-        const rules = parseMerchantRuleList({ rules: active.rules });
+        const rules = active.rules;
         evaluation = evaluateMerchantRules(rules, input.cart);
         // Run the same cumulative validator the cart overlay uses, so a rule
         // set that cannot be applied never reaches order creation.

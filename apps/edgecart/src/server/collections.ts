@@ -1,4 +1,5 @@
-import { readJson } from "@/server/http";
+import { readJsonWithSchema } from "@/server/http";
+import { createCollectionSchema, updateCollectionSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -45,7 +46,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<CreateCollectionRequest>(c);
+        const body = await readJsonWithSchema(c, createCollectionSchema);
         const collection = await createCollectionForStore(
             c.get("db"),
             c.get("storeId")!,
@@ -74,7 +75,7 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJson<UpdateCollectionRequest>(c);
+        const body = await readJsonWithSchema(c, updateCollectionSchema);
         const collection = await updateCollectionForStore(
             c.get("db"),
             c.get("storeId")!,

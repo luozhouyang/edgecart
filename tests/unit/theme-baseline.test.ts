@@ -10,6 +10,7 @@ import {
   baselineTheme,
 } from "../../apps/edgecart/src/lib/theme/baseline-templates.ts";
 import { baselineRegistry } from "../../apps/edgecart/src/components/storefront/theme/registry.tsx";
+import { PLUGIN_STOREFRONT_SLOTS } from "../../packages/plugin-blocks/src/index.ts";
 
 const knownSectionTypes = Object.keys(baselineRegistry);
 const knownSlots = [
@@ -74,11 +75,11 @@ describe("baseline theme", () => {
     }
   });
 
-  it("only uses known plugin slots", () => {
+  it("only uses host-declared plugin slots", () => {
     for (const template of Object.values(baselineTemplates)) {
       for (const section of template.sections) {
         if (section.type === "plugin-slot") {
-          expect(knownSlots).toContain(section.settings?.slot);
+          expect(PLUGIN_STOREFRONT_SLOTS).toContain(section.settings?.slot);
         }
       }
     }

@@ -29,6 +29,7 @@ export const PLUGIN_STOREFRONT_SLOTS = [
   "checkout.beforeSubmit",
   "storefront.footer",
   "storefront.chat",
+  "theme.home.after",
 ] as const;
 export type PluginStorefrontSlot =
   (typeof PLUGIN_STOREFRONT_SLOTS)[number];

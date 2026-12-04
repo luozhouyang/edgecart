@@ -1,5 +1,7 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { useThemePageData } from "@/lib/storefront/page-data";
+import { selectInitialIndexData } from "@/lib/storefront/page-data-select";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { PackageSearch, Search } from "lucide-react";
@@ -16,6 +18,8 @@ export function ProductCatalog({
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const initialPage = useThemePageData();
+  const initial = selectInitialIndexData(initialPage, page, search, pageSize);
   const regionId = config.defaultRegion?.id;
 
   const { data, error, isLoading } = useSWR(
@@ -27,18 +31,51 @@ export function ProductCatalog({
         regionId: regionId,
         q: search || undefined,
       }),
-    { revalidateOnFocus: false }
+    {
+      revalidateOnFocus: false,
+      fallbackData: initial
+        ? {
+            products: initial.products,
+            count: initial.productCount,
+            offset: 0,
+            limit: pageSize,
+          }
+        : undefined,
+      revalidateOnMount: initial ? false : undefined,
+    }
   );
 
   const { data: categoryData } = useSWR(
     ["storefront-categories", locale],
     () => api.categories.list({ limit: 100 }),
-    { revalidateOnFocus: false }
+    {
+      revalidateOnFocus: false,
+      fallbackData: initial
+        ? {
+            categories: initial.categories,
+            count: initial.categories.length,
+            offset: 0,
+            limit: 100,
+          }
+        : undefined,
+      revalidateOnMount: initial ? false : undefined,
+    }
   );
   const { data: collectionData } = useSWR(
     ["storefront-collections", locale],
     () => api.collections.list({ limit: 100 }),
-    { revalidateOnFocus: false }
+    {
+      revalidateOnFocus: false,
+      fallbackData: initial
+        ? {
+            collections: initial.collections,
+            count: initial.collections.length,
+            offset: 0,
+            limit: 100,
+          }
+        : undefined,
+      revalidateOnMount: initial ? false : undefined,
+    }
   );
 
   const products = data?.products ?? [];

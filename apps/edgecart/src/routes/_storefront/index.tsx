@@ -4,27 +4,48 @@ import {
   buildThemeContext,
   useTheme,
 } from "@/components/storefront/theme/theme-provider";
+import { getIndexPageData } from "@/lib/storefront/page-data-functions";
+import { readSectionPageSize } from "@/lib/theme/page-size";
+import { ThemePageDataProvider } from "@/lib/storefront/page-data";
 import { ThemeTemplate } from "@edgecart/theme-renderer";
 import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_storefront/")({
-  head: () => ({ meta: [{ title: "Products" }] }),
+  loader: ({ context }) => {
+    if (!context.storefront.config.publishableKey) return null;
+    return getIndexPageData({
+      data: {
+        limit: readSectionPageSize(
+          context.storefront.theme,
+          "index",
+          "product-catalog"
+        ),
+        locale: context.storefront.locale,
+      },
+    });
+  },
+  head: ({ loaderData }) => ({
+    meta: [{ title: loaderData ? `${loaderData.title} — Shop` : "Shop" }],
+  }),
   component: ProductListPage,
 });
 
 function ProductListPage() {
+  const data = Route.useLoaderData();
   const { theme, registry } = useTheme();
   const storefront = useStorefront();
   const template = theme.templates.index;
-  if (!template) return null;
+  if (!data || !template) return null;
 
   return (
-    <ThemeTemplate
-      template={template}
-      registry={registry}
-      context={buildThemeContext(theme, storefront, "index")}
-      renderSlot={createSlotRenderer()}
-      assetUrl={(path) => `${theme.assetBaseUrl}/${path}`}
-    />
+    <ThemePageDataProvider value={data}>
+      <ThemeTemplate
+        template={template}
+        registry={registry}
+        context={buildThemeContext(theme, storefront, "index")}
+        renderSlot={createSlotRenderer()}
+        assetUrl={(path) => `${theme.assetBaseUrl}/${path}`}
+      />
+    </ThemePageDataProvider>
   );
 }

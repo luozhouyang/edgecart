@@ -1,23 +1,15 @@
-import { baselineTheme } from "@/lib/theme/baseline-manifest";
-import {
-  baselineSettings,
-  baselineTemplates,
-} from "@/lib/theme/baseline-templates";
-import {
-  currentStorefrontThemeUrl,
-  STOREFRONT_THEME_KEY,
-} from "@/lib/theme/theme-request";
 import type { StorefrontConfig } from "@/lib/storefront/api";
-import type { ThemePageType } from "@edgecart/theme-sdk";
+import type { StorefrontPreview } from "@/lib/storefront/bootstrap-types";
 import type { ThemePageContext } from "@edgecart/theme-renderer";
+import type { ThemePageType } from "@edgecart/theme-sdk";
 import type { ActiveTheme } from "@edgecart/theme-runtime";
 import { createContext, useContext, type ReactNode } from "react";
-import useSWR from "swr";
 import { baselineRegistry } from "./registry";
 
 interface ThemeContextValue {
   theme: ActiveTheme;
   registry: typeof baselineRegistry;
+  preview: StorefrontPreview | null;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -28,11 +20,6 @@ export function useTheme(): ThemeContextValue {
   return value;
 }
 
-/**
- * Assembles the renderer's page context from the active theme and the
- * storefront bootstrap data. Kept as a plain function so the layout and each
- * page can share it without coupling ThemeProvider to StorefrontProvider.
- */
 export function buildThemeContext(
   theme: ActiveTheme,
   storefront: {
@@ -63,59 +50,19 @@ export function buildThemeContext(
   };
 }
 
-export const baselineActiveTheme: ActiveTheme = {
-  source: "builtin",
-  installationId: null,
-  releaseId: null,
-  themeId: baselineTheme.id,
-  version: baselineTheme.version,
-  manifest: baselineTheme,
-  settings: baselineSettings,
-  templates: baselineTemplates,
-  assetBaseUrl: "",
-};
-
-function isActiveTheme(value: unknown): value is ActiveTheme {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
+export function ThemeProvider({
+  initialTheme,
+  preview,
+  children,
+}: {
+  initialTheme: ActiveTheme;
+  preview: StorefrontPreview | null;
+  children: ReactNode;
+}) {
   return (
-    typeof record.themeId === "string" &&
-    typeof record.version === "string" &&
-    typeof record.manifest === "object" &&
-    record.manifest !== null &&
-    typeof record.templates === "object" &&
-    record.templates !== null &&
-    typeof record.assetBaseUrl === "string"
-  );
-}
-
-async function fetchActiveTheme(): Promise<ActiveTheme> {
-  const response = await fetch(currentStorefrontThemeUrl(), {
-    credentials: "include",
-    headers: { Accept: "application/json" },
-  });
-  if (!response.ok) {
-    throw new Error(`Theme request failed (${response.status})`);
-  }
-  return (await response.json()) as ActiveTheme;
-}
-
-/**
- * Resolves the server-selected theme for the storefront. The baseline theme is
- * used for the first paint and whenever the request fails, so the storefront
- * remains usable even if theme resolution is unavailable.
- */
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const { data } = useSWR<ActiveTheme>(
-    typeof window === "undefined" ? null : STOREFRONT_THEME_KEY,
-    fetchActiveTheme,
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  );
-
-  const theme = isActiveTheme(data) ? data : baselineActiveTheme;
-
-  return (
-    <ThemeContext.Provider value={{ theme, registry: baselineRegistry }}>
+    <ThemeContext.Provider
+      value={{ theme: initialTheme, registry: baselineRegistry, preview }}
+    >
       {children}
     </ThemeContext.Provider>
   );

@@ -1,12 +1,15 @@
 import {
   createStorefrontApi,
   createStorefrontRequest,
-  fetchStorefrontConfig,
   StorefrontApiError,
   type StorefrontApi,
   type StorefrontConfig,
   type StorefrontRequest,
 } from "@/lib/storefront/api";
+import {
+  writeStorefrontLocaleCookie,
+} from "@/lib/storefront/locale";
+import { useRouter } from "@tanstack/react-router";
 import {
   createContext,
   useContext,
@@ -14,7 +17,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import useSWR from "swr";
 
 interface StorefrontContextValue {
   config: StorefrontConfig;
@@ -36,35 +38,23 @@ export function useStorefront(): StorefrontContextValue {
 }
 
 export function errorMessage<T>(error: T): string {
-  if (error instanceof StorefrontApiError) {
-    return error.message;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
+  if (error instanceof StorefrontApiError) return error.message;
+  if (error instanceof Error) return error.message;
   return "Something went wrong. Please try again.";
 }
 
-/**
- * Loads the deployment's storefront configuration once and exposes an
- * authenticated request helper. The provider is deliberately client-side:
- * the publishable API key and the cart both live in the browser.
- */
-export function StorefrontProvider({ children }: { children: ReactNode }) {
-  const { data, error, isLoading } = useSWR<StorefrontConfig>(
-    "storefront-config",
-    () => fetchStorefrontConfig(),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  );
-
-  const [localeChoice, setLocaleChoice] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return window.localStorage.getItem("edgecart.locale");
-  });
-
-  // Resolve synchronously from config so the first catalog request already
-  // carries the locale: no effect-driven second render (and refetch).
-  const supportedLocales = data?.supportedLocales ?? [];
+export function StorefrontProvider({
+  initialConfig,
+  initialLocale,
+  children,
+}: {
+  initialConfig: StorefrontConfig;
+  initialLocale: string | null;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const [localeChoice, setLocaleChoice] = useState<string | null>(initialLocale);
+  const supportedLocales = initialConfig.supportedLocales;
   const locale =
     localeChoice && supportedLocales.includes(localeChoice)
       ? localeChoice
@@ -72,69 +62,38 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
 
   function setLocale(next: string | null) {
     setLocaleChoice(next);
-    if (typeof window === "undefined") return;
-    if (next) {
-      window.localStorage.setItem("edgecart.locale", next);
-    } else {
-      window.localStorage.removeItem("edgecart.locale");
+    writeStorefrontLocaleCookie(next);
+    if (typeof window !== "undefined") {
+      if (next) {
+        window.localStorage.setItem("edgecart.locale", next);
+      } else {
+        window.localStorage.removeItem("edgecart.locale");
+      }
     }
+    void router.invalidate();
   }
 
   const value = useMemo<StorefrontContextValue | null>(() => {
-    if (!data || !data.publishableKey) {
-      return null;
-    }
+    if (!initialConfig.publishableKey) return null;
     const headers = locale ? { "x-medusa-locale": locale } : undefined;
-    const api = createStorefrontApi({
-      publishableKey: data.publishableKey,
-      headers,
-    });
-    const request = createStorefrontRequest({
-      publishableKey: data.publishableKey,
-      headers,
-    });
     return {
-      config: data,
-      api,
-      request,
+      config: initialConfig,
+      api: createStorefrontApi({
+        publishableKey: initialConfig.publishableKey,
+        headers,
+      }),
+      request: createStorefrontRequest({
+        publishableKey: initialConfig.publishableKey,
+        headers,
+      }),
       currencyCode:
-        data.defaultRegion?.currencyCode ??
-        data.defaultCurrencyCode ??
+        initialConfig.defaultRegion?.currencyCode ??
+        initialConfig.defaultCurrencyCode ??
         "usd",
       locale,
       setLocale,
     };
-  }, [data, locale]);
-
-  if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-foreground" />
-      </div>
-    );
-  }
-
-  if (error) {
-    const notConfigured =
-      error instanceof StorefrontApiError &&
-      error.code === "store_not_configured";
-
-    return (
-      <StorefrontNotice
-        title={notConfigured ? "Storefront not set up" : "Storefront unavailable"}
-        body={
-          notConfigured
-            ? "This deployment has no store yet. Sign in to the admin to create one."
-            : errorMessage(error)
-        }
-        adminLink={notConfigured}
-      />
-    );
-  }
-
-  if (!data) {
-    return null;
-  }
+  }, [initialConfig, locale]);
 
   if (!value) {
     return (
@@ -153,7 +112,7 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function StorefrontNotice({
+export function StorefrontNotice({
   title,
   body,
   adminLink,

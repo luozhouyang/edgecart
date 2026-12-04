@@ -4,28 +4,56 @@ import {
   buildThemeContext,
   useTheme,
 } from "@/components/storefront/theme/theme-provider";
+import { ThemeNotFound } from "@/components/storefront/theme/theme-not-found";
+import { ThemePageDataProvider } from "@/lib/storefront/page-data";
+import { getTaxonomyPageData } from "@/lib/storefront/page-data-functions";
 import { ThemeTemplate } from "@edgecart/theme-renderer";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_storefront/categories/$handle")({
-  head: () => ({ meta: [{ title: "Category" }] }),
+  loader: async ({ params, context }) => {
+    if (!context.storefront.config.publishableKey) return null;
+    const data = await getTaxonomyPageData({
+      data: {
+        kind: "category",
+        handle: params.handle,
+        locale: context.storefront.locale,
+      },
+    });
+    if (!data) throw notFound();
+    return data;
+  },
+  head: ({ loaderData }) => ({
+    meta: loaderData
+      ? [
+          { title: `${loaderData.title} — Shop` },
+          ...(loaderData.description
+            ? [{ name: "description", content: loaderData.description }]
+            : []),
+        ]
+      : [{ title: "Category not found — Shop" }],
+  }),
+  notFoundComponent: ThemeNotFound,
   component: CategoryPage,
 });
 
 function CategoryPage() {
   const { handle } = Route.useParams();
+  const data = Route.useLoaderData();
   const { theme, registry } = useTheme();
   const storefront = useStorefront();
   const template = theme.templates.category;
-  if (!template) return null;
+  if (!data || !template) return null;
 
   return (
-    <ThemeTemplate
-      template={template}
-      registry={registry}
-      context={buildThemeContext(theme, storefront, "category", { handle })}
-      renderSlot={createSlotRenderer()}
-      assetUrl={(path) => `${theme.assetBaseUrl}/${path}`}
-    />
+    <ThemePageDataProvider value={data}>
+      <ThemeTemplate
+        template={template}
+        registry={registry}
+        context={buildThemeContext(theme, storefront, "category", { handle })}
+        renderSlot={createSlotRenderer()}
+        assetUrl={(path) => `${theme.assetBaseUrl}/${path}`}
+      />
+    </ThemePageDataProvider>
   );
 }

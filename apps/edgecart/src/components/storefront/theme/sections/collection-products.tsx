@@ -1,5 +1,7 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { useThemePageData } from "@/lib/storefront/page-data";
+import { selectInitialTaxonomyData } from "@/lib/storefront/page-data-select";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
@@ -10,14 +12,20 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
   const isCategory = context.pageType === "category";
   const { config, api, locale } = useStorefront();
   const regionId = config.defaultRegion?.id;
+  const initialPage = useThemePageData();
+  const initial = selectInitialTaxonomyData(
+    initialPage,
+    isCategory ? "category" : "collection",
+    handle
+  );
 
   const { data: collectionData } = useSWR(
-    isCategory ? null : ["storefront-collections", locale],
+    initial || isCategory ? null : ["storefront-collections", locale],
     () => api.collections.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
   const { data: categoryData } = useSWR(
-    isCategory ? ["storefront-categories", locale] : null,
+    initial || !isCategory ? null : ["storefront-categories", locale],
     () => api.categories.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
@@ -29,21 +37,27 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
   const category = isCategory
     ? categoryData?.categories.find((entry) => entry.handle === handle) ?? null
     : null;
-  const taxonomyId = category?.id ?? collection?.id ?? null;
-  const title = category?.name ?? collection?.title ?? handle;
-  const description = category?.description;
+  const taxonomyId = initial?.taxonomyId ?? category?.id ?? collection?.id ?? null;
+  const title = initial?.title ?? category?.name ?? collection?.title ?? handle;
+  const description = initial?.description ?? category?.description;
 
-  const { data, error, isLoading } = useSWR(
-    taxonomyId
-      ? [
-          isCategory
-            ? "storefront-category-products"
-            : "storefront-collection-products",
-          taxonomyId,
-          regionId,
-          locale,
-        ]
-      : null,
+  const {
+    data,
+    error,
+    isLoading: isLoadingProducts,
+  } = useSWR(
+    initial
+      ? null
+      : taxonomyId
+        ? [
+            isCategory
+              ? "storefront-category-products"
+              : "storefront-collection-products",
+            taxonomyId,
+            regionId,
+            locale,
+          ]
+        : null,
     () =>
       api.products.list({
         limit: 48,
@@ -56,6 +70,8 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
     { revalidateOnFocus: false }
   );
 
+  const products = data?.products ?? initial?.products ?? [];
+  const isLoading = !initial && isLoadingProducts;
   const taxonomyLabel = isCategory ? "category" : "collection";
 
   return (
@@ -85,16 +101,14 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
             <div key={index} className="h-72 animate-pulse rounded-xl bg-muted" />
           ))}
         </div>
-      ) : !data || data.products.length === 0 ? (
+      ) : products.length === 0 ? (
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed py-16 text-muted-foreground">
           <PackageSearch className="h-8 w-8" />
-          <p className="text-sm">
-            No products in this {taxonomyLabel} yet.
-          </p>
+          <p className="text-sm">No products in this {taxonomyLabel} yet.</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {data.products.map((product) => (
+          {products.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
         </div>

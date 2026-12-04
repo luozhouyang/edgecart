@@ -1,7 +1,20 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ensureDefaultSalesChannel, product, productSalesChannel, salesChannel, store, storeCurrency, storeMember } from "../../packages/commerce/src/index.ts";
-import { loadIndexPageData, loadProductPageData } from "../../apps/edgecart/src/server/storefront-page-data.server.ts";
+import {
+  ensureDefaultSalesChannel,
+  product,
+  productCollection,
+  productSalesChannel,
+  salesChannel,
+  store,
+  storeCurrency,
+  storeMember,
+} from "../../packages/commerce/src/index.ts";
+import {
+  loadIndexPageData,
+  loadProductPageData,
+  loadTaxonomyPageData,
+} from "../../apps/edgecart/src/server/storefront-page-data.server.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
 async function seedStorefront() {
@@ -82,10 +95,49 @@ describe("storefront page data", () => {
     ).toBeNull();
   });
 
+  it("loads a collection page by handle with its products", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    await db.insert(productCollection).values({
+      id: "col_summer",
+      storeId: seeded.storeId,
+      title: "Summer",
+      handle: "summer",
+    });
+    await db
+      .update(product)
+      .set({ collectionId: "col_summer" })
+      .where(eq(product.id, seeded.productId));
+
+    const data = await loadTaxonomyPageData(db, {
+      locale: null,
+      kind: "collection",
+      handle: "summer",
+    });
+    expect(data?.title).toBe("Summer");
+    expect(data?.products.map((product) => product.id)).toContain(
+      seeded.productId
+    );
+  });
+
+  it("returns null for an unknown collection", async () => {
+    await seedStorefront();
+    expect(
+      await loadTaxonomyPageData(testDb(), {
+        locale: null,
+        kind: "collection",
+        handle: "missing",
+      })
+    ).toBeNull();
+  });
+
   it("loads a product page by handle and hides unpublished products", async () => {
     const seeded = await seedStorefront();
     const db = testDb();
-    await db.update(product).set({ status: "draft" }).where(eq(product.id, seeded.productId));
+    await db
+      .update(product)
+      .set({ status: "draft" })
+      .where(eq(product.id, seeded.productId));
     expect(
       await loadProductPageData(db, { locale: null, handle: "test-product" })
     ).toBeNull();

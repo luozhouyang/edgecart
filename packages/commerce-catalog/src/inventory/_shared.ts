@@ -87,27 +87,3 @@ export async function assertInventoryItem(
     throw new CommerceError("invalid_data", "Unknown inventory item");
   }
 }
-
-export function parseQuantity<
-  T extends object,
-  K extends keyof T & string,
->(body: T, field: K, required: boolean, minimum = 0): number | undefined {
-  const value = body[field];
-  if (value === undefined || value === null) {
-    if (required) {
-      throw new CommerceError("invalid_data", `${field} is required`);
-    }
-    return undefined;
-  }
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < minimum
-  ) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be an integer >= ${minimum}`
-    );
-  }
-  return value;
-}

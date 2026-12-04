@@ -11,7 +11,12 @@ import {
   orderItem,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
-import type { Metadata, OrderReturnDTO, ChangeItemRequest, ReceiveItemRequest, CreateReturnRequest, ReceiveReturnRequest, RefundReturnRequest } from "@edgecart/contract";
+import type { OrderReturnDTO } from "@edgecart/contract";
+import type {
+  CreateReturnInput,
+  ReceiveReturnInput,
+  RefundReturnInput,
+} from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -24,25 +29,17 @@ import {
 } from "./_receive";
 import {
   getOrderRow,
-  parseChangeItemsInput,
   validateReturnableItems,
-  metadataOf,
   getReturnRow,
   assertChangeConfirmed,
-  parseReceiveInput,
   loadLatestOrderItems,
   loadOrderLinesByIds,
-  parseRefundAmount,
-  parseRefundPaymentId,
-  parseRefundIdempotencyKey,
+  assertRefundableAmount,
   assertPaymentBelongsToOrder,
   getChangeRow,
 } from "./_shared";
 import { buildRequestedRevertStatements } from "./changes";
 
-/** Raw body of `POST /orders/:id/returns`. */
-/** Raw body of `POST /returns/:id/receive`. */
-/** Raw body of `POST /returns/:id/refund`. */
 // ---------------------------------------------------------------------------
 // returns
 // ---------------------------------------------------------------------------
@@ -51,7 +48,7 @@ export async function createReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: CreateReturnRequest,
+  input: CreateReturnInput,
   actorId?: string
 ): Promise<OrderReturnDTO> {
   const orderRow = await getOrderRow(db, storeId, orderId);
@@ -59,7 +56,6 @@ export async function createReturnForStore(
     throw new CommerceError("conflict", "Order is canceled");
   }
 
-  const input = parseChangeItemsInput(body, "items");
   const items = await validateReturnableItems(
     db,
     storeId,
@@ -80,7 +76,7 @@ export async function createReturnForStore(
       version: orderRow.version + 1,
       requestedBy: actorId ?? null,
       requestedAt: now,
-      metadata: metadataOf(input.body),
+      metadata: input.metadata ?? null,
     }),
     db.insert(orderReturn).values({
       id: returnId,
@@ -88,7 +84,7 @@ export async function createReturnForStore(
       orderId,
       orderChangeId: changeId,
       status: "requested",
-      metadata: metadataOf(input.body),
+      metadata: input.metadata ?? null,
     }),
   ];
 
@@ -195,7 +191,7 @@ export async function receiveReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   returnId: string,
-  body: ReceiveReturnRequest
+  body: ReceiveReturnInput
 ): Promise<OrderReturnDTO> {
   const returnRow = await getReturnRow(db, storeId, returnId);
   if (returnRow.status === "canceled") {
@@ -203,7 +199,7 @@ export async function receiveReturnForStore(
   }
   await assertChangeConfirmed(db, storeId, returnRow.orderChangeId);
 
-  const input = parseReceiveInput(body);
+  const input = body.items;
   const returnItems = await db
     .select()
     .from(orderReturnItem)
@@ -350,7 +346,7 @@ export async function refundReturnForStore(
   db: CommerceDatabase,
   storeId: string,
   returnId: string,
-  body: RefundReturnRequest,
+  body: RefundReturnInput,
   options: PaymentProviderOptions = {}
 ): Promise<OrderReturnDTO> {
   const returnRow = await getReturnRow(db, storeId, returnId);
@@ -383,18 +379,14 @@ export async function refundReturnForStore(
     return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
   }, 0);
 
-  const amount = parseRefundAmount(
-    body,
-    maxRefundable,
-    returnRow.refundAmount
-  );
-  const paymentId = parseRefundPaymentId(body);
+  const amount = body.amount;
+  assertRefundableAmount(amount, maxRefundable, returnRow.refundAmount);
+  const paymentId = body.paymentId;
   // A return refund is idempotent by return id; additional partial refunds
   // on the same return must pass an explicit key.
-  const idempotencyKey =
-    parseRefundIdempotencyKey(body) ?? `return:${returnId}`;
+  const idempotencyKey = body.idempotencyKey ?? `return:${returnId}`;
   const metadata = {
-    ...(metadataOf(body) ?? {}),
+    ...(body.metadata ?? {}),
     return_id: returnId,
   };
 
@@ -412,7 +404,7 @@ export async function refundReturnForStore(
       paymentId,
       {
         amount,
-        idempotency_key: idempotencyKey,
+        idempotencyKey,
         metadata,
       },
       {

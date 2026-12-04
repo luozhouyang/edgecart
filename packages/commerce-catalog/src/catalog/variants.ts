@@ -9,20 +9,19 @@ import {
   mergeMetadata,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { ProductVariantDTO, VariantRequest } from "@edgecart/contract";
+import type { ProductVariantDTO } from "@edgecart/contract";
+import type { VariantInput, VariantUpdateInput } from "@edgecart/api-schemas";
 import { eq, and } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadProductOptionRecords, loadVariantDTO, getVariantRow } from "./_hydrate";
-import { parseVariantInput } from "./_inputs";
 import { getProductById } from "./products";
 
 export async function createVariantForStore(
   db: CommerceDatabase,
   storeId: string,
   productId: string,
-  body: VariantRequest
+  input: VariantInput
 ): Promise<ProductVariantDTO> {
-  const input = parseVariantInput(body, true);
   await getProductById(db, storeId, productId);
 
   const optionRecords = await loadProductOptionRecords(
@@ -148,11 +147,10 @@ export async function updateVariantForStore(
   storeId: string,
   productId: string,
   variantId: string,
-  body: VariantRequest
+  input: VariantUpdateInput
 ): Promise<ProductVariantDTO> {
   await getProductById(db, storeId, productId);
   const current = await getVariantRow(db, storeId, productId, variantId);
-  const input = parseVariantInput(body, false);
 
   const set: Partial<typeof productVariant.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;

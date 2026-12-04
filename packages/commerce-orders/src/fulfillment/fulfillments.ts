@@ -19,14 +19,13 @@ import {
   productVariantInventoryItem,
   inventoryItem,
   order,
-  requiredString,
-  optionalNumber,
-  optionalString,
-  optionalBoolean,
-  optionalMetadata,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { FulfillmentDTO, FulfillmentData, Metadata, CreateFulfillmentRequest, FulfillmentAddressRequest, FulfillmentItemRequest, FulfillmentLabelRequest, ShipFulfillmentRequest } from "@edgecart/contract";
+import type { FulfillmentDTO } from "@edgecart/contract";
+import type {
+  CreateFulfillmentInput,
+  ShipFulfillmentInput,
+} from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, isNull, inArray, asc, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -43,25 +42,6 @@ export interface FulfillmentListResult {
   fulfillments: FulfillmentDTO[];
 }
 
-type FulfillmentInputItem = {
-  id: string;
-  quantity: number;
-};
-
-/** Mapped delivery address used when inserting `fulfillment_address`. */
-interface DeliveryAddressInput {
-  company?: string;
-  firstName?: string;
-  lastName?: string;
-  address1?: string;
-  address2?: string;
-  city?: string;
-  countryCode?: string;
-  province?: string;
-  postalCode?: string;
-  phone?: string;
-}
-
 interface VariantInventoryInfo {
   managesInventory: boolean;
   links: { inventoryItemId: string; requiredQuantity: number }[];
@@ -75,10 +55,9 @@ export async function createFulfillmentForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: CreateFulfillmentRequest,
+  input: CreateFulfillmentInput,
   actorId?: string
 ): Promise<FulfillmentDTO> {
-  const input = parseCreateFulfillmentInput(body);
   const orderRow = await getOrderRow(db, storeId, orderId);
 
   if (orderRow.status === "canceled") {
@@ -504,7 +483,7 @@ export async function shipFulfillmentForStore(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  body: ShipFulfillmentRequest,
+  input: ShipFulfillmentInput,
   actorId?: string
 ): Promise<FulfillmentDTO> {
   const row = await getFulfillmentRow(db, storeId, id);
@@ -515,7 +494,6 @@ export async function shipFulfillmentForStore(
     throw new CommerceError("conflict", "Fulfillment is already shipped");
   }
 
-  const input = parseShipInput(body);
   const now = new Date();
   const itemRows = await loadFulfillmentItems(db, storeId, id);
   const orderItemRows = await loadOrderItemRows(db, storeId, row.orderId);
@@ -985,212 +963,3 @@ async function getOrderRow(
   return row;
 }
 
-function parseCreateFulfillmentInput(input: CreateFulfillmentRequest): {
-  items: FulfillmentInputItem[];
-  labels: {
-    trackingNumber: string;
-    trackingUrl?: string;
-    labelUrl?: string;
-  }[];
-  locationId?: string;
-  shippingOptionId?: string;
-  providerId?: string;
-  requiresShipping: boolean;
-  data?: FulfillmentData;
-  metadata?: Metadata;
-  deliveryAddress?: DeliveryAddressInput;
-} {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const rawItems = input.items;
-  if (!Array.isArray(rawItems) || rawItems.length === 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "items must be a non-empty array"
-    );
-  }
-
-  const seen = new Set<string>();
-  const items = rawItems.map((item, index) => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new CommerceError(
-        "invalid_data",
-        `items[${index}] must be an object`
-      );
-    }
-    const id = requiredString(item, "id", { maxLength: 64 });
-    const quantity = optionalNumber(item, "quantity");
-    if (
-      quantity === undefined ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0
-    ) {
-      throw new CommerceError(
-        "invalid_data",
-        `items[${index}].quantity must be a positive integer`
-      );
-    }
-    if (seen.has(id)) {
-      throw new CommerceError("invalid_data", `Duplicate item: ${id}`);
-    }
-    seen.add(id);
-    return { id, quantity };
-  });
-
-  const labels: {
-    trackingNumber: string;
-    trackingUrl?: string;
-    labelUrl?: string;
-  }[] = [];
-  if (input.labels !== undefined) {
-    if (!Array.isArray(input.labels)) {
-      throw new CommerceError("invalid_data", "labels must be an array");
-    }
-    for (const [index, label] of input.labels.entries()) {
-      if (typeof label !== "object" || label === null || Array.isArray(label)) {
-        throw new CommerceError(
-          "invalid_data",
-          `labels[${index}] must be an object`
-        );
-      }
-      const trackingUrl = optionalString(label, "tracking_url", {
-        maxLength: 500,
-      });
-      const labelUrl = optionalString(label, "label_url", { maxLength: 500 });
-      labels.push({
-        trackingNumber: requiredString(label, "tracking_number", {
-          maxLength: 200,
-        }),
-        ...(trackingUrl !== undefined ? { trackingUrl } : {}),
-        ...(labelUrl !== undefined ? { labelUrl } : {}),
-      });
-    }
-  }
-
-  let deliveryAddress: DeliveryAddressInput | undefined;
-  if (input.delivery_address !== undefined) {
-    const raw = input.delivery_address;
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      throw new CommerceError(
-        "invalid_data",
-        "delivery_address must be an object"
-      );
-    }
-    deliveryAddress = {
-      company: optionalString(raw, "company", { maxLength: 120 }),
-      firstName: optionalString(raw, "first_name", { maxLength: 120 }),
-      lastName: optionalString(raw, "last_name", { maxLength: 120 }),
-      address1: optionalString(raw, "address_1", { maxLength: 200 }),
-      address2: optionalString(raw, "address_2", { maxLength: 200 }),
-      city: optionalString(raw, "city", { maxLength: 120 }),
-      countryCode: optionalString(raw, "country_code", { maxLength: 2 }),
-      province: optionalString(raw, "province", { maxLength: 120 }),
-      postalCode: optionalString(raw, "postal_code", { maxLength: 40 }),
-      phone: optionalString(raw, "phone", { maxLength: 40 }),
-    };
-  }
-
-  let data: FulfillmentData | undefined;
-  if (input.data !== undefined) {
-    if (
-      typeof input.data !== "object" ||
-      input.data === null ||
-      Array.isArray(input.data)
-    ) {
-      throw new CommerceError("invalid_data", "data must be an object");
-    }
-    data = input.data;
-  }
-
-  const locationId = optionalString(input, "location_id", { maxLength: 64 });
-  const shippingOptionId = optionalString(input, "shipping_option_id", {
-    maxLength: 64,
-  });
-  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    items,
-    labels,
-    ...(locationId !== undefined ? { locationId } : {}),
-    ...(shippingOptionId !== undefined ? { shippingOptionId } : {}),
-    ...(providerId !== undefined ? { providerId } : {}),
-    requiresShipping: optionalBoolean(input, "requires_shipping") ?? true,
-    ...(data !== undefined ? { data } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-    ...(deliveryAddress !== undefined ? { deliveryAddress } : {}),
-  };
-}
-
-function parseShipInput(input: ShipFulfillmentRequest): {
-  labels: {
-    trackingNumber: string;
-    trackingUrl?: string;
-    labelUrl?: string;
-  }[];
-  markedShippedBy?: string;
-} {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const labels: {
-    trackingNumber: string;
-    trackingUrl?: string;
-    labelUrl?: string;
-  }[] = [];
-
-  if (input.labels !== undefined) {
-    if (!Array.isArray(input.labels)) {
-      throw new CommerceError("invalid_data", "labels must be an array");
-    }
-    for (const [index, label] of input.labels.entries()) {
-      if (typeof label !== "object" || label === null || Array.isArray(label)) {
-        throw new CommerceError(
-          "invalid_data",
-          `labels[${index}] must be an object`
-        );
-      }
-      const trackingUrl = optionalString(label, "tracking_url", {
-        maxLength: 500,
-      });
-      const labelUrl = optionalString(label, "label_url", { maxLength: 500 });
-      labels.push({
-        trackingNumber: requiredString(label, "tracking_number", {
-          maxLength: 200,
-        }),
-        ...(trackingUrl !== undefined ? { trackingUrl } : {}),
-        ...(labelUrl !== undefined ? { labelUrl } : {}),
-      });
-    }
-  } else if (input.tracking_numbers !== undefined) {
-    if (
-      !Array.isArray(input.tracking_numbers) ||
-      input.tracking_numbers.some((value) => typeof value !== "string")
-    ) {
-      throw new CommerceError(
-        "invalid_data",
-        "tracking_numbers must be an array of strings"
-      );
-    }
-    for (const trackingNumber of input.tracking_numbers) {
-      labels.push({ trackingNumber: trackingNumber.trim() });
-    }
-  }
-
-  if (labels.length === 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "labels or tracking_numbers are required"
-    );
-  }
-
-  const markedShippedBy = optionalString(input, "marked_shipped_by", {
-    maxLength: 120,
-  });
-
-  return {
-    labels,
-    ...(markedShippedBy !== undefined ? { markedShippedBy } : {}),
-  };
-}

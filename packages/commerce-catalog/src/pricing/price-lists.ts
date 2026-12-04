@@ -1,28 +1,11 @@
-import {
-  priceList,
-  toPriceListDTO,
-  CommerceError,
-  priceListRule,
-  newId,
-  ID_PREFIX,
-  isUniqueViolation,
-  mergeMetadata,
-  requiredString,
-  optionalString,
-  optionalEnum,
-  PRICE_LIST_STATUSES,
-  PRICE_LIST_TYPES,
-  optionalMetadata,
-} from "@edgecart/commerce-core";
+import { priceList, toPriceListDTO, CommerceError, priceListRule, newId, ID_PREFIX, isUniqueViolation, mergeMetadata } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
-import type { PriceListDTO, PriceListStatus, PriceListType, Metadata, PriceListRuleRequest, PriceListRulesObjectRequest, CreatePriceListRequest, UpdatePriceListRequest } from "@edgecart/contract";
+import type { PriceListDTO, PriceListStatus, PriceListType } from "@edgecart/contract";
+import type { CreatePriceListInput, UpdatePriceListInput } from "@edgecart/api-schemas";
 import { eq, isNull, like, and, count, asc, desc, ne } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadPriceListRules } from "./_shared";
-import type { ParsedPriceListRule } from "./_shared";
-import { parsePriceListRules } from "./rules";
-import { assertRequestObject } from "../_request";
 
 export interface PriceListListResult {
   priceLists: PriceListDTO[];
@@ -129,9 +112,8 @@ export async function getPriceListById(
 export async function createPriceListForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreatePriceListRequest
+  input: CreatePriceListInput
 ): Promise<PriceListDTO> {
-  const input = parseCreatePriceListInput(body);
   const priceListId = newId(ID_PREFIX.priceList);
 
   try {
@@ -181,10 +163,9 @@ export async function updatePriceListForStore(
   db: CommerceDatabase,
   storeId: string,
   priceListId: string,
-  body: UpdatePriceListRequest
+  input: UpdatePriceListInput
 ): Promise<PriceListDTO> {
   const current = await getPriceListById(db, storeId, priceListId);
-  const input = parseUpdatePriceListInput(body);
 
   if (input.title && input.title !== current.title) {
     const [existing] = await db
@@ -300,126 +281,4 @@ export async function deletePriceListForStore(
     );
 
   return priceListId;
-}
-
-/** API body of `POST /price-lists`. All fields are untrusted and optional. */
-/** API body of `POST /price-lists/:id`. All fields are untrusted and optional. */
-interface CreatePriceListInput {
-  title: string;
-  description?: string;
-  status: PriceListStatus;
-  type: PriceListType;
-  startsAt?: Date;
-  endsAt?: Date;
-  metadata?: Metadata;
-  rules: ParsedPriceListRule[];
-}
-
-interface UpdatePriceListInput {
-  title?: string;
-  description?: string | null;
-  status?: PriceListStatus;
-  type?: PriceListType;
-  startsAt?: Date | null;
-  endsAt?: Date | null;
-  metadata?: Metadata;
-  rules?: ParsedPriceListRule[];
-}
-
-function parseCreatePriceListInput(
-  input: CreatePriceListRequest
-): CreatePriceListInput {
-  assertRequestObject(input);
-  const title = requiredString(input, "title", { maxLength: 200 });
-  const description = optionalString(input, "description");
-  const status = optionalEnum(input, "status", PRICE_LIST_STATUSES) ?? "draft";
-  const type = optionalEnum(input, "type", PRICE_LIST_TYPES) ?? "sale";
-  const startsAt = parseOptionalDate(input, "starts_at");
-  const endsAt = parseOptionalDate(input, "ends_at");
-  const metadata = optionalMetadata(input, "metadata");
-  const rules = parsePriceListRules(input.rules);
-
-  return {
-    title,
-    ...(description !== undefined ? { description } : {}),
-    status,
-    type,
-    ...(startsAt !== undefined ? { startsAt } : {}),
-    ...(endsAt !== undefined ? { endsAt } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-    rules,
-  };
-}
-
-function parseUpdatePriceListInput(
-  input: UpdatePriceListRequest
-): UpdatePriceListInput {
-  assertRequestObject(input);
-  const result: UpdatePriceListInput = {};
-
-  const title = optionalString(input, "title", { maxLength: 200 });
-  if (title !== undefined) {
-    if (title === "") {
-      throw new CommerceError(
-        "invalid_data",
-        "title must be a non-empty string"
-      );
-    }
-    result.title = title;
-  }
-
-  if (input.description !== undefined) {
-    result.description =
-      input.description === null || input.description === ""
-        ? null
-        : (optionalString(input, "description") ?? null);
-  }
-
-  const status = optionalEnum(input, "status", PRICE_LIST_STATUSES);
-  if (status !== undefined) result.status = status;
-
-  const type = optionalEnum(input, "type", PRICE_LIST_TYPES);
-  if (type !== undefined) result.type = type;
-
-  if (input.starts_at !== undefined) {
-    result.startsAt =
-      input.starts_at === null || input.starts_at === ""
-        ? null
-        : (parseOptionalDate(input, "starts_at") ?? null);
-  }
-  if (input.ends_at !== undefined) {
-    result.endsAt =
-      input.ends_at === null || input.ends_at === ""
-        ? null
-        : (parseOptionalDate(input, "ends_at") ?? null);
-  }
-
-  if (input.metadata !== undefined) {
-    const metadata = optionalMetadata(input, "metadata");
-    if (metadata !== undefined) result.metadata = metadata;
-  }
-
-  if (input.rules !== undefined) {
-    result.rules = parsePriceListRules(input.rules);
-  }
-
-  return result;
-}
-
-function parseOptionalDate<T extends object, K extends keyof T & string>(
-  body: T,
-  field: K
-): Date | undefined {
-  const value = optionalString(body, field, { maxLength: 40 });
-  if (value === undefined) {
-    return undefined;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be a valid ISO date`
-    );
-  }
-  return date;
 }

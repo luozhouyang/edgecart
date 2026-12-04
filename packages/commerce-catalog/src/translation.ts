@@ -5,42 +5,26 @@ import {
   CommerceError,
   ID_PREFIX,
   newId,
-  optionalEnum,
-  requiredString,
   toTranslationDTO,
-  TRANSLATION_ENTITY_TYPES,
   translation,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { TranslationEntityType, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, TranslationDTO, TranslationValuesRequest, TranslationRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
-
-/** Field names a translation payload may carry. */
-export const TRANSLATION_FIELDS = [
-  "title",
-  "subtitle",
-  "description",
-  "handle",
-  "name",
-] as const;
-export type TranslationField = (typeof TRANSLATION_FIELDS)[number];
-
-/** API `translations` map on a translation upsert payload. */
-/** API body of `POST /translations`. Untrusted fields, all optional. */
-const ALLOWED_FIELDS: Record<TranslationEntityType, readonly TranslationField[]> =
-  {
-    product: ["title", "subtitle", "description", "handle"],
-    product_variant: ["title"],
-    product_collection: ["title", "handle"],
-    product_category: ["name", "description", "handle"],
-  };
+import type {
+  TranslationEntityType,
+  TranslationField,
+  ProductCategoryDTO,
+  ProductCollectionDTO,
+  ProductDTO,
+  TranslationDTO,
+} from "@edgecart/contract";
+import { TRANSLATION_FIELDS } from "@edgecart/contract";
+import type { TranslationInput } from "@edgecart/api-schemas";
 
 export async function upsertTranslationsForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: TranslationRequest
+  input: TranslationInput
 ): Promise<TranslationDTO[]> {
-  const input = parseTranslationInput(body);
   const statements: BatchItem<"sqlite">[] = [];
 
   for (const field of Object.keys(input.translations)) {
@@ -356,67 +340,6 @@ async function loadTranslationValuesForStore(
   }
 
   return values;
-}
-
-function parseTranslationInput(input: TranslationRequest): {
-  entityType: TranslationEntityType;
-  entityId: string;
-  locale: string;
-  translations: Partial<Record<TranslationField, string>>;
-} {
-  assertRequestObject(input);
-  const entityType = optionalEnum(
-    input,
-    "entity_type",
-    TRANSLATION_ENTITY_TYPES
-  );
-  if (!entityType) {
-    throw new CommerceError(
-      "invalid_data",
-      `entity_type must be one of: ${TRANSLATION_ENTITY_TYPES.join(", ")}`
-    );
-  }
-
-  const raw = input.translations;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new CommerceError(
-      "invalid_data",
-      "translations must be an object of field: value"
-    );
-  }
-
-  const allowed = ALLOWED_FIELDS[entityType];
-  const translations: Partial<Record<TranslationField, string>> = {};
-  for (const field of Object.keys(raw)) {
-    if (!isTranslationField(field) || !allowed.includes(field)) {
-      throw new CommerceError(
-        "invalid_data",
-        `Unsupported translation field "${field}" for ${entityType}; allowed: ${allowed.join(", ")}`
-      );
-    }
-    const value = raw[field];
-    if (typeof value !== "string") {
-      throw new CommerceError(
-        "invalid_data",
-        `translations.${field} must be a string`
-      );
-    }
-    translations[field] = value;
-  }
-
-  if (Object.keys(translations).length === 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "translations must contain at least one field"
-    );
-  }
-
-  return {
-    entityType,
-    entityId: requiredString(input, "entity_id", { maxLength: 64 }),
-    locale: requiredString(input, "locale", { maxLength: 20 }),
-    translations,
-  };
 }
 
 function isTranslationField(field: string): field is TranslationField {

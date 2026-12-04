@@ -6,17 +6,13 @@ import {
   newId,
   ID_PREFIX,
   errorMatchesConstraint,
-  requiredString,
-  optionalString,
-  optionalBoolean,
-  optionalMetadata,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
-import type { ReservationItemDTO, Metadata, CreateReservationRequest } from "@edgecart/contract";
+import type { ReservationItemDTO } from "@edgecart/contract";
+import type { CreateReservationInput } from "@edgecart/api-schemas";
 import { eq, isNull, and, count, asc, desc } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
-import { assertInventoryItem, assertLocations, parseQuantity } from "./_shared";
-import { assertRequestObject } from "../_request";
+import { assertInventoryItem, assertLocations } from "./_shared";
 
 export interface ReservationListResult {
   reservations: ReservationItemDTO[];
@@ -102,10 +98,11 @@ export async function getReservationById(
 export async function createReservationForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateReservationRequest,
+  input: CreateReservationInput,
   createdBy?: string
 ): Promise<ReservationItemDTO> {
-  const input = parseCreateReservationInput(body, createdBy);
+  const createdByValue =
+    input.createdBy !== undefined ? input.createdBy : createdBy;
 
   await assertInventoryItem(db, storeId, input.inventoryItemId);
   await assertLocations(db, storeId, [input.locationId]);
@@ -154,7 +151,7 @@ export async function createReservationForStore(
       rawQuantity: input.rawQuantity ?? null,
       externalId: input.externalId ?? null,
       description: input.description ?? null,
-      createdBy: input.createdBy ?? null,
+      createdBy: createdByValue ?? null,
       metadata: input.metadata ?? null,
     });
   } catch (error) {
@@ -185,68 +182,4 @@ export async function deleteReservationForStore(
     );
 
   return reservationId;
-}
-
-/** API body of `POST /reservations`. Untrusted fields, all optional. */
-interface CreateReservationInput {
-  inventoryItemId: string;
-  locationId: string;
-  quantity: number;
-  lineItemId?: string;
-  allowBackorder: boolean;
-  rawQuantity?: Metadata;
-  externalId?: string;
-  description?: string;
-  createdBy?: string;
-  metadata?: Metadata;
-}
-
-function parseCreateReservationInput(
-  input: CreateReservationRequest,
-  createdBy?: string
-): CreateReservationInput {
-  assertRequestObject(input);
-
-  const inventoryItemId = requiredString(input, "inventory_item_id", {
-    maxLength: 64,
-  });
-  const locationId = requiredString(input, "location_id", { maxLength: 64 });
-  const quantity = parseQuantity(input, "quantity", true, 1) as number;
-  const lineItemId = optionalString(input, "line_item_id", { maxLength: 64 });
-  const rawQuantity = parseRawQuantity(input.raw_quantity);
-  const externalId = optionalString(input, "external_id", { maxLength: 100 });
-  const description = optionalString(input, "description");
-  const requestedCreatedBy = optionalString(input, "created_by", {
-    maxLength: 64,
-  });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    inventoryItemId,
-    locationId,
-    quantity,
-    ...(lineItemId !== undefined ? { lineItemId } : {}),
-    allowBackorder: optionalBoolean(input, "allow_backorder") ?? false,
-    ...(rawQuantity !== undefined ? { rawQuantity } : {}),
-    ...(externalId !== undefined ? { externalId } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(requestedCreatedBy !== undefined
-      ? { createdBy: requestedCreatedBy }
-      : createdBy !== undefined
-        ? { createdBy }
-        : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseRawQuantity(
-  value: Metadata | null | undefined
-): Metadata | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new CommerceError("invalid_data", "raw_quantity must be an object");
-  }
-  return value;
 }

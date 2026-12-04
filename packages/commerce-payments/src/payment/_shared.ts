@@ -1,13 +1,7 @@
-import {
-  paymentCollection,
-  CommerceError,
-  payment,
-  order,
-  manualPaymentProvider,
-  optionalNumber,
-} from "@edgecart/commerce-core";
-import type { CommerceDatabase, PaymentCollectionRow, PaymentRow, OrderPaymentStatus, PaymentProviderOptions, PaymentProvider } from "@edgecart/commerce-core";
-import type { Metadata, MetadataValue, AmountRequest } from "@edgecart/contract";
+import { paymentCollection, CommerceError, payment, order, manualPaymentProvider } from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentCollectionRow, PaymentRow, PaymentProviderOptions, PaymentProvider } from "@edgecart/commerce-core";
+import type { OrderPaymentStatus } from "@edgecart/contract";
+import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, sql, isNull } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
@@ -189,24 +183,4 @@ export function resolvePaymentProvider(
     "invalid_data",
     `Payment provider is not configured: ${providerId}`
   );
-}
-
-export function parseAmountInput(
-  input: AmountRequest,
-  field: string
-): number | undefined {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const amount = optionalNumber(input, "amount");
-  if (amount === undefined) {
-    return undefined;
-  }
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be a positive integer in minor units`
-    );
-  }
-  return amount;
 }

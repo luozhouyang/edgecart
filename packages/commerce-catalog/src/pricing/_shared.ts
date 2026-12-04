@@ -1,11 +1,5 @@
-import {
-  inChunks,
-  priceRule,
-  priceListRule,
-  CommerceError,
-} from "@edgecart/commerce-core";
+import { inChunks, priceRule, priceListRule } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PriceRuleRow, PriceListRuleRow } from "@edgecart/commerce-core";
-import type { PriceRuleOperator } from "@edgecart/contract";
 import { and, eq, inArray, isNull, asc } from "drizzle-orm";
 
 // ---------------------------------------------------------------------------
@@ -74,33 +68,4 @@ export async function loadPriceListRules(
   }
 
   return result;
-}
-
-export interface ParsedRule {
-  attribute: string;
-  value: string;
-  operator: PriceRuleOperator;
-  priority: number;
-}
-
-export interface ParsedPriceListRule {
-  attribute: string;
-  value: string[];
-}
-
-export function parseOptionalInteger<
-  T extends object,
-  K extends keyof T & string,
->(body: T, field: K): number | undefined {
-  const value = body[field];
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be a non-negative integer`
-    );
-  }
-  return value;
 }

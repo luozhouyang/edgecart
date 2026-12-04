@@ -18,7 +18,8 @@ import {
   mergeMetadata,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
-import type { ProductDTO, ProductStatus, CreateProductRequest, UpdateProductRequest } from "@edgecart/contract";
+import type { ProductDTO, ProductStatus } from "@edgecart/contract";
+import type { CreateProductInput, UpdateProductInput } from "@edgecart/api-schemas";
 import {
   eq,
   isNull,
@@ -36,13 +37,11 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { loadProductRelations } from "./_hydrate";
 import type { ProductPricingContext } from "./_hydrate";
 import {
-  parseCreateProductInput,
   resolveProductHandle,
   assertTypeAndCollection,
   assertCategories,
   assertSalesChannels,
   resolveTagRecords,
-  parseUpdateProductInput,
 } from "./_inputs";
 
 export interface ProductListResult {
@@ -302,9 +301,8 @@ export async function isProductVisibleInSalesChannels(
 export async function createProductForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateProductRequest
+  input: CreateProductInput
 ): Promise<ProductDTO> {
-  const input = parseCreateProductInput(body);
   const handle = await resolveProductHandle(
     db,
     storeId,
@@ -521,10 +519,9 @@ export async function updateProductForStore(
   db: CommerceDatabase,
   storeId: string,
   productId: string,
-  body: UpdateProductRequest
+  input: UpdateProductInput
 ): Promise<ProductDTO> {
   const current = await getProductById(db, storeId, productId);
-  const input = parseUpdateProductInput(body);
 
   if (input.handle && input.handle !== current.handle) {
     const [existing] = await db

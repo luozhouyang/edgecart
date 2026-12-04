@@ -7,10 +7,10 @@ import {
   payment,
   order,
   isUniqueViolation,
-  optionalString,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
-import type { PaymentCollectionDTO, ProviderData, CapturePaymentRequest } from "@edgecart/contract";
+import type { PaymentCollectionDTO, ProviderData } from "@edgecart/contract";
+import type { CapturePaymentInput } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, sql, or } from "drizzle-orm";
@@ -18,7 +18,6 @@ import type { BatchItem } from "drizzle-orm/batch";
 import {
   getPaymentRow,
   getCollectionRow,
-  parseAmountInput,
   resolvePaymentProvider,
   paymentTargetIsTerminal,
   resolveOrderId,
@@ -31,7 +30,7 @@ export async function capturePaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   paymentId: string,
-  body: CapturePaymentRequest,
+  input: CapturePaymentInput,
   options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const paymentRow = await getPaymentRow(db, storeId, paymentId);
@@ -40,8 +39,8 @@ export async function capturePaymentForStore(
     storeId,
     paymentRow.paymentCollectionId
   );
-  const amount = parseAmountInput(body, "amount");
-  const requestedKey = parseCaptureIdempotencyKey(body);
+  const amount = input.amount;
+  const requestedKey = input.idempotencyKey ?? null;
 
   if (requestedKey) {
     const [existingCapture] = await db
@@ -298,13 +297,4 @@ export async function capturePaymentForStore(
   }
 
   return await getPaymentCollectionForStore(db, storeId, collection.id);
-}
-
-function parseCaptureIdempotencyKey(input: CapturePaymentRequest): string | null {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  return (
-    optionalString(input, "idempotency_key", { maxLength: 255 }) ?? null
-  );
 }

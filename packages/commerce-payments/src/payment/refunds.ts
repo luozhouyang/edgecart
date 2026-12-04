@@ -12,11 +12,10 @@ import {
   orderExchange,
   payment,
   errorMatchesConstraint,
-  optionalString,
-  optionalMetadata,
 } from "@edgecart/commerce-core";
 import type { PaymentProviderOptions, PaymentCollectionRow, CommerceDatabase, PaymentWebhookEvent } from "@edgecart/commerce-core";
-import type { PaymentCollectionDTO, RefundStatus, Metadata, ProviderData, RefundPaymentRequest } from "@edgecart/contract";
+import type { PaymentCollectionDTO, RefundStatus, Metadata, ProviderData } from "@edgecart/contract";
+import type { RefundPaymentInput } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -24,7 +23,6 @@ import type { BatchItem } from "drizzle-orm/batch";
 import {
   getPaymentRow,
   getCollectionRow,
-  parseAmountInput,
   resolvePaymentProvider,
   resolveOrderId,
   orderPaymentStatusSql,
@@ -54,7 +52,7 @@ export async function refundPaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   paymentId: string,
-  body: RefundPaymentRequest,
+  input: RefundPaymentInput,
   options: RefundPaymentOptions = {}
 ): Promise<PaymentCollectionDTO> {
   const paymentRow = await getPaymentRow(db, storeId, paymentId);
@@ -63,9 +61,9 @@ export async function refundPaymentForStore(
     storeId,
     paymentRow.paymentCollectionId
   );
-  const requested = parseAmountInput(body, "amount");
-  const requestedKey = parseRefundIdempotencyKey(body);
-  const requestedMetadata = parseRefundMetadata(body);
+  const requested = input.amount;
+  const requestedKey = input.idempotencyKey ?? null;
+  const requestedMetadata = input.metadata ?? null;
 
   if (requestedKey) {
     const [existingRefund] = await db
@@ -677,22 +675,4 @@ export async function processStripeRefundEvent(
       throw error;
     }
   }
-}
-
-function parseRefundIdempotencyKey(input: RefundPaymentRequest): string | null {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  return (
-    optionalString(input, "idempotency_key", { maxLength: 255 }) ?? null
-  );
-}
-
-function parseRefundMetadata(
-  input: RefundPaymentRequest
-): Metadata | null {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  return optionalMetadata(input, "metadata") ?? null;
 }

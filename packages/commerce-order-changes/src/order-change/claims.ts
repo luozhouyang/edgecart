@@ -1,17 +1,11 @@
-import {
-  CommerceError,
-  optionalString,
-  newId,
-  ID_PREFIX,
-  orderChange,
-  orderClaim,
-  orderClaimItem,
-  orderChangeAction,
-  inChunks,
-  toOrderClaimDTO,
-} from "@edgecart/commerce-core";
-import type { CommerceDatabase, ClaimType, ReturnStatus, PaymentProviderOptions } from "@edgecart/commerce-core";
-import type { Metadata, OrderClaimDTO, ChangeItemRequest, ReceiveItemRequest, CreateClaimRequest, ReceiveClaimRequest, RefundClaimRequest } from "@edgecart/contract";
+import { CommerceError, newId, ID_PREFIX, orderChange, orderClaim, orderClaimItem, orderChangeAction, inChunks, toOrderClaimDTO } from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { OrderClaimDTO, ReturnStatus } from "@edgecart/contract";
+import type {
+  CreateClaimInput,
+  ReceiveClaimInput,
+  RefundClaimInput,
+} from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -19,21 +13,13 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { loadReceiveContext, enqueueReceivedUnitStatements } from "./_receive";
 import {
   getOrderRow,
-  parseChangeItemsInput,
   validateReturnableItems,
-  metadataOf,
   assertChangeConfirmed,
-  parseReceiveInput,
   loadOrderLinesByIds,
-  parseRefundAmount,
-  parseRefundPaymentId,
-  parseRefundIdempotencyKey,
+  assertRefundableAmount,
   assertPaymentBelongsToOrder,
 } from "./_shared";
 
-/** Raw body of `POST /orders/:id/claims`. */
-/** Raw body of `POST /claims/:id/receive`. */
-/** Raw body of `POST /claims/:id/refund`. */
 // ---------------------------------------------------------------------------
 // claims
 // ---------------------------------------------------------------------------
@@ -42,7 +28,7 @@ export async function createClaimForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: CreateClaimRequest,
+  input: CreateClaimInput,
   actorId?: string
 ): Promise<OrderClaimDTO> {
   const orderRow = await getOrderRow(db, storeId, orderId);
@@ -50,17 +36,13 @@ export async function createClaimForStore(
     throw new CommerceError("conflict", "Order is canceled");
   }
 
-  const input = parseChangeItemsInput(body, "items");
   const items = await validateReturnableItems(
     db,
     storeId,
     orderRow.id,
     input.items
   );
-  const type =
-    optionalString(input.body, "type", { maxLength: 20 }) === "replace"
-      ? "replace"
-      : "refund";
+  const type = input.type;
 
   const claimId = newId(ID_PREFIX.orderClaim);
   const changeId = newId(ID_PREFIX.orderChange);
@@ -75,16 +57,16 @@ export async function createClaimForStore(
       version: orderRow.version + 1,
       requestedBy: actorId ?? null,
       requestedAt: now,
-      metadata: metadataOf(input.body),
+      metadata: input.metadata ?? null,
     }),
     db.insert(orderClaim).values({
       id: claimId,
       storeId,
       orderId,
       orderChangeId: changeId,
-      type: type as ClaimType,
+      type,
       status: "requested",
-      metadata: metadataOf(input.body),
+      metadata: input.metadata ?? null,
     }),
   ];
 
@@ -199,7 +181,7 @@ export async function receiveClaimForStore(
   db: CommerceDatabase,
   storeId: string,
   claimId: string,
-  body: ReceiveClaimRequest
+  body: ReceiveClaimInput
 ): Promise<OrderClaimDTO> {
   const [claimRow] = await db
     .select()
@@ -217,7 +199,7 @@ export async function receiveClaimForStore(
   }
   await assertChangeConfirmed(db, storeId, claimRow.orderChangeId);
 
-  const input = parseReceiveInput(body);
+  const input = body.items;
   const claimItems = await db
     .select()
     .from(orderClaimItem)
@@ -327,7 +309,7 @@ export async function refundClaimForStore(
   db: CommerceDatabase,
   storeId: string,
   claimId: string,
-  body: RefundClaimRequest,
+  body: RefundClaimInput,
   options: PaymentProviderOptions = {}
 ): Promise<OrderClaimDTO> {
   const [claimRow] = await db
@@ -370,12 +352,12 @@ export async function refundClaimForStore(
     return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
   }, 0);
 
-  const amount = parseRefundAmount(body, maxRefundable, claimRow.refundAmount);
-  const paymentId = parseRefundPaymentId(body);
-  const idempotencyKey =
-    parseRefundIdempotencyKey(body) ?? `claim:${claimId}`;
+  const amount = body.amount;
+  assertRefundableAmount(amount, maxRefundable, claimRow.refundAmount);
+  const paymentId = body.paymentId;
+  const idempotencyKey = body.idempotencyKey ?? `claim:${claimId}`;
   const metadata = {
-    ...(metadataOf(body) ?? {}),
+    ...(body.metadata ?? {}),
     claim_id: claimId,
   };
 
@@ -393,7 +375,7 @@ export async function refundClaimForStore(
       paymentId,
       {
         amount,
-        idempotency_key: idempotencyKey,
+        idempotencyKey,
         metadata,
       },
       {

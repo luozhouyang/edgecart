@@ -5,30 +5,22 @@ import {
   isUniqueViolation,
   CommerceError,
   toCampaignDTO,
-  optionalString,
-  optionalMetadata,
-  requiredString,
-  optionalEnum,
-  optionalNumber,
   outboxEvent,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { CampaignDTO, Metadata, CampaignBudgetRequest, CreateCampaignRequest } from "@edgecart/contract";
+import type { CampaignDTO } from "@edgecart/contract";
+import type { CreateCampaignInput } from "@edgecart/api-schemas";
 import { and, eq, isNull, asc } from "drizzle-orm";
-import { assertRequestObject } from "../_request";
 
 // ---------------------------------------------------------------------------
 // campaigns
 // ---------------------------------------------------------------------------
 
-/** Raw campaign budget payload; untrusted, so every field is optional. */
-/** Raw campaign create payload; untrusted, so every field is optional. */
 export async function createCampaignForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateCampaignRequest
+  input: CreateCampaignInput
 ): Promise<CampaignDTO> {
-  const input = parseCampaignInput(body);
   const id = newId(ID_PREFIX.campaign);
 
   try {
@@ -131,78 +123,4 @@ export async function deleteCampaignForStore(
       payload: { id },
     }),
   ]);
-}
-
-// ---------------------------------------------------------------------------
-// input parsing
-// ---------------------------------------------------------------------------
-
-function parseCampaignInput(input: CreateCampaignRequest): {
-  name: string;
-  description?: string;
-  campaignIdentifier?: string;
-  startsAt?: Date;
-  endsAt?: Date;
-  budget?: { type: "spend" | "usage"; limit: number };
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const description = optionalString(input, "description", { maxLength: 500 });
-  const campaignIdentifier = optionalString(input, "campaign_identifier", {
-    maxLength: 120,
-  });
-  const startsAt = parseDate(input.starts_at, "starts_at");
-  const endsAt = parseDate(input.ends_at, "ends_at");
-  const metadata = optionalMetadata(input, "metadata");
-  const budget = parseBudget(input.budget);
-
-  if (startsAt && endsAt && endsAt <= startsAt) {
-    throw new CommerceError("invalid_data", "ends_at must be after starts_at");
-  }
-
-  return {
-    name: requiredString(input, "name", { maxLength: 120 }),
-    ...(description !== undefined ? { description } : {}),
-    ...(campaignIdentifier !== undefined ? { campaignIdentifier } : {}),
-    ...(startsAt !== undefined ? { startsAt } : {}),
-    ...(endsAt !== undefined ? { endsAt } : {}),
-    ...(budget !== undefined ? { budget } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseBudget(input: CampaignBudgetRequest | undefined): {
-  type: "spend" | "usage";
-  limit: number;
-} | undefined {
-  if (input == null) {
-    return undefined;
-  }
-  assertRequestObject(input, "budget");
-  const type = optionalEnum(input, "type", ["spend", "usage"] as const);
-  const limit = optionalNumber(input, "limit");
-  if (!type || limit === undefined || !Number.isInteger(limit) || limit <= 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "budget requires type and a positive integer limit"
-    );
-  }
-  return { type, limit };
-}
-
-function parseDate(
-  value: string | null | undefined,
-  field: string
-): Date | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== "string") {
-    throw new CommerceError("invalid_data", `${field} must be an ISO date`);
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new CommerceError("invalid_data", `${field} must be an ISO date`);
-  }
-  return date;
 }

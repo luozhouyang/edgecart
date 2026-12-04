@@ -1,41 +1,19 @@
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNull,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
-  inChunks,
-  CommerceError,
-  isUniqueViolation,
-  ID_PREFIX,
-  newId,
-  optionalEnum,
-  requiredString,
-  toApiKeyDTO,
-  API_KEY_TYPES,
-  apiKey,
-  publishableApiKeySalesChannel,
-  salesChannel,
-  store,
-} from "@edgecart/commerce-core";
+  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, toApiKeyDTO, apiKey, publishableApiKeySalesChannel, salesChannel, store } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
-import type { ApiKeyCreatedDTO, ApiKeyDTO, ApiKeyType, CreateApiKeyRequest } from "@edgecart/contract";
+import type { ApiKeyCreatedDTO, ApiKeyDTO, ApiKeyType } from "@edgecart/contract";
+import type { CreateApiKeyInput } from "@edgecart/api-schemas";
 
 import { assertSalesChannelsForStore, ensureDefaultSalesChannel } from "./sales-channels";
-import { assertRequestObject } from "./_request";
 
 export interface ApiKeyListResult {
   apiKeys: ApiKeyDTO[];
   count: number;
 }
 
-/** Raw API key create payload; untrusted, so every field is optional. */
 export interface AuthenticatedPublishableKey {
   apiKeyId: string;
   storeId: string;
@@ -79,10 +57,8 @@ export async function createApiKeyForStore(
   db: CommerceDatabase,
   storeId: string,
   userId: string,
-  body: CreateApiKeyRequest
+  input: CreateApiKeyInput
 ): Promise<ApiKeyCreatedDTO> {
-  const input = parseCreateApiKeyInput(body);
-
   let salesChannelIds: string[];
   if (input.salesChannelIds.length > 0) {
     const channels = await assertSalesChannelsForStore(
@@ -329,39 +305,4 @@ async function loadKeyChannels(
   }
 
   return result;
-}
-
-function parseCreateApiKeyInput(input: CreateApiKeyRequest): {
-  title: string;
-  type: ApiKeyType;
-  salesChannelIds: string[];
-} {
-  assertRequestObject(input);
-  const title = requiredString(input, "title", { maxLength: 200 });
-  const type = optionalEnum(input, "type", API_KEY_TYPES) ?? "publishable";
-  const salesChannelIds = parseStringArray(
-    input.sales_channel_ids,
-    "sales_channel_ids"
-  );
-
-  return { title, type, salesChannelIds };
-}
-
-function parseStringArray(value: string[] | undefined, field: string): string[] {
-  if (value == null) {
-    return [];
-  }
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be an array of strings`
-    );
-  }
-  return Array.from(
-    new Set(
-      value
-        .map((item) => item.trim())
-        .filter(Boolean)
-    )
-  );
 }

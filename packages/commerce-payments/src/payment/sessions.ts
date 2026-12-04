@@ -10,11 +10,10 @@ import {
   payment,
   capture,
   cancelActivePaymentSessionsForAmountChange,
-  optionalString,
-  optionalMetadata,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentProviderOptions, PaymentSessionRow, PaymentCollectionRow } from "@edgecart/commerce-core";
-import type { PaymentCollectionDTO, Metadata, ProviderData, CreatePaymentCollectionRequest, CreatePaymentSessionRequest } from "@edgecart/contract";
+import type { PaymentCollectionDTO, ProviderData } from "@edgecart/contract";
+import type { CreatePaymentCollectionInput, CreatePaymentSessionInput } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, isNull, inArray, sql } from "drizzle-orm";
@@ -32,11 +31,9 @@ import { loadCollectionDTO } from "./reads";
 export async function createPaymentCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreatePaymentCollectionRequest,
+  input: CreatePaymentCollectionInput,
   options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
-  const input = parseCreateCollectionInput(body);
-
   if (!input.cartId && !input.orderId) {
     throw new CommerceError(
       "invalid_data",
@@ -162,10 +159,9 @@ export async function createPaymentSessionForStore(
   db: CommerceDatabase,
   storeId: string,
   collectionId: string,
-  body: CreatePaymentSessionRequest,
+  input: CreatePaymentSessionInput,
   options: PaymentProviderOptions = {}
 ): Promise<PaymentCollectionDTO> {
-  const input = parseCreateSessionInput(body);
   const collection = await getCollectionRow(db, storeId, collectionId);
 
   if (
@@ -816,59 +812,4 @@ async function refreshCollection(
     .limit(1);
 
   return await loadCollectionDTO(db, storeId, updated ?? row);
-}
-
-function parseCreateCollectionInput(input: CreatePaymentCollectionRequest): {
-  cartId?: string;
-  orderId?: string;
-  metadata?: Metadata;
-} {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const cartId = optionalString(input, "cart_id", { maxLength: 64 });
-  const orderId = optionalString(input, "order_id", { maxLength: 64 });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    ...(cartId !== undefined ? { cartId } : {}),
-    ...(orderId !== undefined ? { orderId } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-/**
- * Provider session data is free-form per provider, but it must still be a JSON
- * object; the column stores the provider payload as-is.
- */
-function parseProviderData(value: ProviderData, field: string): ProviderData {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new CommerceError("invalid_data", `${field} must be an object`);
-  }
-  return value;
-}
-
-function parseCreateSessionInput(input: CreatePaymentSessionRequest): {
-  providerId: string;
-  data?: ProviderData;
-  context?: ProviderData;
-  metadata?: Metadata;
-} {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const providerId =
-    optionalString(input, "provider_id", { maxLength: 64 }) ?? "manual";
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    providerId,
-    ...(input.data !== undefined
-      ? { data: parseProviderData(input.data, "data") }
-      : {}),
-    ...(input.context !== undefined
-      ? { context: parseProviderData(input.context, "context") }
-      : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
 }

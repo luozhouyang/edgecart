@@ -1,5 +1,6 @@
 import { CommerceError, computeAggregateTotals, computeAmountTotals } from "@edgecart/commerce-core";
 import type { CartAdjustmentDTO, CartDTO, CartLineItemDTO, CartShippingMethodDTO, HostCartAdjustment, HostCartAdjustmentKind } from "@edgecart/contract";
+import { HOST_CART_ADJUSTMENT_KINDS } from "@edgecart/contract";
 
 /**
  * Adjustment shape a plugin may return from `cart:calculate`. The kernel
@@ -8,12 +9,6 @@ import type { CartAdjustmentDTO, CartDTO, CartLineItemDTO, CartShippingMethodDTO
  * recomputes every total from the line values rather than trusting a plugin
  * supplied total.
  */
-export const HOST_CART_ADJUSTMENT_KINDS = [
-  "line_discount",
-  "order_discount",
-  "shipping_discount",
-] as const satisfies readonly HostCartAdjustmentKind[];
-
 function invalid(message: string): never {
   throw new CommerceError("invalid_data", message);
 }

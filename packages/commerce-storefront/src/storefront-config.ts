@@ -103,7 +103,7 @@ export async function resolveStorefrontConfig(
         db,
         row.id,
         owner.userId,
-        { title: "Storefront", type: "publishable" }
+        { title: "Storefront", type: "publishable", salesChannelIds: [] }
       );
       publicToken = created.token;
     }

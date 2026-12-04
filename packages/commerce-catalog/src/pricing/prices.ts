@@ -11,19 +11,15 @@ import {
   priceRule,
   toPriceDTO,
   inChunks,
-  requiredString,
-  optionalString,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams } from "@edgecart/commerce-core";
-import type { PriceDTO, PriceRuleRequest, CreatePriceRequest, UpdatePriceRequest } from "@edgecart/contract";
+import type { PriceDTO } from "@edgecart/contract";
+import type { CreatePriceInput, UpdatePriceInput } from "@edgecart/api-schemas";
 import { eq, and, isNull, asc, like, count, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import { loadPriceRules, parseOptionalInteger } from "./_shared";
-import type { ParsedRule } from "./_shared";
+import { loadPriceRules } from "./_shared";
 import { getPriceListById } from "./price-lists";
-import { parsePriceRules } from "./rules";
-import { assertRequestObject } from "../_request";
 
 export interface PriceListResult {
   prices: PriceDTO[];
@@ -82,7 +78,7 @@ export async function addPriceForVariant(
   storeId: string,
   productId: string,
   variantId: string,
-  body: CreatePriceRequest
+  input: CreatePriceInput
 ): Promise<PriceDTO> {
   const [variant] = await db
     .select({ id: productVariant.id })
@@ -101,7 +97,6 @@ export async function addPriceForVariant(
     throw new CommerceError("not_found", "Variant not found");
   }
 
-  const input = parseCreatePriceInput(body);
   const currencyCode = await assertCurrencyExists(db, input.currencyCode);
 
   if (input.priceListId) {
@@ -150,10 +145,9 @@ export async function updatePriceForStore(
   db: CommerceDatabase,
   storeId: string,
   priceId: string,
-  body: UpdatePriceRequest
+  input: UpdatePriceInput
 ): Promise<PriceDTO> {
   await getPriceById(db, storeId, priceId);
-  const input = parseUpdatePriceInput(body);
 
   const set: Partial<typeof price.$inferInsert> = {};
   if (input.title !== undefined) set.title = input.title;
@@ -399,148 +393,4 @@ export async function loadPricesForVariantIds(
   }
 
   return result;
-}
-
-/** API body of `POST /variants/:id/prices`. Untrusted fields, all optional. */
-/** API body of `POST /prices/:id`. Untrusted fields, all optional. */
-interface CreatePriceInput {
-  currencyCode: string;
-  amount: number;
-  title?: string;
-  priceListId?: string;
-  minQuantity?: number;
-  maxQuantity?: number;
-  rules: ParsedRule[];
-}
-
-interface UpdatePriceInput {
-  currencyCode?: string;
-  amount?: number;
-  title?: string | null;
-  priceListId?: string | null;
-  minQuantity?: number | null;
-  maxQuantity?: number | null;
-  rules?: ParsedRule[];
-}
-
-function parseCreatePriceInput(input: CreatePriceRequest): CreatePriceInput {
-  assertRequestObject(input);
-  const currencyCode = requiredString(input, "currency_code", {
-    maxLength: 3,
-  }).toLowerCase();
-  const amount = parseAmount(input, "amount", true);
-  const title = optionalString(input, "title", { maxLength: 200 });
-  const priceListId = optionalString(input, "price_list_id", {
-    maxLength: 64,
-  });
-  const minQuantity = parseOptionalInteger(input, "min_quantity");
-  const maxQuantity = parseOptionalInteger(input, "max_quantity");
-  assertQuantityRange(minQuantity, maxQuantity);
-  const rules = parsePriceRules(input.rules);
-
-  return {
-    currencyCode,
-    amount,
-    ...(title !== undefined ? { title } : {}),
-    ...(priceListId !== undefined ? { priceListId } : {}),
-    ...(minQuantity !== undefined ? { minQuantity } : {}),
-    ...(maxQuantity !== undefined ? { maxQuantity } : {}),
-    rules,
-  };
-}
-
-function parseUpdatePriceInput(input: UpdatePriceRequest): UpdatePriceInput {
-  assertRequestObject(input);
-  const result: UpdatePriceInput = {};
-
-  const currencyCode = optionalString(input, "currency_code", { maxLength: 3 });
-  if (currencyCode !== undefined) result.currencyCode = currencyCode.toLowerCase();
-
-  if (input.amount !== undefined) {
-    result.amount = parseAmount(input, "amount", true);
-  }
-
-  if (input.title !== undefined) {
-    result.title =
-      input.title === null || input.title === ""
-        ? null
-        : (optionalString(input, "title", { maxLength: 200 }) ?? null);
-  }
-
-  if (input.price_list_id !== undefined) {
-    result.priceListId =
-      input.price_list_id === null || input.price_list_id === ""
-        ? null
-        : (optionalString(input, "price_list_id", { maxLength: 64 }) ?? null);
-  }
-
-  if (input.min_quantity !== undefined) {
-    result.minQuantity =
-      parseOptionalInteger(input, "min_quantity") ?? null;
-  }
-  if (input.max_quantity !== undefined) {
-    result.maxQuantity =
-      parseOptionalInteger(input, "max_quantity") ?? null;
-  }
-
-  if (input.rules !== undefined) {
-    result.rules = parsePriceRules(input.rules);
-  }
-
-  return result;
-}
-
-function parseAmount<T extends object, K extends keyof T & string>(
-  body: T,
-  field: K,
-  required: true
-): number;
-function parseAmount<T extends object, K extends keyof T & string>(
-  body: T,
-  field: K,
-  required: false
-): number | undefined;
-function parseAmount<T extends object, K extends keyof T & string>(
-  body: T,
-  field: K,
-  required: boolean
-): number | undefined {
-  const value = body[field];
-  if (value === undefined || value === null) {
-    if (required) {
-      throw new CommerceError(
-        "invalid_data",
-        `${field} is required and must be an integer in minor units`
-      );
-    }
-    return undefined;
-  }
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 0 ||
-    !Number.isSafeInteger(value)
-  ) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} must be a non-negative integer in minor units`
-    );
-  }
-  return value;
-}
-
-function assertQuantityRange(
-  minQuantity: number | undefined,
-  maxQuantity: number | undefined
-): void {
-  if (
-    minQuantity !== undefined &&
-    maxQuantity !== undefined &&
-    maxQuantity < minQuantity
-  ) {
-    throw new CommerceError(
-      "invalid_data",
-      "max_quantity must be greater than or equal to min_quantity"
-    );
-  }
 }

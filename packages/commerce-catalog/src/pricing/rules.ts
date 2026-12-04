@@ -1,20 +1,14 @@
-import {
-  CommerceError,
-  requiredString,
-  optionalEnum,
-  PRICE_RULE_OPERATORS,
-} from "@edgecart/commerce-core";
-import type { MetadataValue, PriceRuleOperator, PriceRuleRequest, PriceListRuleRequest, PriceListRulesObjectRequest } from "@edgecart/contract";
-import { parseOptionalInteger } from "./_shared";
-import type { ParsedRule, ParsedPriceListRule } from "./_shared";
-import { assertRequestObject } from "../_request";
+import type {
+  MetadataValue,
+  PriceRuleOperator,
+} from "@edgecart/contract";
 
 /**
  * Attributes supported by Medusa-compatible price rules. Unknown attributes
  * fail closed so a stored rule can never widen eligibility by accident.
  *
- * Exported so write-time validation and the evaluator share one source of
- * truth.
+ * Exported so the evaluator and callers that surface the supported set share
+ * one source of truth.
  */
 export const SUPPORTED_RULE_ATTRIBUTES: ReadonlySet<string> = new Set([
   "region.id",
@@ -22,17 +16,6 @@ export const SUPPORTED_RULE_ATTRIBUTES: ReadonlySet<string> = new Set([
   "customer.groups.id",
   "customer.id",
 ]);
-
-function assertSupportedRuleAttribute(attribute: string): void {
-  if (!SUPPORTED_RULE_ATTRIBUTES.has(attribute)) {
-    throw new CommerceError(
-      "invalid_data",
-      `Unsupported rule attribute "${attribute}". Supported attributes: ${[
-        ...SUPPORTED_RULE_ATTRIBUTES,
-      ].join(", ")}`
-    );
-  }
-}
 
 export interface PriceRuleInput {
   attribute: string;
@@ -45,12 +28,6 @@ export interface PriceListRuleInput {
   value: string;
 }
 
-/** One entry of a price `rules` payload. All fields are untrusted/optional. */
-/** One entry of a price-list `rules` array payload. */
-/**
- * Price-list `rules` may also be an object keyed by supported attribute. The
- * supported set is closed, so the object form has a concrete shape.
- */
 /**
  * Values a rule is compared against. `currencyCode` is supplied by the
  * resolver rather than by callers because it always arrives as an argument.
@@ -239,112 +216,4 @@ export function evaluatePriceListRules(
   context: PriceRuleEvaluationContext
 ): boolean {
   return rules.every((rule) => evaluatePriceListRule(rule, context));
-}
-
-/**
- * Validates a price create/update `rules` payload. Exported so the
- * write-time attribute rejection can be exercised without D1.
- */
-export function parsePriceRules(
-  value: PriceRuleRequest[] | null | undefined
-): ParsedRule[] {
-  if (value === undefined || value === null) {
-    return [];
-  }
-  if (!Array.isArray(value)) {
-    throw new CommerceError("invalid_data", "rules must be an array");
-  }
-
-  return value.map((item, index) => {
-    assertRequestObject(item, `rules[${index}]`);
-    const attribute = requiredString(item, "attribute", { maxLength: 100 });
-    assertSupportedRuleAttribute(attribute);
-    const operator = optionalEnum(item, "operator", PRICE_RULE_OPERATORS) ?? "eq";
-    const priority = parseOptionalInteger(item, "priority") ?? 0;
-
-    return {
-      attribute,
-      value: requiredString(item, "value", { maxLength: 200 }),
-      operator,
-      priority,
-    };
-  });
-}
-
-/**
- * Validates a price-list create/update `rules` payload. Exported so the
- * write-time attribute rejection can be exercised without D1.
- */
-export function parsePriceListRules(
-  value:
-    | PriceListRuleRequest[]
-    | PriceListRulesObjectRequest
-    | null
-    | undefined
-): ParsedPriceListRule[] {
-  if (value === undefined || value === null) {
-    return [];
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item, index) => {
-      assertRequestObject(item, `rules[${index}]`);
-      const attribute = requiredString(item, "attribute", { maxLength: 100 });
-      assertSupportedRuleAttribute(attribute);
-      const raw = item.value;
-      const values = Array.isArray(raw)
-        ? raw.map((entry, entryIndex) => {
-            if (typeof entry !== "string" || entry.trim() === "") {
-              throw new CommerceError(
-                "invalid_data",
-                `rules[${index}].value[${entryIndex}] must be a non-empty string`
-              );
-            }
-            return entry.trim();
-          })
-        : [requiredString(item, "value", { maxLength: 200 })];
-
-      return { attribute, value: values };
-    });
-  }
-
-  assertRequestObject(value, "rules");
-  const object = value;
-  const parsed: ParsedPriceListRule[] = [];
-
-  for (const attribute of Object.keys(object)) {
-    assertSupportedRuleAttribute(attribute);
-    const raw = priceListRuleObjectValue(object, attribute);
-    if (typeof raw === "string") {
-      parsed.push({ attribute, value: [raw] });
-      continue;
-    }
-    if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
-      throw new CommerceError(
-        "invalid_data",
-        `rules.${attribute} must be a string or an array of strings`
-      );
-    }
-    parsed.push({ attribute, value: raw });
-  }
-
-  return parsed;
-}
-
-function priceListRuleObjectValue(
-  object: PriceListRulesObjectRequest,
-  attribute: string
-): string | string[] | undefined {
-  switch (attribute) {
-    case "region.id":
-      return object["region.id"];
-    case "currency_code":
-      return object.currency_code;
-    case "customer.id":
-      return object["customer.id"];
-    case "customer.groups.id":
-      return object["customer.groups.id"];
-    default:
-      return undefined;
-  }
 }

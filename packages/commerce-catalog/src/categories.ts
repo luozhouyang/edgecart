@@ -18,17 +18,15 @@ import {
   newId,
   mergeMetadata,
   slugify,
-  optionalBoolean,
-  optionalMetadata,
-  optionalNumber,
-  optionalString,
-  requiredString,
   toProductCategoryDTO,
   productCategory,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
-import type { Metadata, ProductCategoryDTO, CreateCategoryRequest, UpdateCategoryRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { ProductCategoryDTO } from "@edgecart/contract";
+import type {
+  CreateCategoryInput,
+  UpdateCategoryInput,
+} from "@edgecart/api-schemas";
 
 export interface CategoryListResult {
   categories: ProductCategoryDTO[];
@@ -132,9 +130,8 @@ export async function getCategoryById(
 export async function createCategoryForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateCategoryRequest
+  input: CreateCategoryInput
 ): Promise<ProductCategoryDTO> {
-  const input = parseCreateCategoryInput(body);
   const handle = await resolveCategoryHandle(
     db,
     storeId,
@@ -183,10 +180,9 @@ export async function updateCategoryForStore(
   db: CommerceDatabase,
   storeId: string,
   categoryId: string,
-  body: UpdateCategoryRequest
+  input: UpdateCategoryInput
 ): Promise<ProductCategoryDTO> {
   const current = await getCategoryById(db, storeId, categoryId);
-  const input = parseUpdateCategoryInput(body);
 
   if (input.handle && input.handle !== current.handle) {
     const [existing] = await db
@@ -416,126 +412,5 @@ async function resolveCategoryHandle(
     handle = `${handle}-${newId("c").slice(-6).toLowerCase()}`;
   }
 
-  return handle;
-}
-
-/** API body of `POST /categories`. All fields are untrusted and optional. */
-/** API body of `POST /categories/:id`. All fields are untrusted and optional. */
-interface CreateCategoryInput {
-  name: string;
-  handle?: string;
-  description?: string;
-  parentId?: string;
-  isActive: boolean;
-  isInternal: boolean;
-  rank: number;
-  externalId?: string;
-  metadata?: Metadata;
-}
-
-interface UpdateCategoryInput {
-  name?: string;
-  handle?: string;
-  description?: string | null;
-  parentId?: string | null;
-  isActive?: boolean;
-  isInternal?: boolean;
-  rank?: number;
-  externalId?: string | null;
-  metadata?: Metadata;
-}
-
-function parseCreateCategoryInput(
-  input: CreateCategoryRequest
-): CreateCategoryInput {
-  assertRequestObject(input);
-  const name = requiredString(input, "name", { maxLength: 200 });
-  const handle = normalizeHandle(
-    optionalString(input, "handle", { maxLength: 80 })
-  );
-  const description = optionalString(input, "description");
-  const parentId = optionalString(input, "parent_category_id", {
-    maxLength: 64,
-  });
-  const externalId = optionalString(input, "external_id", { maxLength: 100 });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    name,
-    ...(handle !== undefined ? { handle } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(parentId !== undefined ? { parentId } : {}),
-    isActive: optionalBoolean(input, "is_active") ?? true,
-    isInternal: optionalBoolean(input, "is_internal") ?? false,
-    rank: optionalNumber(input, "rank") ?? 0,
-    ...(externalId !== undefined ? { externalId } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseUpdateCategoryInput(
-  input: UpdateCategoryRequest
-): UpdateCategoryInput {
-  assertRequestObject(input);
-  const result: UpdateCategoryInput = {};
-
-  const name = optionalString(input, "name", { maxLength: 200 });
-  if (name !== undefined && name === "") {
-    throw new CommerceError("invalid_data", "name must be a non-empty string");
-  }
-  if (name !== undefined) result.name = name;
-
-  const handle = normalizeHandle(
-    optionalString(input, "handle", { maxLength: 80 })
-  );
-  if (handle !== undefined) result.handle = handle;
-
-  if (input.description !== undefined) {
-    result.description =
-      input.description === null || input.description === ""
-        ? null
-        : (optionalString(input, "description") ?? null);
-  }
-
-  if (input.parent_category_id !== undefined) {
-    result.parentId =
-      input.parent_category_id === null || input.parent_category_id === ""
-        ? null
-        : (optionalString(input, "parent_category_id", { maxLength: 64 }) ??
-          null);
-  }
-
-  if (input.is_active !== undefined)
-    result.isActive = optionalBoolean(input, "is_active");
-  if (input.is_internal !== undefined)
-    result.isInternal = optionalBoolean(input, "is_internal");
-  if (input.rank !== undefined) result.rank = optionalNumber(input, "rank");
-
-  if (input.external_id !== undefined) {
-    result.externalId =
-      input.external_id === null || input.external_id === ""
-        ? null
-        : (optionalString(input, "external_id", { maxLength: 100 }) ?? null);
-  }
-
-  if (input.metadata !== undefined) {
-    const metadata = optionalMetadata(input, "metadata");
-    if (metadata !== undefined) result.metadata = metadata;
-  }
-
-  return result;
-}
-
-function normalizeHandle(value: string | undefined): string | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  const handle = slugify(value);
-  if (!handle) {
-    throw new CommerceError(
-      "invalid_data",
-      "handle must contain at least one letter or number"
-    );
-  }
   return handle;
 }

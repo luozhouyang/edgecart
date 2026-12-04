@@ -8,14 +8,13 @@ import {
   inChunks,
   serviceZone,
   toShippingOptionDTO,
-  requiredString,
-  optionalString,
-  optionalEnum,
-  optionalMetadata,
-  optionalNumber,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams, ShippingOptionPriceRow } from "@edgecart/commerce-core";
-import type { ShippingOptionDTO, GeoZone, Metadata, ShippingOptionData, CalculatedShippingPriceDTO, ShippingOptionPriceRequest, ShippingOptionRequest } from "@edgecart/contract";
+import type { ShippingOptionDTO, GeoZone, CalculatedShippingPriceDTO } from "@edgecart/contract";
+import type {
+  CreateShippingOptionInput,
+  UpdateShippingOptionInput,
+} from "@edgecart/api-schemas";
 import { eq, isNull, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -37,8 +36,6 @@ export interface ShippingOptionFilters {
   providerId?: string;
 }
 
-/** One `prices[]` entry as accepted by the shipping option API. */
-/** Raw body read by the shipping option create/update endpoints. */
 // ---------------------------------------------------------------------------
 // shipping options
 // ---------------------------------------------------------------------------
@@ -46,12 +43,8 @@ export interface ShippingOptionFilters {
 export async function createShippingOptionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: ShippingOptionRequest
+  input: CreateShippingOptionInput
 ): Promise<ShippingOptionDTO> {
-  const input = parseShippingOptionInput(body, true);
-  if (input.name === undefined) {
-    throw new CommerceError("invalid_data", "name is required");
-  }
   await assertShippingOptionReferences(db, storeId, input);
 
   const id = newId(ID_PREFIX.shippingOption);
@@ -168,10 +161,9 @@ export async function updateShippingOptionForStore(
   db: CommerceDatabase,
   storeId: string,
   id: string,
-  body: ShippingOptionRequest
+  input: UpdateShippingOptionInput
 ): Promise<ShippingOptionDTO> {
   const existing = await getShippingOptionRow(db, storeId, id);
-  const input = parseShippingOptionInput(body, false);
   await assertShippingOptionReferences(db, storeId, input);
 
   const statements: BatchItem<"sqlite">[] = [
@@ -479,98 +471,3 @@ async function assertShippingOptionReferences(
   }
 }
 
-function parseShippingOptionInput(
-  input: ShippingOptionRequest,
-  requireName: boolean
-): {
-  name?: string;
-  priceType?: "flat" | "calculated";
-  data?: ShippingOptionData;
-  serviceZoneId?: string;
-  shippingProfileId?: string;
-  providerId?: string;
-  shippingOptionTypeId?: string;
-  metadata?: Metadata;
-  prices?: { currencyCode: string; regionId?: string; amount: number }[];
-} {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  const name = requireName
-    ? requiredString(input, "name", { maxLength: 120 })
-    : optionalString(input, "name", { maxLength: 120 });
-  const priceType = optionalEnum(input, "price_type", [
-    "flat",
-    "calculated",
-  ] as const);
-  let data: ShippingOptionData | undefined;
-  if (input.data !== undefined) {
-    if (
-      typeof input.data !== "object" ||
-      input.data === null ||
-      Array.isArray(input.data)
-    ) {
-      throw new CommerceError("invalid_data", "data must be an object");
-    }
-    data = input.data;
-  }
-  const serviceZoneId = optionalString(input, "service_zone_id", {
-    maxLength: 64,
-  });
-  const shippingProfileId = optionalString(input, "shipping_profile_id", {
-    maxLength: 64,
-  });
-  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
-  const shippingOptionTypeId = optionalString(
-    input,
-    "shipping_option_type_id",
-    { maxLength: 64 }
-  );
-  const metadata = optionalMetadata(input, "metadata");
-
-  let prices:
-    | { currencyCode: string; regionId?: string; amount: number }[]
-    | undefined;
-  if (input.prices !== undefined) {
-    if (!Array.isArray(input.prices)) {
-      throw new CommerceError("invalid_data", "prices must be an array");
-    }
-    prices = input.prices.map((price, index) => {
-      if (
-        typeof price !== "object" ||
-        price === null ||
-        Array.isArray(price)
-      ) {
-        throw new CommerceError(
-          "invalid_data",
-          `prices[${index}] must be an object`
-        );
-      }
-      const amount = optionalNumber(price, "amount");
-      if (amount === undefined || !Number.isInteger(amount) || amount < 0) {
-        throw new CommerceError(
-          "invalid_data",
-          `prices[${index}].amount must be a non-negative integer in minor units`
-        );
-      }
-      const regionId = optionalString(price, "region_id", { maxLength: 64 });
-      return {
-        currencyCode: requiredString(price, "currency_code", { maxLength: 3 }),
-        ...(regionId !== undefined ? { regionId } : {}),
-        amount,
-      };
-    });
-  }
-
-  return {
-    ...(name !== undefined ? { name } : {}),
-    ...(priceType !== undefined ? { priceType } : {}),
-    ...(data !== undefined ? { data } : {}),
-    ...(serviceZoneId !== undefined ? { serviceZoneId } : {}),
-    ...(shippingProfileId !== undefined ? { shippingProfileId } : {}),
-    ...(providerId !== undefined ? { providerId } : {}),
-    ...(shippingOptionTypeId !== undefined ? { shippingOptionTypeId } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-    ...(prices !== undefined ? { prices } : {}),
-  };
-}

@@ -7,15 +7,15 @@ import {
   newId,
   mergeMetadata,
   slugify,
-  optionalMetadata,
-  optionalString,
-  requiredString,
   toProductCollectionDTO,
   productCollection,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
-import type { Metadata, ProductCollectionDTO, CreateCollectionRequest, UpdateCollectionRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { ProductCollectionDTO } from "@edgecart/contract";
+import type {
+  CreateCollectionInput,
+  UpdateCollectionInput,
+} from "@edgecart/api-schemas";
 
 export interface CollectionListResult {
   collections: ProductCollectionDTO[];
@@ -108,10 +108,9 @@ export async function getCollectionById(
 export async function createCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateCollectionRequest
+  input: CreateCollectionInput
 ): Promise<ProductCollectionDTO> {
-  const { title, handle: requestedHandle, externalId, metadata } =
-    parseCreateCollectionInput(body);
+  const { title, handle: requestedHandle, externalId, metadata } = input;
   const handle = await resolveCollectionHandle(
     db,
     storeId,
@@ -146,10 +145,9 @@ export async function updateCollectionForStore(
   db: CommerceDatabase,
   storeId: string,
   collectionId: string,
-  body: UpdateCollectionRequest
+  input: UpdateCollectionInput
 ): Promise<ProductCollectionDTO> {
   const current = await getCollectionById(db, storeId, collectionId);
-  const input = parseUpdateCollectionInput(body);
 
   if (input.handle && input.handle !== current.handle) {
     const [existing] = await db
@@ -257,88 +255,5 @@ async function resolveCollectionHandle(
     handle = `${handle}-${newId("col").slice(-6).toLowerCase()}`;
   }
 
-  return handle;
-}
-
-/** API body of `POST /collections`. All fields are untrusted and optional. */
-/** API body of `POST /collections/:id`. All fields are untrusted and optional. */
-function parseCreateCollectionInput(input: CreateCollectionRequest): {
-  title: string;
-  handle?: string;
-  externalId?: string;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const title = requiredString(input, "title", { maxLength: 200 });
-  const handle = normalizeHandle(
-    optionalString(input, "handle", { maxLength: 80 })
-  );
-  const externalId = optionalString(input, "external_id", { maxLength: 100 });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    title,
-    ...(handle !== undefined ? { handle } : {}),
-    ...(externalId !== undefined ? { externalId } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseUpdateCollectionInput(input: UpdateCollectionRequest): {
-  title?: string;
-  handle?: string;
-  externalId?: string | null;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const result: {
-    title?: string;
-    handle?: string;
-    externalId?: string | null;
-    metadata?: Metadata;
-  } = {};
-
-  const title = optionalString(input, "title", { maxLength: 200 });
-  if (title !== undefined) {
-    if (title === "") {
-      throw new CommerceError(
-        "invalid_data",
-        "title must be a non-empty string"
-      );
-    }
-    result.title = title;
-  }
-
-  const handle = normalizeHandle(
-    optionalString(input, "handle", { maxLength: 80 })
-  );
-  if (handle !== undefined) result.handle = handle;
-
-  if (input.external_id !== undefined) {
-    result.externalId =
-      input.external_id === null || input.external_id === ""
-        ? null
-        : (optionalString(input, "external_id", { maxLength: 100 }) ?? null);
-  }
-
-  if (input.metadata !== undefined) {
-    const metadata = optionalMetadata(input, "metadata");
-    if (metadata !== undefined) result.metadata = metadata;
-  }
-
-  return result;
-}
-
-function normalizeHandle(value: string | undefined): string | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  const handle = slugify(value);
-  if (!handle) {
-    throw new CommerceError(
-      "invalid_data",
-      "handle must contain at least one letter or number"
-    );
-  }
   return handle;
 }

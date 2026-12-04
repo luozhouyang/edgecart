@@ -1,12 +1,6 @@
-import {
-  orderItem,
-  orderLineItem,
-  order,
-  inventoryLevel,
-  reservationItem,
-  CommerceError,
-} from "@edgecart/commerce-core";
-import type { CommerceDatabase, OrderFulfillmentStatus } from "@edgecart/commerce-core";
+import { orderItem, orderLineItem, order, inventoryLevel, reservationItem, CommerceError } from "@edgecart/commerce-core";
+import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type { OrderFulfillmentStatus } from "@edgecart/contract";
 import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, isNull } from "drizzle-orm";
 

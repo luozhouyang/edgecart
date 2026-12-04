@@ -18,43 +18,23 @@ import {
   newId,
   getIso3166Country,
   mergeMetadata,
-  optionalBoolean,
-  optionalMetadata,
-  optionalString,
-  optionalStringArray,
-  requiredString,
   toRegionDTO,
   region,
   regionCountry,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
 import type { ListParams, Iso3166Country, CommerceDatabase, RegionCountryRow } from "@edgecart/commerce-core";
-import type { Metadata, RegionDTO, CreateRegionRequest, UpdateRegionRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { RegionDTO } from "@edgecart/contract";
+import type {
+  CreateRegionInput,
+  UpdateRegionInput,
+} from "@edgecart/api-schemas";
 
 export interface RegionListResult {
   regions: RegionDTO[];
   count: number;
 }
 
-export interface CreateRegionInput {
-  name: string;
-  currency_code: string;
-  automatic_taxes: boolean;
-  countries: string[];
-  metadata?: Metadata;
-}
-
-export interface UpdateRegionInput {
-  name?: string;
-  currency_code?: string;
-  automatic_taxes?: boolean;
-  countries?: string[];
-  metadata?: Metadata;
-}
-
-/** Raw region create payload; untrusted, so every field is optional. */
-/** Raw region update payload; untrusted, so every field is optional. */
 export async function listRegionsForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -130,11 +110,10 @@ export async function getRegionById(
 export async function createRegionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateRegionRequest
+  input: CreateRegionInput
 ): Promise<RegionDTO> {
-  const input = parseCreateRegionInput(body);
-  const currencyCode = await assertCurrencyExists(db, input.currency_code);
-  const countries = resolveCountries(normalizeCountries(input.countries));
+  const currencyCode = await assertCurrencyExists(db, input.currencyCode);
+  const countries = resolveCountries(input.countries);
 
   const regionId = newId(ID_PREFIX.region);
 
@@ -146,7 +125,7 @@ export async function createRegionForStore(
         storeId,
         name: input.name,
         currencyCode,
-        automaticTaxes: input.automatic_taxes,
+        automaticTaxes: input.automaticTaxes,
         metadata: input.metadata ?? null,
       }),
       ...countries.map((country) =>
@@ -185,22 +164,21 @@ export async function updateRegionForStore(
   db: CommerceDatabase,
   storeId: string,
   regionId: string,
-  body: UpdateRegionRequest
+  input: UpdateRegionInput
 ): Promise<RegionDTO> {
-  const input = parseUpdateRegionInput(body);
   const current = await getRegionById(db, storeId, regionId);
 
   const currencyCode =
-    input.currency_code !== undefined
-      ? await assertCurrencyExists(db, input.currency_code)
+    input.currencyCode !== undefined
+      ? await assertCurrencyExists(db, input.currencyCode)
       : undefined;
 
   const patch: Partial<typeof region.$inferInsert> = {};
 
   if (input.name !== undefined) patch.name = input.name;
   if (currencyCode !== undefined) patch.currencyCode = currencyCode;
-  if (input.automatic_taxes !== undefined) {
-    patch.automaticTaxes = input.automatic_taxes;
+  if (input.automaticTaxes !== undefined) {
+    patch.automaticTaxes = input.automaticTaxes;
   }
   if (input.metadata !== undefined) {
     patch.metadata = mergeMetadata(current.metadata, input.metadata);
@@ -208,7 +186,7 @@ export async function updateRegionForStore(
 
   const countries =
     input.countries !== undefined
-      ? resolveCountries(normalizeCountries(input.countries))
+      ? resolveCountries(input.countries)
       : undefined;
 
   const statements: BatchItem<"sqlite">[] = [];
@@ -311,69 +289,6 @@ export async function deleteRegionForStore(
   ]);
 
   return regionId;
-}
-
-export function parseCreateRegionInput(input: CreateRegionRequest): CreateRegionInput {
-  assertRequestObject(input);
-  const name = requiredString(input, "name", { maxLength: 120 });
-  const currencyCode = requiredString(input, "currency_code", {
-    maxLength: 3,
-  }).toLowerCase();
-  const automaticTaxes = optionalBoolean(input, "automatic_taxes") ?? true;
-  const countries = optionalStringArray(input, "countries") ?? [];
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    name,
-    currency_code: currencyCode,
-    automatic_taxes: automaticTaxes,
-    countries,
-    ...(metadata ? { metadata } : {}),
-  };
-}
-
-export function parseUpdateRegionInput(input: UpdateRegionRequest): UpdateRegionInput {
-  assertRequestObject(input);
-  const name = optionalString(input, "name", { maxLength: 120 });
-  if (name !== undefined && name === "") {
-    throw new CommerceError("invalid_data", "name must be a non-empty string");
-  }
-
-  const currencyCode = optionalString(input, "currency_code", {
-    maxLength: 3,
-  });
-  const automaticTaxes = optionalBoolean(input, "automatic_taxes");
-  const countries = optionalStringArray(input, "countries");
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    ...(name !== undefined ? { name } : {}),
-    ...(currencyCode !== undefined
-      ? { currency_code: currencyCode.toLowerCase() }
-      : {}),
-    ...(automaticTaxes !== undefined
-      ? { automatic_taxes: automaticTaxes }
-      : {}),
-    ...(countries !== undefined ? { countries } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function normalizeCountries(countries: string[]): string[] {
-  const normalized = new Set<string>();
-  for (const country of countries) {
-    // Medusa stores region country codes lowercase; the dictionary lookup
-    // normalizes back to uppercase.
-    const iso2 = country.trim().toLowerCase();
-    if (!/^[a-z]{2}$/.test(iso2)) {
-      throw new CommerceError(
-        "invalid_data",
-        `Invalid country code: ${country}. Expected ISO 3166-1 alpha-2`
-      );
-    }
-    normalized.add(iso2);
-  }
-  return [...normalized];
 }
 
 function resolveCountries(countries: string[]): Iso3166Country[] {

@@ -1,17 +1,11 @@
-import {
-  CommerceError,
-  newId,
-  ID_PREFIX,
-  orderChange,
-  orderExchange,
-  orderExchangeItem,
-  orderChangeAction,
-  inChunks,
-  toOrderExchangeDTO,
-  requiredString,
-} from "@edgecart/commerce-core";
-import type { CommerceDatabase, ExchangeItemType, ReturnStatus, PaymentProviderOptions } from "@edgecart/commerce-core";
-import type { Metadata, OrderExchangeDTO, ChangeItemRequest, ReceiveItemRequest, AdditionalItemRequest, CreateExchangeRequest, ReceiveExchangeRequest, RefundExchangeRequest } from "@edgecart/contract";
+import { CommerceError, newId, ID_PREFIX, orderChange, orderExchange, orderExchangeItem, orderChangeAction, inChunks, toOrderExchangeDTO } from "@edgecart/commerce-core";
+import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
+import type { ExchangeItemType, OrderExchangeDTO, ReturnStatus } from "@edgecart/contract";
+import type {
+  CreateExchangeInput,
+  ReceiveExchangeInput,
+  RefundExchangeInput,
+} from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
@@ -20,26 +14,11 @@ import { loadReceiveContext, enqueueReceivedUnitStatements } from "./_receive";
 import {
   getOrderRow,
   validateReturnableItems,
-  parseChangeItemsInput,
-  metadataOf,
   assertChangeConfirmed,
-  parseReceiveInput,
   loadOrderLinesByIds,
-  parseRefundAmount,
-  parseRefundPaymentId,
-  parseRefundIdempotencyKey,
+  assertRefundableAmount,
   assertPaymentBelongsToOrder,
-  parsePositiveInt,
 } from "./_shared";
-
-/** One `additional_items[]` entry as accepted by the exchange API. */
-/** Raw body of `POST /orders/:id/exchanges`. */
-/** Raw body of `POST /exchanges/:id/receive`. */
-/** Raw body of `POST /exchanges/:id/refund`. */
-interface AdditionalItemInput {
-  variantId: string;
-  quantity: number;
-}
 
 // ---------------------------------------------------------------------------
 // exchanges
@@ -49,7 +28,7 @@ export async function createExchangeForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  body: CreateExchangeRequest,
+  input: CreateExchangeInput,
   actorId?: string
 ): Promise<OrderExchangeDTO> {
   const orderRow = await getOrderRow(db, storeId, orderId);
@@ -61,16 +40,9 @@ export async function createExchangeForStore(
     db,
     storeId,
     orderRow.id,
-    parseChangeItemsInput(body, "return_items").items
+    input.returnItems
   );
-  const additionalItems = parseAdditionalItems(body);
-
-  if (returnItems.length === 0 && additionalItems.length === 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "return_items or additional_items is required"
-    );
-  }
+  const additionalItems = input.additionalItems ?? [];
 
   const exchangeId = newId(ID_PREFIX.orderExchange);
   const changeId = newId(ID_PREFIX.orderChange);
@@ -85,7 +57,7 @@ export async function createExchangeForStore(
       version: orderRow.version + 1,
       requestedBy: actorId ?? null,
       requestedAt: now,
-      metadata: metadataOf(body),
+      metadata: input.metadata ?? null,
     }),
     db.insert(orderExchange).values({
       id: exchangeId,
@@ -93,7 +65,7 @@ export async function createExchangeForStore(
       orderId,
       orderChangeId: changeId,
       status: "requested",
-      metadata: metadataOf(body),
+      metadata: input.metadata ?? null,
     }),
   ];
 
@@ -221,7 +193,7 @@ export async function receiveExchangeForStore(
   db: CommerceDatabase,
   storeId: string,
   exchangeId: string,
-  body: ReceiveExchangeRequest
+  body: ReceiveExchangeInput
 ): Promise<OrderExchangeDTO> {
   const [exchangeRow] = await db
     .select()
@@ -242,7 +214,7 @@ export async function receiveExchangeForStore(
   }
   await assertChangeConfirmed(db, storeId, exchangeRow.orderChangeId);
 
-  const input = parseReceiveInput(body);
+  const input = body.items;
   const exchangeItems = await db
     .select()
     .from(orderExchangeItem)
@@ -362,7 +334,7 @@ export async function refundExchangeForStore(
   db: CommerceDatabase,
   storeId: string,
   exchangeId: string,
-  body: RefundExchangeRequest,
+  body: RefundExchangeInput,
   options: PaymentProviderOptions = {}
 ): Promise<OrderExchangeDTO> {
   const [exchangeRow] = await db
@@ -411,16 +383,12 @@ export async function refundExchangeForStore(
     return sum + (line?.unitPrice ?? 0) * item.receivedQuantity;
   }, 0);
 
-  const amount = parseRefundAmount(
-    body,
-    maxRefundable,
-    exchangeRow.refundAmount
-  );
-  const paymentId = parseRefundPaymentId(body);
-  const idempotencyKey =
-    parseRefundIdempotencyKey(body) ?? `exchange:${exchangeId}`;
+  const amount = body.amount;
+  assertRefundableAmount(amount, maxRefundable, exchangeRow.refundAmount);
+  const paymentId = body.paymentId;
+  const idempotencyKey = body.idempotencyKey ?? `exchange:${exchangeId}`;
   const metadata = {
-    ...(metadataOf(body) ?? {}),
+    ...(body.metadata ?? {}),
     exchange_id: exchangeId,
   };
 
@@ -438,7 +406,7 @@ export async function refundExchangeForStore(
       paymentId,
       {
         amount,
-        idempotency_key: idempotencyKey,
+        idempotencyKey,
         metadata,
       },
       {
@@ -479,36 +447,3 @@ export async function refundExchangeForStore(
   return await getExchangeForStore(db, storeId, exchangeId);
 }
 
-function parseAdditionalItems(
-  body: CreateExchangeRequest
-): AdditionalItemInput[] {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new CommerceError("invalid_data", "body must be an object");
-  }
-  if (body.additional_items === undefined) {
-    return [];
-  }
-  if (!Array.isArray(body.additional_items)) {
-    throw new CommerceError(
-      "invalid_data",
-      "additional_items must be an array"
-    );
-  }
-
-  return body.additional_items.map((item, index) => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new CommerceError(
-        "invalid_data",
-        `additional_items[${index}] must be an object`
-      );
-    }
-    return {
-      variantId: requiredString(item, "variant_id", { maxLength: 64 }),
-      quantity: parsePositiveInt(
-        item,
-        "quantity",
-        `additional_items[${index}]`
-      ),
-    };
-  });
-}

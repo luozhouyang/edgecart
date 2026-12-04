@@ -7,63 +7,22 @@ import {
   ID_PREFIX,
   newId,
   mergeMetadata,
-  optionalMetadata,
-  optionalString,
   toCustomerGroupDTO,
   customer,
   customerGroup,
   customerGroupCustomer,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase, CustomerGroupRow } from "@edgecart/commerce-core";
-import type { Metadata, CustomerGroupDTO, CreateCustomerGroupRequest, UpdateCustomerGroupRequest, UpdateCustomerGroupMembersRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { CustomerGroupDTO } from "@edgecart/contract";
+import type {
+  CreateCustomerGroupInput,
+  UpdateCustomerGroupInput,
+  UpdateCustomerGroupMembersInput,
+} from "@edgecart/api-schemas";
 
 export interface CustomerGroupListResult {
   customerGroups: CustomerGroupDTO[];
   count: number;
-}
-
-/** Raw customer group create payload; untrusted, so every field is optional. */
-/** Raw customer group update payload; untrusted, so every field is optional. */
-/** Raw membership update payload; untrusted, so every field is optional. */
-function parseGroupName(
-  input: CreateCustomerGroupRequest | UpdateCustomerGroupRequest
-): string {
-  const name = optionalString(input, "name", { maxLength: 120 });
-  if (name === undefined || !name.trim()) {
-    throw new CommerceError("invalid_data", "name is required");
-  }
-  return name;
-}
-
-function parseCustomerIds(
-  value: string[] | undefined,
-  field: string
-): string[] {
-  if (value === undefined) {
-    return [];
-  }
-  if (!Array.isArray(value)) {
-    throw new CommerceError("invalid_data", `${field} must be an array`);
-  }
-  if (value.length > 200) {
-    throw new CommerceError(
-      "invalid_data",
-      `${field} cannot contain more than 200 ids`
-    );
-  }
-
-  const ids = value.map((entry) => {
-    if (typeof entry !== "string" || entry.length === 0) {
-      throw new CommerceError(
-        "invalid_data",
-        `${field} must contain non-empty strings`
-      );
-    }
-    return entry;
-  });
-
-  return Array.from(new Set(ids));
 }
 
 async function getCustomerGroupRow(
@@ -188,16 +147,15 @@ export async function getCustomerGroupForStore(
 export async function createCustomerGroupForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateCustomerGroupRequest
+  input: CreateCustomerGroupInput
 ): Promise<CustomerGroupDTO> {
-  assertRequestObject(body);
   const groupId = newId(ID_PREFIX.customerGroup);
 
   await db.insert(customerGroup).values({
     id: groupId,
     storeId,
-    name: parseGroupName(body),
-    metadata: optionalMetadata(body, "metadata") ?? null,
+    name: input.name,
+    metadata: input.metadata ?? null,
   });
 
   return await getCustomerGroupForStore(db, storeId, groupId);
@@ -207,20 +165,16 @@ export async function updateCustomerGroupForStore(
   db: CommerceDatabase,
   storeId: string,
   groupId: string,
-  body: UpdateCustomerGroupRequest
+  input: UpdateCustomerGroupInput
 ): Promise<CustomerGroupDTO> {
   const row = await getCustomerGroupRow(db, storeId, groupId);
-  assertRequestObject(body);
 
   const set: Partial<typeof customerGroup.$inferInsert> = {};
-  if (body.name !== undefined) {
-    set.name = parseGroupName(body);
+  if (input.name !== undefined) {
+    set.name = input.name;
   }
-  if (body.metadata !== undefined) {
-    set.metadata = mergeMetadata(
-      row.metadata,
-      optionalMetadata(body, "metadata") ?? null
-    );
+  if (input.metadata !== undefined) {
+    set.metadata = mergeMetadata(row.metadata, input.metadata);
   }
 
   if (Object.keys(set).length > 0) {
@@ -299,12 +253,11 @@ export async function updateCustomerGroupMembersForStore(
   db: CommerceDatabase,
   storeId: string,
   groupId: string,
-  body: UpdateCustomerGroupMembersRequest
+  input: UpdateCustomerGroupMembersInput
 ): Promise<CustomerGroupDTO> {
   await getCustomerGroupRow(db, storeId, groupId);
-  assertRequestObject(body);
-  const add = parseCustomerIds(body.add, "add");
-  const remove = parseCustomerIds(body.remove, "remove");
+  const add = input.add;
+  const remove = input.remove;
 
   await assertCustomersBelongToStore(db, storeId, add);
 

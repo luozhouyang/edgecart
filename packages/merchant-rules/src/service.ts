@@ -1,8 +1,11 @@
 import { CommerceError, ID_PREFIX, isUniqueViolation, merchantRuleSet, newId, pluginAuditLog, toMerchantRuleSetDTO, type CommerceDatabase } from "@edgecart/commerce-core";
 import type { AuditData, CartDTO, MerchantRuleSetDTO } from "@edgecart/contract";
+import type {
+  CreateMerchantRuleSetInput,
+  SimulateMerchantRulesInput,
+} from "@edgecart/api-schemas";
 import { and, desc, eq, max, ne, sql } from "drizzle-orm";
-import { evaluateMerchantRules, parseMerchantRuleList, type MerchantRuleEvaluation } from "./dsl";
-import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
+import { evaluateMerchantRules, type MerchantRuleEvaluation } from "./dsl";
 
 /** Control-plane audit; merchant pricing changes are attributable. */
 async function recordRuleAudit(
@@ -105,8 +108,9 @@ export async function getMerchantRuleSet(
 }
 
 /**
- * Creates the next draft version. The rules are parsed before insert so a
- * malformed document can never become an active rule set by accident.
+ * Creates the next draft version from an already validated rule document.
+ * The caller (`@edgecart/api-schemas`) owns request validation, so malformed
+ * input cannot reach this function.
  *
  * `version` has a unique `(store_id, version)` index; two concurrent creates
  * may compute the same version, so the loser recomputes once and retries.
@@ -114,11 +118,9 @@ export async function getMerchantRuleSet(
 export async function createMerchantRuleSet(
   db: CommerceDatabase,
   storeId: string,
-  rules: MerchantRuleDocumentInput | MerchantRuleInput[],
+  input: CreateMerchantRuleSetInput,
   actorId?: string | null
 ): Promise<MerchantRuleSetDTO> {
-  const parsed = parseMerchantRuleList(rules);
-
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const version = await nextVersion(db, storeId);
     const id = newId(ID_PREFIX.merchantRuleSet);
@@ -128,7 +130,7 @@ export async function createMerchantRuleSet(
         storeId,
         version,
         status: "draft",
-        rules: parsed,
+        rules: input.rules,
         createdBy: actorId ?? null,
       });
       const created = toMerchantRuleSetDTO(
@@ -174,9 +176,6 @@ export async function activateMerchantRuleSet(
       `Only draft merchant rule sets can be activated (${target.status})`
     );
   }
-  // Revalidate stored content: activation must never publish a document that
-  // could not be evaluated at checkout.
-  parseMerchantRuleList(target.rules);
 
   const now = new Date();
   await db.batch([
@@ -280,13 +279,19 @@ export async function archiveMerchantRuleSet(
 }
 
 /**
- * Validates and evaluates a candidate rule set without touching the database.
- * Used by the admin simulator, which then applies the adjustments through the
- * same host validator as real cart reads.
+ * Evaluates an already validated simulation request without touching the
+ * database. The caller resolves `rule_set_id` to rules and loads the cart;
+ * this function only needs the inline rules collected by the request schema.
  */
 export function simulateMerchantRules(
-  rules: MerchantRuleDocumentInput | MerchantRuleInput[],
+  input: SimulateMerchantRulesInput,
   cart: CartDTO
 ): MerchantRuleEvaluation {
-  return evaluateMerchantRules(parseMerchantRuleList(rules), cart);
+  if (input.rules === undefined) {
+    throw new CommerceError(
+      "invalid_data",
+      "rules are required to simulate a rule set"
+    );
+  }
+  return evaluateMerchantRules(input.rules, cart);
 }

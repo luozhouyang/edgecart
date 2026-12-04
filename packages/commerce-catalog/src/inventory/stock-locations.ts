@@ -9,16 +9,16 @@ import {
   inventoryLevel,
   reservationItem,
   inChunks,
-  requiredString,
-  optionalMetadata,
-  optionalString,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, ListParams, StockLocationAddressRow } from "@edgecart/commerce-core";
-import type { StockLocationDTO, Metadata, StockLocationAddressRequest, CreateStockLocationRequest, UpdateStockLocationRequest } from "@edgecart/contract";
+import type { StockLocationDTO } from "@edgecart/contract";
+import type {
+  CreateStockLocationInput,
+  UpdateStockLocationInput,
+} from "@edgecart/api-schemas";
 import { eq, isNull, like, and, count, asc, desc, inArray } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import { assertRequestObject } from "../_request";
 
 export interface StockLocationListResult {
   stockLocations: StockLocationDTO[];
@@ -119,9 +119,8 @@ export async function getStockLocationById(
 export async function createStockLocationForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateStockLocationRequest
+  input: CreateStockLocationInput
 ): Promise<StockLocationDTO> {
-  const input = parseCreateStockLocationInput(body);
   const locationId = newId(ID_PREFIX.stockLocation);
   const addressId = input.address
     ? newId(ID_PREFIX.stockLocationAddress)
@@ -166,10 +165,9 @@ export async function updateStockLocationForStore(
   db: CommerceDatabase,
   storeId: string,
   locationId: string,
-  body: UpdateStockLocationRequest
+  input: UpdateStockLocationInput
 ): Promise<StockLocationDTO> {
   const current = await getStockLocationById(db, storeId, locationId);
-  const input = parseUpdateStockLocationInput(body);
 
   const set: Partial<typeof stockLocation.$inferInsert> = {};
   if (input.name !== undefined) set.name = input.name;
@@ -318,115 +316,4 @@ async function loadAddresses(
   }
 
   return result;
-}
-
-// ---------------------------------------------------------------------------
-// parsers
-// ---------------------------------------------------------------------------
-
-/** Nested `address` object on stock location create/update. */
-/** API body of `POST /stock-locations`. Untrusted fields, all optional. */
-/** API body of `POST /stock-locations/:id`. Untrusted fields, all optional. */
-interface AddressInput {
-  company?: string;
-  address1?: string;
-  address2?: string;
-  city?: string;
-  countryCode?: string;
-  province?: string;
-  postalCode?: string;
-  phone?: string;
-}
-
-interface CreateStockLocationInput {
-  name: string;
-  address?: AddressInput;
-  metadata?: Metadata;
-}
-
-interface UpdateStockLocationInput {
-  name?: string;
-  address?: AddressInput | null;
-  metadata?: Metadata;
-}
-
-function parseCreateStockLocationInput(
-  input: CreateStockLocationRequest
-): CreateStockLocationInput {
-  assertRequestObject(input);
-  const name = requiredString(input, "name", { maxLength: 200 });
-  const address = parseAddress(input.address);
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    name,
-    ...(address !== undefined ? { address } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseUpdateStockLocationInput(
-  input: UpdateStockLocationRequest
-): UpdateStockLocationInput {
-  assertRequestObject(input);
-  const result: UpdateStockLocationInput = {};
-
-  const name = optionalString(input, "name", { maxLength: 200 });
-  if (name !== undefined) {
-    if (name === "") {
-      throw new CommerceError(
-        "invalid_data",
-        "name must be a non-empty string"
-      );
-    }
-    result.name = name;
-  }
-
-  if (input.address !== undefined) {
-    result.address =
-      input.address === null ? null : (parseAddress(input.address) ?? {});
-  }
-
-  if (input.metadata !== undefined) {
-    const metadata = optionalMetadata(input, "metadata");
-    if (metadata !== undefined) result.metadata = metadata;
-  }
-
-  return result;
-}
-
-function parseAddress(
-  value: StockLocationAddressRequest | null | undefined
-): AddressInput | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  assertRequestObject(value, "address");
-  const body = value;
-  const hash: AddressInput = {};
-
-  const mappings: [
-    keyof AddressInput,
-    keyof StockLocationAddressRequest,
-    number | undefined,
-  ][] = [
-    ["company", "company", 200],
-    ["address1", "address_1", 500],
-    ["address2", "address_2", 500],
-    ["city", "city", 100],
-    ["countryCode", "country_code", 2],
-    ["province", "province", 100],
-    ["postalCode", "postal_code", 32],
-    ["phone", "phone", 32],
-  ];
-
-  for (const [key, field, maxLength] of mappings) {
-    const fieldValue = optionalString(body, field, { maxLength });
-    if (fieldValue !== undefined && fieldValue !== "") {
-      hash[key] =
-        key === "countryCode" ? fieldValue.toUpperCase() : fieldValue;
-    }
-  }
-
-  return hash;
 }

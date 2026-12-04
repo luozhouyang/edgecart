@@ -6,24 +6,19 @@ import {
   isUniqueViolation,
   ID_PREFIX,
   newId,
-  optionalBoolean,
-  optionalMetadata,
-  optionalString,
-  requiredString,
   toSalesChannelDTO,
   salesChannel,
   store,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase, SalesChannelRow } from "@edgecart/commerce-core";
-import type { Metadata, SalesChannelDTO, CreateSalesChannelRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { SalesChannelDTO } from "@edgecart/contract";
+import type { CreateSalesChannelInput } from "@edgecart/api-schemas";
 
 export interface SalesChannelListResult {
   salesChannels: SalesChannelDTO[];
   count: number;
 }
 
-/** Raw sales channel create payload; untrusted, so every field is optional. */
 export async function listSalesChannelsForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -71,9 +66,8 @@ export async function listSalesChannelsForStore(
 export async function createSalesChannelForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateSalesChannelRequest
+  input: CreateSalesChannelInput
 ): Promise<SalesChannelDTO> {
-  const input = parseCreateSalesChannelInput(body);
   const channelId = newId(ID_PREFIX.salesChannel);
 
   try {
@@ -203,23 +197,4 @@ export async function assertSalesChannelsForStore(
   }
 
   return rows;
-}
-
-function parseCreateSalesChannelInput(input: CreateSalesChannelRequest): {
-  name: string;
-  description?: string;
-  isDisabled: boolean;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const name = requiredString(input, "name", { maxLength: 200 });
-  const description = optionalString(input, "description");
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    name,
-    ...(description !== undefined ? { description } : {}),
-    isDisabled: optionalBoolean(input, "is_disabled") ?? false,
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
 }

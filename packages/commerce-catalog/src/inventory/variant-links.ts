@@ -5,13 +5,12 @@ import {
   inChunks,
   inventoryItem,
   toInventoryItemDTO,
-  requiredString,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { ProductVariantInventoryItemDTO, InventoryItemDTO, VariantInventoryLinkRequest } from "@edgecart/contract";
+import type { ProductVariantInventoryItemDTO, InventoryItemDTO } from "@edgecart/contract";
+import type { VariantInventoryLinkInput } from "@edgecart/api-schemas";
 import { and, eq, isNull, inArray } from "drizzle-orm";
-import { assertInventoryItem, loadLevelsByItemIds, parseQuantity } from "./_shared";
-import { assertRequestObject } from "../_request";
+import { assertInventoryItem, loadLevelsByItemIds } from "./_shared";
 
 // ---------------------------------------------------------------------------
 // Variant <-> inventory item links
@@ -22,10 +21,8 @@ export async function linkVariantInventoryItem(
   storeId: string,
   productId: string,
   variantId: string,
-  body: VariantInventoryLinkRequest
+  input: VariantInventoryLinkInput
 ): Promise<ProductVariantInventoryItemDTO> {
-  const input = parseVariantInventoryLinkInput(body);
-
   const [variant] = await db
     .select({ id: productVariant.id })
     .from(productVariant)
@@ -224,25 +221,4 @@ async function loadInventoryItemsByIds(
   }
 
   return result;
-}
-
-/** API body linking a variant to an inventory item. Untrusted fields. */
-interface VariantInventoryLinkInput {
-  inventoryItemId: string;
-  requiredQuantity: number;
-}
-
-function parseVariantInventoryLinkInput(
-  input: VariantInventoryLinkRequest
-): VariantInventoryLinkInput {
-  assertRequestObject(input);
-  return {
-    inventoryItemId: requiredString(input, "inventory_item_id", {
-      maxLength: 64,
-    }),
-    requiredQuantity:
-      input.required_quantity === undefined
-        ? 1
-        : (parseQuantity(input, "required_quantity", false, 1) as number),
-  };
 }

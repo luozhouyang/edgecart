@@ -16,14 +16,14 @@ import {
   ID_PREFIX,
   newId,
   appliedRowCount,
-  optionalString,
   toWebhookDeliveryDTO,
   toWebhookEndpointDTO,
   webhookDelivery,
   webhookEndpoint,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase, WebhookDeliveryRow, WebhookEndpointRow } from "@edgecart/commerce-core";
-import type { Metadata, MetadataValue, WebhookDeliveryDTO, WebhookEndpointDTO, OutboxEventDTO, WebhookDeliveryStatus, CreateWebhookEndpointRequest, UpdateWebhookEndpointRequest } from "@edgecart/contract";
+import type { Metadata, MetadataValue, WebhookDeliveryDTO, WebhookEndpointDTO, OutboxEventDTO, WebhookDeliveryStatus } from "@edgecart/contract";
+import type { CreateWebhookEndpointInput, UpdateWebhookEndpointInput } from "@edgecart/api-schemas";
 
 export const WEBHOOK_ENDPOINT_LIMIT = 50;
 export const WEBHOOK_MAX_ATTEMPTS = 5;
@@ -34,7 +34,6 @@ export const WEBHOOK_DELIVERY_RETENTION_DAYS = 30;
 export const WEBHOOK_DELIVERY_PURGE_MAX_ROWS = 500;
 const WEBHOOK_DELIVERY_PURGE_BATCH_SIZE = 100;
 const WEBHOOK_MAX_BACKOFF_MS = 60 * 60_000;
-const WEBHOOK_MAX_EVENTS = 50;
 /** Exact event names; the literal `*` is handled separately as "all". */
 const WEBHOOK_EVENT_PATTERN = /^[a-zA-Z0-9_.-]{1,100}$/;
 
@@ -51,17 +50,10 @@ export interface WebhookDeliveryListResult {
 export async function createWebhookEndpointForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateWebhookEndpointRequest
+  input: CreateWebhookEndpointInput
 ): Promise<WebhookEndpointDTO> {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new CommerceError("invalid_data", "webhook endpoint must be an object");
-  }
-  const url = parseWebhookUrl(body.url);
-  const events = parseWebhookEvents(body.events, ["*"]);
-  const description = optionalString(body, "description", {
-    maxLength: 500,
-  });
-  const active = parseActive(body.active, true);
+  const url = parseWebhookUrl(input.url);
+  const events = parseWebhookEvents(input.events);
 
   const [{ value }] = await db
     .select({ value: count() })
@@ -83,9 +75,9 @@ export async function createWebhookEndpointForStore(
       storeId,
       url,
       secret,
-      description: description ?? null,
+      description: input.description ?? null,
       events,
-      active,
+      active: input.active,
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -130,26 +122,22 @@ export async function updateWebhookEndpointForStore(
   db: CommerceDatabase,
   storeId: string,
   endpointId: string,
-  body: UpdateWebhookEndpointRequest
+  input: UpdateWebhookEndpointInput
 ): Promise<WebhookEndpointDTO> {
   const row = await getWebhookEndpointRow(db, storeId, endpointId);
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new CommerceError("invalid_data", "webhook endpoint must be an object");
-  }
   const patch: Partial<typeof webhookEndpoint.$inferInsert> = {};
 
-  if (body.url !== undefined) {
-    patch.url = parseWebhookUrl(body.url);
+  if (input.url !== undefined) {
+    patch.url = parseWebhookUrl(input.url);
   }
-  if (body.events !== undefined) {
-    patch.events = parseWebhookEvents(body.events);
+  if (input.events !== undefined) {
+    patch.events = parseWebhookEvents(input.events);
   }
-  if (body.description !== undefined) {
-    patch.description =
-      optionalString(body, "description", { maxLength: 500 }) ?? null;
+  if (input.description !== undefined) {
+    patch.description = input.description;
   }
-  if (body.active !== undefined) {
-    patch.active = parseActive(body.active);
+  if (input.active !== undefined) {
+    patch.active = input.active;
   }
 
   if (Object.keys(patch).length === 0) {
@@ -533,14 +521,14 @@ export function buildWebhookRequestBody(event: OutboxEventDTO): string {
   });
 }
 
-export function parseWebhookUrl(value: MetadataValue | undefined): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new CommerceError("invalid_data", "url is required");
-  }
+/**
+ * Security policy for webhook targets: only absolute http(s) URLs without
+ * embedded credentials and without a private/local host are deliverable.
+ * The wire shape (a bounded, non-empty string) is enforced by the request
+ * schema in `@edgecart/api-schemas`.
+ */
+export function parseWebhookUrl(value: string): string {
   const raw = value.trim();
-  if (raw.length > 2048) {
-    throw new CommerceError("invalid_data", "url is too long");
-  }
 
   let parsed: URL;
   try {
@@ -570,46 +558,16 @@ export function parseWebhookUrl(value: MetadataValue | undefined): string {
   return parsed.toString();
 }
 
-export function parseWebhookEvents(
-  value: MetadataValue | undefined,
-  fallback?: string[]
-): string[] {
-  if (value === undefined || value === null) {
-    if (fallback) {
-      return [...fallback];
-    }
-    throw new CommerceError("invalid_data", "events is required");
-  }
-  if (!Array.isArray(value)) {
-    throw new CommerceError(
-      "invalid_data",
-      "events must be an array of event types"
-    );
-  }
-  if (value.length === 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "events must contain at least one event type"
-    );
-  }
-  if (value.length > WEBHOOK_MAX_EVENTS) {
-    throw new CommerceError(
-      "invalid_data",
-      `events can contain at most ${WEBHOOK_MAX_EVENTS} entries`
-    );
-  }
-
+/**
+ * Security policy for webhook subscriptions: fan-out matches exact event
+ * names (or every event via `*`), so a pattern such as `order.*` is rejected
+ * instead of silently subscribing to nothing. The wire shape (a non-empty,
+ * bounded array of strings) is enforced by the request schema.
+ */
+export function parseWebhookEvents(value: readonly string[]): string[] {
   const events = new Set<string>();
   for (const entry of value) {
-    if (typeof entry !== "string") {
-      throw new CommerceError(
-        "invalid_data",
-        "events must contain strings"
-      );
-    }
     const eventType = entry.trim();
-    // Fan-out matches exact names (or every event via `*`); accepting a
-    // pattern such as `order.*` would silently subscribe to nothing.
     if (eventType !== "*" && !WEBHOOK_EVENT_PATTERN.test(eventType)) {
       throw new CommerceError(
         "invalid_data",
@@ -626,19 +584,6 @@ function generateWebhookSecret(): string {
   return `whsec_${[...bytes]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")}`;
-}
-
-function parseActive(value: MetadataValue | undefined, fallback?: boolean): boolean {
-  if (value === undefined) {
-    if (fallback !== undefined) {
-      return fallback;
-    }
-    throw new CommerceError("invalid_data", "active is required");
-  }
-  if (typeof value !== "boolean") {
-    throw new CommerceError("invalid_data", "active must be a boolean");
-  }
-  return value;
 }
 
 function isPrivateHostname(hostname: string): boolean {

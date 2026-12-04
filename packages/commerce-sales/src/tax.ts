@@ -1,26 +1,13 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
-  inChunks,
-  CommerceError,
-  isUniqueViolation,
-  ID_PREFIX,
-  newId,
-  optionalBoolean,
-  optionalMetadata,
-  optionalString,
-  requiredString,
-  optionalEnum,
-  toTaxRateDTO,
-  toTaxRateRuleDTO,
-  toTaxRegionDTO,
-  TAX_RATE_RULE_REFERENCES,
-  taxRate,
-  taxRateRule,
-  taxRegion,
-} from "@edgecart/commerce-core";
+  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, toTaxRateDTO, toTaxRateRuleDTO, toTaxRegionDTO, taxRate, taxRateRule, taxRegion } from "@edgecart/commerce-core";
 import type { CommerceDatabase, TaxRateRow, TaxRateRuleRow } from "@edgecart/commerce-core";
-import type { TaxRateRuleReference, Metadata, TaxRateDTO, TaxRateRuleDTO, TaxRegionDTO, CreateTaxRegionRequest, CreateTaxRateRequest, CreateTaxRateRuleRequest } from "@edgecart/contract";
-import { assertRequestObject } from "./_request";
+import type { TaxRateDTO, TaxRateRuleDTO, TaxRegionDTO } from "@edgecart/contract";
+import type {
+  CreateTaxRateInput,
+  CreateTaxRateRuleInput,
+  CreateTaxRegionInput,
+} from "@edgecart/api-schemas";
 
 export interface ComputedTaxLine {
   id: string;
@@ -57,9 +44,6 @@ export interface CartTaxCalculationOptions {
   automaticTaxes?: boolean;
 }
 
-/** Raw tax region create payload; untrusted, so every field is optional. */
-/** Raw tax rate create payload; untrusted, so every field is optional. */
-/** Raw tax rate rule create payload; untrusted, so every field is optional. */
 // ---------------------------------------------------------------------------
 // tax regions
 // ---------------------------------------------------------------------------
@@ -67,10 +51,9 @@ export interface CartTaxCalculationOptions {
 export async function createTaxRegionForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateTaxRegionRequest,
+  input: CreateTaxRegionInput,
   actorId?: string
 ): Promise<TaxRegionDTO> {
-  const input = parseTaxRegionInput(body);
   const id = newId(ID_PREFIX.taxRegion);
 
   try {
@@ -155,10 +138,9 @@ export async function deleteTaxRegionForStore(
 export async function createTaxRateForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateTaxRateRequest,
+  input: CreateTaxRateInput,
   actorId?: string
 ): Promise<TaxRateDTO> {
-  const input = parseTaxRateInput(body);
   await getTaxRegionRow(db, storeId, input.taxRegionId);
 
   const id = newId(ID_PREFIX.taxRate);
@@ -246,10 +228,9 @@ export async function deleteTaxRateForStore(
 export async function createTaxRateRuleForStore(
   db: CommerceDatabase,
   storeId: string,
-  body: CreateTaxRateRuleRequest,
+  input: CreateTaxRateRuleInput,
   actorId?: string
 ): Promise<TaxRateRuleDTO> {
-  const input = parseTaxRateRuleInput(body);
   await getTaxRateRow(db, storeId, input.taxRateId);
 
   const id = newId(ID_PREFIX.taxRateRule);
@@ -623,104 +604,3 @@ async function getTaxRateRow(
   return row;
 }
 
-// ---------------------------------------------------------------------------
-// input parsing
-// ---------------------------------------------------------------------------
-
-function parseTaxRegionInput(input: CreateTaxRegionRequest): {
-  countryCode: string;
-  provinceCode?: string;
-  providerId?: string;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const countryCode = requiredString(input, "country_code", {
-    maxLength: 2,
-  }).toLowerCase();
-  if (!/^[a-z]{2}$/.test(countryCode)) {
-    throw new CommerceError(
-      "invalid_data",
-      "country_code must be a two-letter ISO code"
-    );
-  }
-  const provinceCode = optionalString(input, "province_code", {
-    maxLength: 10,
-  });
-  const providerId = optionalString(input, "provider_id", { maxLength: 64 });
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    countryCode,
-    ...(provinceCode !== undefined
-      ? { provinceCode: provinceCode.toLowerCase() }
-      : {}),
-    ...(providerId !== undefined ? { providerId } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseTaxRateInput(input: CreateTaxRateRequest): {
-  taxRegionId: string;
-  rate: number;
-  name: string;
-  code?: string;
-  isDefault?: boolean;
-  isCombinable?: boolean;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const rate = input.rate;
-  if (
-    typeof rate !== "number" ||
-    !Number.isFinite(rate) ||
-    rate < 0 ||
-    rate > 100
-  ) {
-    throw new CommerceError(
-      "invalid_data",
-      "rate must be a number between 0 and 100"
-    );
-  }
-  const code = optionalString(input, "code", { maxLength: 64 });
-  const isDefault = optionalBoolean(input, "is_default");
-  const isCombinable = optionalBoolean(input, "is_combinable");
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    taxRegionId: requiredString(input, "tax_region_id", { maxLength: 64 }),
-    rate,
-    name: requiredString(input, "name", { maxLength: 120 }),
-    ...(code !== undefined ? { code } : {}),
-    ...(isDefault !== undefined ? { isDefault } : {}),
-    ...(isCombinable !== undefined ? { isCombinable } : {}),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}
-
-function parseTaxRateRuleInput(input: CreateTaxRateRuleRequest): {
-  taxRateId: string;
-  reference: TaxRateRuleReference;
-  referenceId: string;
-  metadata?: Metadata;
-} {
-  assertRequestObject(input);
-  const reference = optionalEnum(
-    input,
-    "reference",
-    TAX_RATE_RULE_REFERENCES
-  );
-  if (!reference) {
-    throw new CommerceError(
-      "invalid_data",
-      `reference must be one of: ${TAX_RATE_RULE_REFERENCES.join(", ")}`
-    );
-  }
-  const metadata = optionalMetadata(input, "metadata");
-
-  return {
-    taxRateId: requiredString(input, "tax_rate_id", { maxLength: 64 }),
-    reference,
-    referenceId: requiredString(input, "reference_id", { maxLength: 64 }),
-    ...(metadata !== undefined ? { metadata } : {}),
-  };
-}

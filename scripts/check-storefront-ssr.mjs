@@ -60,9 +60,31 @@ const layout = readFileSync(
   join(root, "apps/edgecart/src/routes/_storefront.tsx"),
   "utf8"
 );
-for (const required of ["getStorefrontBootstrap", "beforeLoad"]) {
+for (const required of ["getStorefrontBootstrap", "beforeLoad", "no-store"]) {
   if (!layout.includes(required)) {
     errors.push(`_storefront.tsx is missing ${required}`);
+  }
+}
+
+const bootstrap = readFileSync(
+  join(root, "apps/edgecart/src/lib/storefront/bootstrap.ts"),
+  "utf8"
+);
+if (!bootstrap.includes('setResponseHeader("Cache-Control", "no-store")')) {
+  errors.push(
+    "bootstrap.ts must set Cache-Control: no-store on the server-function response"
+  );
+}
+
+for (const rel of [
+  "apps/edgecart/wrangler.jsonc",
+  "apps/edgecart/.dev.vars.example",
+  "package.json",
+]) {
+  const path = join(root, rel);
+  if (!existsSync(path)) continue;
+  if (readFileSync(path, "utf8").includes("THEME_SSR")) {
+    errors.push(`${rel}: THEME_SSR is forbidden; storefront must always SSR`);
   }
 }
 

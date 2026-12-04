@@ -19,7 +19,7 @@ export type MarketplaceRevocationAction =
   | "publisher_suspend"
   | "publisher_reinstate";
 
-export interface MarketplaceRevocationEvent {
+export type MarketplaceRevocationEvent = {
   seq: number;
   event_id: string;
   action: MarketplaceRevocationAction;
@@ -29,9 +29,9 @@ export interface MarketplaceRevocationEvent {
   reason_code?: string;
   reason?: string;
   effective_at: string;
-}
+};
 
-export interface MarketplaceRevocationBatch {
+export type MarketplaceRevocationBatch = {
   v: 1;
   kind: "edgecart.marketplace.revocations";
   marketplace: string;
@@ -41,7 +41,7 @@ export interface MarketplaceRevocationBatch {
   events: MarketplaceRevocationEvent[];
   issued_at: string;
   key_id: string;
-}
+};
 
 const ACTIONS: ReadonlySet<string> = new Set<MarketplaceRevocationAction>([
   "yank",

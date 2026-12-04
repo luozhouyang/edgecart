@@ -24,8 +24,9 @@ import {
   parseMarketplaceRevocationBatch,
   verifyMarketplaceAttestationEnvelope,
 } from "../../packages/marketplace-contract/src/index.ts";
+import type { PluginManifestInput } from "../../packages/plugin-sdk/src/index.ts";
 
-const MANIFEST_INPUT = {
+const MANIFEST_INPUT: PluginManifestInput = {
   schemaVersion: 1,
   id: "acme.loyalty",
   name: "Acme Loyalty",
@@ -38,7 +39,7 @@ const MANIFEST_INPUT = {
   capabilities: ["discounts:propose"],
   hooks: ["cart:calculate"],
   limits: { cpuMs: 20, wallMs: 1000 },
-} as const;
+};
 
 async function fixture() {
   const publisherKeys = await generateReleaseSigningKeyPair();

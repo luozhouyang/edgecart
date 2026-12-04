@@ -47,18 +47,18 @@ export interface StorefrontApiClientOptions {
   timeoutMs?: number;
 }
 
-export interface StorefrontRequestOptions {
+export interface StorefrontRequestOptions<TBody = object> {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  body?: unknown;
+  body?: TBody;
   headers?: Record<string, string>;
   idempotencyKey?: string;
   signal?: AbortSignal;
   credentials?: RequestCredentials;
 }
 
-export type StorefrontRequest = <T>(
+export type StorefrontRequest = <T, TBody = object>(
   path: string,
-  options?: StorefrontRequestOptions
+  options?: StorefrontRequestOptions<TBody>
 ) => Promise<T>;
 
 function normalizeBaseUrl(value: string | undefined): string {
@@ -161,9 +161,9 @@ export function createStorefrontRequest(
   const fetchImpl = clientOptions.fetch ?? fetch;
   const key = clientOptions.publishableKey?.trim() ?? "";
 
-  return async function request<T>(
+  return async function request<T, TBody = object>(
     path: string,
-    requestOptions: StorefrontRequestOptions = {}
+    requestOptions: StorefrontRequestOptions<TBody> = {}
   ): Promise<T> {
     const headers: Record<string, string> = {
       Accept: "application/json",

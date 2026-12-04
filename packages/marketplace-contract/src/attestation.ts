@@ -25,20 +25,20 @@ export type MarketplaceAttestationReview =
   | "auto_approved"
   | "manual_approved";
 
-export interface MarketplaceAttestationPublisher {
+export type MarketplaceAttestationPublisher = {
   id: string;
   namespace: string;
   key_id: string;
   key_fingerprint: string;
-}
+};
 
-export interface MarketplaceAttestationPricing {
+export type MarketplaceAttestationPricing = {
   model: "free" | "paid";
   price_cents?: number;
   currency?: string;
-}
+};
 
-export interface MarketplaceReleaseAttestation {
+export type MarketplaceReleaseAttestation = {
   v: 1;
   kind: "edgecart.marketplace.release";
   marketplace: string;
@@ -60,7 +60,7 @@ export interface MarketplaceReleaseAttestation {
   review: MarketplaceAttestationReview;
   published_at: string;
   pricing: MarketplaceAttestationPricing;
-}
+};
 
 export type MarketplaceAttestationEnvelope = {
   kid: string;

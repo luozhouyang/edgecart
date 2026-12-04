@@ -30,9 +30,9 @@ async function toApiError(response: Response): Promise<AdminApiError> {
 
 export type AdminHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-export interface AdminRequestOptions {
+export interface AdminRequestOptions<TBody = object> {
   method?: AdminHttpMethod;
-  body?: unknown;
+  body?: TBody;
   idempotencyKey?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -52,9 +52,9 @@ export interface AdminApiClientOptions {
   timeoutMs?: number;
 }
 
-export type AdminRequest = <T>(
+export type AdminRequest = <T, TBody = object>(
   path: string,
-  options?: AdminRequestOptions
+  options?: AdminRequestOptions<TBody>
 ) => Promise<T>;
 
 function normalizeBaseUrl(value: string | undefined): string {
@@ -122,9 +122,9 @@ export function createAdminRequest(
   const fetchImpl = options.fetch ?? fetch;
   const credentials = options.credentials;
 
-  return async function request<T>(
+  return async function request<T, TBody = object>(
     path: string,
-    requestOptions: AdminRequestOptions = {}
+    requestOptions: AdminRequestOptions<TBody> = {}
   ): Promise<T> {
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -171,7 +171,7 @@ export function createAdminRequest(
   };
 }
 
-export function adminErrorMessage(error: unknown): string {
+export function adminErrorMessage<T>(error: T): string {
   if (error instanceof AdminApiError) {
     return error.message;
   }

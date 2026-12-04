@@ -92,7 +92,7 @@ export async function createClaimForStore(
         referenceId: claimId,
         details: {
           claim_item_id: itemId,
-          item_id: item.id,
+          itemId: item.id,
           quantity: item.quantity,
         },
       })
@@ -358,7 +358,7 @@ export async function refundClaimForStore(
   const idempotencyKey = body.idempotencyKey ?? `claim:${claimId}`;
   const metadata = {
     ...(body.metadata ?? {}),
-    claim_id: claimId,
+    claimId: claimId,
   };
 
   if (paymentId) {

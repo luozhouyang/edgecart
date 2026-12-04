@@ -193,7 +193,7 @@ export async function updateVariantForStore(
     );
   }
 
-  if (input.options !== undefined) {
+  if (input.options !== undefined && input.options !== null) {
     const variantOptions = input.options;
 
     statements.push(

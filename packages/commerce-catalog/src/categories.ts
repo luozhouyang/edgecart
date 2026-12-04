@@ -220,7 +220,7 @@ export async function updateCategoryForStore(
 
   const statements: BatchItem<"sqlite">[] = [];
 
-  if (input.parentId !== undefined && input.parentId !== current.parent_category_id) {
+  if (input.parentId !== undefined && input.parentId !== current.parentCategoryId) {
     const parent = input.parentId
       ? await getCategoryById(db, storeId, input.parentId)
       : null;

@@ -82,10 +82,10 @@ export async function linkVariantInventoryItem(
   ]);
 
   return {
-    variant_id: variantId,
-    inventory_item_id: input.inventoryItemId,
-    required_quantity: input.requiredQuantity,
-    inventory_item: items.get(input.inventoryItemId) ?? null,
+    variantId: variantId,
+    inventoryItemId: input.inventoryItemId,
+    requiredQuantity: input.requiredQuantity,
+    inventoryItem: items.get(input.inventoryItemId) ?? null,
   };
 }
 
@@ -173,10 +173,10 @@ export async function loadVariantInventoryItems(
   for (const link of links) {
     const list = result.get(link.variantId) ?? [];
     list.push({
-      variant_id: link.variantId,
-      inventory_item_id: link.inventoryItemId,
-      required_quantity: link.requiredQuantity,
-      inventory_item: items.get(link.inventoryItemId) ?? null,
+      variantId: link.variantId,
+      inventoryItemId: link.inventoryItemId,
+      requiredQuantity: link.requiredQuantity,
+      inventoryItem: items.get(link.inventoryItemId) ?? null,
     });
     result.set(link.variantId, list);
   }

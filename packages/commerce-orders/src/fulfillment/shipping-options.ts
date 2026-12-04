@@ -261,10 +261,10 @@ export async function listStoreShippingOptionsForStore(
 
   if (query.cartId) {
     const cart = await getCartForStore(db, storeId, query.cartId);
-    currencyCode = currencyCode ?? cart.currency_code;
-    regionId = regionId ?? cart.region_id ?? undefined;
+    currencyCode = currencyCode ?? cart.currencyCode;
+    regionId = regionId ?? cart.regionId ?? undefined;
     countryCode =
-      countryCode ?? cart.shipping_address?.country_code ?? undefined;
+      countryCode ?? cart.shippingAddress?.countryCode ?? undefined;
   }
 
   if (!currencyCode) {
@@ -377,10 +377,10 @@ async function loadShippingOptionDTOs(
         continue;
       }
       calculatedPrice = {
-        calculated_amount: price.amount,
-        original_amount: price.amount,
-        currency_code: price.currencyCode,
-        region_id: price.regionId ?? null,
+        calculatedAmount: price.amount,
+        originalAmount: price.amount,
+        currencyCode: price.currencyCode,
+        regionId: price.regionId ?? null,
       };
     }
 
@@ -418,11 +418,7 @@ function zoneMatchesCountry(
   const normalized = countryCode.toLowerCase();
   return geoZones.some((zone) => {
     const code =
-      typeof zone.country_code === "string"
-        ? zone.country_code
-        : typeof zone.countryCode === "string"
-          ? zone.countryCode
-          : null;
+      typeof zone.countryCode === "string" ? zone.countryCode : null;
     return code?.toLowerCase() === normalized;
   });
 }

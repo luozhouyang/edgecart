@@ -62,7 +62,7 @@ export const serviceZone = sqliteTable(
     fulfillmentSetId: text("fulfillment_set_id")
       .notNull()
       .references(() => fulfillmentSet.id, { onDelete: "cascade" }),
-    /** Geo zones: [{ type: "country", country_code: "us" }] */
+    /** Geo zones: [{ type: "country", countryCode: "us" }] */
     geoZones: text("geo_zones", { mode: "json" })
       .$type<GeoZone[]>()
       .default([])

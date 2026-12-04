@@ -92,7 +92,7 @@ export async function resolveStorefrontContext(
     const region = await getRegionById(db, storeId, input.regionId);
     return {
       regionId: region.id,
-      currencyCode: region.currency_code,
+      currencyCode: region.currencyCode,
       quantity,
       customerId,
       customerGroupIds,

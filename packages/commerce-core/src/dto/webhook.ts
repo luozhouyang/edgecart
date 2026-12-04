@@ -25,10 +25,10 @@ export function toWebhookEndpointDTO(
     description: row.description ?? null,
     events: row.events,
     active: row.active,
-    secret_redacted: redactWebhookSecret(row.secret),
+    secretRedacted: redactWebhookSecret(row.secret),
     ...(options.includeSecret ? { secret: row.secret } : {}),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -37,20 +37,20 @@ export function toWebhookDeliveryDTO(
 ): WebhookDeliveryDTO {
   return {
     id: row.id,
-    endpoint_id: row.endpointId,
-    event_id: row.eventId,
-    event_type: row.eventType,
+    endpointId: row.endpointId,
+    eventId: row.eventId,
+    eventType: row.eventType,
     status: row.status,
     attempts: row.attempts,
-    next_attempt_at: row.nextAttemptAt.toISOString(),
-    last_attempt_at: row.lastAttemptAt
+    nextAttemptAt: row.nextAttemptAt.toISOString(),
+    lastAttemptAt: row.lastAttemptAt
       ? row.lastAttemptAt.toISOString()
       : null,
-    response_status: row.responseStatus ?? null,
+    responseStatus: row.responseStatus ?? null,
     error: row.error ?? null,
-    delivered_at: row.deliveredAt
+    deliveredAt: row.deliveredAt
       ? row.deliveredAt.toISOString()
       : null,
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }

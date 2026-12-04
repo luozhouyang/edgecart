@@ -34,21 +34,21 @@ export async function fanOutEmailDeliveriesForEvent(
   db: CommerceDatabase,
   event: OutboxEventDTO
 ): Promise<number> {
-  if (event.event_type !== "order.created") {
+  if (event.eventType !== "order.created") {
     return 0;
   }
 
   const orderId =
     typeof event.payload?.order_id === "string"
       ? event.payload.order_id
-      : event.aggregate_type === "order"
-        ? event.aggregate_id
+      : event.aggregateType === "order"
+        ? event.aggregateId
         : null;
   if (!orderId) {
     return 0;
   }
 
-  return enqueueOrderConfirmationEmail(db, event.store_id, orderId);
+  return enqueueOrderConfirmationEmail(db, event.storeId, orderId);
 }
 
 /**

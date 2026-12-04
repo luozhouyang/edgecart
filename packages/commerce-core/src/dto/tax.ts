@@ -13,9 +13,9 @@ export type TaxRateRuleRow = InferSelectModel<typeof taxRateRule>;
 export function toTaxRateRuleDTO(row: TaxRateRuleRow): TaxRateRuleDTO {
   return {
     id: row.id,
-    tax_rate_id: row.taxRateId,
+    taxRateId: row.taxRateId,
     reference: row.reference,
-    reference_id: row.referenceId,
+    referenceId: row.referenceId,
     metadata: row.metadata ?? {},
   };
 }
@@ -26,16 +26,16 @@ export function toTaxRateDTO(
 ): TaxRateDTO {
   return {
     id: row.id,
-    tax_region_id: row.taxRegionId,
+    taxRegionId: row.taxRegionId,
     rate: row.rate,
     code: row.code ?? null,
     name: row.name,
-    is_default: row.isDefault,
-    is_combinable: row.isCombinable,
+    isDefault: row.isDefault,
+    isCombinable: row.isCombinable,
     metadata: row.metadata ?? {},
     rules: rules.map(toTaxRateRuleDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -45,13 +45,13 @@ export function toTaxRegionDTO(
 ): TaxRegionDTO {
   return {
     id: row.id,
-    country_code: row.countryCode,
-    province_code: row.provinceCode ?? null,
-    provider_id: row.providerId,
+    countryCode: row.countryCode,
+    provinceCode: row.provinceCode ?? null,
+    providerId: row.providerId,
     metadata: row.metadata ?? {},
-    tax_rates: rates.map((entry) => toTaxRateDTO(entry.rate, entry.rules)),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
+    taxRates: rates.map((entry) => toTaxRateDTO(entry.rate, entry.rules)),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
   };
 }

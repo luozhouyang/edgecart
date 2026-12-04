@@ -87,7 +87,7 @@ export async function createExchangeForStore(
         action: "EXCHANGE_RETURN_ITEM",
         reference: "order_exchange",
         referenceId: exchangeId,
-        details: { item_id: item.id, quantity: item.quantity },
+        details: { itemId: item.id, quantity: item.quantity },
       })
     );
   }
@@ -389,7 +389,7 @@ export async function refundExchangeForStore(
   const idempotencyKey = body.idempotencyKey ?? `exchange:${exchangeId}`;
   const metadata = {
     ...(body.metadata ?? {}),
-    exchange_id: exchangeId,
+    exchangeId: exchangeId,
   };
 
   if (paymentId) {

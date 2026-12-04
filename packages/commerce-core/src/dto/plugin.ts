@@ -41,17 +41,17 @@ export function toPluginReleaseDTO(
 ): PluginReleaseDTO {
   return {
     id: row.id,
-    plugin_id: row.pluginId,
+    pluginId: row.pluginId,
     version: row.version,
     manifest: row.manifest,
-    trust_hash: row.trustHash,
-    bundle_key: row.bundleKey,
-    bundle_hash: row.bundleHash,
+    trustHash: row.trustHash,
+    bundleKey: row.bundleKey,
+    bundleHash: row.bundleHash,
     signature: row.signature ?? null,
-    publisher_id: row.publisherId ?? null,
-    review_status: row.reviewStatus,
-    published_at: row.publishedAt.toISOString(),
-    yanked_at: row.yankedAt ? row.yankedAt.toISOString() : null,
+    publisherId: row.publisherId ?? null,
+    reviewStatus: row.reviewStatus,
+    publishedAt: row.publishedAt.toISOString(),
+    yankedAt: row.yankedAt ? row.yankedAt.toISOString() : null,
   };
 }
 
@@ -60,19 +60,19 @@ export function toPluginInstallationDTO(
 ): PluginInstallationDTO {
   return {
     id: row.id,
-    store_id: row.storeId,
-    release_id: row.releaseId,
-    plugin_id: row.pluginId,
+    storeId: row.storeId,
+    releaseId: row.releaseId,
+    pluginId: row.pluginId,
     version: row.version,
     status: row.status,
-    granted_capabilities: row.grantedCapabilities,
-    trust_hash: row.trustHash,
+    grantedCapabilities: row.grantedCapabilities,
+    trustHash: row.trustHash,
     settings: row.settings,
-    installed_by: row.installedBy ?? null,
-    last_error: row.lastError ?? null,
-    disabled_at: row.disabledAt ? row.disabledAt.toISOString() : null,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    installedBy: row.installedBy ?? null,
+    lastError: row.lastError ?? null,
+    disabledAt: row.disabledAt ? row.disabledAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -81,18 +81,18 @@ export function toPluginInvocationDTO(
 ): PluginInvocationDTO {
   return {
     id: row.id,
-    request_id: row.requestId ?? null,
-    store_id: row.storeId,
-    install_id: row.installId,
-    plugin_id: row.pluginId,
-    plugin_version: row.pluginVersion,
+    requestId: row.requestId ?? null,
+    storeId: row.storeId,
+    installId: row.installId,
+    pluginId: row.pluginId,
+    pluginVersion: row.pluginVersion,
     hook: row.hook,
     status: row.status,
-    duration_ms: row.durationMs ?? null,
-    cpu_ms: row.cpuMs ?? null,
-    sub_requests: row.subRequests ?? null,
-    error_code: row.errorCode ?? null,
-    created_at: row.createdAt.toISOString(),
+    durationMs: row.durationMs ?? null,
+    cpuMs: row.cpuMs ?? null,
+    subRequests: row.subRequests ?? null,
+    errorCode: row.errorCode ?? null,
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -101,22 +101,22 @@ export function toPluginDeliveryDTO(
 ): PluginDeliveryDTO {
   return {
     id: row.id,
-    store_id: row.storeId,
-    installation_id: row.installationId,
-    event_id: row.eventId,
-    event_type: row.eventType,
+    storeId: row.storeId,
+    installationId: row.installationId,
+    eventId: row.eventId,
+    eventType: row.eventType,
     status: row.status,
     attempts: row.attempts,
-    next_attempt_at: row.nextAttemptAt.toISOString(),
-    last_attempt_at: row.lastAttemptAt
+    nextAttemptAt: row.nextAttemptAt.toISOString(),
+    lastAttemptAt: row.lastAttemptAt
       ? row.lastAttemptAt.toISOString()
       : null,
-    delivered_at: row.deliveredAt
+    deliveredAt: row.deliveredAt
       ? row.deliveredAt.toISOString()
       : null,
     error: row.error ?? null,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -128,10 +128,10 @@ export function toPluginPublisherDTO(
     name: row.name,
     email: row.email ?? null,
     homepage: row.homepage ?? null,
-    public_key: row.publicKey,
+    publicKey: row.publicKey,
     status: row.status,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -140,23 +140,23 @@ export function toPluginPublisherKeyDTO(
 ): PluginPublisherKeyDTO {
   return {
     id: row.id,
-    publisher_id: row.publisherId,
+    publisherId: row.publisherId,
     name: row.name,
     prefix: row.prefix,
-    created_at: row.createdAt.toISOString(),
-    last_used_at: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
-    revoked_at: row.revokedAt ? row.revokedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
   };
 }
 
 export function toPluginReviewDTO(row: PluginReviewRow): PluginReviewDTO {
   return {
     id: row.id,
-    release_id: row.releaseId,
+    releaseId: row.releaseId,
     status: row.status,
-    reviewer_id: row.reviewerId ?? null,
+    reviewerId: row.reviewerId ?? null,
     note: row.note ?? null,
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -165,23 +165,23 @@ export function toMerchantRuleSetDTO(
 ): MerchantRuleSetDTO {
   return {
     id: row.id,
-    store_id: row.storeId,
+    storeId: row.storeId,
     version: row.version,
     status: row.status,
     rules: row.rules,
-    created_by: row.createdBy ?? null,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdBy: row.createdBy ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
 export function toPluginUsageDTO(row: PluginUsageRow): PluginUsageDTO {
   return {
-    install_id: row.installId,
-    store_id: row.storeId,
+    installId: row.installId,
+    storeId: row.storeId,
     period: row.period,
     invocations: row.invocations,
     errors: row.errors,
-    updated_at: row.updatedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

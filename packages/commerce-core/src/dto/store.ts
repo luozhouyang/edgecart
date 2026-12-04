@@ -17,23 +17,23 @@ export function toStoreDTO(
     handle: row.handle,
     domain: row.domain ?? null,
     description: row.description ?? null,
-    logo_url: row.logoUrl ?? null,
+    logoUrl: row.logoUrl ?? null,
     status: row.status,
     timezone: row.timezone,
-    default_region_id: row.defaultRegionId ?? null,
-    default_sales_channel_id: row.defaultSalesChannelId ?? null,
-    default_location_id: row.defaultLocationId ?? null,
-    supported_currencies: currencies.map((currency) => ({
+    defaultRegionId: row.defaultRegionId ?? null,
+    defaultSalesChannelId: row.defaultSalesChannelId ?? null,
+    defaultLocationId: row.defaultLocationId ?? null,
+    supportedCurrencies: currencies.map((currency) => ({
       id: currency.id,
-      currency_code: currency.currencyCode,
-      is_default: currency.isDefault,
+      currencyCode: currency.currencyCode,
+      isDefault: currency.isDefault,
     })),
-    supported_locales: locales.map((locale) => ({
+    supportedLocales: locales.map((locale) => ({
       id: locale.id,
-      locale_code: locale.localeCode,
+      localeCode: locale.localeCode,
     })),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

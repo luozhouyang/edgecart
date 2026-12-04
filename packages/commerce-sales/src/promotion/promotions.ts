@@ -224,17 +224,17 @@ export async function updatePromotionForStore(
   if (effectiveType === "buyget") {
     const effectiveMethod =
       input.applicationMethod ??
-      (existing.application_method
+      (existing.applicationMethod
         ? {
-            type: existing.application_method.type,
-            targetType: existing.application_method.target_type,
-            value: existing.application_method.value,
+            type: existing.applicationMethod.type,
+            targetType: existing.applicationMethod.targetType,
+            value: existing.applicationMethod.value,
             buyRulesMinQuantity:
-              existing.application_method.buy_rules_min_quantity,
-            applyToQuantity: existing.application_method.apply_to_quantity,
-            maxQuantity: existing.application_method.max_quantity,
+              existing.applicationMethod.buyRulesMinQuantity,
+            applyToQuantity: existing.applicationMethod.applyToQuantity,
+            maxQuantity: existing.applicationMethod.maxQuantity,
             targetSelectionStrategy:
-              existing.application_method.target_selection_strategy,
+              existing.applicationMethod.targetSelectionStrategy,
           }
         : null);
     if (!effectiveMethod) {
@@ -285,18 +285,18 @@ export async function updatePromotionForStore(
         id,
         code: input.code !== undefined ? input.code : existing.code,
         status: input.status ?? existing.status,
-        is_automatic: input.isAutomatic ?? existing.is_automatic,
+        is_automatic: input.isAutomatic ?? existing.isAutomatic,
         campaign_id:
           input.campaignId !== undefined
             ? input.campaignId
-            : existing.campaign_id,
+            : existing.campaignId,
       },
     })
   );
 
   if (input.applicationMethod) {
     const method =
-      existing.application_method &&
+      existing.applicationMethod &&
       (
         await db
           .select()

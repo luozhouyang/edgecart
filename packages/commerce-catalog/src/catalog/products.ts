@@ -245,7 +245,7 @@ export async function getProductById(
 }
 
 /**
- * Builds the `product_sales_channel.sales_channel_id in (...)` predicate used
+ * Builds the `product_sales_channel.salesChannelId in (...)` predicate used
  * by storefront scoping. IDs are chunked so each statement stays under D1's
  * bound-parameter limit; an empty list matches nothing.
  */

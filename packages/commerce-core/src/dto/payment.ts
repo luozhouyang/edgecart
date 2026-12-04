@@ -31,26 +31,26 @@ export type PaymentWebhookEventRow = InferSelectModel<
 export function toCaptureDTO(row: CaptureRow): CaptureDTO {
   return {
     id: row.id,
-    payment_id: row.paymentId,
+    paymentId: row.paymentId,
     amount: row.amount,
     reference: row.reference ?? null,
-    idempotency_key: row.idempotencyKey ?? null,
+    idempotencyKey: row.idempotencyKey ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
 export function toRefundDTO(row: RefundRow): RefundDTO {
   return {
     id: row.id,
-    payment_id: row.paymentId,
+    paymentId: row.paymentId,
     amount: row.amount,
     reference: row.reference ?? null,
-    idempotency_key: row.idempotencyKey ?? null,
+    idempotencyKey: row.idempotencyKey ?? null,
     status: row.status,
     error: row.error ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -61,19 +61,19 @@ export function toPaymentDTO(
 ): PaymentDTO {
   return {
     id: row.id,
-    payment_collection_id: row.paymentCollectionId,
-    payment_session_id: row.paymentSessionId ?? null,
+    paymentCollectionId: row.paymentCollectionId,
+    paymentSessionId: row.paymentSessionId ?? null,
     amount: row.amount,
-    currency_code: row.currencyCode,
-    provider_id: row.providerId,
+    currencyCode: row.currencyCode,
+    providerId: row.providerId,
     data: row.data ?? {},
     metadata: row.metadata ?? {},
-    captured_at: row.capturedAt ? row.capturedAt.toISOString() : null,
-    canceled_at: row.canceledAt ? row.canceledAt.toISOString() : null,
+    capturedAt: row.capturedAt ? row.capturedAt.toISOString() : null,
+    canceledAt: row.canceledAt ? row.canceledAt.toISOString() : null,
     captures: captures.map(toCaptureDTO),
     refunds: refunds.map(toRefundDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -82,19 +82,19 @@ export function toPaymentSessionDTO(
 ): PaymentSessionDTO {
   return {
     id: row.id,
-    payment_collection_id: row.paymentCollectionId,
-    currency_code: row.currencyCode,
+    paymentCollectionId: row.paymentCollectionId,
+    currencyCode: row.currencyCode,
     amount: row.amount,
-    provider_id: row.providerId,
+    providerId: row.providerId,
     data: row.data ?? {},
     context: row.context ?? {},
     status: row.status,
-    authorized_at: row.authorizedAt
+    authorizedAt: row.authorizedAt
       ? row.authorizedAt.toISOString()
       : null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -105,20 +105,20 @@ export function toPaymentCollectionDTO(
 ): PaymentCollectionDTO {
   return {
     id: row.id,
-    cart_id: row.cartId ?? null,
-    order_id: row.orderId ?? null,
-    currency_code: row.currencyCode,
+    cartId: row.cartId ?? null,
+    orderId: row.orderId ?? null,
+    currencyCode: row.currencyCode,
     amount: row.amount,
-    authorized_amount: row.authorizedAmount,
-    captured_amount: row.capturedAmount,
-    refunded_amount: row.refundedAmount,
-    completed_at: row.completedAt ? row.completedAt.toISOString() : null,
+    authorizedAmount: row.authorizedAmount,
+    capturedAmount: row.capturedAmount,
+    refundedAmount: row.refundedAmount,
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
     status: row.status,
     metadata: row.metadata ?? {},
     sessions: sessions.map(toPaymentSessionDTO),
     payments,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -127,10 +127,10 @@ export function toPaymentWebhookEventDTO(
 ): PaymentWebhookEventDTO {
   return {
     id: row.id,
-    provider_id: row.providerId,
-    event_id: row.eventId,
+    providerId: row.providerId,
+    eventId: row.eventId,
     type: row.type ?? null,
-    processed_at: row.processedAt ? row.processedAt.toISOString() : null,
-    created_at: row.createdAt.toISOString(),
+    processedAt: row.processedAt ? row.processedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
   };
 }

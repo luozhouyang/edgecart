@@ -174,7 +174,7 @@ async function performCheckout(
 ): Promise<OrderDTO> {
   let cart = await getCartForStore(db, storeId, cartId);
 
-  if (cart.completed_at) {
+  if (cart.completedAt) {
     const existing = await getOrderByCartId(db, storeId, cartId);
     if (existing) {
       return existing;
@@ -195,9 +195,9 @@ async function performCheckout(
   const email = cart.email;
 
   const requiresShipping = cart.items.some(
-    (item) => item.requires_shipping && !item.is_giftcard
+    (item) => item.requiresShipping && !item.isGiftcard
   );
-  if (requiresShipping && !cart.shipping_address) {
+  if (requiresShipping && !cart.shippingAddress) {
     throw new CommerceError(
       "invalid_data",
       "Cart shipping address is required before checkout"
@@ -205,7 +205,7 @@ async function performCheckout(
   }
   // Medusa parity (v2.23.1): a cart with shippable line items cannot complete
   // without a shipping method. Digital-only carts are exempt.
-  if (requiresShipping && cart.shipping_methods.length === 0) {
+  if (requiresShipping && cart.shippingMethods.length === 0) {
     throw new CommerceError(
       "invalid_data",
       "A shipping method is required before checkout"
@@ -257,7 +257,7 @@ async function performCheckout(
   const now = new Date();
 
   const orderId = newId(ID_PREFIX.order);
-  const guestToken = cart.customer_id ? null : newGuestToken();
+  const guestToken = cart.customerId ? null : newGuestToken();
 
   const initialPaymentStatus = resolveInitialPaymentStatus(
     existingCollection,
@@ -286,10 +286,10 @@ async function performCheckout(
     }
   }
 
-  const shippingAddressId = cart.shipping_address
+  const shippingAddressId = cart.shippingAddress
     ? newId(ID_PREFIX.orderAddress)
     : null;
-  const billingAddressId = cart.billing_address
+  const billingAddressId = cart.billingAddress
     ? newId(ID_PREFIX.orderAddress)
     : null;
 
@@ -306,26 +306,26 @@ async function performCheckout(
       ),
   ];
 
-  if (shippingAddressId && cart.shipping_address) {
+  if (shippingAddressId && cart.shippingAddress) {
     statements.push(
       db.insert(orderAddress).values(
         orderAddressValues(
           shippingAddressId,
           storeId,
-          cart.customer_id,
-          cart.shipping_address
+          cart.customerId,
+          cart.shippingAddress
         )
       )
     );
   }
-  if (billingAddressId && cart.billing_address) {
+  if (billingAddressId && cart.billingAddress) {
     statements.push(
       db.insert(orderAddress).values(
         orderAddressValues(
           billingAddressId,
           storeId,
-          cart.customer_id,
-          cart.billing_address
+          cart.customerId,
+          cart.billingAddress
         )
       )
     );
@@ -338,15 +338,15 @@ async function performCheckout(
       cartId,
       displayId,
       customDisplayId: null,
-      regionId: cart.region_id,
-      customerId: cart.customer_id,
-      salesChannelId: cart.sales_channel_id,
+      regionId: cart.regionId,
+      customerId: cart.customerId,
+      salesChannelId: cart.salesChannelId,
       version: 1,
       status: "pending",
       paymentStatus: initialPaymentStatus,
       isDraftOrder: false,
       email: email.toLowerCase(),
-      currencyCode: cart.currency_code,
+      currencyCode: cart.currencyCode,
       locale: cart.locale,
       noNotification: null,
       metadata: cart.metadata,
@@ -390,7 +390,7 @@ async function performCheckout(
         cart_id: cartId,
         display_id: displayId,
         total: cart.total,
-        currency_code: cart.currency_code,
+        currency_code: cart.currencyCode,
       },
     })
   );
@@ -488,8 +488,8 @@ async function performCheckout(
         orderId,
         itemId: lineId,
         version: 1,
-        unitPrice: item.unit_price,
-        compareAtUnitPrice: item.compare_at_unit_price,
+        unitPrice: item.unitPrice,
+        compareAtUnitPrice: item.compareAtUnitPrice,
         quantity: item.quantity,
       })
     );
@@ -502,15 +502,15 @@ async function performCheckout(
           orderId,
           itemId: lineId,
           code: adjustment.code,
-          promotionId: adjustment.promotion_id,
+          promotionId: adjustment.promotionId,
           amount: adjustment.amount,
-          isTaxInclusive: adjustment.is_tax_inclusive,
+          isTaxInclusive: adjustment.isTaxInclusive,
           description: adjustment.description,
-          providerId: adjustment.provider_id,
+          providerId: adjustment.providerId,
         })
       );
     }
-    for (const taxLine of item.tax_lines) {
+    for (const taxLine of item.taxLines) {
       statements.push(
         db.insert(orderLineItemTaxLine).values({
           id: newId(ID_PREFIX.orderLineItemTaxLine),
@@ -520,33 +520,33 @@ async function performCheckout(
           description: taxLine.description,
           code: taxLine.code,
           rate: taxLine.rate,
-          providerId: taxLine.provider_id,
-          taxRateId: taxLine.tax_rate_id,
+          providerId: taxLine.providerId,
+          taxRateId: taxLine.taxRateId,
         })
       );
     }
   }
 
   const totals: OrderTotalsDTO = {
-    item_total: cart.item_total,
-    item_subtotal: cart.item_subtotal,
-    item_tax_total: cart.item_tax_total,
-    original_item_total: cart.original_item_total,
-    original_item_subtotal: cart.original_item_subtotal,
-    original_item_tax_total: cart.original_item_tax_total,
-    shipping_total: cart.shipping_total,
-    shipping_subtotal: cart.shipping_subtotal,
-    shipping_tax_total: cart.shipping_tax_total,
-    original_shipping_total: cart.original_shipping_total,
-    original_shipping_subtotal: cart.original_shipping_subtotal,
-    original_shipping_tax_total: cart.original_shipping_tax_total,
-    discount_total: cart.discount_total,
-    discount_tax_total: cart.discount_tax_total,
-    gift_card_total: cart.gift_card_total,
-    gift_card_tax_total: cart.gift_card_tax_total,
+    itemTotal: cart.itemTotal,
+    itemSubtotal: cart.itemSubtotal,
+    itemTaxTotal: cart.itemTaxTotal,
+    originalItemTotal: cart.originalItemTotal,
+    originalItemSubtotal: cart.originalItemSubtotal,
+    originalItemTaxTotal: cart.originalItemTaxTotal,
+    shippingTotal: cart.shippingTotal,
+    shippingSubtotal: cart.shippingSubtotal,
+    shippingTaxTotal: cart.shippingTaxTotal,
+    originalShippingTotal: cart.originalShippingTotal,
+    originalShippingSubtotal: cart.originalShippingSubtotal,
+    originalShippingTaxTotal: cart.originalShippingTaxTotal,
+    discountTotal: cart.discountTotal,
+    discountTaxTotal: cart.discountTaxTotal,
+    giftCardTotal: cart.giftCardTotal,
+    giftCardTaxTotal: cart.giftCardTaxTotal,
     total: cart.total,
     subtotal: cart.subtotal,
-    tax_total: cart.tax_total,
+    taxTotal: cart.taxTotal,
   };
 
   statements.push(
@@ -559,7 +559,7 @@ async function performCheckout(
     })
   );
 
-  for (const method of cart.shipping_methods) {
+  for (const method of cart.shippingMethods) {
     const methodId = newId(ID_PREFIX.orderShippingMethod);
 
     statements.push(
@@ -590,15 +590,15 @@ async function performCheckout(
           orderId,
           shippingMethodId: methodId,
           code: adjustment.code,
-          promotionId: adjustment.promotion_id,
+          promotionId: adjustment.promotionId,
           amount: adjustment.amount,
-          isTaxInclusive: adjustment.is_tax_inclusive,
+          isTaxInclusive: adjustment.isTaxInclusive,
           description: adjustment.description,
-          providerId: adjustment.provider_id,
+          providerId: adjustment.providerId,
         })
       );
     }
-    for (const taxLine of method.tax_lines) {
+    for (const taxLine of method.taxLines) {
       statements.push(
         db.insert(orderShippingMethodTaxLine).values({
           id: newId(ID_PREFIX.orderShippingMethodTaxLine),
@@ -608,8 +608,8 @@ async function performCheckout(
           description: taxLine.description,
           code: taxLine.code,
           rate: taxLine.rate,
-          providerId: taxLine.provider_id,
-          taxRateId: taxLine.tax_rate_id,
+          providerId: taxLine.providerId,
+          taxRateId: taxLine.taxRateId,
         })
       );
     }
@@ -656,5 +656,5 @@ async function performCheckout(
   }
 
   const dto = await getOrderById(db, storeId, orderId);
-  return guestToken ? { ...dto, guest_token: guestToken } : dto;
+  return guestToken ? { ...dto, guestToken: guestToken } : dto;
 }

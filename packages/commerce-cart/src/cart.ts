@@ -524,7 +524,7 @@ export async function addLineItemToCart(
     variantTitle: variant.title,
     variantOptionValues: optionValues.map((row) => ({
       id: row.value.id,
-      option_id: row.value.optionId,
+      optionId: row.value.optionId,
       value: row.value.value,
     })),
     requiresShipping: inventory[0]?.requiresShipping ?? true,

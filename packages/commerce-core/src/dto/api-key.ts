@@ -13,11 +13,11 @@ export function toApiKeyDTO(
     title: row.title,
     type: row.type,
     redacted: row.redacted,
-    last_used_at: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
-    created_by: row.createdBy,
-    revoked_at: row.revokedAt ? row.revokedAt.toISOString() : null,
-    sales_channel_ids: salesChannelIds,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+    createdBy: row.createdBy,
+    revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
+    salesChannelIds: salesChannelIds,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

@@ -235,11 +235,11 @@ function toCalculatedPriceDTO(
   price: ResolvedVariantPrice
 ): CalculatedPriceDTO {
   return {
-    calculated_amount: price.amount,
-    original_amount: price.originalAmount,
-    currency_code: price.currencyCode,
-    price_list_id: price.priceListId,
-    price_list_type: price.priceListType,
+    calculatedAmount: price.amount,
+    originalAmount: price.originalAmount,
+    currencyCode: price.currencyCode,
+    priceListId: price.priceListId,
+    priceListType: price.priceListType,
   };
 }
 

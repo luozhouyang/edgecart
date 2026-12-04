@@ -333,7 +333,7 @@ export async function fanOutWebhookDeliveriesForEvent(
   db: CommerceDatabase,
   event: OutboxEventDTO
 ): Promise<number> {
-  if (!event?.store_id || !event.event_type) {
+  if (!event?.storeId || !event.eventType) {
     return 0;
   }
 
@@ -348,10 +348,10 @@ export async function fanOutWebhookDeliveriesForEvent(
     )
     SELECT
       'whdel_' || lower(hex(randomblob(16))),
-      ${event.store_id},
+      ${event.storeId},
       e.id,
       ${event.id},
-      ${event.event_type},
+      ${event.eventType},
       ${JSON.stringify(event)},
       'pending',
       0,
@@ -359,13 +359,13 @@ export async function fanOutWebhookDeliveriesForEvent(
       ${now},
       ${now}
     FROM webhook_endpoint e
-    WHERE e.store_id = ${event.store_id}
+    WHERE e.store_id = ${event.storeId}
       AND e.active = 1
       AND (
         json_array_length(e.events) = 0
         OR EXISTS (
           SELECT 1 FROM json_each(e.events)
-          WHERE value = '*' OR value = ${event.event_type}
+          WHERE value = '*' OR value = ${event.eventType}
         )
       )
     ON CONFLICT DO NOTHING
@@ -512,12 +512,12 @@ export async function signWebhookPayload(
 export function buildWebhookRequestBody(event: OutboxEventDTO): string {
   return JSON.stringify({
     id: event.id,
-    type: event.event_type,
-    store_id: event.store_id,
-    aggregate_type: event.aggregate_type,
-    aggregate_id: event.aggregate_id,
+    type: event.eventType,
+    storeId: event.storeId,
+    aggregateType: event.aggregateType,
+    aggregateId: event.aggregateId,
     data: event.payload ?? {},
-    created_at: event.created_at,
+    createdAt: event.createdAt,
   });
 }
 
@@ -750,20 +750,20 @@ function storedOutboxEvent(row: WebhookDeliveryRow): OutboxEventDTO {
   const stored = row.event;
   return {
     id: row.eventId,
-    store_id: row.storeId,
-    event_type: row.eventType,
-    aggregate_type: metadataString(stored.aggregate_type) ?? "",
-    aggregate_id: metadataString(stored.aggregate_id) ?? "",
+    storeId: row.storeId,
+    eventType: row.eventType,
+    aggregateType: metadataString(stored.aggregateType) ?? "",
+    aggregateId: metadataString(stored.aggregateId) ?? "",
     payload: metadataObject(stored.payload),
     status: row.status,
     attempts: row.attempts,
-    available_at: row.nextAttemptAt.toISOString(),
-    processed_at: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    availableAt: row.nextAttemptAt.toISOString(),
+    processedAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     error: row.error ?? null,
     metadata: {},
-    created_at:
-      metadataString(stored.created_at) ?? row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt:
+      metadataString(stored.createdAt) ?? row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 

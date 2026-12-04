@@ -1,15 +1,10 @@
 import type { LineTotals, TotalsSnapshot } from "@edgecart/contract";
 
 
-/**
- * Adjustments can arrive either as service rows (`isTaxInclusive`) or as cart
- * DTOs (`is_tax_inclusive`); both dialects are accepted so totals stay
- * consistent regardless of which representation the caller holds.
- */
+/** Adjustment input; DTO and service rows share the camelCase field. */
 export interface TotalsAdjustment {
   amount: number;
   isTaxInclusive?: boolean;
-  is_tax_inclusive?: boolean;
 }
 
 export interface AmountTotalsInput {
@@ -47,9 +42,7 @@ function sumTax(
 }
 
 function isInclusiveAdjustment(adjustment: TotalsAdjustment): boolean {
-  return (
-    adjustment.isTaxInclusive === true || adjustment.is_tax_inclusive === true
-  );
+  return adjustment.isTaxInclusive === true;
 }
 
 /**
@@ -69,49 +62,49 @@ export function computeAggregateTotals(
 
   const itemSubtotal = sum(items, (item) => item.subtotal);
   const itemTotal = sum(items, (item) => item.total);
-  const itemTaxTotal = sum(items, (item) => item.tax_total);
-  const originalItemSubtotal = sum(items, (item) => item.original_subtotal);
-  const originalItemTotal = sum(items, (item) => item.original_total);
-  const originalItemTaxTotal = sum(items, (item) => item.original_tax_total);
+  const itemTaxTotal = sum(items, (item) => item.taxTotal);
+  const originalItemSubtotal = sum(items, (item) => item.originalSubtotal);
+  const originalItemTotal = sum(items, (item) => item.originalTotal);
+  const originalItemTaxTotal = sum(items, (item) => item.originalTaxTotal);
 
   const shippingSubtotal = sum(methods, (method) => method.subtotal);
   const shippingTotal = sum(methods, (method) => method.total);
-  const shippingTaxTotal = sum(methods, (method) => method.tax_total);
+  const shippingTaxTotal = sum(methods, (method) => method.taxTotal);
   const originalShippingSubtotal = sum(
     methods,
-    (method) => method.original_subtotal
+    (method) => method.originalSubtotal
   );
   const originalShippingTotal = sum(
     methods,
-    (method) => method.original_total
+    (method) => method.originalTotal
   );
   const originalShippingTaxTotal = sum(
     methods,
-    (method) => method.original_tax_total
+    (method) => method.originalTaxTotal
   );
 
   return {
-    item_total: itemTotal,
-    item_subtotal: itemSubtotal,
-    item_tax_total: itemTaxTotal,
-    original_item_total: originalItemTotal,
-    original_item_subtotal: originalItemSubtotal,
-    original_item_tax_total: originalItemTaxTotal,
-    shipping_total: shippingTotal,
-    shipping_subtotal: shippingSubtotal,
-    shipping_tax_total: shippingTaxTotal,
-    original_shipping_total: originalShippingTotal,
-    original_shipping_subtotal: originalShippingSubtotal,
-    original_shipping_tax_total: originalShippingTaxTotal,
-    discount_total:
-      sum(items, (item) => item.discount_total) +
-      sum(methods, (method) => method.discount_total),
-    discount_tax_total: 0,
-    gift_card_total: 0,
-    gift_card_tax_total: 0,
+    itemTotal: itemTotal,
+    itemSubtotal: itemSubtotal,
+    itemTaxTotal: itemTaxTotal,
+    originalItemTotal: originalItemTotal,
+    originalItemSubtotal: originalItemSubtotal,
+    originalItemTaxTotal: originalItemTaxTotal,
+    shippingTotal: shippingTotal,
+    shippingSubtotal: shippingSubtotal,
+    shippingTaxTotal: shippingTaxTotal,
+    originalShippingTotal: originalShippingTotal,
+    originalShippingSubtotal: originalShippingSubtotal,
+    originalShippingTaxTotal: originalShippingTaxTotal,
+    discountTotal:
+      sum(items, (item) => item.discountTotal) +
+      sum(methods, (method) => method.discountTotal),
+    discountTaxTotal: 0,
+    giftCardTotal: 0,
+    giftCardTaxTotal: 0,
     total: itemTotal + shippingTotal,
     subtotal: itemSubtotal + shippingSubtotal,
-    tax_total: itemTaxTotal + shippingTaxTotal,
+    taxTotal: itemTaxTotal + shippingTaxTotal,
   };
 }
 
@@ -172,11 +165,11 @@ export function computeAmountTotals(input: AmountTotalsInput): LineTotals {
 
   return {
     subtotal,
-    discount_total: discountTotal,
-    tax_total: taxTotal,
+    discountTotal: discountTotal,
+    taxTotal: taxTotal,
     total,
-    original_subtotal: subtotal,
-    original_total: originalTotal,
-    original_tax_total: originalTaxTotal,
+    originalSubtotal: subtotal,
+    originalTotal: originalTotal,
+    originalTaxTotal: originalTaxTotal,
   };
 }

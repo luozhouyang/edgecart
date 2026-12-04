@@ -5,14 +5,14 @@ import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, isNull } from "drizzle-orm";
 
 export type InventoryAllocation = {
-  item_id: string;
-  inventory_item_id: string;
-  location_id: string;
+  itemId: string;
+  inventoryItemId: string;
+  locationId: string;
   /** Inventory-component units, not ordered units. */
   quantity: number;
-  allow_backorder?: boolean;
+  allowBackorder?: boolean;
   /** Component units required per ordered unit at fulfillment time. */
-  required_quantity?: number;
+  requiredQuantity?: number;
 };
 
 /** Row shape of `reservation_item`, inferred from the Drizzle table. */
@@ -190,9 +190,9 @@ function isInventoryAllocation(
     typeof entry === "object" &&
     entry !== null &&
     !Array.isArray(entry) &&
-    typeof entry.item_id === "string" &&
-    typeof entry.inventory_item_id === "string" &&
-    typeof entry.location_id === "string" &&
+    typeof entry.itemId === "string" &&
+    typeof entry.inventoryItemId === "string" &&
+    typeof entry.locationId === "string" &&
     typeof entry.quantity === "number"
   );
 }

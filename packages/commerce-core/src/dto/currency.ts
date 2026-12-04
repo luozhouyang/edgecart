@@ -8,9 +8,9 @@ export function toCurrencyDTO(row: CurrencyRow): CurrencyDTO {
   return {
     code: row.code,
     symbol: row.symbol,
-    symbol_native: row.symbolNative,
+    symbolNative: row.symbolNative,
     name: row.name,
-    decimal_digits: row.decimalDigits,
+    decimalDigits: row.decimalDigits,
     rounding: row.rounding,
   };
 }

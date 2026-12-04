@@ -9,21 +9,21 @@ export function toEmailDeliveryDTO(
 ): EmailDeliveryDTO {
   return {
     id: row.id,
-    store_id: row.storeId,
-    order_id: row.orderId,
+    storeId: row.storeId,
+    orderId: row.orderId,
     template: row.template,
     recipient: row.recipient,
     status: row.status,
     attempts: row.attempts,
-    next_attempt_at: row.nextAttemptAt.toISOString(),
-    last_attempt_at: row.lastAttemptAt
+    nextAttemptAt: row.nextAttemptAt.toISOString(),
+    lastAttemptAt: row.lastAttemptAt
       ? row.lastAttemptAt.toISOString()
       : null,
-    sent_at: row.sentAt ? row.sentAt.toISOString() : null,
+    sentAt: row.sentAt ? row.sentAt.toISOString() : null,
     provider: row.provider ?? null,
-    provider_message_id: row.providerMessageId ?? null,
+    providerMessageId: row.providerMessageId ?? null,
     error: row.error ?? null,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

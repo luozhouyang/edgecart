@@ -39,11 +39,11 @@ function toAdjustment(
     // Presentational id; the order pipeline assigns durable ids later.
     id: `plugin_adjustment_${sequence}`,
     code: adjustment.code ?? "plugin",
-    promotion_id: null,
+    promotionId: null,
     amount,
-    is_tax_inclusive: item.is_tax_inclusive,
+    isTaxInclusive: item.isTaxInclusive,
     description: adjustment.message ?? null,
-    provider_id: "plugin",
+    providerId: "plugin",
   };
 }
 
@@ -62,7 +62,7 @@ export function applyCartAdjustments(
 
   const itemsById = new Map(cart.items.map((item) => [item.id, item]));
   const methodsById = new Map(
-    cart.shipping_methods.map((method) => [method.id, method])
+    cart.shippingMethods.map((method) => [method.id, method])
   );
   const itemAdjustments = new Map<string, CartAdjustmentDTO[]>();
   const methodAdjustments = new Map<string, CartAdjustmentDTO[]>();
@@ -114,7 +114,7 @@ export function applyCartAdjustments(
     const amount = adjustment.amount?.minorUnits;
     if (
       !adjustment.amount ||
-      adjustment.amount.currency !== cart.currency_code
+      adjustment.amount.currency !== cart.currencyCode
     ) {
       invalid("Plugin adjustment currency does not match the cart");
     }
@@ -134,7 +134,7 @@ export function applyCartAdjustments(
         if (!target) {
           invalid("Plugin line discount target is not in the cart");
         }
-        if (!target.is_discountable) {
+        if (!target.isDiscountable) {
           invalid("Plugin line discount targets a non-discountable line");
         }
         if (amount > itemAvailable(target)) {
@@ -161,7 +161,7 @@ export function applyCartAdjustments(
           invalid("Order discounts must not set a target");
         }
         const discountable = cart.items.filter(
-          (item) => item.is_discountable && itemAvailable(item) > 0
+          (item) => item.isDiscountable && itemAvailable(item) > 0
         );
         const totalBase = discountable.reduce(
           (sum, item) => sum + itemAvailable(item),
@@ -215,17 +215,17 @@ export function applyCartAdjustments(
     return {
       ...item,
       ...computeAmountTotals({
-        unitAmount: item.unit_price,
+        unitAmount: item.unitPrice,
         quantity: item.quantity,
-        isTaxInclusive: item.is_tax_inclusive,
+        isTaxInclusive: item.isTaxInclusive,
         adjustments: combined,
-        taxLines: item.tax_lines,
+        taxLines: item.taxLines,
       }),
       adjustments: combined,
     };
   });
 
-  const shippingMethods = cart.shipping_methods.map((method) => {
+  const shippingMethods = cart.shippingMethods.map((method) => {
     const pluginAdjustments = methodAdjustments.get(method.id);
     if (!pluginAdjustments) {
       return method;
@@ -236,9 +236,9 @@ export function applyCartAdjustments(
       ...computeAmountTotals({
         unitAmount: method.amount,
         quantity: 1,
-        isTaxInclusive: method.is_tax_inclusive,
+        isTaxInclusive: method.isTaxInclusive,
         adjustments: combined,
-        taxLines: method.tax_lines,
+        taxLines: method.taxLines,
       }),
       adjustments: combined,
     };
@@ -247,7 +247,7 @@ export function applyCartAdjustments(
   return {
     ...cart,
     items,
-    shipping_methods: shippingMethods,
+    shippingMethods: shippingMethods,
     ...computeAggregateTotals(items, shippingMethods),
   };
 }

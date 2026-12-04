@@ -52,55 +52,55 @@ function matchesConditions(
   cart: CartDTO
 ): boolean {
   if (
-    conditions.currency_code !== undefined &&
-    cart.currency_code !== conditions.currency_code
+    conditions.currencyCode !== undefined &&
+    cart.currencyCode !== conditions.currencyCode
   ) {
     return false;
   }
 
   const subtotal = cart.subtotal;
   if (
-    conditions.subtotal_min !== undefined &&
-    subtotal < conditions.subtotal_min
+    conditions.subtotalMin !== undefined &&
+    subtotal < conditions.subtotalMin
   ) {
     return false;
   }
   if (
-    conditions.subtotal_max !== undefined &&
-    subtotal > conditions.subtotal_max
+    conditions.subtotalMax !== undefined &&
+    subtotal > conditions.subtotalMax
   ) {
     return false;
   }
 
   const itemCount = cartItemCount(cart);
   if (
-    conditions.item_count_min !== undefined &&
-    itemCount < conditions.item_count_min
+    conditions.itemCountMin !== undefined &&
+    itemCount < conditions.itemCountMin
   ) {
     return false;
   }
   if (
-    conditions.item_count_max !== undefined &&
-    itemCount > conditions.item_count_max
+    conditions.itemCountMax !== undefined &&
+    itemCount > conditions.itemCountMax
   ) {
     return false;
   }
 
-  if (conditions.product_ids !== undefined) {
-    const productIds = new Set(conditions.product_ids);
+  if (conditions.productIds !== undefined) {
+    const productIds = new Set(conditions.productIds);
     if (
       !cart.items.some(
-        (item) => item.product_id !== null && productIds.has(item.product_id)
+        (item) => item.productId !== null && productIds.has(item.productId)
       )
     ) {
       return false;
     }
   }
-  if (conditions.variant_ids !== undefined) {
-    const variantIds = new Set(conditions.variant_ids);
+  if (conditions.variantIds !== undefined) {
+    const variantIds = new Set(conditions.variantIds);
     if (
       !cart.items.some(
-        (item) => item.variant_id !== null && variantIds.has(item.variant_id)
+        (item) => item.variantId !== null && variantIds.has(item.variantId)
       )
     ) {
       return false;
@@ -118,7 +118,7 @@ function matchesConditions(
 function initialRemainingBase(cart: CartDTO): Map<string, number> {
   const remaining = new Map<string, number>();
   for (const item of cart.items) {
-    if (!item.is_discountable) {
+    if (!item.isDiscountable) {
       remaining.set(item.id, 0);
       continue;
     }
@@ -135,19 +135,19 @@ function lineHasTarget(
   action: LineDiscountPercentAction,
   item: CartLineItemDTO
 ): boolean {
-  const productIds = action.product_ids;
-  const variantIds = action.variant_ids;
+  const productIds = action.productIds;
+  const variantIds = action.variantIds;
   if (productIds === undefined && variantIds === undefined) {
     return true;
   }
   const productMatch =
     productIds !== undefined &&
-    item.product_id !== null &&
-    productIds.includes(item.product_id);
+    item.productId !== null &&
+    productIds.includes(item.productId);
   const variantMatch =
     variantIds !== undefined &&
-    item.variant_id !== null &&
-    variantIds.includes(item.variant_id);
+    item.variantId !== null &&
+    variantIds.includes(item.variantId);
   return productMatch || variantMatch;
 }
 
@@ -159,7 +159,7 @@ function lineTargets(
   const matched: CartLineItemDTO[] = [];
   let hasTarget = false;
   for (const item of cart.items) {
-    if (!item.is_discountable || !lineHasTarget(action, item)) {
+    if (!item.isDiscountable || !lineHasTarget(action, item)) {
       continue;
     }
     hasTarget = true;
@@ -175,7 +175,7 @@ function orderTargets(
   remaining: Map<string, number>
 ): CartLineItemDTO[] {
   return cart.items.filter(
-    (item) => item.is_discountable && (remaining.get(item.id) ?? 0) > 0
+    (item) => item.isDiscountable && (remaining.get(item.id) ?? 0) > 0
   );
 }
 
@@ -339,7 +339,7 @@ export function evaluateMerchantRules(
           continue;
         }
         adjustments.push(
-          adjustmentAmount("line_discount", cart.currency_code, amount, {
+          adjustmentAmount("line_discount", cart.currencyCode, amount, {
             targetId: item.id,
             ...base,
           })
@@ -366,7 +366,7 @@ export function evaluateMerchantRules(
     );
 
     if (action.type === "order_discount_amount") {
-      if (action.amount_minor > totalBase) {
+      if (action.amountMinor > totalBase) {
         dropped.push({
           ruleId: rule.id,
           reason: "amount_exceeds_remaining_base",
@@ -376,13 +376,13 @@ export function evaluateMerchantRules(
       adjustments.push(
         adjustmentAmount(
           "order_discount",
-          cart.currency_code,
-          action.amount_minor,
+          cart.currencyCode,
+          action.amountMinor,
           base
         )
       );
       for (const [itemId, amount] of allocateOrderAmount(
-        action.amount_minor,
+        action.amountMinor,
         targets,
         remaining
       )) {
@@ -398,7 +398,7 @@ export function evaluateMerchantRules(
       continue;
     }
     adjustments.push(
-      adjustmentAmount("order_discount", cart.currency_code, amount, base)
+      adjustmentAmount("order_discount", cart.currencyCode, amount, base)
     );
     for (const [itemId, share] of allocateOrderAmount(
       amount,

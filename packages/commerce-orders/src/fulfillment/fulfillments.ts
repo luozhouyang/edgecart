@@ -342,18 +342,18 @@ export async function createFulfillmentForStore(
     );
 
     allocations.push({
-      item_id: reservation.lineItemId!,
-      inventory_item_id: reservation.inventoryItemId,
-      location_id: reservation.locationId,
+      itemId: reservation.lineItemId!,
+      inventoryItemId: reservation.inventoryItemId,
+      locationId: reservation.locationId,
       quantity,
-      allow_backorder: reservation.allowBackorder,
-      required_quantity: requiredQuantity,
+      allowBackorder: reservation.allowBackorder,
+      requiredQuantity: requiredQuantity,
     });
   }
 
   const locationId =
     input.locationId ??
-    allocations[0]?.location_id ??
+    allocations[0]?.locationId ??
     null;
 
   const fulfillmentStatements: BatchItem<"sqlite">[] = [
@@ -660,8 +660,8 @@ export async function cancelFulfillmentForStore(
         .where(
           and(
             eq(inventoryLevel.storeId, storeId),
-            eq(inventoryLevel.inventoryItemId, allocation.inventory_item_id),
-            eq(inventoryLevel.locationId, allocation.location_id),
+            eq(inventoryLevel.inventoryItemId, allocation.inventoryItemId),
+            eq(inventoryLevel.locationId, allocation.locationId),
             isNull(inventoryLevel.deletedAt)
           )
         )
@@ -673,15 +673,15 @@ export async function cancelFulfillmentForStore(
       db.insert(reservationItem).values({
         id: newId(ID_PREFIX.reservationItem),
         storeId,
-        inventoryItemId: allocation.inventory_item_id,
-        lineItemId: allocation.item_id,
-        locationId: allocation.location_id,
+        inventoryItemId: allocation.inventoryItemId,
+        lineItemId: allocation.itemId,
+        locationId: allocation.locationId,
         quantity: allocation.quantity,
-        allowBackorder: allocation.allow_backorder ?? false,
+        allowBackorder: allocation.allowBackorder ?? false,
         metadata: {
           restored_from_fulfillment: id,
-          ...(allocation.required_quantity !== undefined
-            ? { required_quantity: allocation.required_quantity }
+          ...(allocation.requiredQuantity !== undefined
+            ? { requiredQuantity: allocation.requiredQuantity }
             : {}),
         },
       })

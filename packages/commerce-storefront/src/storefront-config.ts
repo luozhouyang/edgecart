@@ -64,7 +64,7 @@ export async function findDeploymentStore(
  * which makes single-store installs work with no configuration.
  *
  * A store without a storefront-scoped publishable key yields
- * `publishable_key: null`; the storefront surfaces a setup hint instead of
+ * `publishableKey: null`; the storefront surfaces a setup hint instead of
  * failing every read. Keys created before raw public tokens were stored have
  * no readable token, and those are deliberately skipped rather than replaced:
  * minting a new key would silently widen the storefront to the store's
@@ -130,12 +130,12 @@ export async function resolveStorefrontConfig(
       name: row.name,
       handle: row.handle,
       description: row.description ?? null,
-      logo_url: row.logoUrl ?? null,
+      logoUrl: row.logoUrl ?? null,
     },
-    default_region: defaultRegion,
-    default_currency_code: await findDefaultCurrencyCode(db, row.id),
-    supported_locales: locales.map((entry) => entry.localeCode),
-    publishable_key: publicToken,
+    defaultRegion: defaultRegion,
+    defaultCurrencyCode: await findDefaultCurrencyCode(db, row.id),
+    supportedLocales: locales.map((entry) => entry.localeCode),
+    publishableKey: publicToken,
   };
 }
 

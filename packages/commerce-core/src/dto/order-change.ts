@@ -38,13 +38,13 @@ export function toOrderChangeActionDTO(
 ): OrderChangeActionDTO {
   return {
     id: row.id,
-    order_change_id: row.orderChangeId,
+    orderChangeId: row.orderChangeId,
     action: row.action,
     reference: row.reference ?? null,
-    reference_id: row.referenceId ?? null,
+    referenceId: row.referenceId ?? null,
     amount: row.amount ?? null,
     details: row.details ?? {},
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
@@ -54,22 +54,22 @@ export function toOrderChangeDTO(
 ): OrderChangeDTO {
   return {
     id: row.id,
-    order_id: row.orderId,
+    orderId: row.orderId,
     type: row.type,
     status: row.status,
     version: row.version,
-    requested_by: row.requestedBy ?? null,
-    requested_at: toIso(row.requestedAt),
-    confirmed_by: row.confirmedBy ?? null,
-    confirmed_at: toIso(row.confirmedAt),
-    declined_by: row.declinedBy ?? null,
-    declined_at: toIso(row.declinedAt),
-    canceled_by: row.canceledBy ?? null,
-    canceled_at: toIso(row.canceledAt),
+    requestedBy: row.requestedBy ?? null,
+    requestedAt: toIso(row.requestedAt),
+    confirmedBy: row.confirmedBy ?? null,
+    confirmedAt: toIso(row.confirmedAt),
+    declinedBy: row.declinedBy ?? null,
+    declinedAt: toIso(row.declinedAt),
+    canceledBy: row.canceledBy ?? null,
+    canceledAt: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
     actions: actions.map(toOrderChangeActionDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -78,11 +78,11 @@ export function toOrderReturnItemDTO(
 ): OrderReturnItemDTO {
   return {
     id: row.id,
-    return_id: row.returnId,
-    item_id: row.itemId,
+    returnId: row.returnId,
+    itemId: row.itemId,
     quantity: row.quantity,
-    received_quantity: row.receivedQuantity,
-    damaged_quantity: row.damagedQuantity,
+    receivedQuantity: row.receivedQuantity,
+    damagedQuantity: row.damagedQuantity,
     reason: row.reason ?? null,
     note: row.note ?? null,
     metadata: row.metadata ?? {},
@@ -95,17 +95,17 @@ export function toOrderReturnDTO(
 ): OrderReturnDTO {
   return {
     id: row.id,
-    order_id: row.orderId,
-    order_change_id: row.orderChangeId ?? null,
+    orderId: row.orderId,
+    orderChangeId: row.orderChangeId ?? null,
     status: row.status,
-    refund_amount: row.refundAmount,
+    refundAmount: row.refundAmount,
     items: items.map(toOrderReturnItemDTO),
-    received_at: toIso(row.receivedAt),
-    refunded_at: toIso(row.refundedAt),
-    canceled_at: toIso(row.canceledAt),
+    receivedAt: toIso(row.receivedAt),
+    refundedAt: toIso(row.refundedAt),
+    canceledAt: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -114,11 +114,11 @@ export function toOrderClaimItemDTO(
 ): OrderClaimItemDTO {
   return {
     id: row.id,
-    claim_id: row.claimId,
-    item_id: row.itemId,
+    claimId: row.claimId,
+    itemId: row.itemId,
     quantity: row.quantity,
-    received_quantity: row.receivedQuantity,
-    damaged_quantity: row.damagedQuantity,
+    receivedQuantity: row.receivedQuantity,
+    damagedQuantity: row.damagedQuantity,
     reason: row.reason ?? null,
     note: row.note ?? null,
     metadata: row.metadata ?? {},
@@ -131,18 +131,18 @@ export function toOrderClaimDTO(
 ): OrderClaimDTO {
   return {
     id: row.id,
-    order_id: row.orderId,
-    order_change_id: row.orderChangeId ?? null,
+    orderId: row.orderId,
+    orderChangeId: row.orderChangeId ?? null,
     type: row.type,
     status: row.status,
-    refund_amount: row.refundAmount,
+    refundAmount: row.refundAmount,
     items: items.map(toOrderClaimItemDTO),
-    received_at: toIso(row.receivedAt),
-    refunded_at: toIso(row.refundedAt),
-    canceled_at: toIso(row.canceledAt),
+    receivedAt: toIso(row.receivedAt),
+    refundedAt: toIso(row.refundedAt),
+    canceledAt: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -151,13 +151,13 @@ export function toOrderExchangeItemDTO(
 ): OrderExchangeItemDTO {
   return {
     id: row.id,
-    exchange_id: row.exchangeId,
+    exchangeId: row.exchangeId,
     type: row.type,
-    item_id: row.itemId ?? null,
-    variant_id: row.variantId ?? null,
+    itemId: row.itemId ?? null,
+    variantId: row.variantId ?? null,
     quantity: row.quantity,
-    received_quantity: row.receivedQuantity,
-    damaged_quantity: row.damagedQuantity,
+    receivedQuantity: row.receivedQuantity,
+    damagedQuantity: row.damagedQuantity,
     metadata: row.metadata ?? {},
   };
 }
@@ -168,22 +168,22 @@ export function toOrderExchangeDTO(
 ): OrderExchangeDTO {
   return {
     id: row.id,
-    order_id: row.orderId,
-    order_change_id: row.orderChangeId ?? null,
+    orderId: row.orderId,
+    orderChangeId: row.orderChangeId ?? null,
     status: row.status,
-    refund_amount: row.refundAmount,
-    return_items: items
+    refundAmount: row.refundAmount,
+    returnItems: items
       .filter((item) => item.type === "return")
       .map(toOrderExchangeItemDTO),
-    additional_items: items
+    additionalItems: items
       .filter((item) => item.type === "add")
       .map(toOrderExchangeItemDTO),
-    received_at: toIso(row.receivedAt),
-    refunded_at: toIso(row.refundedAt),
-    canceled_at: toIso(row.canceledAt),
+    receivedAt: toIso(row.receivedAt),
+    refundedAt: toIso(row.refundedAt),
+    canceledAt: toIso(row.canceledAt),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 

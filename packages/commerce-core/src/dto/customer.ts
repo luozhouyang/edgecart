@@ -23,23 +23,23 @@ export function toCustomerAddressDTO(
 ): CustomerAddressDTO {
   return {
     id: row.id,
-    customer_id: row.customerId,
-    address_name: row.addressName ?? null,
-    is_default_shipping: row.isDefaultShipping,
-    is_default_billing: row.isDefaultBilling,
+    customerId: row.customerId,
+    addressName: row.addressName ?? null,
+    isDefaultShipping: row.isDefaultShipping,
+    isDefaultBilling: row.isDefaultBilling,
     company: row.company ?? null,
-    first_name: row.firstName ?? null,
-    last_name: row.lastName ?? null,
-    address_1: row.address1 ?? null,
-    address_2: row.address2 ?? null,
+    firstName: row.firstName ?? null,
+    lastName: row.lastName ?? null,
+    address1: row.address1 ?? null,
+    address2: row.address2 ?? null,
     city: row.city ?? null,
-    country_code: row.countryCode ?? null,
+    countryCode: row.countryCode ?? null,
     province: row.province ?? null,
-    postal_code: row.postalCode ?? null,
+    postalCode: row.postalCode ?? null,
     phone: row.phone ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -51,9 +51,9 @@ export function toCustomerGroupDTO(
     id: row.id,
     name: row.name,
     metadata: row.metadata ?? {},
-    customers_count: customersCount,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    customersCount: customersCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -63,17 +63,17 @@ export function toCustomerDTO(
 ): CustomerDTO {
   return {
     id: row.id,
-    company_name: row.companyName ?? null,
-    first_name: row.firstName ?? null,
-    last_name: row.lastName ?? null,
+    companyName: row.companyName ?? null,
+    firstName: row.firstName ?? null,
+    lastName: row.lastName ?? null,
     email: row.email ?? null,
     phone: row.phone ?? null,
-    has_account: row.hasAccount,
-    created_by: row.createdBy ?? null,
-    auth_user_id: row.authUserId ?? null,
+    hasAccount: row.hasAccount,
+    createdBy: row.createdBy ?? null,
+    authUserId: row.authUserId ?? null,
     metadata: row.metadata ?? {},
     addresses: addresses.map(toCustomerAddressDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

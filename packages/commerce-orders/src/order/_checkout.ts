@@ -104,11 +104,11 @@ export function resolveInitialPaymentStatus(
 }
 
 export type OrderInventoryAllocation = {
-  item_id: string;
-  inventory_item_id: string;
-  location_id: string;
+  itemId: string;
+  inventoryItemId: string;
+  locationId: string;
   quantity: number;
-  allow_backorder?: boolean;
+  allowBackorder?: boolean;
 };
 
 function isOrderInventoryAllocation(
@@ -118,9 +118,9 @@ function isOrderInventoryAllocation(
     typeof entry === "object" &&
     entry !== null &&
     !Array.isArray(entry) &&
-    typeof entry.item_id === "string" &&
-    typeof entry.inventory_item_id === "string" &&
-    typeof entry.location_id === "string" &&
+    typeof entry.itemId === "string" &&
+    typeof entry.inventoryItemId === "string" &&
+    typeof entry.locationId === "string" &&
     typeof entry.quantity === "number"
   );
 }
@@ -153,7 +153,7 @@ export async function planReservations(
   const variantIds = Array.from(
     new Set(
       items
-        .map((item) => item.variant_id)
+        .map((item) => item.variantId)
         .filter((id): id is string => Boolean(id))
     )
   );
@@ -209,16 +209,16 @@ export async function planReservations(
   const plans: ReservationPlan[] = [];
 
   for (const item of items) {
-    if (!item.variant_id) continue;
-    if (managesInventoryByVariant.get(item.variant_id) === false) continue;
+    if (!item.variantId) continue;
+    if (managesInventoryByVariant.get(item.variantId) === false) continue;
     const itemLinks = links.filter(
-      (link) => link.variantId === item.variant_id
+      (link) => link.variantId === item.variantId
     );
     if (itemLinks.length === 0) continue;
 
     const lineItemId = lineIdByItem.get(item.id)!;
     const allowBackorder =
-      allowBackorderByVariant.get(item.variant_id) ?? false;
+      allowBackorderByVariant.get(item.variantId) ?? false;
 
     for (const link of itemLinks) {
       const required = item.quantity * link.requiredQuantity;
@@ -241,7 +241,7 @@ export async function planReservations(
       if (levels.length === 0) {
         throw new CommerceError(
           "invalid_data",
-          `No inventory level configured for ${item.variant_sku ?? item.title}`
+          `No inventory level configured for ${item.variantSku ?? item.title}`
         );
       }
 
@@ -299,7 +299,7 @@ export async function planReservations(
       if (remaining > 0) {
         throw new CommerceError(
           "conflict",
-          `Insufficient stock for ${item.variant_sku ?? item.title}: required ${required}, available ${totalAvailable}`
+          `Insufficient stock for ${item.variantSku ?? item.title}: required ${required}, available ${totalAvailable}`
         );
       }
     }
@@ -362,7 +362,7 @@ export async function getOrderByCartId(
   if (!dto) {
     return null;
   }
-  return row.guestToken ? { ...dto, guest_token: row.guestToken } : dto;
+  return row.guestToken ? { ...dto, guestToken: row.guestToken } : dto;
 }
 
 export async function findIdempotency(
@@ -400,14 +400,14 @@ export function orderAddressValues(
     storeId,
     customerId,
     company: address.company,
-    firstName: address.first_name,
-    lastName: address.last_name,
-    address1: address.address_1,
-    address2: address.address_2,
+    firstName: address.firstName,
+    lastName: address.lastName,
+    address1: address.address1,
+    address2: address.address2,
     city: address.city,
-    countryCode: address.country_code,
+    countryCode: address.countryCode,
     province: address.province,
-    postalCode: address.postal_code,
+    postalCode: address.postalCode,
     phone: address.phone,
     metadata: address.metadata,
   };
@@ -427,26 +427,26 @@ export function orderLineItemValues(
     subtitle: item.subtitle,
     thumbnail: item.thumbnail,
     quantity: item.quantity,
-    variantId: item.variant_id,
-    productId: item.product_id,
-    productTitle: item.product_title,
-    productDescription: item.product_description,
-    productSubtitle: item.product_subtitle,
-    productType: item.product_type,
-    productTypeId: item.product_type_id,
-    productCollection: item.product_collection,
-    productHandle: item.product_handle,
-    variantSku: item.variant_sku,
-    variantBarcode: item.variant_barcode,
-    variantTitle: item.variant_title,
-    variantOptionValues: item.variant_option_values,
-    requiresShipping: item.requires_shipping,
-    isDiscountable: item.is_discountable,
-    isGiftcard: item.is_giftcard,
-    isTaxInclusive: item.is_tax_inclusive,
-    isCustomPrice: item.is_custom_price,
-    compareAtUnitPrice: item.compare_at_unit_price,
-    unitPrice: item.unit_price,
+    variantId: item.variantId,
+    productId: item.productId,
+    productTitle: item.productTitle,
+    productDescription: item.productDescription,
+    productSubtitle: item.productSubtitle,
+    productType: item.productType,
+    productTypeId: item.productTypeId,
+    productCollection: item.productCollection,
+    productHandle: item.productHandle,
+    variantSku: item.variantSku,
+    variantBarcode: item.variantBarcode,
+    variantTitle: item.variantTitle,
+    variantOptionValues: item.variantOptionValues,
+    requiresShipping: item.requiresShipping,
+    isDiscountable: item.isDiscountable,
+    isGiftcard: item.isGiftcard,
+    isTaxInclusive: item.isTaxInclusive,
+    isCustomPrice: item.isCustomPrice,
+    compareAtUnitPrice: item.compareAtUnitPrice,
+    unitPrice: item.unitPrice,
     metadata: item.metadata,
   };
 }
@@ -464,9 +464,9 @@ export function orderShippingMethodValues(
     name: method.name,
     description: method.description,
     amount: method.amount,
-    isTaxInclusive: method.is_tax_inclusive,
+    isTaxInclusive: method.isTaxInclusive,
     isCustomAmount: true,
-    shippingOptionId: method.shipping_option_id,
+    shippingOptionId: method.shippingOptionId,
     data: method.data,
     metadata: method.metadata,
   };

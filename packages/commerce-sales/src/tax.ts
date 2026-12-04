@@ -15,8 +15,8 @@ export interface ComputedTaxLine {
   code: string | null;
   /** Percentage, e.g. 8.25 means 8.25%. */
   rate: number;
-  provider_id: string;
-  tax_rate_id: string;
+  providerId: string;
+  taxRateId: string;
 }
 
 export interface TaxableItem {
@@ -38,7 +38,7 @@ export interface CartTaxLines {
 
 export interface CartTaxCalculationOptions {
   /**
-   * Mirrors `region.automatic_taxes`. When false, no rates are applied
+   * Mirrors `region.automaticTaxes`. When false, no rates are applied
    * automatically; callers can still attach explicit/manual tax lines.
    */
   automaticTaxes?: boolean;
@@ -480,8 +480,8 @@ function buildTaxLines(
     description: rate.name,
     code: rate.code ?? null,
     rate: rate.rate,
-    provider_id: "system",
-    tax_rate_id: rate.id,
+    providerId: "system",
+    taxRateId: rate.id,
   }));
 }
 

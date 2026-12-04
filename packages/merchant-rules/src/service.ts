@@ -24,7 +24,7 @@ async function recordRuleAudit(
       actorId: actorId ?? null,
       action,
       capability: null,
-      detail: { rule_set_id: ruleSetId, ...detail },
+      detail: { ruleSetId: ruleSetId, ...detail },
     });
   } catch (error) {
     console.error("Failed to record merchant rule audit", error);

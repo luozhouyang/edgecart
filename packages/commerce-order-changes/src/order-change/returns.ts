@@ -110,7 +110,7 @@ export async function createReturnForStore(
         referenceId: returnId,
         details: {
           return_item_id: itemId,
-          item_id: item.id,
+          itemId: item.id,
           quantity: item.quantity,
         },
       })

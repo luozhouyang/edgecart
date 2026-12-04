@@ -100,7 +100,7 @@ export async function createSalesChannelForStore(
 
 /**
  * Storefront keys need a channel. Creates "Default" lazily if the store has
- * none and points `store.default_sales_channel_id` at it.
+ * none and points `store.defaultSalesChannelId` at it.
  *
  * Enabled channels are preferred: binding a publishable key to a disabled
  * channel authenticates but resolves to zero sales channels, and storefront

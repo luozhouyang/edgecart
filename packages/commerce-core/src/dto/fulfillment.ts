@@ -47,14 +47,14 @@ export function toFulfillmentAddressDTO(
   return {
     id: row.id,
     company: row.company ?? null,
-    first_name: row.firstName ?? null,
-    last_name: row.lastName ?? null,
-    address_1: row.address1 ?? null,
-    address_2: row.address2 ?? null,
+    firstName: row.firstName ?? null,
+    lastName: row.lastName ?? null,
+    address1: row.address1 ?? null,
+    address2: row.address2 ?? null,
     city: row.city ?? null,
-    country_code: row.countryCode ?? null,
+    countryCode: row.countryCode ?? null,
     province: row.province ?? null,
-    postal_code: row.postalCode ?? null,
+    postalCode: row.postalCode ?? null,
     phone: row.phone ?? null,
     metadata: row.metadata ?? {},
   };
@@ -65,8 +65,8 @@ export function toFulfillmentItemDTO(
 ): FulfillmentItemDTO {
   return {
     id: row.id,
-    fulfillment_id: row.fulfillmentId,
-    item_id: row.itemId,
+    fulfillmentId: row.fulfillmentId,
+    itemId: row.itemId,
     quantity: row.quantity,
     metadata: row.metadata ?? {},
   };
@@ -77,10 +77,10 @@ export function toFulfillmentLabelDTO(
 ): FulfillmentLabelDTO {
   return {
     id: row.id,
-    fulfillment_id: row.fulfillmentId,
-    tracking_number: row.trackingNumber,
-    tracking_url: row.trackingUrl ?? null,
-    label_url: row.labelUrl ?? null,
+    fulfillmentId: row.fulfillmentId,
+    trackingNumber: row.trackingNumber,
+    trackingUrl: row.trackingUrl ?? null,
+    labelUrl: row.labelUrl ?? null,
     metadata: row.metadata ?? {},
   };
 }
@@ -93,27 +93,27 @@ export function toFulfillmentDTO(
 ): FulfillmentDTO {
   return {
     id: row.id,
-    order_id: row.orderId,
-    location_id: row.locationId ?? null,
-    provider_id: row.providerId ?? null,
-    shipping_option_id: row.shippingOptionId ?? null,
-    requires_shipping: row.requiresShipping,
+    orderId: row.orderId,
+    locationId: row.locationId ?? null,
+    providerId: row.providerId ?? null,
+    shippingOptionId: row.shippingOptionId ?? null,
+    requiresShipping: row.requiresShipping,
     data: row.data ?? {},
-    delivery_address: deliveryAddress
+    deliveryAddress: deliveryAddress
       ? toFulfillmentAddressDTO(deliveryAddress)
       : null,
     items: items.map(toFulfillmentItemDTO),
     labels: labels.map(toFulfillmentLabelDTO),
-    packed_at: toIso(row.packedAt),
-    shipped_at: toIso(row.shippedAt),
-    delivered_at: toIso(row.deliveredAt),
-    canceled_at: toIso(row.canceledAt),
-    marked_shipped_by: row.markedShippedBy ?? null,
-    created_by: row.createdBy ?? null,
+    packedAt: toIso(row.packedAt),
+    shippedAt: toIso(row.shippedAt),
+    deliveredAt: toIso(row.deliveredAt),
+    canceledAt: toIso(row.canceledAt),
+    markedShippedBy: row.markedShippedBy ?? null,
+    createdBy: row.createdBy ?? null,
     status: resolveFulfillmentStatus(row),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -130,8 +130,8 @@ export function toServiceZoneDTO(row: ServiceZoneRow): ServiceZoneDTO {
   return {
     id: row.id,
     name: row.name,
-    fulfillment_set_id: row.fulfillmentSetId,
-    geo_zones: row.geoZones,
+    fulfillmentSetId: row.fulfillmentSetId,
+    geoZones: row.geoZones,
     metadata: row.metadata ?? {},
   };
 }
@@ -164,8 +164,8 @@ export function toShippingOptionPriceDTO(
 ): ShippingOptionPriceDTO {
   return {
     id: row.id,
-    currency_code: row.currencyCode,
-    region_id: row.regionId ?? null,
+    currencyCode: row.currencyCode,
+    regionId: row.regionId ?? null,
     amount: row.amount,
   };
 }
@@ -178,18 +178,18 @@ export function toShippingOptionDTO(
   return {
     id: row.id,
     name: row.name,
-    price_type: row.priceType,
+    priceType: row.priceType,
     data: row.data ?? {},
-    service_zone_id: row.serviceZoneId ?? null,
-    shipping_profile_id: row.shippingProfileId ?? null,
-    provider_id: row.providerId ?? null,
-    shipping_option_type_id: row.shippingOptionTypeId ?? null,
+    serviceZoneId: row.serviceZoneId ?? null,
+    shippingProfileId: row.shippingProfileId ?? null,
+    providerId: row.providerId ?? null,
+    shippingOptionTypeId: row.shippingOptionTypeId ?? null,
     prices: prices.map(toShippingOptionPriceDTO),
-    calculated_price: calculatedPrice,
+    calculatedPrice: calculatedPrice,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
   };
 }
 

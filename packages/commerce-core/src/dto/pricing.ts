@@ -40,17 +40,17 @@ export function toPriceDTO(
 ): PriceDTO {
   return {
     id: row.id,
-    price_set_id: row.priceSetId,
-    price_list_id: row.priceListId ?? null,
+    priceSetId: row.priceSetId,
+    priceListId: row.priceListId ?? null,
     title: row.title ?? null,
-    currency_code: row.currencyCode,
+    currencyCode: row.currencyCode,
     amount: row.amount,
-    min_quantity: row.minQuantity ?? null,
-    max_quantity: row.maxQuantity ?? null,
-    rules_count: row.rulesCount,
+    minQuantity: row.minQuantity ?? null,
+    maxQuantity: row.maxQuantity ?? null,
+    rulesCount: row.rulesCount,
     rules: rules.map(toPriceRuleDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -84,13 +84,13 @@ export function toPriceListDTO(
     description: row.description ?? null,
     status: row.status,
     type: row.type,
-    starts_at: iso(row.startsAt),
-    ends_at: iso(row.endsAt),
-    rules_count: row.rulesCount,
+    startsAt: iso(row.startsAt),
+    endsAt: iso(row.endsAt),
+    rulesCount: row.rulesCount,
     rules: rules.map(toPriceListRuleDTO),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 

@@ -9,9 +9,9 @@ export function toSalesChannelDTO(row: SalesChannelRow): SalesChannelDTO {
     id: row.id,
     name: row.name,
     description: row.description ?? null,
-    is_disabled: row.isDisabled,
+    isDisabled: row.isDisabled,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

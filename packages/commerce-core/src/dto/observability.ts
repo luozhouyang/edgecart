@@ -8,37 +8,37 @@ export type OutboxEventRow = InferSelectModel<typeof outboxEvent>;
 export function toAuditLogDTO(row: AuditLogRow): AuditLogDTO {
   return {
     id: row.id,
-    store_id: row.storeId ?? null,
-    actor_id: row.actorId ?? null,
-    actor_type: row.actorType ?? null,
+    storeId: row.storeId ?? null,
+    actorId: row.actorId ?? null,
+    actorType: row.actorType ?? null,
     method: row.method,
     path: row.path,
     resource: row.resource ?? null,
-    resource_id: row.resourceId ?? null,
-    status_code: row.statusCode,
-    request_id: row.requestId ?? null,
+    resourceId: row.resourceId ?? null,
+    statusCode: row.statusCode,
+    requestId: row.requestId ?? null,
     ip: row.ip ?? null,
-    user_agent: row.userAgent ?? null,
+    userAgent: row.userAgent ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
   };
 }
 
 export function toOutboxEventDTO(row: OutboxEventRow): OutboxEventDTO {
   return {
     id: row.id,
-    store_id: row.storeId,
-    event_type: row.eventType,
-    aggregate_type: row.aggregateType,
-    aggregate_id: row.aggregateId,
+    storeId: row.storeId,
+    eventType: row.eventType,
+    aggregateType: row.aggregateType,
+    aggregateId: row.aggregateId,
     payload: row.payload,
     status: row.status,
     attempts: row.attempts,
-    available_at: row.availableAt.toISOString(),
-    processed_at: row.processedAt ? row.processedAt.toISOString() : null,
+    availableAt: row.availableAt.toISOString(),
+    processedAt: row.processedAt ? row.processedAt.toISOString() : null,
     error: row.error ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

@@ -181,14 +181,14 @@ export async function updateStockLocationForStore(
   if (input.address === null) {
     nextAddressId = null;
   } else if (input.address !== undefined) {
-    if (current.address_id) {
+    if (current.addressId) {
       statements.push(
         db
           .update(stockLocationAddress)
           .set(input.address)
           .where(
             and(
-              eq(stockLocationAddress.id, current.address_id),
+              eq(stockLocationAddress.id, current.addressId),
               eq(stockLocationAddress.storeId, storeId)
             )
           )

@@ -15,7 +15,7 @@ import type { Metadata } from "@edgecart/contract";
 /**
  * Inventory module (Medusa v2 field semantics).
  *
- * `inventory_level.reserved_quantity` is maintained by SQLite triggers on
+ * `inventory_level.reservedQuantity` is maintained by SQLite triggers on
  * `reservation_item` (see migration 0003); the API never writes it directly.
  * `available_quantity = stocked_quantity - reserved_quantity`.
  */

@@ -17,12 +17,12 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { loadLatestOrderItems } from "./_shared";
 
 type InventoryAllocation = {
-  item_id: string;
-  inventory_item_id: string;
-  location_id: string;
+  itemId: string;
+  inventoryItemId: string;
+  locationId: string;
   /** Component units consumed by the fulfillment. */
   quantity: number;
-  required_quantity?: number;
+  requiredQuantity?: number;
 };
 
 interface LineComponentRequirements {
@@ -54,9 +54,9 @@ export async function loadAllocationsByLine(
   const map = new Map<string, InventoryAllocation[]>();
   for (const row of fulfillments) {
     for (const allocation of readAllocations(row.data)) {
-      const list = map.get(allocation.item_id) ?? [];
+      const list = map.get(allocation.itemId) ?? [];
       list.push(allocation);
-      map.set(allocation.item_id, list);
+      map.set(allocation.itemId, list);
     }
   }
   return map;
@@ -249,8 +249,8 @@ export function enqueueRestock(
     // per-unit requirement recorded on the allocation when present.
     components = new Map<string, number>();
     for (const row of rows) {
-      if (!components.has(row.inventory_item_id)) {
-        components.set(row.inventory_item_id, row.required_quantity ?? 1);
+      if (!components.has(row.inventoryItemId)) {
+        components.set(row.inventoryItemId, row.requiredQuantity ?? 1);
       }
     }
   }
@@ -268,7 +268,7 @@ export function enqueueRestock(
       if (remaining <= 0) {
         break;
       }
-      if (allocation.inventory_item_id !== inventoryItemId) {
+      if (allocation.inventoryItemId !== inventoryItemId) {
         continue;
       }
 
@@ -291,9 +291,9 @@ export function enqueueRestock(
               eq(inventoryLevel.storeId, storeId),
               eq(
                 inventoryLevel.inventoryItemId,
-                allocation.inventory_item_id
+                allocation.inventoryItemId
               ),
-              eq(inventoryLevel.locationId, allocation.location_id),
+              eq(inventoryLevel.locationId, allocation.locationId),
               isNull(inventoryLevel.deletedAt)
             )
           )
@@ -350,9 +350,9 @@ function isInventoryAllocation(
     typeof entry === "object" &&
     entry !== null &&
     !Array.isArray(entry) &&
-    typeof entry.item_id === "string" &&
-    typeof entry.inventory_item_id === "string" &&
-    typeof entry.location_id === "string" &&
+    typeof entry.itemId === "string" &&
+    typeof entry.inventoryItemId === "string" &&
+    typeof entry.locationId === "string" &&
     typeof entry.quantity === "number"
   );
 }

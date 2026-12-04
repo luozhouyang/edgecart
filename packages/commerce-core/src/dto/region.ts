@@ -8,11 +8,11 @@ export type RegionCountryRow = InferSelectModel<typeof regionCountry>;
 export function toRegionCountryDTO(row: RegionCountryRow): RegionCountryDTO {
   return {
     id: row.id,
-    iso_2: row.iso2,
-    iso_3: row.iso3,
-    num_code: row.numCode,
+    iso2: row.iso2,
+    iso3: row.iso3,
+    numCode: row.numCode,
     name: row.name,
-    display_name: row.displayName,
+    displayName: row.displayName,
     metadata: row.metadata ?? {},
   };
 }
@@ -24,11 +24,11 @@ export function toRegionDTO(
   return {
     id: row.id,
     name: row.name,
-    currency_code: row.currencyCode,
-    automatic_taxes: row.automaticTaxes,
+    currencyCode: row.currencyCode,
+    automaticTaxes: row.automaticTaxes,
     countries: countries.map(toRegionCountryDTO),
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }

@@ -202,22 +202,22 @@ export async function confirmOrderChangeForStore(
 
       const itemTotal = sum((line) => line.total);
       const itemSubtotal = sum((line) => line.subtotal);
-      const itemTaxTotal = sum((line) => line.tax_total);
-      const originalItemTotal = sum((line) => line.original_total);
-      const originalItemSubtotal = sum((line) => line.original_subtotal);
+      const itemTaxTotal = sum((line) => line.taxTotal);
+      const originalItemTotal = sum((line) => line.originalTotal);
+      const originalItemSubtotal = sum((line) => line.originalSubtotal);
       const originalItemTaxTotal = sum(
-        (line) => line.original_tax_total
+        (line) => line.originalTaxTotal
       );
 
-      totals.item_total += itemTotal;
-      totals.item_subtotal += itemSubtotal;
-      totals.item_tax_total += itemTaxTotal;
-      totals.original_item_total += originalItemTotal;
-      totals.original_item_subtotal += originalItemSubtotal;
-      totals.original_item_tax_total += originalItemTaxTotal;
+      totals.itemTotal += itemTotal;
+      totals.itemSubtotal += itemSubtotal;
+      totals.itemTaxTotal += itemTaxTotal;
+      totals.originalItemTotal += originalItemTotal;
+      totals.originalItemSubtotal += originalItemSubtotal;
+      totals.originalItemTaxTotal += originalItemTaxTotal;
       totals.total += itemTotal;
       totals.subtotal += itemSubtotal;
-      totals.tax_total += itemTaxTotal;
+      totals.taxTotal += itemTaxTotal;
     }
     statements.push(
       db.insert(orderSummary).values({
@@ -613,7 +613,7 @@ async function buildAddedLineStatements(
       variantTitle: variant.variant.title,
       variantOptionValues: optionRows.map((row) => ({
         id: row.id,
-        option_id: row.optionId,
+        optionId: row.optionId,
         value: row.value,
       })),
       requiresShipping:
@@ -647,7 +647,7 @@ async function buildAddedLineStatements(
       reference: "order_line_item",
       referenceId: lineId,
       amount,
-      details: { variant_id: variantId, quantity },
+      details: { variantId: variantId, quantity },
     }),
   ];
 
@@ -661,8 +661,8 @@ async function buildAddedLineStatements(
         description: taxLine.description,
         code: taxLine.code,
         rate: taxLine.rate,
-        providerId: taxLine.provider_id,
-        taxRateId: taxLine.tax_rate_id,
+        providerId: taxLine.providerId,
+        taxRateId: taxLine.taxRateId,
       })
     );
   }

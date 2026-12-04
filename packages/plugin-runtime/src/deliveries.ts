@@ -75,17 +75,17 @@ export async function fanOutPluginDeliveriesForEvent(
   db: CommerceDatabase,
   event: OutboxEventDTO
 ): Promise<number> {
-  if (!event?.store_id || !event.event_type) {
+  if (!event?.storeId || !event.eventType) {
     return 0;
   }
-  const hook = PLUGIN_ACTION_HOOK_FOR_EVENT[event.event_type];
+  const hook = PLUGIN_ACTION_HOOK_FOR_EVENT[event.eventType];
   if (!hook) {
     return 0;
   }
 
   const installations = await getActivePluginInstallationsForHook(
     db,
-    event.store_id,
+    event.storeId,
     hook
   );
   if (installations.length === 0) {
@@ -95,19 +95,19 @@ export async function fanOutPluginDeliveriesForEvent(
   const now = new Date();
   const eventData: PluginEventData = {
     id: event.id,
-    store_id: event.store_id,
-    event_type: event.event_type,
-    aggregate_type: event.aggregate_type,
-    aggregate_id: event.aggregate_id,
+    store_id: event.storeId,
+    event_type: event.eventType,
+    aggregate_type: event.aggregateType,
+    aggregate_id: event.aggregateId,
     payload: event.payload,
     status: event.status,
     attempts: event.attempts,
-    available_at: event.available_at,
-    processed_at: event.processed_at,
+    available_at: event.availableAt,
+    processed_at: event.processedAt,
     error: event.error,
     metadata: event.metadata,
-    created_at: event.created_at,
-    updated_at: event.updated_at,
+    created_at: event.createdAt,
+    updated_at: event.updatedAt,
   };
   let created = 0;
   for (const { installation } of installations) {
@@ -115,10 +115,10 @@ export async function fanOutPluginDeliveriesForEvent(
       .insert(pluginDelivery)
       .values({
         id: newId(ID_PREFIX.pluginDelivery),
-        storeId: event.store_id,
+        storeId: event.storeId,
         installationId: installation.id,
         eventId: event.id,
-        eventType: event.event_type,
+        eventType: event.eventType,
         event: eventData,
         status: "pending",
         attempts: 0,

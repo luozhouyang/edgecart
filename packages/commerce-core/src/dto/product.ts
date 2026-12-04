@@ -32,10 +32,10 @@ export function toProductTypeDTO(row: ProductTypeRow): ProductTypeDTO {
   return {
     id: row.id,
     value: row.value,
-    external_id: row.externalId ?? null,
+    externalId: row.externalId ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -46,10 +46,10 @@ export function toProductCollectionDTO(
     id: row.id,
     title: row.title,
     handle: row.handle,
-    external_id: row.externalId ?? null,
+    externalId: row.externalId ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -62,14 +62,14 @@ export function toProductCategoryDTO(
     description: row.description ?? null,
     handle: row.handle,
     mpath: row.mpath ?? null,
-    is_active: row.isActive,
-    is_internal: row.isInternal,
+    isActive: row.isActive,
+    isInternal: row.isInternal,
     rank: row.rank,
-    external_id: row.externalId ?? null,
-    parent_category_id: row.parentCategoryId ?? null,
+    externalId: row.externalId ?? null,
+    parentCategoryId: row.parentCategoryId ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -77,10 +77,10 @@ export function toProductTagDTO(row: ProductTagRow): ProductTagDTO {
   return {
     id: row.id,
     value: row.value,
-    external_id: row.externalId ?? null,
+    externalId: row.externalId ?? null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -89,7 +89,7 @@ export function toProductOptionValueDTO(
 ): ProductOptionValueDTO {
   return {
     id: row.id,
-    option_id: row.optionId,
+    optionId: row.optionId,
     value: row.value,
     rank: row.rank,
     metadata: row.metadata ?? {},
@@ -114,33 +114,33 @@ export function toProductVariantDTO(
 ): ProductVariantDTO {
   return {
     id: row.id,
-    product_id: row.productId,
+    productId: row.productId,
     title: row.title,
     sku: row.sku ?? null,
     barcode: row.barcode ?? null,
     ean: row.ean ?? null,
     upc: row.upc ?? null,
-    allow_backorder: row.allowBackorder,
-    manage_inventory: row.manageInventory,
-    hs_code: row.hsCode ?? null,
-    origin_country: row.originCountry ?? null,
-    mid_code: row.midCode ?? null,
+    allowBackorder: row.allowBackorder,
+    manageInventory: row.manageInventory,
+    hsCode: row.hsCode ?? null,
+    originCountry: row.originCountry ?? null,
+    midCode: row.midCode ?? null,
     material: row.material ?? null,
     weight: row.weight ?? null,
     length: row.length ?? null,
     height: row.height ?? null,
     width: row.width ?? null,
-    variant_rank: row.variantRank,
+    variantRank: row.variantRank,
     thumbnail: row.thumbnail ?? null,
     metadata: row.metadata ?? {},
     options,
     prices,
-    calculated_price: calculatedPrice,
-    inventory_items: inventoryItems,
-    inventory_quantity: computeInventoryQuantity(row, inventoryItems),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: iso(row.deletedAt),
+    calculatedPrice: calculatedPrice,
+    inventoryItems: inventoryItems,
+    inventoryQuantity: computeInventoryQuantity(row, inventoryItems),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: iso(row.deletedAt),
   };
 }
 
@@ -168,7 +168,7 @@ export function toProductDTO(
     .map((option) => ({
       id: option.id,
       title: option.title,
-      is_exclusive: option.isExclusive,
+      isExclusive: option.isExclusive,
       metadata: option.metadata ?? {},
       values: relations.optionValues
         .filter((value) => value.optionId === option.id)
@@ -211,21 +211,21 @@ export function toProductDTO(
     subtitle: row.subtitle ?? null,
     description: row.description ?? null,
     handle: row.handle,
-    is_giftcard: row.isGiftcard,
+    isGiftcard: row.isGiftcard,
     status: row.status,
     thumbnail: row.thumbnail ?? null,
     weight: row.weight ?? null,
     length: row.length ?? null,
     height: row.height ?? null,
     width: row.width ?? null,
-    origin_country: row.originCountry ?? null,
-    hs_code: row.hsCode ?? null,
-    mid_code: row.midCode ?? null,
+    originCountry: row.originCountry ?? null,
+    hsCode: row.hsCode ?? null,
+    midCode: row.midCode ?? null,
     material: row.material ?? null,
     discountable: row.discountable,
-    external_id: row.externalId ?? null,
-    type_id: row.typeId ?? null,
-    collection_id: row.collectionId ?? null,
+    externalId: row.externalId ?? null,
+    typeId: row.typeId ?? null,
+    collectionId: row.collectionId ?? null,
     metadata: row.metadata ?? {},
     type: typeRow ? toProductTypeDTO(typeRow) : null,
     collection: collectionRow
@@ -242,9 +242,9 @@ export function toProductDTO(
       .filter((link) => link.productId === row.id)
       .map((link) => toProductCategoryDTO(link.category)),
     variants,
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: iso(row.deletedAt),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: iso(row.deletedAt),
   };
 }
 
@@ -259,14 +259,14 @@ function computeInventoryQuantity(
   let minimum = Number.POSITIVE_INFINITY;
 
   for (const link of inventoryItems) {
-    if (!link.inventory_item) {
+    if (!link.inventoryItem) {
       continue;
     }
-    const available = link.inventory_item.location_levels.reduce(
-      (sum, level) => sum + level.available_quantity,
+    const available = link.inventoryItem.locationLevels.reduce(
+      (sum, level) => sum + level.availableQuantity,
       0
     );
-    const required = Math.max(1, link.required_quantity);
+    const required = Math.max(1, link.requiredQuantity);
     minimum = Math.min(minimum, Math.floor(available / required));
   }
 

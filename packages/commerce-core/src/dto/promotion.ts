@@ -22,9 +22,9 @@ export function toCampaignDTO(row: CampaignRow): CampaignDTO {
     id: row.id,
     name: row.name,
     description: row.description ?? null,
-    campaign_identifier: row.campaignIdentifier ?? null,
-    starts_at: toIso(row.startsAt),
-    ends_at: toIso(row.endsAt),
+    campaignIdentifier: row.campaignIdentifier ?? null,
+    startsAt: toIso(row.startsAt),
+    endsAt: toIso(row.endsAt),
     budget: row.budgetType
       ? {
           type: row.budgetType,
@@ -33,9 +33,9 @@ export function toCampaignDTO(row: CampaignRow): CampaignDTO {
         }
       : null,
     metadata: row.metadata ?? {},
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
   };
 }
 
@@ -44,16 +44,16 @@ export function toApplicationMethodDTO(
 ): ApplicationMethodDTO {
   return {
     id: row.id,
-    promotion_id: row.promotionId,
+    promotionId: row.promotionId,
     type: row.type,
-    target_type: row.targetType,
+    targetType: row.targetType,
     value: row.value,
-    currency_code: row.currencyCode ?? null,
-    max_quantity: row.maxQuantity ?? null,
-    buy_rules_min_quantity: row.buyRulesMinQuantity ?? null,
-    apply_to_quantity: row.applyToQuantity ?? null,
+    currencyCode: row.currencyCode ?? null,
+    maxQuantity: row.maxQuantity ?? null,
+    buyRulesMinQuantity: row.buyRulesMinQuantity ?? null,
+    applyToQuantity: row.applyToQuantity ?? null,
     allocation: row.allocation,
-    target_selection_strategy: row.targetSelectionStrategy ?? null,
+    targetSelectionStrategy: row.targetSelectionStrategy ?? null,
     metadata: row.metadata ?? {},
   };
 }
@@ -63,7 +63,7 @@ export function toPromotionRuleDTO(
 ): PromotionRuleDTO {
   return {
     id: row.id,
-    promotion_id: row.promotionId,
+    promotionId: row.promotionId,
     attribute: row.attribute,
     operator: row.operator,
     values: row.values,
@@ -79,19 +79,19 @@ export function toPromotionDTO(
   return {
     id: row.id,
     code: row.code ?? null,
-    is_automatic: row.isAutomatic,
-    is_tax_inclusive: row.isTaxInclusive,
+    isAutomatic: row.isAutomatic,
+    isTaxInclusive: row.isTaxInclusive,
     limit: row.limit ?? null,
     used: row.used,
     type: row.type,
     status: row.status,
-    campaign_id: row.campaignId ?? null,
+    campaignId: row.campaignId ?? null,
     metadata: row.metadata ?? {},
-    application_method: method ? toApplicationMethodDTO(method) : null,
+    applicationMethod: method ? toApplicationMethodDTO(method) : null,
     rules: rules.map(toPromotionRuleDTO),
-    created_at: row.createdAt.toISOString(),
-    updated_at: row.updatedAt.toISOString(),
-    deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
   };
 }
 

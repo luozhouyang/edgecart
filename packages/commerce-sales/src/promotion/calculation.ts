@@ -440,13 +440,13 @@ function promotionAdjustment(
   return {
     id: `cadja_${target}_${promotionRow.id}_${lineId}`,
     code: promotionRow.code ?? null,
-    promotion_id: promotionRow.id,
+    promotionId: promotionRow.id,
     amount,
-    is_tax_inclusive: promotionRow.isTaxInclusive,
+    isTaxInclusive: promotionRow.isTaxInclusive,
     description: promotionRow.code
       ? `Promotion ${promotionRow.code}`
       : "Automatic promotion",
-    provider_id: "promotion",
+    providerId: "promotion",
   };
 }
 
@@ -489,13 +489,13 @@ function evaluateItemRule(
 ): boolean {
   let actual: string | null;
   switch (rule.attribute) {
-    case "item.product_id":
+    case "item.productId":
       actual = item.productId ?? null;
       break;
-    case "item.product_type_id":
+    case "item.productTypeId":
       actual = item.productTypeId ?? null;
       break;
-    case "item.variant_id":
+    case "item.variantId":
       actual = item.variantId ?? null;
       break;
     default:

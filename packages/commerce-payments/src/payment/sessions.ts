@@ -48,13 +48,13 @@ export async function createPaymentCollectionForStore(
 
   if (orderId) {
     const existingOrder = await getOrderById(db, storeId, orderId);
-    cartId = existingOrder.cart_id;
+    cartId = existingOrder.cartId;
     amount = existingOrder.total;
-    currencyCode = existingOrder.currency_code;
+    currencyCode = existingOrder.currencyCode;
   } else {
     const cart = await getCartForStore(db, storeId, cartId!);
     amount = cart.total;
-    currencyCode = cart.currency_code;
+    currencyCode = cart.currencyCode;
 
     const [existingOrder] = await db
       .select({ id: order.id })

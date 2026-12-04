@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { CommerceError, appliedRowCount, createCommerceDatabase, pluginInstallation, pluginRelease, type CommerceDatabase, type PluginInstallationRow, type PluginReleaseRow } from "@edgecart/commerce-core";
-import type { PluginSettings } from "@edgecart/contract";
+import type { CartAddressDTO, CartDTO, ProductDTO, PluginSettings } from "@edgecart/contract";
 import { getProductById } from "@edgecart/commerce-catalog";
 import { getCartForStore } from "@edgecart/commerce-cart";
 import {
@@ -182,6 +182,89 @@ function hostAllowed(hostname: string, allowedHosts: string[]): boolean {
  * `customers:read`/`customers:pii` receives a cart with the customer identity,
  * contact details, addresses and custom metadata removed.
  */
+/** Projects the public cart DTO onto the plugin SDK's snake_case view. */
+function toPluginAddressView(
+  address: CartAddressDTO | null
+): PluginHostCartView["shipping_address"] {
+  if (!address) {
+    return null;
+  }
+  return {
+    id: address.id,
+    customer_id: address.customerId,
+    company: address.company,
+    first_name: address.firstName,
+    last_name: address.lastName,
+    address_1: address.address1,
+    address_2: address.address2,
+    city: address.city,
+    country_code: address.countryCode,
+    province: address.province,
+    postal_code: address.postalCode,
+    phone: address.phone,
+    metadata: address.metadata,
+  };
+}
+
+function toPluginCartView(cart: CartDTO): PluginHostCartView {
+  return {
+    id: cart.id,
+    region_id: cart.regionId,
+    customer_id: cart.customerId,
+    sales_channel_id: cart.salesChannelId,
+    email: cart.email,
+    currency_code: cart.currencyCode,
+    locale: cart.locale,
+    completed_at: cart.completedAt,
+    shipping_address_id: cart.shippingAddressId,
+    billing_address_id: cart.billingAddressId,
+    shipping_address: toPluginAddressView(cart.shippingAddress),
+    billing_address: toPluginAddressView(cart.billingAddress),
+    items: cart.items.map((item) => ({
+      id: item.id,
+      product_id: item.productId,
+      variant_id: item.variantId,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      subtotal: item.subtotal,
+      total: item.total,
+      is_discountable: item.isDiscountable,
+      metadata: item.metadata,
+    })),
+    shipping_methods: cart.shippingMethods.map((method) => ({
+      id: method.id,
+      shipping_option_id: method.shippingOptionId,
+      amount: method.amount,
+    })),
+    subtotal: cart.subtotal,
+    discount_total: cart.discountTotal,
+    tax_total: cart.taxTotal,
+    total: cart.total,
+    metadata: cart.metadata,
+  };
+}
+
+/** Projects the product DTO onto the plugin SDK's snake_case view. */
+function toPluginProductView(product: ProductDTO): PluginHostProductView {
+  return {
+    id: product.id,
+    title: product.title,
+    subtitle: product.subtitle,
+    description: product.description,
+    handle: product.handle,
+    status: product.status,
+    thumbnail: product.thumbnail,
+    metadata: product.metadata,
+    variants: product.variants.map((variant) => ({
+      id: variant.id,
+      product_id: variant.productId,
+      title: variant.title,
+      sku: variant.sku,
+      metadata: variant.metadata,
+    })),
+  };
+}
+
 function cartForCapabilities(
   cart: PluginHostCartView,
   capabilities: string[]
@@ -366,7 +449,9 @@ export class PluginHost extends WorkerEntrypoint<
     if (typeof id !== "string" || id.length === 0 || id.length > 128) {
       throw new CommerceError("invalid_data", "Invalid product id");
     }
-    return await getProductById(this.#db(), claims.storeId, id);
+    return toPluginProductView(
+      await getProductById(this.#db(), claims.storeId, id)
+    );
   }
 
   async cartGet(token: string): Promise<PluginHostCartView> {
@@ -376,7 +461,9 @@ export class PluginHost extends WorkerEntrypoint<
       throw new Error("NO_CART_CONTEXT");
     }
     return cartForCapabilities(
-      await getCartForStore(this.#db(), claims.storeId, cartId),
+      toPluginCartView(
+        await getCartForStore(this.#db(), claims.storeId, cartId)
+      ),
       claims.capabilities
     );
   }

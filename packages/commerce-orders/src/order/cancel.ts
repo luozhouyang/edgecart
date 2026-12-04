@@ -318,9 +318,9 @@ export async function cancelOrderForStore(
                 eq(inventoryLevel.storeId, storeId),
                 eq(
                   inventoryLevel.inventoryItemId,
-                  allocation.inventory_item_id
+                  allocation.inventoryItemId
                 ),
-                eq(inventoryLevel.locationId, allocation.location_id),
+                eq(inventoryLevel.locationId, allocation.locationId),
                 isNull(inventoryLevel.deletedAt)
               )
             )

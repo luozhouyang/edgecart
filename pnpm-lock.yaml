@@ -38,6 +38,9 @@ importers:
       '@edgecart/admin-api':
         specifier: workspace:*
         version: link:../../packages/admin-api
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../../packages/api-schemas
       '@edgecart/commerce':
         specifier: workspace:*
         version: link:../../packages/commerce
@@ -113,6 +116,9 @@ importers:
       uuid:
         specifier: ^13.0.0
         version: 13.0.0
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
       zustand:
         specifier: ^5.0.8
         version: 5.0.8(@types/react@19.2.2)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -228,6 +234,22 @@ importers:
         specifier: ^5
         version: 5.9.3
 
+  packages/api-schemas:
+    dependencies:
+      '@edgecart/contract':
+        specifier: workspace:*
+        version: link:../contract
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261123.1
+        version: 5.20261124.1
+      typescript:
+        specifier: ^5
+        version: 5.9.3
+
   packages/commerce:
     dependencies:
       '@edgecart/commerce-cart':
@@ -267,6 +289,9 @@ importers:
 
   packages/commerce-cart:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-catalog':
         specifier: workspace:*
         version: link:../commerce-catalog
@@ -292,6 +317,9 @@ importers:
 
   packages/commerce-catalog:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
@@ -333,6 +361,9 @@ importers:
 
   packages/commerce-observability:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
@@ -352,6 +383,9 @@ importers:
 
   packages/commerce-order-changes:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-catalog':
         specifier: workspace:*
         version: link:../commerce-catalog
@@ -383,6 +417,9 @@ importers:
 
   packages/commerce-orders:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-cart':
         specifier: workspace:*
         version: link:../commerce-cart
@@ -408,6 +445,9 @@ importers:
 
   packages/commerce-payments:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-cart':
         specifier: workspace:*
         version: link:../commerce-cart
@@ -436,6 +476,9 @@ importers:
 
   packages/commerce-sales:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
@@ -524,6 +567,9 @@ importers:
 
   packages/merchant-rules:
     dependencies:
+      '@edgecart/api-schemas':
+        specifier: workspace:*
+        version: link:../api-schemas
       '@edgecart/commerce-cart':
         specifier: workspace:*
         version: link:../commerce-cart

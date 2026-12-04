@@ -19,37 +19,58 @@ const packagesDir = join(root, "packages");
 const FACADE = "@edgecart/commerce";
 
 const ALLOWED = {
-  "@edgecart/commerce-core": [],
-  "@edgecart/commerce-sales": ["@edgecart/commerce-core"],
-  "@edgecart/commerce-catalog": ["@edgecart/commerce-core"],
-  "@edgecart/commerce-observability": ["@edgecart/commerce-core"],
+  "@edgecart/commerce-core": ["@edgecart/contract"],
+  "@edgecart/commerce-sales": [
+    "@edgecart/api-schemas",
+    "@edgecart/commerce-core",
+    "@edgecart/contract",
+  ],
+  "@edgecart/commerce-catalog": [
+    "@edgecart/api-schemas",
+    "@edgecart/commerce-core",
+    "@edgecart/contract",
+  ],
+  "@edgecart/commerce-observability": [
+    "@edgecart/api-schemas",
+    "@edgecart/commerce-core",
+    "@edgecart/contract",
+  ],
   "@edgecart/commerce-cart": [
+    "@edgecart/api-schemas",
     "@edgecart/commerce-core",
     "@edgecart/commerce-catalog",
     "@edgecart/commerce-sales",
+    "@edgecart/contract",
   ],
   "@edgecart/commerce-storefront": [
     "@edgecart/commerce-core",
     "@edgecart/commerce-catalog",
     "@edgecart/commerce-sales",
+    "@edgecart/contract",
   ],
   "@edgecart/commerce-orders": [
+    "@edgecart/api-schemas",
     "@edgecart/commerce-core",
     "@edgecart/commerce-cart",
     "@edgecart/commerce-observability",
+    "@edgecart/contract",
   ],
   "@edgecart/commerce-payments": [
+    "@edgecart/api-schemas",
     "@edgecart/commerce-core",
     "@edgecart/commerce-cart",
     "@edgecart/commerce-observability",
     "@edgecart/commerce-orders",
+    "@edgecart/contract",
   ],
   "@edgecart/commerce-order-changes": [
+    "@edgecart/api-schemas",
     "@edgecart/commerce-core",
     "@edgecart/commerce-catalog",
     "@edgecart/commerce-sales",
     "@edgecart/commerce-observability",
     "@edgecart/commerce-payments",
+    "@edgecart/contract",
   ],
 };
 const FACADE_DEPS = Object.keys(ALLOWED);

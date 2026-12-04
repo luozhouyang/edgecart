@@ -1,7 +1,10 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { useThemePageData } from "@/lib/storefront/page-data";
-import { selectInitialTaxonomyData } from "@/lib/storefront/page-data-select";
+import {
+  selectInitialTaxonomyData,
+  selectedProducts,
+} from "@/lib/storefront/page-data-select";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
@@ -70,7 +73,7 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
     { revalidateOnFocus: false }
   );
 
-  const products = data?.products ?? initial?.products ?? [];
+  const products = selectedProducts(initial, data);
   const isLoading = !initial && isLoadingProducts;
   const taxonomyLabel = isCategory ? "category" : "collection";
 

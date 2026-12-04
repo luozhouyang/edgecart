@@ -5,6 +5,20 @@ import type {
   ThemeTaxonomyPageData,
 } from "./page-data";
 
+export function selectedProducts<T>(
+  initial: { products: T[] } | null | undefined,
+  loaded: { products: T[] } | null | undefined
+): T[] {
+  return initial?.products ?? loaded?.products ?? [];
+}
+
+export function selectedProduct<T>(
+  initial: { product: T } | null | undefined,
+  loaded: { products: T[] } | null | undefined
+): T | null {
+  return initial?.product ?? loaded?.products[0] ?? null;
+}
+
 export function shouldLoadStorefrontPageData(config: {
   publishableKey: string | null;
 }): boolean {

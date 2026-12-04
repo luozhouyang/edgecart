@@ -1,7 +1,10 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { useThemePageData } from "@/lib/storefront/page-data";
-import { selectInitialIndexData } from "@/lib/storefront/page-data-select";
+import {
+  selectInitialIndexData,
+  selectedProducts,
+} from "@/lib/storefront/page-data-select";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { PackageSearch, Search } from "lucide-react";
@@ -78,8 +81,9 @@ export function ProductCatalog({
     }
   );
 
-  const products = data?.products ?? [];
-  const totalPages = data ? Math.ceil(data.count / pageSize) : 0;
+  const products = selectedProducts(initial, data);
+  const count = initial?.productCount ?? data?.count ?? 0;
+  const totalPages = Math.ceil(count / pageSize);
 
   return (
     <div className="space-y-8">

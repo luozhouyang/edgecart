@@ -6,8 +6,11 @@ import {
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import { formatMoney } from "@/lib/storefront/money";
 import { useThemePageData } from "@/lib/storefront/page-data";
-import { selectInitialProductData } from "@/lib/storefront/page-data-select";
-import type { ProductDTO, ProductVariantDTO } from "@edgecart/contract";
+import {
+  selectInitialProductData,
+  selectedProduct,
+} from "@/lib/storefront/page-data-select";
+import type { ProductVariantDTO } from "@edgecart/contract";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronLeft, ImageOff, ShoppingBag } from "lucide-react";
@@ -61,7 +64,7 @@ export function ProductDetail({ context }: ThemeSectionProps) {
     }
   );
 
-  const product: ProductDTO | null = data?.products[0] ?? null;
+  const product = selectedProduct(initial, data);
   const variants = useMemo(
     () =>
       (product?.variants ?? []).filter(

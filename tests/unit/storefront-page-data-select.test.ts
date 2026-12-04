@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   indexPageTitle,
+  selectedProduct,
+  selectedProducts,
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
@@ -19,6 +21,44 @@ const indexData = {
 } as ThemePageData;
 
 describe("page data selection", () => {
+  it("prefers initial products over loaded products", () => {
+    const initial = [{ id: "initial" }];
+    const loaded = [{ id: "loaded" }];
+
+    expect(selectedProducts({ products: initial }, { products: loaded })).toBe(
+      initial
+    );
+  });
+
+  it("uses loaded products when initial data is null", () => {
+    const loaded = [{ id: "loaded" }];
+
+    expect(selectedProducts(null, { products: loaded })).toBe(loaded);
+  });
+
+  it("returns an empty list when neither source has products", () => {
+    expect(selectedProducts(null, undefined)).toEqual([]);
+  });
+
+  it("prefers the initial product over a loaded product list", () => {
+    const initial = { id: "initial" };
+    const loaded = [{ id: "loaded" }];
+
+    expect(selectedProduct({ product: initial }, { products: loaded })).toBe(
+      initial
+    );
+  });
+
+  it("uses the first loaded product when initial product is null", () => {
+    const loaded = [{ id: "loaded" }];
+
+    expect(selectedProduct(null, { products: loaded })).toBe(loaded[0]);
+  });
+
+  it("returns null when neither source has a product", () => {
+    expect(selectedProduct(null, { products: [] })).toBeNull();
+  });
+
   it("selects index data only for the default view", () => {
     expect(selectInitialIndexData(indexData, 0, "", 24)).toBe(indexData);
     expect(selectInitialIndexData(indexData, 1, "", 24)).toBeNull();

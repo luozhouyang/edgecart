@@ -6,49 +6,49 @@ import type { TaxRateRuleReference } from "./tax-status";
 export interface CreateApiKeyRequest {
   title?: string;
   type?: ApiKeyType;
-  sales_channel_ids?: string[];
+  salesChannelIds?: string[];
 }
 
 export interface CustomerAddressRequest {
-  address_name?: string | null;
-  is_default_shipping?: boolean;
-  is_default_billing?: boolean;
+  addressName?: string | null;
+  isDefaultShipping?: boolean;
+  isDefaultBilling?: boolean;
   company?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  address_1?: string | null;
-  address_2?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  address1?: string | null;
+  address2?: string | null;
   city?: string | null;
-  country_code?: string | null;
+  countryCode?: string | null;
   province?: string | null;
-  postal_code?: string | null;
+  postalCode?: string | null;
   phone?: string | null;
   metadata?: Metadata;
 }
 
 /** Raw customer create payload; untrusted, so every field is optional. */
 export interface CreateCustomerRequest {
-  company_name?: string;
-  first_name?: string;
-  last_name?: string;
+  companyName?: string;
+  firstName?: string;
+  lastName?: string;
   email?: string;
   phone?: string;
-  has_account?: boolean;
-  created_by?: string;
-  auth_user_id?: string;
+  hasAccount?: boolean;
+  createdBy?: string;
+  authUserId?: string;
   metadata?: Metadata;
   addresses?: CustomerAddressRequest[];
 }
 
 /** Raw customer update payload; untrusted, so every field is optional. */
 export interface UpdateCustomerRequest {
-  company_name?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
+  companyName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
   email?: string | null;
   phone?: string | null;
-  has_account?: boolean;
-  auth_user_id?: string | null;
+  hasAccount?: boolean;
+  authUserId?: string | null;
   metadata?: Metadata;
 }
 
@@ -72,14 +72,14 @@ export interface UpdateCustomerGroupMembersRequest {
 export interface CreateSalesChannelRequest {
   name?: string;
   description?: string;
-  is_disabled?: boolean;
+  isDisabled?: boolean;
   metadata?: Metadata;
 }
 
 export interface CreateRegionRequest {
   name?: string;
-  currency_code?: string;
-  automatic_taxes?: boolean;
+  currencyCode?: string;
+  automaticTaxes?: boolean;
   countries?: string[];
   metadata?: Metadata;
 }
@@ -87,8 +87,8 @@ export interface CreateRegionRequest {
 /** Raw region update payload; untrusted, so every field is optional. */
 export interface UpdateRegionRequest {
   name?: string;
-  currency_code?: string;
-  automatic_taxes?: boolean;
+  currencyCode?: string;
+  automaticTaxes?: boolean;
   countries?: string[];
   metadata?: Metadata;
 }
@@ -98,11 +98,11 @@ export interface CreateStoreRequest {
   handle?: string;
   domain?: string;
   description?: string;
-  logo_url?: string;
+  logoUrl?: string;
   status?: StoreStatus;
   timezone?: string;
-  currency_code?: string;
-  locale_code?: string;
+  currencyCode?: string;
+  localeCode?: string;
   metadata?: Metadata;
 }
 
@@ -112,37 +112,37 @@ export interface UpdateStoreRequest {
   handle?: string;
   domain?: string;
   description?: string;
-  logo_url?: string;
+  logoUrl?: string;
   status?: StoreStatus;
   timezone?: string;
-  default_region_id?: string;
-  default_sales_channel_id?: string;
-  default_location_id?: string;
+  defaultRegionId?: string;
+  defaultSalesChannelId?: string;
+  defaultLocationId?: string;
   metadata?: Metadata;
 }
 
 export interface CreateTaxRegionRequest {
-  country_code?: string;
-  province_code?: string;
-  provider_id?: string;
+  countryCode?: string;
+  provinceCode?: string;
+  providerId?: string;
   metadata?: Metadata;
 }
 
 /** Raw tax rate create payload; untrusted, so every field is optional. */
 export interface CreateTaxRateRequest {
-  tax_region_id?: string;
+  taxRegionId?: string;
   rate?: number;
   name?: string;
   code?: string;
-  is_default?: boolean;
-  is_combinable?: boolean;
+  isDefault?: boolean;
+  isCombinable?: boolean;
   metadata?: Metadata;
 }
 
 /** Raw tax rate rule create payload; untrusted, so every field is optional. */
 export interface CreateTaxRateRuleRequest {
-  tax_rate_id?: string;
+  taxRateId?: string;
   reference?: TaxRateRuleReference;
-  reference_id?: string;
+  referenceId?: string;
   metadata?: Metadata;
 }

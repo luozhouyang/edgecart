@@ -2,42 +2,42 @@ import type { Metadata } from "../common/metadata";
 
 export interface OrderChangeActionDTO {
   id: string;
-  order_change_id: string;
+  orderChangeId: string;
   action: string;
   reference: string | null;
-  reference_id: string | null;
+  referenceId: string | null;
   amount: number | null;
   details: Metadata;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface OrderChangeDTO {
   id: string;
-  order_id: string;
+  orderId: string;
   type: string;
   status: string;
   version: number;
-  requested_by: string | null;
-  requested_at: string | null;
-  confirmed_by: string | null;
-  confirmed_at: string | null;
-  declined_by: string | null;
-  declined_at: string | null;
-  canceled_by: string | null;
-  canceled_at: string | null;
+  requestedBy: string | null;
+  requestedAt: string | null;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+  declinedBy: string | null;
+  declinedAt: string | null;
+  canceledBy: string | null;
+  canceledAt: string | null;
   metadata: Metadata;
   actions: OrderChangeActionDTO[];
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OrderReturnItemDTO {
   id: string;
-  return_id: string;
-  item_id: string;
+  returnId: string;
+  itemId: string;
   quantity: number;
-  received_quantity: number;
-  damaged_quantity: number;
+  receivedQuantity: number;
+  damagedQuantity: number;
   reason: string | null;
   note: string | null;
   metadata: Metadata;
@@ -45,26 +45,26 @@ export interface OrderReturnItemDTO {
 
 export interface OrderReturnDTO {
   id: string;
-  order_id: string;
-  order_change_id: string | null;
+  orderId: string;
+  orderChangeId: string | null;
   status: string;
-  refund_amount: number;
+  refundAmount: number;
   items: OrderReturnItemDTO[];
-  received_at: string | null;
-  refunded_at: string | null;
-  canceled_at: string | null;
+  receivedAt: string | null;
+  refundedAt: string | null;
+  canceledAt: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OrderClaimItemDTO {
   id: string;
-  claim_id: string;
-  item_id: string;
+  claimId: string;
+  itemId: string;
   quantity: number;
-  received_quantity: number;
-  damaged_quantity: number;
+  receivedQuantity: number;
+  damagedQuantity: number;
   reason: string | null;
   note: string | null;
   metadata: Metadata;
@@ -72,44 +72,44 @@ export interface OrderClaimItemDTO {
 
 export interface OrderClaimDTO {
   id: string;
-  order_id: string;
-  order_change_id: string | null;
+  orderId: string;
+  orderChangeId: string | null;
   type: string;
   status: string;
-  refund_amount: number;
+  refundAmount: number;
   items: OrderClaimItemDTO[];
-  received_at: string | null;
-  refunded_at: string | null;
-  canceled_at: string | null;
+  receivedAt: string | null;
+  refundedAt: string | null;
+  canceledAt: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OrderExchangeItemDTO {
   id: string;
-  exchange_id: string;
+  exchangeId: string;
   type: string;
-  item_id: string | null;
-  variant_id: string | null;
+  itemId: string | null;
+  variantId: string | null;
   quantity: number;
-  received_quantity: number;
-  damaged_quantity: number;
+  receivedQuantity: number;
+  damagedQuantity: number;
   metadata: Metadata;
 }
 
 export interface OrderExchangeDTO {
   id: string;
-  order_id: string;
-  order_change_id: string | null;
+  orderId: string;
+  orderChangeId: string | null;
   status: string;
-  refund_amount: number;
-  return_items: OrderExchangeItemDTO[];
-  additional_items: OrderExchangeItemDTO[];
-  received_at: string | null;
-  refunded_at: string | null;
-  canceled_at: string | null;
+  refundAmount: number;
+  returnItems: OrderExchangeItemDTO[];
+  additionalItems: OrderExchangeItemDTO[];
+  receivedAt: string | null;
+  refundedAt: string | null;
+  canceledAt: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

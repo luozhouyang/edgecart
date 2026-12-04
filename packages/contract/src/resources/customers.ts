@@ -46,7 +46,7 @@ export interface AdminCustomersResource {
 export interface AdminCustomerGroupMembersResource {
   list(
     groupId: string
-  ): Promise<{ customer_ids: string[]; count: number }>;
+  ): Promise<{ customerIds: string[]; count: number }>;
   add(
     groupId: string,
     input: UpdateCustomerGroupMembersRequest
@@ -56,7 +56,7 @@ export interface AdminCustomerGroupMembersResource {
 export interface AdminCustomerGroupsResource {
   list(
     query?: AdminListQuery
-  ): Promise<ListResponse<"customer_groups", CustomerGroupDTO>>;
+  ): Promise<ListResponse<"customerGroups", CustomerGroupDTO>>;
   create(input: CreateCustomerGroupRequest): Promise<CustomerGroupDTO>;
   get(id: string): Promise<CustomerGroupDTO>;
   update(id: string, input: UpdateCustomerGroupRequest): Promise<CustomerGroupDTO>;

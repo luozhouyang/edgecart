@@ -2,34 +2,34 @@ import type { Metadata } from "../common/metadata";
 
 export interface TaxRateRuleDTO {
   id: string;
-  tax_rate_id: string;
+  taxRateId: string;
   reference: string;
-  reference_id: string;
+  referenceId: string;
   metadata: Metadata;
 }
 
 export interface TaxRateDTO {
   id: string;
-  tax_region_id: string;
+  taxRegionId: string;
   rate: number;
   code: string | null;
   name: string;
-  is_default: boolean;
-  is_combinable: boolean;
+  isDefault: boolean;
+  isCombinable: boolean;
   metadata: Metadata;
   rules: TaxRateRuleDTO[];
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface TaxRegionDTO {
   id: string;
-  country_code: string;
-  province_code: string | null;
-  provider_id: string;
+  countryCode: string;
+  provinceCode: string | null;
+  providerId: string;
   metadata: Metadata;
-  tax_rates: TaxRateDTO[];
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  taxRates: TaxRateDTO[];
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }

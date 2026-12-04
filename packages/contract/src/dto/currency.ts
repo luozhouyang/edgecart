@@ -1,8 +1,8 @@
 export interface CurrencyDTO {
   code: string;
   symbol: string;
-  symbol_native: string;
+  symbolNative: string;
   name: string;
-  decimal_digits: number;
+  decimalDigits: number;
   rounding: number;
 }

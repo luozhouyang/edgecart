@@ -1,11 +1,11 @@
 export interface MerchantRuleConditions {
-  currency_code?: string;
-  subtotal_min?: number;
-  subtotal_max?: number;
-  item_count_min?: number;
-  item_count_max?: number;
-  product_ids?: string[];
-  variant_ids?: string[];
+  currencyCode?: string;
+  subtotalMin?: number;
+  subtotalMax?: number;
+  itemCountMin?: number;
+  itemCountMax?: number;
+  productIds?: string[];
+  variantIds?: string[];
 }
 
 export interface OrderDiscountPercentAction {
@@ -16,15 +16,15 @@ export interface OrderDiscountPercentAction {
 
 export interface OrderDiscountAmountAction {
   type: "order_discount_amount";
-  amount_minor: number;
+  amountMinor: number;
   code?: string;
 }
 
 export interface LineDiscountPercentAction {
   type: "line_discount_percent";
   percent: number;
-  product_ids?: string[];
-  variant_ids?: string[];
+  productIds?: string[];
+  variantIds?: string[];
   code?: string;
 }
 
@@ -53,23 +53,23 @@ export interface MerchantRuleDocument {
 }
 
 export interface MerchantRuleConditionsInput {
-  currency_code?: string;
-  subtotal_min?: number;
-  subtotal_max?: number;
-  item_count_min?: number;
-  item_count_max?: number;
-  product_ids?: string[];
-  variant_ids?: string[];
+  currencyCode?: string;
+  subtotalMin?: number;
+  subtotalMax?: number;
+  itemCountMin?: number;
+  itemCountMax?: number;
+  productIds?: string[];
+  variantIds?: string[];
 }
 
 /** Untrusted `then` input; every field is optional. */
 export interface MerchantRuleActionInput {
   type?: string;
   percent?: number;
-  amount_minor?: number;
+  amountMinor?: number;
   code?: string;
-  product_ids?: string[];
-  variant_ids?: string[];
+  productIds?: string[];
+  variantIds?: string[];
   reason?: string;
 }
 
@@ -92,8 +92,8 @@ export type CreateMerchantRuleSetRequest =
 
 export interface SimulateMerchantRulesRequest {
   rules?: MerchantRuleInput[];
-  rule_set_id?: string;
-  cart_id?: string;
+  ruleSetId?: string;
+  cartId?: string;
 }
 
 export type HostCartAdjustmentKind =

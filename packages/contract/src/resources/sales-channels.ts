@@ -6,6 +6,6 @@ import type { AdminListQuery } from "./common";
 export interface AdminSalesChannelsResource {
   list(
     query?: AdminListQuery
-  ): Promise<ListResponse<"sales_channels", SalesChannelDTO>>;
+  ): Promise<ListResponse<"salesChannels", SalesChannelDTO>>;
   create(input: CreateSalesChannelRequest): Promise<SalesChannelDTO>;
 }

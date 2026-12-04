@@ -1,12 +1,12 @@
 import type { Metadata } from "../common/metadata";
 
 export interface CreateCartRequest {
-  region_id?: string;
-  customer_id?: string;
+  regionId?: string;
+  customerId?: string;
   email?: string;
-  currency_code?: string;
+  currencyCode?: string;
   locale?: string;
-  sales_channel_id?: string;
+  salesChannelId?: string;
   metadata?: Metadata;
 }
 
@@ -14,31 +14,31 @@ export interface CreateCartRequest {
 export interface UpdateCartRequest {
   email?: string | null;
   locale?: string | null;
-  customer_id?: string | null;
-  region_id?: string | null;
+  customerId?: string | null;
+  regionId?: string | null;
   metadata?: Metadata;
-  shipping_address?: CartAddressRequest | null;
-  billing_address?: CartAddressRequest | null;
+  shippingAddress?: CartAddressRequest | null;
+  billingAddress?: CartAddressRequest | null;
 }
 
 /** Nested shipping/billing address on cart update. */
 export interface CartAddressRequest {
   company?: string | null;
-  first_name?: string | null;
-  last_name?: string | null;
-  address_1?: string | null;
-  address_2?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  address1?: string | null;
+  address2?: string | null;
   city?: string | null;
-  country_code?: string | null;
+  countryCode?: string | null;
   province?: string | null;
-  postal_code?: string | null;
+  postalCode?: string | null;
   phone?: string | null;
   metadata?: Metadata;
 }
 
 /** API body of `POST /carts/:id/line-items`. */
 export interface AddLineItemRequest {
-  variant_id?: string;
+  variantId?: string;
   quantity?: number;
   metadata?: Metadata;
 }
@@ -53,14 +53,14 @@ export interface ShippingMethodRequest {
   name?: string;
   description?: string;
   amount?: number;
-  is_tax_inclusive?: boolean;
-  shipping_option_id?: string;
+  isTaxInclusive?: boolean;
+  shippingOptionId?: string;
   metadata?: Metadata;
 }
 
 /** API body of `POST /carts/:id/customer`. */
 export interface CartCustomerRequest {
-  customer_id?: string | null;
+  customerId?: string | null;
   email?: string | null;
 }
 

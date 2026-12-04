@@ -3,8 +3,8 @@ import type { PaymentCollectionDTO } from "../dto/payment";
 
 export interface PaymentCollectionListQuery {
   status?: string;
-  order_id?: string;
-  cart_id?: string;
+  orderId?: string;
+  cartId?: string;
   limit?: number;
   offset?: number;
   order?: string;
@@ -13,6 +13,6 @@ export interface PaymentCollectionListQuery {
 export interface AdminPaymentCollectionsResource {
   list(
     query?: PaymentCollectionListQuery
-  ): Promise<ListResponse<"payment_collections", PaymentCollectionDTO>>;
+  ): Promise<ListResponse<"paymentCollections", PaymentCollectionDTO>>;
   get(id: string): Promise<PaymentCollectionDTO>;
 }

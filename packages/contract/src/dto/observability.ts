@@ -23,34 +23,34 @@ export interface HealthResponse {
 
 export interface AuditLogDTO {
   id: string;
-  store_id: string | null;
-  actor_id: string | null;
-  actor_type: string | null;
+  storeId: string | null;
+  actorId: string | null;
+  actorType: string | null;
   method: string;
   path: string;
   resource: string | null;
-  resource_id: string | null;
-  status_code: number;
-  request_id: string | null;
+  resourceId: string | null;
+  statusCode: number;
+  requestId: string | null;
   ip: string | null;
-  user_agent: string | null;
+  userAgent: string | null;
   metadata: Metadata;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface OutboxEventDTO {
   id: string;
-  store_id: string;
-  event_type: string;
-  aggregate_type: string;
-  aggregate_id: string;
+  storeId: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
   payload: Metadata;
   status: string;
   attempts: number;
-  available_at: string;
-  processed_at: string | null;
+  availableAt: string;
+  processedAt: string | null;
   error: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

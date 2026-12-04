@@ -18,7 +18,7 @@ import type { AdminListQuery } from "./common";
 export interface AdminStockLocationsResource {
   list(
     query?: AdminListQuery
-  ): Promise<ListResponse<"stock_locations", StockLocationDTO>>;
+  ): Promise<ListResponse<"stockLocations", StockLocationDTO>>;
   create(input: CreateStockLocationRequest): Promise<StockLocationDTO>;
   get(id: string): Promise<StockLocationDTO>;
   update(id: string, input: UpdateStockLocationRequest): Promise<StockLocationDTO>;
@@ -28,7 +28,7 @@ export interface AdminStockLocationsResource {
 export interface AdminInventoryItemsResource {
   list(
     query?: AdminListQuery
-  ): Promise<ListResponse<"inventory_items", InventoryItemDTO>>;
+  ): Promise<ListResponse<"inventoryItems", InventoryItemDTO>>;
   create(input: CreateInventoryItemRequest): Promise<InventoryItemDTO>;
   get(id: string): Promise<InventoryItemDTO>;
   update(id: string, input: UpdateInventoryItemRequest): Promise<InventoryItemDTO>;
@@ -40,8 +40,8 @@ export interface AdminInventoryItemsResource {
 }
 
 export interface ReservationListQuery extends AdminListQuery {
-  inventory_item_id?: string;
-  location_id?: string;
+  inventoryItemId?: string;
+  locationId?: string;
 }
 
 export interface AdminReservationsResource {

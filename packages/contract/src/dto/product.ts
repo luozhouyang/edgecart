@@ -6,20 +6,20 @@ import type { ProductStatus } from "./catalog-status";
 export interface ProductTypeDTO {
   id: string;
   value: string;
-  external_id: string | null;
+  externalId: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProductCollectionDTO {
   id: string;
   title: string;
   handle: string;
-  external_id: string | null;
+  externalId: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProductCategoryDTO {
@@ -28,45 +28,45 @@ export interface ProductCategoryDTO {
   description: string | null;
   handle: string;
   mpath: string | null;
-  is_active: boolean;
-  is_internal: boolean;
+  isActive: boolean;
+  isInternal: boolean;
   rank: number;
-  external_id: string | null;
-  parent_category_id: string | null;
+  externalId: string | null;
+  parentCategoryId: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProductTagDTO {
   id: string;
   value: string;
-  external_id: string | null;
+  externalId: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProductOptionValueDTO {
   id: string;
-  option_id: string;
+  optionId: string;
   value: string;
   rank: number;
   metadata: Metadata;
 }
 
 export interface CalculatedPriceDTO {
-  calculated_amount: number;
-  original_amount: number;
-  currency_code: string;
-  price_list_id: string | null;
-  price_list_type: string | null;
+  calculatedAmount: number;
+  originalAmount: number;
+  currencyCode: string;
+  priceListId: string | null;
+  priceListType: string | null;
 }
 
 export interface ProductOptionDTO {
   id: string;
   title: string;
-  is_exclusive: boolean;
+  isExclusive: boolean;
   metadata: Metadata;
   values: ProductOptionValueDTO[];
 }
@@ -80,33 +80,33 @@ export interface ProductImageDTO {
 
 export interface ProductVariantDTO {
   id: string;
-  product_id: string;
+  productId: string;
   title: string;
   sku: string | null;
   barcode: string | null;
   ean: string | null;
   upc: string | null;
-  allow_backorder: boolean;
-  manage_inventory: boolean;
-  hs_code: string | null;
-  origin_country: string | null;
-  mid_code: string | null;
+  allowBackorder: boolean;
+  manageInventory: boolean;
+  hsCode: string | null;
+  originCountry: string | null;
+  midCode: string | null;
   material: string | null;
   weight: number | null;
   length: number | null;
   height: number | null;
   width: number | null;
-  variant_rank: number;
+  variantRank: number;
   thumbnail: string | null;
   metadata: Metadata;
   options: ProductOptionValueDTO[];
   prices: PriceDTO[];
-  calculated_price: CalculatedPriceDTO | null;
-  inventory_items: ProductVariantInventoryItemDTO[];
-  inventory_quantity: number | null;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  calculatedPrice: CalculatedPriceDTO | null;
+  inventoryItems: ProductVariantInventoryItemDTO[];
+  inventoryQuantity: number | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface ProductDTO {
@@ -115,21 +115,21 @@ export interface ProductDTO {
   subtitle: string | null;
   description: string | null;
   handle: string;
-  is_giftcard: boolean;
+  isGiftcard: boolean;
   status: ProductStatus;
   thumbnail: string | null;
   weight: number | null;
   length: number | null;
   height: number | null;
   width: number | null;
-  origin_country: string | null;
-  hs_code: string | null;
-  mid_code: string | null;
+  originCountry: string | null;
+  hsCode: string | null;
+  midCode: string | null;
   material: string | null;
   discountable: boolean;
-  external_id: string | null;
-  type_id: string | null;
-  collection_id: string | null;
+  externalId: string | null;
+  typeId: string | null;
+  collectionId: string | null;
   metadata: Metadata;
   type: ProductTypeDTO | null;
   collection: ProductCollectionDTO | null;
@@ -138,7 +138,7 @@ export interface ProductDTO {
   tags: ProductTagDTO[];
   categories: ProductCategoryDTO[];
   variants: ProductVariantDTO[];
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }

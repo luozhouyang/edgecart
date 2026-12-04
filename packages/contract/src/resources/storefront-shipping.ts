@@ -1,10 +1,10 @@
 import type { ShippingOptionDTO } from "../dto/fulfillment";
 
 export interface StorefrontShippingOptionsQuery {
-  cart_id?: string;
-  country_code?: string;
-  currency_code?: string;
-  region_id?: string;
+  cartId?: string;
+  countryCode?: string;
+  currencyCode?: string;
+  regionId?: string;
 }
 
 export interface StorefrontShippingOptionsResource {

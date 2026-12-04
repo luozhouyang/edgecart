@@ -8,7 +8,7 @@ import type { AdminListQuery } from "./common";
 
 export interface CollectionListQuery extends AdminListQuery {
   handle?: string;
-  external_id?: string;
+  externalId?: string;
 }
 
 export interface AdminCollectionsResource {

@@ -17,9 +17,9 @@ export interface ProductListQuery {
   q?: string;
   status?: ProductStatus;
   handle?: string;
-  type_id?: string;
-  collection_id?: string;
-  external_id?: string;
+  typeId?: string;
+  collectionId?: string;
+  externalId?: string;
   limit?: number;
   offset?: number;
   order?: string;

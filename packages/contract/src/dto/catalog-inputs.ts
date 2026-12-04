@@ -7,28 +7,28 @@ export interface CreateProductRequest {
   handle?: string;
   subtitle?: string;
   description?: string;
-  is_giftcard?: boolean;
+  isGiftcard?: boolean;
   status?: ProductStatus;
   thumbnail?: string;
   weight?: number;
   length?: number;
   height?: number;
   width?: number;
-  origin_country?: string;
-  hs_code?: string;
-  mid_code?: string;
+  originCountry?: string;
+  hsCode?: string;
+  midCode?: string;
   material?: string;
   discountable?: boolean;
-  external_id?: string;
-  type_id?: string;
-  collection_id?: string;
+  externalId?: string;
+  typeId?: string;
+  collectionId?: string;
   metadata?: Metadata;
   options?: ProductOptionRequest[] | null;
   variants?: VariantRequest[] | null;
   images?: (string | ProductImageRequest)[] | null;
   tags?: string[] | null;
-  category_ids?: string[] | null;
-  sales_channel_ids?: string[] | null;
+  categoryIds?: string[] | null;
+  salesChannelIds?: string[] | null;
 }
 
 /** API body of `POST /products/:id`. All fields are untrusted and optional. */
@@ -37,32 +37,32 @@ export interface UpdateProductRequest {
   handle?: string;
   subtitle?: string | null;
   description?: string | null;
-  is_giftcard?: boolean;
+  isGiftcard?: boolean;
   status?: ProductStatus;
   thumbnail?: string | null;
   weight?: number | null;
   length?: number | null;
   height?: number | null;
   width?: number | null;
-  origin_country?: string | null;
-  hs_code?: string | null;
-  mid_code?: string | null;
+  originCountry?: string | null;
+  hsCode?: string | null;
+  midCode?: string | null;
   material?: string | null;
   discountable?: boolean;
-  external_id?: string | null;
-  type_id?: string | null;
-  collection_id?: string | null;
+  externalId?: string | null;
+  typeId?: string | null;
+  collectionId?: string | null;
   metadata?: Metadata;
   images?: (string | ProductImageRequest)[] | null;
   tags?: string[] | null;
-  category_ids?: string[] | null;
-  sales_channel_ids?: string[] | null;
+  categoryIds?: string[] | null;
+  salesChannelIds?: string[] | null;
 }
 
 /** One entry of the nested `options` array on product create. */
 export interface ProductOptionRequest {
   title?: string;
-  is_exclusive?: boolean;
+  isExclusive?: boolean;
   values?: string[] | null;
 }
 
@@ -88,17 +88,17 @@ export interface VariantRequest {
   barcode?: string | null;
   ean?: string | null;
   upc?: string | null;
-  allow_backorder?: boolean;
-  manage_inventory?: boolean;
-  hs_code?: string | null;
-  origin_country?: string | null;
-  mid_code?: string | null;
+  allowBackorder?: boolean;
+  manageInventory?: boolean;
+  hsCode?: string | null;
+  originCountry?: string | null;
+  midCode?: string | null;
   material?: string | null;
   weight?: number | null;
   length?: number | null;
   height?: number | null;
   width?: number | null;
-  variant_rank?: number;
+  variantRank?: number;
   thumbnail?: string | null;
   metadata?: Metadata;
   options?: VariantOptionsRequest | null;

@@ -17,23 +17,23 @@ export interface CampaignBudgetRequest {
 export interface CreateCampaignRequest {
   name?: string;
   description?: string;
-  campaign_identifier?: string;
-  starts_at?: string | null;
-  ends_at?: string | null;
+  campaignIdentifier?: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
   budget?: CampaignBudgetRequest;
   metadata?: Metadata;
 }
 
 export interface ApplicationMethodRequest {
   type?: ApplicationMethodType;
-  target_type?: ApplicationTargetType;
+  targetType?: ApplicationTargetType;
   value?: number;
-  currency_code?: string;
-  max_quantity?: number;
-  buy_rules_min_quantity?: number;
-  apply_to_quantity?: number;
+  currencyCode?: string;
+  maxQuantity?: number;
+  buyRulesMinQuantity?: number;
+  applyToQuantity?: number;
   allocation?: ApplicationAllocation;
-  target_selection_strategy?: string;
+  targetSelectionStrategy?: string;
   metadata?: Metadata;
 }
 
@@ -48,28 +48,28 @@ export interface PromotionRuleRequest {
 /** Raw promotion create payload; untrusted, so every field is optional. */
 export interface CreatePromotionRequest {
   code?: string;
-  is_automatic?: boolean;
-  is_tax_inclusive?: boolean;
+  isAutomatic?: boolean;
+  isTaxInclusive?: boolean;
   limit?: number;
   type?: PromotionType;
   status?: PromotionStatus;
-  campaign_id?: string;
+  campaignId?: string;
   metadata?: Metadata;
-  application_method?: ApplicationMethodRequest;
+  applicationMethod?: ApplicationMethodRequest;
   rules?: PromotionRuleRequest[];
 }
 
 /** Raw promotion update payload; untrusted, so every field is optional. */
 export interface UpdatePromotionRequest {
   code?: string;
-  is_automatic?: boolean;
-  is_tax_inclusive?: boolean;
+  isAutomatic?: boolean;
+  isTaxInclusive?: boolean;
   limit?: number | null;
   type?: PromotionType;
   status?: PromotionStatus;
-  campaign_id?: string | null;
+  campaignId?: string | null;
   metadata?: Metadata;
-  application_method?: ApplicationMethodRequest;
+  applicationMethod?: ApplicationMethodRequest;
 }
 
 /** Raw add-promotion-to-cart payload; untrusted, so the field is optional. */

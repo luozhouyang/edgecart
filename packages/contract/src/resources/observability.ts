@@ -3,7 +3,7 @@ import type { ListResponse } from "../common/pagination";
 
 export interface AuditLogListQuery {
   resource?: string;
-  actor_id?: string;
+  actorId?: string;
   limit?: number;
   offset?: number;
   order?: string;
@@ -27,7 +27,7 @@ export interface AdminObservabilityResource {
   auditLogs: {
     list(
       query?: AuditLogListQuery
-    ): Promise<ListResponse<"audit_logs", AuditLogDTO>>;
+    ): Promise<ListResponse<"auditLogs", AuditLogDTO>>;
   };
   outboxEvents: AdminOutboxEventsResource;
 }

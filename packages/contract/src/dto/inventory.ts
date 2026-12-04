@@ -2,55 +2,55 @@ import type { Metadata } from "../common/metadata";
 
 export interface InventoryLevelDTO {
   id: string;
-  inventory_item_id: string;
-  location_id: string;
-  stocked_quantity: number;
-  reserved_quantity: number;
-  incoming_quantity: number;
-  available_quantity: number;
+  inventoryItemId: string;
+  locationId: string;
+  stockedQuantity: number;
+  reservedQuantity: number;
+  incomingQuantity: number;
+  availableQuantity: number;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface InventoryItemDTO {
   id: string;
   sku: string | null;
-  origin_country: string | null;
-  hs_code: string | null;
-  mid_code: string | null;
+  originCountry: string | null;
+  hsCode: string | null;
+  midCode: string | null;
   material: string | null;
-  unit_of_measure: string | null;
+  unitOfMeasure: string | null;
   weight: number | null;
   length: number | null;
   height: number | null;
   width: number | null;
-  requires_shipping: boolean;
+  requiresShipping: boolean;
   description: string | null;
   title: string | null;
   thumbnail: string | null;
   metadata: Metadata;
-  location_levels: InventoryLevelDTO[];
-  created_at: string;
-  updated_at: string;
+  locationLevels: InventoryLevelDTO[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ProductVariantInventoryItemDTO {
-  variant_id: string;
-  inventory_item_id: string;
-  required_quantity: number;
-  inventory_item: InventoryItemDTO | null;
+  variantId: string;
+  inventoryItemId: string;
+  requiredQuantity: number;
+  inventoryItem: InventoryItemDTO | null;
 }
 
 export interface StockLocationAddressDTO {
   id: string;
   company: string | null;
-  address_1: string | null;
-  address_2: string | null;
+  address1: string | null;
+  address2: string | null;
   city: string | null;
-  country_code: string | null;
+  countryCode: string | null;
   province: string | null;
-  postal_code: string | null;
+  postalCode: string | null;
   phone: string | null;
   metadata: Metadata;
 }
@@ -58,24 +58,24 @@ export interface StockLocationAddressDTO {
 export interface StockLocationDTO {
   id: string;
   name: string;
-  address_id: string | null;
+  addressId: string | null;
   address: StockLocationAddressDTO | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ReservationItemDTO {
   id: string;
-  inventory_item_id: string;
-  line_item_id: string | null;
-  location_id: string;
+  inventoryItemId: string;
+  lineItemId: string | null;
+  locationId: string;
   quantity: number;
-  allow_backorder: boolean;
-  external_id: string | null;
+  allowBackorder: boolean;
+  externalId: string | null;
   description: string | null;
-  created_by: string | null;
+  createdBy: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

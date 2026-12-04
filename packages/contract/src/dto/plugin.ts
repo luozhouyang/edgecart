@@ -6,66 +6,66 @@ import type {
 
 export interface PluginReleaseDTO {
   id: string;
-  plugin_id: string;
+  pluginId: string;
   version: string;
   manifest: PluginManifestDocument;
-  trust_hash: string;
-  bundle_key: string;
-  bundle_hash: string;
+  trustHash: string;
+  bundleKey: string;
+  bundleHash: string;
   signature: string | null;
-  publisher_id: string | null;
-  review_status: string;
-  published_at: string;
-  yanked_at: string | null;
+  publisherId: string | null;
+  reviewStatus: string;
+  publishedAt: string;
+  yankedAt: string | null;
 }
 
 export interface PluginInstallationDTO {
   id: string;
-  store_id: string;
-  release_id: string;
-  plugin_id: string;
+  storeId: string;
+  releaseId: string;
+  pluginId: string;
   version: string;
   status: string;
-  granted_capabilities: string[];
-  trust_hash: string;
+  grantedCapabilities: string[];
+  trustHash: string;
   settings: PluginSettings;
-  installed_by: string | null;
-  last_error: string | null;
-  disabled_at: string | null;
-  created_at: string;
-  updated_at: string;
+  installedBy: string | null;
+  lastError: string | null;
+  disabledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PluginInvocationDTO {
   id: string;
-  request_id: string | null;
-  store_id: string;
-  install_id: string;
-  plugin_id: string;
-  plugin_version: string;
+  requestId: string | null;
+  storeId: string;
+  installId: string;
+  pluginId: string;
+  pluginVersion: string;
   hook: string;
   status: string;
-  duration_ms: number | null;
-  cpu_ms: number | null;
-  sub_requests: number | null;
-  error_code: string | null;
-  created_at: string;
+  durationMs: number | null;
+  cpuMs: number | null;
+  subRequests: number | null;
+  errorCode: string | null;
+  createdAt: string;
 }
 
 export interface PluginDeliveryDTO {
   id: string;
-  store_id: string;
-  installation_id: string;
-  event_id: string;
-  event_type: string;
+  storeId: string;
+  installationId: string;
+  eventId: string;
+  eventType: string;
   status: string;
   attempts: number;
-  next_attempt_at: string;
-  last_attempt_at: string | null;
-  delivered_at: string | null;
+  nextAttemptAt: string;
+  lastAttemptAt: string | null;
+  deliveredAt: string | null;
   error: string | null;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PluginPublisherDTO {
@@ -73,47 +73,47 @@ export interface PluginPublisherDTO {
   name: string;
   email: string | null;
   homepage: string | null;
-  public_key: string;
+  publicKey: string;
   status: string;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PluginPublisherKeyDTO {
   id: string;
-  publisher_id: string;
+  publisherId: string;
   name: string;
   prefix: string;
-  created_at: string;
-  last_used_at: string | null;
-  revoked_at: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
 }
 
 export interface PluginReviewDTO {
   id: string;
-  release_id: string;
+  releaseId: string;
   status: string;
-  reviewer_id: string | null;
+  reviewerId: string | null;
   note: string | null;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface MerchantRuleSetDTO {
   id: string;
-  store_id: string;
+  storeId: string;
   version: number;
   status: string;
   rules: MerchantRule[];
-  created_by: string | null;
-  created_at: string;
-  updated_at: string;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PluginUsageDTO {
-  install_id: string;
-  store_id: string;
+  installId: string;
+  storeId: string;
   period: string;
   invocations: number;
   errors: number;
-  updated_at: string;
+  updatedAt: string;
 }

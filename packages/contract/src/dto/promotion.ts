@@ -4,38 +4,38 @@ export interface CampaignDTO {
   id: string;
   name: string;
   description: string | null;
-  campaign_identifier: string | null;
-  starts_at: string | null;
-  ends_at: string | null;
+  campaignIdentifier: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
   budget: {
     type: "spend" | "usage";
     limit: number | null;
     used: number;
   } | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface ApplicationMethodDTO {
   id: string;
-  promotion_id: string;
+  promotionId: string;
   type: string;
-  target_type: string;
+  targetType: string;
   value: number;
-  currency_code: string | null;
-  max_quantity: number | null;
-  buy_rules_min_quantity: number | null;
-  apply_to_quantity: number | null;
+  currencyCode: string | null;
+  maxQuantity: number | null;
+  buyRulesMinQuantity: number | null;
+  applyToQuantity: number | null;
   allocation: string;
-  target_selection_strategy: string | null;
+  targetSelectionStrategy: string | null;
   metadata: Metadata;
 }
 
 export interface PromotionRuleDTO {
   id: string;
-  promotion_id: string;
+  promotionId: string;
   attribute: string;
   operator: string;
   values: (string | number)[];
@@ -45,17 +45,17 @@ export interface PromotionRuleDTO {
 export interface PromotionDTO {
   id: string;
   code: string | null;
-  is_automatic: boolean;
-  is_tax_inclusive: boolean;
+  isAutomatic: boolean;
+  isTaxInclusive: boolean;
   limit: number | null;
   used: number;
   type: string;
   status: string;
-  campaign_id: string | null;
+  campaignId: string | null;
   metadata: Metadata;
-  application_method: ApplicationMethodDTO | null;
+  applicationMethod: ApplicationMethodDTO | null;
   rules: PromotionRuleDTO[];
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }

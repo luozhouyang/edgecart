@@ -13,18 +13,18 @@ export interface PriceRuleDTO {
 
 export interface PriceDTO {
   id: string;
-  price_set_id: string;
-  price_list_id: string | null;
+  priceSetId: string;
+  priceListId: string | null;
   title: string | null;
-  currency_code: string;
+  currencyCode: string;
   /** Integer minor units (USD 20.50 -> 2050). */
   amount: number;
-  min_quantity: number | null;
-  max_quantity: number | null;
-  rules_count: number;
+  minQuantity: number | null;
+  maxQuantity: number | null;
+  rulesCount: number;
   rules: PriceRuleDTO[];
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PriceListRuleDTO {
@@ -39,13 +39,13 @@ export interface PriceListDTO {
   description: string | null;
   status: PriceListStatus;
   type: PriceListType;
-  starts_at: string | null;
-  ends_at: string | null;
-  rules_count: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  rulesCount: number;
   rules: PriceListRuleDTO[];
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PriceSetDTO {

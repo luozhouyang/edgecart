@@ -46,7 +46,7 @@ export type ProductVariantEntityResponse = EntityResponse<
 >;
 export type PriceEntityResponse = EntityResponse<"price", PriceDTO>;
 export type PriceListEntityResponse = EntityResponse<
-  "price_list",
+  "priceList",
   PriceListDTO
 >;
 export type CategoryEntityResponse = EntityResponse<
@@ -60,12 +60,12 @@ export type CollectionEntityResponse = EntityResponse<
 export type StoreEntityResponse = EntityResponse<"store", StoreDTO>;
 export type RegionEntityResponse = EntityResponse<"region", RegionDTO>;
 export type SalesChannelEntityResponse = EntityResponse<
-  "sales_channel",
+  "salesChannel",
   SalesChannelDTO
 >;
-export type ApiKeyEntityResponse = EntityResponse<"api_key", ApiKeyDTO>;
+export type ApiKeyEntityResponse = EntityResponse<"apiKey", ApiKeyDTO>;
 export type ApiKeyCreatedEntityResponse = EntityResponse<
-  "api_key",
+  "apiKey",
   ApiKeyCreatedDTO
 >;
 export type CustomerEntityResponse = EntityResponse<"customer", CustomerDTO>;
@@ -74,19 +74,19 @@ export type CustomerAddressEntityResponse = EntityResponse<
   CustomerAddressDTO
 >;
 export type CustomerGroupEntityResponse = EntityResponse<
-  "customer_group",
+  "customerGroup",
   CustomerGroupDTO
 >;
 export type StockLocationEntityResponse = EntityResponse<
-  "stock_location",
+  "stockLocation",
   StockLocationDTO
 >;
 export type InventoryItemEntityResponse = EntityResponse<
-  "inventory_item",
+  "inventoryItem",
   InventoryItemDTO
 >;
 export type InventoryLevelEntityResponse = EntityResponse<
-  "inventory_level",
+  "inventoryLevel",
   InventoryLevelDTO
 >;
 export type ReservationEntityResponse = EntityResponse<
@@ -94,7 +94,7 @@ export type ReservationEntityResponse = EntityResponse<
   ReservationItemDTO
 >;
 export type InventoryItemLinkEntityResponse = EntityResponse<
-  "inventory_item_link",
+  "inventoryItemLink",
   ProductVariantInventoryItemDTO
 >;
 export type FulfillmentEntityResponse = EntityResponse<
@@ -102,32 +102,32 @@ export type FulfillmentEntityResponse = EntityResponse<
   FulfillmentDTO
 >;
 export type FulfillmentSetEntityResponse = EntityResponse<
-  "fulfillment_set",
+  "fulfillmentSet",
   FulfillmentSetDTO
 >;
 export type ServiceZoneEntityResponse = EntityResponse<
-  "service_zone",
+  "serviceZone",
   ServiceZoneDTO
 >;
 export type ShippingProfileEntityResponse = EntityResponse<
-  "shipping_profile",
+  "shippingProfile",
   ShippingProfileDTO
 >;
 export type ShippingOptionTypeEntityResponse = EntityResponse<
-  "shipping_option_type",
+  "shippingOptionType",
   ShippingOptionTypeDTO
 >;
 export type ShippingOptionEntityResponse = EntityResponse<
-  "shipping_option",
+  "shippingOption",
   ShippingOptionDTO
 >;
 export type TaxRegionEntityResponse = EntityResponse<
-  "tax_region",
+  "taxRegion",
   TaxRegionDTO
 >;
-export type TaxRateEntityResponse = EntityResponse<"tax_rate", TaxRateDTO>;
+export type TaxRateEntityResponse = EntityResponse<"taxRate", TaxRateDTO>;
 export type TaxRateRuleEntityResponse = EntityResponse<
-  "tax_rate_rule",
+  "taxRateRule",
   TaxRateRuleDTO
 >;
 export type TranslationsEntityResponse = EntityResponse<
@@ -140,20 +140,20 @@ export type PromotionEntityResponse = EntityResponse<
   PromotionDTO
 >;
 export type PromotionRuleEntityResponse = EntityResponse<
-  "promotion_rule",
+  "promotionRule",
   PromotionRuleDTO
 >;
 export type MerchantRuleSetEntityResponse = EntityResponse<
-  "merchant_rule_set",
+  "merchantRuleSet",
   MerchantRuleSetDTO
 >;
 export type WebhookEndpointEntityResponse = EntityResponse<
-  "webhook_endpoint",
+  "webhookEndpoint",
   WebhookEndpointDTO
 >;
 export type OrderEntityResponse = EntityResponse<"order", OrderDTO>;
 export type PaymentCollectionEntityResponse = EntityResponse<
-  "payment_collection",
+  "paymentCollection",
   PaymentCollectionDTO
 >;
 export type PaymentEntityResponse = EntityResponse<"payment", PaymentDTO>;
@@ -164,7 +164,7 @@ export type OrderExchangeEntityResponse = EntityResponse<
   OrderExchangeDTO
 >;
 export type OrderChangeEntityResponse = EntityResponse<
-  "order_change",
+  "orderChange",
   OrderChangeDTO
 >;
 export type CartEntityResponse = EntityResponse<"cart", CartDTO>;
@@ -172,7 +172,7 @@ export type CartEntityResponse = EntityResponse<"cart", CartDTO>;
 /** `GET /store/customer` also returns `customer: null` before the buyer exists. */
 export type StorefrontCustomerResponse = { customer: CustomerDTO | null };
 export type StorefrontShippingOptionsResponse = {
-  shipping_options: ShippingOptionDTO[];
+  shippingOptions: ShippingOptionDTO[];
 };
 
 // --- list responses ---------------------------------------------------------
@@ -191,23 +191,23 @@ export type CollectionListResponse = ListResponse<
   ProductCollectionDTO
 >;
 export type SalesChannelListResponse = ListResponse<
-  "sales_channels",
+  "salesChannels",
   SalesChannelDTO
 >;
-export type ApiKeyListResponse = ListResponse<"api_keys", ApiKeyDTO>;
+export type ApiKeyListResponse = ListResponse<"apiKeys", ApiKeyDTO>;
 export type CustomerListResponse = ListResponse<"customers", CustomerDTO>;
 export type CustomerGroupListResponse = ListResponse<
-  "customer_groups",
+  "customerGroups",
   CustomerGroupDTO
 >;
-export type PriceListListResponse = ListResponse<"price_lists", PriceListDTO>;
+export type PriceListListResponse = ListResponse<"priceLists", PriceListDTO>;
 export type PricesListResponse = ListResponse<"prices", PriceDTO>;
 export type StockLocationListResponse = ListResponse<
-  "stock_locations",
+  "stockLocations",
   StockLocationDTO
 >;
 export type InventoryItemListResponse = ListResponse<
-  "inventory_items",
+  "inventoryItems",
   InventoryItemDTO
 >;
 export type ReservationListResponse = ListResponse<
@@ -215,16 +215,16 @@ export type ReservationListResponse = ListResponse<
   ReservationItemDTO
 >;
 export type ShippingOptionListResponse = ListResponse<
-  "shipping_options",
+  "shippingOptions",
   ShippingOptionDTO
 >;
 export type PaymentCollectionListResponse = ListResponse<
-  "payment_collections",
+  "paymentCollections",
   PaymentCollectionDTO
 >;
 export type PaymentListResponse = ListResponse<"payments", PaymentDTO>;
 export type WebhookDeliveryListResponse = ListResponse<
-  "webhook_deliveries",
+  "webhookDeliveries",
   WebhookDeliveryDTO
 >;
-export type AuditLogListResponse = ListResponse<"audit_logs", AuditLogDTO>;
+export type AuditLogListResponse = ListResponse<"auditLogs", AuditLogDTO>;

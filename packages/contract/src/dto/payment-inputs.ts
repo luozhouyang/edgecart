@@ -7,22 +7,22 @@ export interface AmountRequest {
 }
 
 export interface CapturePaymentRequest extends AmountRequest {
-  idempotency_key?: string;
+  idempotencyKey?: string;
 }
 
 export interface RefundPaymentRequest extends AmountRequest {
-  idempotency_key?: string;
+  idempotencyKey?: string;
   metadata?: Metadata;
 }
 
 export interface CreatePaymentCollectionRequest {
-  cart_id?: string;
-  order_id?: string;
+  cartId?: string;
+  orderId?: string;
   metadata?: Metadata;
 }
 
 export interface CreatePaymentSessionRequest {
-  provider_id?: string;
+  providerId?: string;
   data?: ProviderData;
   context?: ProviderData;
   metadata?: Metadata;

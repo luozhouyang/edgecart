@@ -7,9 +7,9 @@ import type {
 import type { AdminListQuery } from "./common";
 
 export interface CategoryListQuery extends AdminListQuery {
-  parent_category_id?: string;
-  is_active?: boolean;
-  is_internal?: boolean;
+  parentCategoryId?: string;
+  isActive?: boolean;
+  isInternal?: boolean;
 }
 
 export interface AdminCategoriesResource {

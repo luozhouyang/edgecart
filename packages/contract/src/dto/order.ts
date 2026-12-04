@@ -6,16 +6,16 @@ export type OrderTotalsDTO = TotalsSnapshot;
 
 export interface OrderAddressDTO {
   id: string;
-  customer_id: string | null;
+  customerId: string | null;
   company: string | null;
-  first_name: string | null;
-  last_name: string | null;
-  address_1: string | null;
-  address_2: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  address1: string | null;
+  address2: string | null;
   city: string | null;
-  country_code: string | null;
+  countryCode: string | null;
   province: string | null;
-  postal_code: string | null;
+  postalCode: string | null;
   phone: string | null;
   metadata: Metadata;
 }
@@ -23,11 +23,11 @@ export interface OrderAddressDTO {
 export interface OrderAdjustmentDTO {
   id: string;
   code: string | null;
-  promotion_id: string | null;
+  promotionId: string | null;
   amount: number;
-  is_tax_inclusive: boolean;
+  isTaxInclusive: boolean;
   description: string | null;
-  provider_id: string | null;
+  providerId: string | null;
 }
 
 export interface OrderTaxLineDTO {
@@ -35,104 +35,104 @@ export interface OrderTaxLineDTO {
   description: string | null;
   code: string | null;
   rate: number;
-  provider_id: string | null;
-  tax_rate_id: string | null;
+  providerId: string | null;
+  taxRateId: string | null;
 }
 
 export interface OrderLineItemDTO extends LineTotals {
   id: string;
-  order_id: string;
+  orderId: string;
   version: number;
   title: string;
   subtitle: string | null;
   thumbnail: string | null;
   quantity: number;
-  variant_id: string | null;
-  product_id: string | null;
-  product_title: string | null;
-  product_description: string | null;
-  product_subtitle: string | null;
-  product_type: string | null;
-  product_type_id: string | null;
-  product_collection: string | null;
-  product_handle: string | null;
-  variant_sku: string | null;
-  variant_barcode: string | null;
-  variant_title: string | null;
-  variant_option_values: VariantOptionValue[];
-  requires_shipping: boolean;
-  is_discountable: boolean;
-  is_giftcard: boolean;
-  is_tax_inclusive: boolean;
-  is_custom_price: boolean;
-  compare_at_unit_price: number | null;
-  unit_price: number;
-  fulfilled_quantity: number;
-  shipped_quantity: number;
-  delivered_quantity: number;
-  return_requested_quantity: number;
-  return_received_quantity: number;
-  return_dismissed_quantity: number;
-  written_off_quantity: number;
+  variantId: string | null;
+  productId: string | null;
+  productTitle: string | null;
+  productDescription: string | null;
+  productSubtitle: string | null;
+  productType: string | null;
+  productTypeId: string | null;
+  productCollection: string | null;
+  productHandle: string | null;
+  variantSku: string | null;
+  variantBarcode: string | null;
+  variantTitle: string | null;
+  variantOptionValues: VariantOptionValue[];
+  requiresShipping: boolean;
+  isDiscountable: boolean;
+  isGiftcard: boolean;
+  isTaxInclusive: boolean;
+  isCustomPrice: boolean;
+  compareAtUnitPrice: number | null;
+  unitPrice: number;
+  fulfilledQuantity: number;
+  shippedQuantity: number;
+  deliveredQuantity: number;
+  returnRequestedQuantity: number;
+  returnReceivedQuantity: number;
+  returnDismissedQuantity: number;
+  writtenOffQuantity: number;
   adjustments: OrderAdjustmentDTO[];
-  tax_lines: OrderTaxLineDTO[];
+  taxLines: OrderTaxLineDTO[];
   metadata: Metadata;
 }
 
 export interface OrderShippingMethodDTO extends LineTotals {
   id: string;
-  order_id: string;
+  orderId: string;
   name: string;
   description: string | null;
   amount: number;
-  is_tax_inclusive: boolean;
-  is_custom_amount: boolean;
-  shipping_option_id: string | null;
+  isTaxInclusive: boolean;
+  isCustomAmount: boolean;
+  shippingOptionId: string | null;
   data: Metadata;
   adjustments: OrderAdjustmentDTO[];
-  tax_lines: OrderTaxLineDTO[];
+  taxLines: OrderTaxLineDTO[];
   metadata: Metadata;
 }
 
 export interface OrderSummaryDTO {
   id: string;
-  order_id: string;
+  orderId: string;
   version: number;
   totals: OrderTotalsDTO;
 }
 
 export interface OrderDTO extends OrderTotalsDTO {
   id: string;
-  cart_id: string;
-  display_id: number;
-  custom_display_id: string | null;
+  cartId: string;
+  displayId: number;
+  customDisplayId: string | null;
   status: string;
-  payment_status: string;
-  fulfillment_status: string;
+  paymentStatus: string;
+  fulfillmentStatus: string;
   version: number;
-  is_draft_order: boolean;
-  region_id: string | null;
-  customer_id: string | null;
-  sales_channel_id: string | null;
+  isDraftOrder: boolean;
+  regionId: string | null;
+  customerId: string | null;
+  salesChannelId: string | null;
   email: string | null;
-  currency_code: string;
+  currencyCode: string;
   locale: string | null;
-  no_notification: boolean | null;
-  canceled_at: string | null;
-  shipping_address_id: string | null;
-  billing_address_id: string | null;
-  shipping_address: OrderAddressDTO | null;
-  billing_address: OrderAddressDTO | null;
+  noNotification: boolean | null;
+  canceledAt: string | null;
+  shippingAddressId: string | null;
+  billingAddressId: string | null;
+  shippingAddress: OrderAddressDTO | null;
+  billingAddress: OrderAddressDTO | null;
   items: OrderLineItemDTO[];
-  shipping_methods: OrderShippingMethodDTO[];
+  shippingMethods: OrderShippingMethodDTO[];
   summary: OrderSummaryDTO | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
   /**
    * Bearer token for guest order reads. Only present in the cart completion
    * response; admin and list responses never expose it.
    */
-  guest_token?: string;
+  guestToken?: string;
 }

@@ -9,12 +9,12 @@ import type {
 } from "../dto/observability";
 
 export interface WebhookEndpointListResponse {
-  webhook_endpoints: WebhookEndpointDTO[];
+  webhookEndpoints: WebhookEndpointDTO[];
   count: number;
 }
 
 export interface WebhookDeliveryListQuery {
-  endpoint_id?: string;
+  endpointId?: string;
   status?: string;
   limit?: number;
   offset?: number;
@@ -35,5 +35,5 @@ export interface AdminWebhookEndpointsResource {
 export interface AdminWebhookDeliveriesResource {
   list(
     query?: WebhookDeliveryListQuery
-  ): Promise<ListResponse<"webhook_deliveries", WebhookDeliveryDTO>>;
+  ): Promise<ListResponse<"webhookDeliveries", WebhookDeliveryDTO>>;
 }

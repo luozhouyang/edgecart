@@ -5,11 +5,11 @@ import type { TotalsSnapshot } from "../common/totals";
 export interface CartAdjustmentDTO {
   id: string;
   code: string | null;
-  promotion_id: string | null;
+  promotionId: string | null;
   amount: number;
-  is_tax_inclusive: boolean;
+  isTaxInclusive: boolean;
   description: string | null;
-  provider_id: string | null;
+  providerId: string | null;
 }
 
 export interface CartTaxLineDTO {
@@ -17,94 +17,94 @@ export interface CartTaxLineDTO {
   description: string | null;
   code: string | null;
   rate: number;
-  provider_id: string | null;
-  tax_rate_id: string | null;
+  providerId: string | null;
+  taxRateId: string | null;
 }
 
 export type CartTotalsDTO = TotalsSnapshot;
 
 export interface CartLineItemTotals {
   subtotal: number;
-  discount_total: number;
-  tax_total: number;
+  discountTotal: number;
+  taxTotal: number;
   total: number;
-  original_subtotal: number;
-  original_total: number;
-  original_tax_total: number;
+  originalSubtotal: number;
+  originalTotal: number;
+  originalTaxTotal: number;
 }
 
 export interface CartShippingMethodTotals {
   subtotal: number;
-  discount_total: number;
-  tax_total: number;
+  discountTotal: number;
+  taxTotal: number;
   total: number;
-  original_subtotal: number;
-  original_total: number;
-  original_tax_total: number;
+  originalSubtotal: number;
+  originalTotal: number;
+  originalTaxTotal: number;
 }
 
 export interface CartLineItemDTO extends CartLineItemTotals {
   id: string;
-  cart_id: string;
+  cartId: string;
   title: string;
   subtitle: string | null;
   thumbnail: string | null;
   quantity: number;
-  variant_id: string | null;
-  product_id: string | null;
-  product_title: string | null;
-  product_description: string | null;
-  product_subtitle: string | null;
-  product_type: string | null;
-  product_type_id: string | null;
-  product_collection: string | null;
-  product_handle: string | null;
-  variant_sku: string | null;
-  variant_barcode: string | null;
-  variant_title: string | null;
-  variant_option_values: VariantOptionValue[];
-  requires_shipping: boolean;
-  is_discountable: boolean;
-  is_giftcard: boolean;
-  is_tax_inclusive: boolean;
-  is_custom_price: boolean;
-  compare_at_unit_price: number | null;
-  unit_price: number;
+  variantId: string | null;
+  productId: string | null;
+  productTitle: string | null;
+  productDescription: string | null;
+  productSubtitle: string | null;
+  productType: string | null;
+  productTypeId: string | null;
+  productCollection: string | null;
+  productHandle: string | null;
+  variantSku: string | null;
+  variantBarcode: string | null;
+  variantTitle: string | null;
+  variantOptionValues: VariantOptionValue[];
+  requiresShipping: boolean;
+  isDiscountable: boolean;
+  isGiftcard: boolean;
+  isTaxInclusive: boolean;
+  isCustomPrice: boolean;
+  compareAtUnitPrice: number | null;
+  unitPrice: number;
   adjustments: CartAdjustmentDTO[];
-  tax_lines: CartTaxLineDTO[];
+  taxLines: CartTaxLineDTO[];
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CartShippingMethodDTO extends CartShippingMethodTotals {
   id: string;
-  cart_id: string;
+  cartId: string;
   name: string;
   description: string | null;
   amount: number;
-  is_tax_inclusive: boolean;
-  shipping_option_id: string | null;
+  isTaxInclusive: boolean;
+  shippingOptionId: string | null;
   data: Metadata;
   adjustments: CartAdjustmentDTO[];
-  tax_lines: CartTaxLineDTO[];
+  taxLines: CartTaxLineDTO[];
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CartAddressDTO {
   id: string;
-  customer_id: string | null;
+  customerId: string | null;
   company: string | null;
-  first_name: string | null;
-  last_name: string | null;
-  address_1: string | null;
-  address_2: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  address1: string | null;
+  address2: string | null;
   city: string | null;
-  country_code: string | null;
+  countryCode: string | null;
   province: string | null;
-  postal_code: string | null;
+  postalCode: string | null;
   phone: string | null;
   metadata: Metadata;
 }
@@ -117,21 +117,21 @@ export interface CartPromotionDTO {
 
 export interface CartDTO extends CartTotalsDTO {
   id: string;
-  region_id: string | null;
-  customer_id: string | null;
-  sales_channel_id: string | null;
+  regionId: string | null;
+  customerId: string | null;
+  salesChannelId: string | null;
   email: string | null;
-  currency_code: string;
+  currencyCode: string;
   locale: string | null;
-  completed_at: string | null;
-  shipping_address_id: string | null;
-  billing_address_id: string | null;
-  shipping_address: CartAddressDTO | null;
-  billing_address: CartAddressDTO | null;
+  completedAt: string | null;
+  shippingAddressId: string | null;
+  billingAddressId: string | null;
+  shippingAddress: CartAddressDTO | null;
+  billingAddress: CartAddressDTO | null;
   items: CartLineItemDTO[];
-  shipping_methods: CartShippingMethodDTO[];
+  shippingMethods: CartShippingMethodDTO[];
   promotions: CartPromotionDTO[];
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

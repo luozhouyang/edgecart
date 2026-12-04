@@ -3,8 +3,8 @@ import type { TranslationDTO } from "../dto/translation";
 import type { TranslationRequest } from "../dto/catalog-requests";
 
 export interface TranslationListQuery {
-  entity_type?: string;
-  entity_id?: string;
+  entityType?: string;
+  entityId?: string;
   locale?: string;
 }
 

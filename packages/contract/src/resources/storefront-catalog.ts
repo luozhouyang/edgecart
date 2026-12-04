@@ -11,11 +11,11 @@ import type { StorefrontListQuery } from "./storefront-common";
 export interface StorefrontProductListQuery {
   q?: string;
   handle?: string;
-  type_id?: string;
-  collection_id?: string;
-  category_id?: string;
-  region_id?: string;
-  currency_code?: string;
+  typeId?: string;
+  collectionId?: string;
+  categoryId?: string;
+  regionId?: string;
+  currencyCode?: string;
   quantity?: number;
   limit?: number;
   offset?: number;
@@ -23,8 +23,8 @@ export interface StorefrontProductListQuery {
 }
 
 export interface StorefrontProductGetQuery {
-  region_id?: string;
-  currency_code?: string;
+  regionId?: string;
+  currencyCode?: string;
   quantity?: number;
 }
 

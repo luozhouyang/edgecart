@@ -20,7 +20,7 @@ export interface PriceListListQuery extends AdminListQuery {
 export interface AdminPriceListsResource {
   list(
     query?: PriceListListQuery
-  ): Promise<ListResponse<"price_lists", PriceListDTO>>;
+  ): Promise<ListResponse<"priceLists", PriceListDTO>>;
   create(input: CreatePriceListRequest): Promise<PriceListDTO>;
   get(id: string): Promise<PriceListDTO>;
   update(id: string, input: UpdatePriceListRequest): Promise<PriceListDTO>;
@@ -28,9 +28,9 @@ export interface AdminPriceListsResource {
 }
 
 export interface PriceListQuery extends AdminListQuery {
-  price_list_id?: string;
-  price_set_id?: string;
-  currency_code?: string;
+  priceListId?: string;
+  priceSetId?: string;
+  currencyCode?: string;
 }
 
 export interface AdminPricesResource {

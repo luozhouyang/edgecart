@@ -4,20 +4,20 @@ export type EmailDeliveryStatus = "pending" | "sent" | "failed" | "skipped";
 
 export interface EmailDeliveryDTO {
   id: string;
-  store_id: string;
-  order_id: string;
+  storeId: string;
+  orderId: string;
   template: EmailTemplate;
   recipient: string;
   status: EmailDeliveryStatus;
   attempts: number;
-  next_attempt_at: string;
-  last_attempt_at: string | null;
-  sent_at: string | null;
+  nextAttemptAt: string;
+  lastAttemptAt: string | null;
+  sentAt: string | null;
   provider: string | null;
-  provider_message_id: string | null;
+  providerMessageId: string | null;
   error: string | null;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /**

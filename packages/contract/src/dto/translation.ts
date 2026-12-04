@@ -8,12 +8,12 @@ export type TranslationEntityType =
 
 export interface TranslationDTO {
   id: string;
-  entity_type: string;
-  entity_id: string;
+  entityType: string;
+  entityId: string;
   locale: string;
   field: string;
   value: string;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

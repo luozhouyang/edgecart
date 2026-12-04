@@ -43,7 +43,7 @@ export interface AdminShippingOptionTypesResource {
 export interface AdminShippingOptionsResource {
   list(
     query?: AdminListQuery
-  ): Promise<ListResponse<"shipping_options", ShippingOptionDTO>>;
+  ): Promise<ListResponse<"shippingOptions", ShippingOptionDTO>>;
   create(input: ShippingOptionRequest): Promise<ShippingOptionDTO>;
   get(id: string): Promise<ShippingOptionDTO>;
   update(id: string, input: ShippingOptionRequest): Promise<ShippingOptionDTO>;

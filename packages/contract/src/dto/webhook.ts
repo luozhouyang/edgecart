@@ -7,24 +7,24 @@ export interface WebhookEndpointDTO {
   events: string[];
   active: boolean;
   /** Last four secret characters; the full secret is returned once. */
-  secret_redacted: string;
+  secretRedacted: string;
   /** Present only on create and secret rotation responses. */
   secret?: string;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WebhookDeliveryDTO {
   id: string;
-  endpoint_id: string;
-  event_id: string;
-  event_type: string;
+  endpointId: string;
+  eventId: string;
+  eventType: string;
   status: WebhookDeliveryStatus;
   attempts: number;
-  next_attempt_at: string;
-  last_attempt_at: string | null;
-  response_status: number | null;
+  nextAttemptAt: string;
+  lastAttemptAt: string | null;
+  responseStatus: number | null;
   error: string | null;
-  delivered_at: string | null;
-  created_at: string;
+  deliveredAt: string | null;
+  createdAt: string;
 }

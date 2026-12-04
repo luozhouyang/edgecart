@@ -29,14 +29,13 @@ export interface PaymentWebhookData {
 /** A service zone geo entry as accepted by the fulfillment API. */
 export interface GeoZone {
   type?: string;
-  country_code?: string;
   countryCode?: string;
 }
 
 /** Snapshot shape stored on cart/order line items. */
 export interface VariantOptionValue {
   id: string;
-  option_id: string;
+  optionId: string;
   value: string;
 }
 

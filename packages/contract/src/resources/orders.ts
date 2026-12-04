@@ -7,12 +7,12 @@ import type { DeletedResponse, ListResponse } from "../common/pagination";
 export interface OrderListQuery {
   q?: string;
   status?: OrderStatus;
-  payment_status?: string;
-  fulfillment_status?: string;
-  customer_id?: string;
+  paymentStatus?: string;
+  fulfillmentStatus?: string;
+  customerId?: string;
   email?: string;
-  display_id?: number;
-  with_deleted?: boolean;
+  displayId?: number;
+  withDeleted?: boolean;
   limit?: number;
   offset?: number;
   order?: string;
@@ -20,7 +20,7 @@ export interface OrderListQuery {
 }
 
 export interface OrderGetOptions {
-  with_deleted?: boolean;
+  withDeleted?: boolean;
 }
 
 export interface AdminOrderFulfillmentsResource {

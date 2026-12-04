@@ -8,21 +8,21 @@ export interface StorefrontConfig {
     name: string;
     handle: string;
     description: string | null;
-    logo_url: string | null;
+    logoUrl: string | null;
   };
-  default_region: RegionDTO | null;
+  defaultRegion: RegionDTO | null;
   /** Store currency used before any region exists. */
-  default_currency_code: string | null;
+  defaultCurrencyCode: string | null;
   /** Locale codes configured for this store; empty disables the switcher. */
-  supported_locales: string[];
+  supportedLocales: string[];
   /** Publishable storefront key (`pk_...`); public by design. */
-  publishable_key: string | null;
+  publishableKey: string | null;
 }
 
 /** Storefront payment configuration, including the Stripe publishable key. */
 export interface StorefrontProviders {
-  payment_providers: { id: string }[];
-  publishable_key: string | null;
+  paymentProviders: { id: string }[];
+  publishableKey: string | null;
 }
 
 /**
@@ -35,13 +35,13 @@ export type StorefrontStoreDTO = Pick<
   | "name"
   | "handle"
   | "description"
-  | "logo_url"
-  | "default_region_id"
-  | "supported_currencies"
-  | "supported_locales"
+  | "logoUrl"
+  | "defaultRegionId"
+  | "supportedCurrencies"
+  | "supportedLocales"
 >;
 
 export interface StorefrontDetails {
   store: StorefrontStoreDTO;
-  default_region: RegionDTO | null;
+  defaultRegion: RegionDTO | null;
 }

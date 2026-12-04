@@ -9,7 +9,7 @@ import type { PromotionStatus } from "../dto/promotion-status";
 
 export interface PromotionListQuery {
   status?: PromotionStatus;
-  campaign_id?: string;
+  campaignId?: string;
 }
 
 export interface AdminPromotionsResource {

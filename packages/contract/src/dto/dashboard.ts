@@ -13,12 +13,12 @@ export interface DashboardSeriesPoint {
 }
 
 export interface DashboardResponse {
-  currency_code: string;
-  range_days: number;
+  currencyCode: string;
+  rangeDays: number;
   orders: DashboardMetric;
   revenue: DashboardMetric;
-  customers: { total: number; new_in_range: number };
+  customers: { total: number; newInRange: number };
   products: { total: number; published: number };
   series: DashboardSeriesPoint[];
-  recent_orders: OrderDTO[];
+  recentOrders: OrderDTO[];
 }

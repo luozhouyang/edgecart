@@ -4,56 +4,56 @@ import type { Metadata } from "../common/metadata";
 export interface FulfillmentAddressDTO {
   id: string;
   company: string | null;
-  first_name: string | null;
-  last_name: string | null;
-  address_1: string | null;
-  address_2: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  address1: string | null;
+  address2: string | null;
   city: string | null;
-  country_code: string | null;
+  countryCode: string | null;
   province: string | null;
-  postal_code: string | null;
+  postalCode: string | null;
   phone: string | null;
   metadata: Metadata;
 }
 
 export interface FulfillmentItemDTO {
   id: string;
-  fulfillment_id: string;
-  item_id: string;
+  fulfillmentId: string;
+  itemId: string;
   quantity: number;
   metadata: Metadata;
 }
 
 export interface FulfillmentLabelDTO {
   id: string;
-  fulfillment_id: string;
-  tracking_number: string;
-  tracking_url: string | null;
-  label_url: string | null;
+  fulfillmentId: string;
+  trackingNumber: string;
+  trackingUrl: string | null;
+  labelUrl: string | null;
   metadata: Metadata;
 }
 
 export interface FulfillmentDTO {
   id: string;
-  order_id: string;
-  location_id: string | null;
-  provider_id: string | null;
-  shipping_option_id: string | null;
-  requires_shipping: boolean;
+  orderId: string;
+  locationId: string | null;
+  providerId: string | null;
+  shippingOptionId: string | null;
+  requiresShipping: boolean;
   data: Metadata;
-  delivery_address: FulfillmentAddressDTO | null;
+  deliveryAddress: FulfillmentAddressDTO | null;
   items: FulfillmentItemDTO[];
   labels: FulfillmentLabelDTO[];
-  packed_at: string | null;
-  shipped_at: string | null;
-  delivered_at: string | null;
-  canceled_at: string | null;
-  marked_shipped_by: string | null;
-  created_by: string | null;
+  packedAt: string | null;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  canceledAt: string | null;
+  markedShippedBy: string | null;
+  createdBy: string | null;
   status: string;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FulfillmentSetDTO {
@@ -66,8 +66,8 @@ export interface FulfillmentSetDTO {
 export interface ServiceZoneDTO {
   id: string;
   name: string;
-  fulfillment_set_id: string;
-  geo_zones: GeoZone[];
+  fulfillmentSetId: string;
+  geoZones: GeoZone[];
   metadata: Metadata;
 }
 
@@ -88,31 +88,31 @@ export interface ShippingOptionTypeDTO {
 
 export interface ShippingOptionPriceDTO {
   id: string;
-  currency_code: string;
-  region_id: string | null;
+  currencyCode: string;
+  regionId: string | null;
   amount: number;
 }
 
 export interface CalculatedShippingPriceDTO {
-  calculated_amount: number;
-  original_amount: number;
-  currency_code: string;
-  region_id: string | null;
+  calculatedAmount: number;
+  originalAmount: number;
+  currencyCode: string;
+  regionId: string | null;
 }
 
 export interface ShippingOptionDTO {
   id: string;
   name: string;
-  price_type: string;
+  priceType: string;
   data: Metadata;
-  service_zone_id: string | null;
-  shipping_profile_id: string | null;
-  provider_id: string | null;
-  shipping_option_type_id: string | null;
+  serviceZoneId: string | null;
+  shippingProfileId: string | null;
+  providerId: string | null;
+  shippingOptionTypeId: string | null;
   prices: ShippingOptionPriceDTO[];
-  calculated_price: CalculatedShippingPriceDTO | null;
+  calculatedPrice: CalculatedShippingPriceDTO | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }

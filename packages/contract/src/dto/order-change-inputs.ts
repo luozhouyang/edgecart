@@ -11,7 +11,7 @@ export interface ChangeItemRequest {
 export interface ReceiveItemRequest {
   id?: string;
   quantity?: number;
-  damaged_quantity?: number;
+  damagedQuantity?: number;
 }
 
 /** Raw body of `POST /orders/:id/returns`. */
@@ -28,8 +28,8 @@ export interface ReceiveReturnRequest {
 /** Raw body of `POST /returns/:id/refund`. */
 export interface RefundReturnRequest {
   amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
+  paymentId?: string;
+  idempotencyKey?: string;
   metadata?: Metadata;
 }
 
@@ -47,20 +47,20 @@ export interface ReceiveClaimRequest {
 /** Raw body of `POST /claims/:id/refund`. */
 export interface RefundClaimRequest {
   amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
+  paymentId?: string;
+  idempotencyKey?: string;
   metadata?: Metadata;
 }
 
 export interface AdditionalItemRequest {
-  variant_id?: string;
+  variantId?: string;
   quantity?: number;
 }
 
 /** Raw body of `POST /orders/:id/exchanges`. */
 export interface CreateExchangeRequest {
-  return_items?: ChangeItemRequest[];
-  additional_items?: AdditionalItemRequest[];
+  returnItems?: ChangeItemRequest[];
+  additionalItems?: AdditionalItemRequest[];
   metadata?: Metadata;
 }
 
@@ -72,7 +72,7 @@ export interface ReceiveExchangeRequest {
 /** Raw body of `POST /exchanges/:id/refund`. */
 export interface RefundExchangeRequest {
   amount?: number;
-  payment_id?: string;
-  idempotency_key?: string;
+  paymentId?: string;
+  idempotencyKey?: string;
   metadata?: Metadata;
 }

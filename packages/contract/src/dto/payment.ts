@@ -7,81 +7,81 @@ import type {
 
 export interface CaptureDTO {
   id: string;
-  payment_id: string;
+  paymentId: string;
   amount: number;
   reference: string | null;
-  idempotency_key: string | null;
+  idempotencyKey: string | null;
   metadata: Metadata;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface RefundDTO {
   id: string;
-  payment_id: string;
+  paymentId: string;
   amount: number;
   reference: string | null;
-  idempotency_key: string | null;
+  idempotencyKey: string | null;
   status: RefundStatus;
   error: string | null;
   metadata: Metadata;
-  created_at: string;
+  createdAt: string;
 }
 
 export interface PaymentDTO {
   id: string;
-  payment_collection_id: string;
-  payment_session_id: string | null;
+  paymentCollectionId: string;
+  paymentSessionId: string | null;
   amount: number;
-  currency_code: string;
-  provider_id: string;
+  currencyCode: string;
+  providerId: string;
   data: Metadata;
   metadata: Metadata;
-  captured_at: string | null;
-  canceled_at: string | null;
+  capturedAt: string | null;
+  canceledAt: string | null;
   captures: CaptureDTO[];
   refunds: RefundDTO[];
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PaymentSessionDTO {
   id: string;
-  payment_collection_id: string;
-  currency_code: string;
+  paymentCollectionId: string;
+  currencyCode: string;
   amount: number;
-  provider_id: string;
+  providerId: string;
   data: Metadata;
   context: Metadata;
   status: PaymentSessionStatus;
-  authorized_at: string | null;
+  authorizedAt: string | null;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PaymentCollectionDTO {
   id: string;
-  cart_id: string | null;
-  order_id: string | null;
-  currency_code: string;
+  cartId: string | null;
+  orderId: string | null;
+  currencyCode: string;
   amount: number;
-  authorized_amount: number;
-  captured_amount: number;
-  refunded_amount: number;
-  completed_at: string | null;
+  authorizedAmount: number;
+  capturedAmount: number;
+  refundedAmount: number;
+  completedAt: string | null;
   status: PaymentCollectionStatus;
   metadata: Metadata;
   sessions: PaymentSessionDTO[];
   payments: PaymentDTO[];
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PaymentWebhookEventDTO {
   id: string;
-  provider_id: string;
-  event_id: string;
+  providerId: string;
+  eventId: string;
   type: string | null;
-  processed_at: string | null;
-  created_at: string;
+  processedAt: string | null;
+  createdAt: string;
 }

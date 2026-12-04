@@ -4,8 +4,8 @@ export interface SalesChannelDTO {
   id: string;
   name: string;
   description: string | null;
-  is_disabled: boolean;
+  isDisabled: boolean;
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

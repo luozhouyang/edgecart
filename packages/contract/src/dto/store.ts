@@ -12,13 +12,13 @@ export interface StoreBootstrapResponse {
 
 export interface StoreCurrencyDTO {
   id: string;
-  currency_code: string;
-  is_default: boolean;
+  currencyCode: string;
+  isDefault: boolean;
 }
 
 export interface StoreLocaleDTO {
   id: string;
-  locale_code: string;
+  localeCode: string;
 }
 
 export interface StoreDTO {
@@ -27,15 +27,15 @@ export interface StoreDTO {
   handle: string;
   domain: string | null;
   description: string | null;
-  logo_url: string | null;
+  logoUrl: string | null;
   status: StoreStatus;
   timezone: string;
-  default_region_id: string | null;
-  default_sales_channel_id: string | null;
-  default_location_id: string | null;
-  supported_currencies: StoreCurrencyDTO[];
-  supported_locales: StoreLocaleDTO[];
+  defaultRegionId: string | null;
+  defaultSalesChannelId: string | null;
+  defaultLocationId: string | null;
+  supportedCurrencies: StoreCurrencyDTO[];
+  supportedLocales: StoreLocaleDTO[];
   metadata: Metadata;
-  created_at: string;
-  updated_at: string;
+  createdAt: string;
+  updatedAt: string;
 }

@@ -14,9 +14,11 @@ import {
 import {
   acceptThemeConsent,
   createThemeRelease,
+  discardThemeDraft,
   installTheme,
   memoryThemeCache,
   publishThemeTemplates,
+  resolveThemeInstallation,
   rollbackThemeCustomization,
   updateThemeSettings,
 } from "../../packages/theme-runtime/src/index.ts";
@@ -310,6 +312,124 @@ describe("theme customization", () => {
     expect(overrides.product?.sections.map((section) => section.id)).toEqual([
       "product-hero",
     ]);
+  });
+
+  it("saves template drafts without changing the published theme", async () => {
+    const db = testDb();
+    const installation = await installed(db, themeBucket());
+    const installationId = installation.id;
+    const cache = memoryThemeCache();
+
+    const draftRow = await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "draft", type: "hero", settings: { title: "Draft" } }],
+        },
+      },
+      mode: "draft",
+      knownSectionTypes: ["hero"],
+    });
+    expect(draftRow.draftTemplateOverrides?.index).toBeDefined();
+
+    const published = await resolveThemeInstallation(db, {
+      storeId: STORE_ID,
+      installationId,
+    });
+    expect(published?.templates.index?.sections[0]?.id).toBe("hero-main");
+
+    const draft = await resolveThemeInstallation(db, {
+      storeId: STORE_ID,
+      installationId,
+      useDraft: true,
+    });
+    expect(draft?.templates.index?.sections[0]?.id).toBe("draft");
+  });
+
+  it("publishes template drafts and clears only the published keys", async () => {
+    const db = testDb();
+    const installation = await installed(db, themeBucket());
+    const installationId = installation.id;
+    const cache = memoryThemeCache();
+
+    await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "draft-index", type: "hero" }],
+        },
+        product: {
+          key: "product",
+          sections: [{ id: "draft-product", type: "hero" }],
+        },
+      },
+      mode: "draft",
+      knownSectionTypes: ["hero"],
+    });
+
+    const publishedRow = await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "published-index", type: "hero" }],
+        },
+      },
+      mode: "publish",
+      knownSectionTypes: ["hero"],
+    });
+
+    expect(publishedRow.templateOverrides?.index).toBeDefined();
+    expect(publishedRow.draftTemplateOverrides?.index).toBeUndefined();
+    expect(publishedRow.draftTemplateOverrides?.product).toBeDefined();
+
+    const resolved = await resolveThemeInstallation(db, {
+      storeId: STORE_ID,
+      installationId,
+    });
+    expect(resolved?.templates.index?.sections[0]?.id).toBe("published-index");
+    expect(resolved?.templates.product).toBeUndefined();
+
+    const resolvedDraft = await resolveThemeInstallation(db, {
+      storeId: STORE_ID,
+      installationId,
+      useDraft: true,
+    });
+    expect(resolvedDraft?.templates.index?.sections[0]?.id).toBe(
+      "published-index"
+    );
+    expect(resolvedDraft?.templates.product?.sections[0]?.id).toBe(
+      "draft-product"
+    );
+  });
+
+  it("discards drafts without touching published values", async () => {
+    const db = testDb();
+    const installation = await installed(db, themeBucket());
+    const installationId = installation.id;
+    const cache = memoryThemeCache();
+
+    await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId,
+      templates: {
+        index: { key: "index", sections: [{ id: "draft", type: "hero" }] },
+      },
+      mode: "draft",
+      knownSectionTypes: ["hero"],
+    });
+
+    const row = await discardThemeDraft(db, cache, {
+      storeId: STORE_ID,
+      installationId,
+    });
+    expect(row.draftTemplateOverrides).toBeNull();
+    expect(row.draftSettings).toBeNull();
   });
 
   it("rolls customization back to release defaults", async () => {

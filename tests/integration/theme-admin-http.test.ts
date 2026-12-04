@@ -248,6 +248,36 @@ describe("admin theme HTTP API", () => {
     expect(theme.templates.index.sections[0]?.id).toBe("hero");
   });
 
+  test("saves template drafts and discards them", async () => {
+    const { installation } = await uploadInstallAndConsent();
+    const templates = {
+      index: {
+        key: "index",
+        sections: [{ id: "draft", type: "hero", settings: { heading: "Draft" } }],
+      },
+    };
+
+    const draft = await request(`/themes/${installation.id}/templates`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ templates, mode: "draft" }),
+    });
+    expect(draft.status).toBe(200);
+    const draftBody = (await draft.json()) as {
+      installation: { draftTemplateOverrides: Record<string, unknown> | null };
+    };
+    expect(draftBody.installation.draftTemplateOverrides?.index).toBeDefined();
+
+    const discarded = await request(`/themes/${installation.id}/draft`, {
+      method: "DELETE",
+    });
+    expect(discarded.status).toBe(200);
+    const discardedBody = (await discarded.json()) as {
+      installation: { draftTemplateOverrides: Record<string, unknown> | null };
+    };
+    expect(discardedBody.installation.draftTemplateOverrides).toBeNull();
+  });
+
   test("rejects an invalid zip with a 422 report", async () => {
     const garbage = await upload(encoder.encode("definitely not a zip"));
     expect(garbage.status).toBe(422);

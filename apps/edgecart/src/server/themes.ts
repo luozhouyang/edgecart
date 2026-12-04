@@ -23,6 +23,7 @@ import {
   createThemePreviewToken,
   createThemeRelease,
   deactivateTheme,
+  discardThemeDraft,
   getStoreTheme,
   installTheme,
   listThemeInstallations,
@@ -375,10 +376,22 @@ router.put(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonLimited<{ templates?: unknown }>(
-            c,
-            512 * 1024
-        );
+        const body = await readJsonLimited<{
+            templates?: unknown;
+            mode?: unknown;
+        }>(c, 512 * 1024);
+        const mode =
+            body.mode === undefined || body.mode === "publish"
+                ? "publish"
+                : body.mode === "draft"
+                  ? "draft"
+                  : null;
+        if (mode === null) {
+            throw new CommerceError(
+                "invalid_data",
+                'mode must be "draft" or "publish"'
+            );
+        }
         const templates = objectField(body.templates, "templates");
         const installation = await publishThemeTemplates(
             c.get("db"),
@@ -387,8 +400,27 @@ router.put(
                 storeId: c.get("storeId")!,
                 installationId: c.req.param("installationId"),
                 templates,
+                mode,
                 knownSectionTypes: KNOWN_SECTION_TYPES,
                 knownSlots: KNOWN_SLOTS,
+                actorId: c.get("session")!.user.id,
+            }
+        );
+        return c.json({ installation });
+    }
+);
+
+router.delete(
+    "/themes/:installationId/draft",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const installation = await discardThemeDraft(
+            c.get("db"),
+            themeCache(c.env),
+            {
+                storeId: c.get("storeId")!,
+                installationId: c.req.param("installationId"),
                 actorId: c.get("session")!.user.id,
             }
         );

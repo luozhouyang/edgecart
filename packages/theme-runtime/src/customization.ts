@@ -88,13 +88,33 @@ export async function updateThemeSettings(
   return updated;
 }
 
+export type ThemeTemplateSaveMode = "draft" | "publish";
+
 export interface PublishThemeTemplatesInput {
   storeId: string;
   installationId: string;
   templates: Partial<Record<ThemeTemplateKey, unknown>>;
+  mode?: ThemeTemplateSaveMode;
   knownSectionTypes?: readonly string[];
   knownSlots?: readonly string[];
   actorId?: string;
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function removeKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[]
+): Record<string, unknown> {
+  const next = { ...value };
+  for (const key of keys) delete next[key];
+  return next;
 }
 
 export async function publishThemeTemplates(
@@ -151,21 +171,34 @@ export async function publishThemeTemplates(
     overrides[key] = mergeThemeTemplates(base, override);
   }
 
-  const existingOverrides =
-    installation.templateOverrides !== null &&
-    typeof installation.templateOverrides === "object" &&
-    !Array.isArray(installation.templateOverrides)
-      ? installation.templateOverrides
-      : {};
-  const mergedOverrides = { ...existingOverrides, ...overrides };
+  const mode = input.mode ?? "publish";
+  const publishedOverrides = recordOf(installation.templateOverrides);
+  const draftOverrides = recordOf(installation.draftTemplateOverrides);
+  const changedKeys = Object.keys(overrides);
 
   const [updated] = await db
     .update(themeInstallation)
-    .set({
-      templateOverrides: mergedOverrides,
-      draftTemplateOverrides: null,
-      updatedAt: new Date(),
-    })
+    .set(
+      mode === "draft"
+        ? {
+            draftTemplateOverrides: {
+              ...draftOverrides,
+              ...overrides,
+            },
+            updatedAt: new Date(),
+          }
+        : {
+            templateOverrides: {
+              ...publishedOverrides,
+              ...overrides,
+            },
+            draftTemplateOverrides: (() => {
+              const remaining = removeKeys(draftOverrides, changedKeys);
+              return Object.keys(remaining).length > 0 ? remaining : null;
+            })(),
+            updatedAt: new Date(),
+          }
+    )
     .where(
       and(
         eq(themeInstallation.id, installation.id),
@@ -179,7 +212,44 @@ export async function publishThemeTemplates(
       "Theme installation not found"
     );
   }
-  await cache.delete(ACTIVE_CACHE_KEY(input.storeId));
+  if (mode === "publish") {
+    await cache.delete(ACTIVE_CACHE_KEY(input.storeId));
+  }
+  return updated;
+}
+
+export interface DiscardThemeDraftInput {
+  storeId: string;
+  installationId: string;
+  actorId?: string;
+}
+
+export async function discardThemeDraft(
+  db: CommerceDatabase,
+  _cache: ThemeCache,
+  input: DiscardThemeDraftInput
+): Promise<ThemeInstallationRow> {
+  await requireInstallation(db, input.storeId, input.installationId);
+  const [updated] = await db
+    .update(themeInstallation)
+    .set({
+      draftSettings: null,
+      draftTemplateOverrides: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(themeInstallation.id, input.installationId),
+        eq(themeInstallation.storeId, input.storeId)
+      )
+    )
+    .returning();
+  if (!updated) {
+    throw new ThemeError(
+      "theme_not_installed",
+      "Theme installation not found"
+    );
+  }
   return updated;
 }
 

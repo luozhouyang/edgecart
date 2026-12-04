@@ -483,6 +483,7 @@ export function useSaveThemeSettings() {
 export interface SaveThemeTemplatesArgs {
   installationId: string;
   templates: Record<string, unknown>;
+  mode: "draft" | "publish";
 }
 
 export function useSaveThemeTemplates() {
@@ -495,7 +496,10 @@ export function useSaveThemeTemplates() {
       adminMutation<{ installation: ThemeInstallation }>(
         storeId,
         `/themes/${encodeURIComponent(arg.installationId)}/templates`,
-        { method: "PUT", body: { templates: arg.templates } }
+        {
+          method: "PUT",
+          body: { templates: arg.templates, mode: arg.mode },
+        }
       ),
   });
 
@@ -506,15 +510,43 @@ export function useSaveThemeTemplates() {
   };
 }
 
-export function usePreviewTheme() {
-  const mutation = useThemeMutation<string, ThemePreviewResult>({
-    kind: "preview",
+export function useDiscardThemeDraft() {
+  const mutation = useThemeMutation<
+    string,
+    { installation: ThemeInstallation }
+  >({
+    kind: "discard-draft",
     run: (storeId, installationId) =>
-      adminMutation<ThemePreviewResult>(
+      adminMutation<{ installation: ThemeInstallation }>(
         storeId,
-        `/themes/${encodeURIComponent(installationId)}/preview`,
-        { method: "POST" }
+        `/themes/${encodeURIComponent(installationId)}/draft`,
+        { method: "DELETE" }
       ),
+  });
+
+  return {
+    discardThemeDraft: mutation.trigger,
+    isDiscardingDraft: mutation.isMutating,
+    error: mutation.error,
+  };
+}
+
+export interface PreviewThemeArgs {
+  installationId: string;
+  mode: "published" | "draft";
+}
+
+export function usePreviewTheme() {
+  const mutation = useThemeMutation<PreviewThemeArgs, ThemePreviewResult>({
+    kind: "preview",
+    run: (storeId, arg) => {
+      const query = arg.mode === "draft" ? "?mode=draft" : "";
+      return adminMutation<ThemePreviewResult>(
+        storeId,
+        `/themes/${encodeURIComponent(arg.installationId)}/preview${query}`,
+        { method: "POST" }
+      );
+    },
   });
 
   return {

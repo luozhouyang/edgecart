@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import {
   readThemeManifest,
   useDeactivateTheme,
+  useDiscardThemeDraft,
   usePreviewTheme,
   useRollbackTheme,
   useSaveThemeSettings,
@@ -109,7 +110,7 @@ function ThemeDetailPage() {
     <div className="mx-auto max-w-5xl space-y-8 p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BackLink />
-        <PreviewButton installationId={installation.id} />
+        <PreviewButton installation={installation} />
       </div>
 
       <header className="space-y-1">
@@ -183,8 +184,8 @@ function ThemeDetailPage() {
             Templates
           </h2>
           <p className="text-sm text-muted-foreground">
-            Review the sections in each page template and save overrides. An
-            override is validated and published to the storefront.
+            Save a template draft to preview it privately, publish it to update
+            the storefront, or discard drafts to return to the published values.
           </p>
         </div>
         <ThemeTemplatesSection
@@ -234,17 +235,22 @@ function BackLink() {
   );
 }
 
-function PreviewButton({ installationId }: { installationId: string }) {
+function PreviewButton({ installation }: { installation: ThemeInstallation }) {
   const { previewTheme, isPreviewing } = usePreviewTheme();
   const [error, setError] = useState<string | null>(null);
+  // Empty stored drafts must not show a phantom "Preview draft" button.
+  const hasDraft =
+    Object.keys(installation.draftSettings ?? {}).length > 0 ||
+    Object.keys(installation.draftTemplateOverrides ?? {}).length > 0;
 
-  async function onPreview() {
-    if (isPreviewing) {
-      return;
-    }
+  async function open(mode: "published" | "draft") {
+    if (isPreviewing) return;
     setError(null);
     try {
-      const result = await previewTheme(installationId);
+      const result = await previewTheme({
+        installationId: installation.id,
+        mode,
+      });
       window.open(result.url, "_blank", "noopener,noreferrer");
     } catch (previewError) {
       setError(adminErrorMessage(previewError));
@@ -253,16 +259,31 @@ function PreviewButton({ installationId }: { installationId: string }) {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={onPreview}
-        disabled={isPreviewing}
-      >
-        {isPreviewing && <Loader2 className="animate-spin" aria-hidden="true" />}
-        Preview
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => open("published")}
+          disabled={isPreviewing}
+        >
+          {isPreviewing && (
+            <Loader2 className="animate-spin" aria-hidden="true" />
+          )}
+          Preview
+        </Button>
+        {hasDraft && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => open("draft")}
+            disabled={isPreviewing}
+          >
+            Preview draft
+          </Button>
+        )}
+      </div>
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
@@ -729,7 +750,8 @@ function ThemeTemplatesSection({
 }) {
   const summaries = themeTemplateSummaries(
     release?.templates ?? null,
-    installation.templateOverrides
+    installation.templateOverrides,
+    installation.draftTemplateOverrides
   );
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     initialTemplateDrafts(summaries)
@@ -740,8 +762,12 @@ function ThemeTemplatesSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const { saveThemeTemplates, isSavingTemplates } = useSaveThemeTemplates();
+  const { discardThemeDraft, isDiscardingDraft } = useDiscardThemeDraft();
   const baseId = useId();
-  const overrideKeys = new Set(Object.keys(installation.templateOverrides ?? {}));
+  const overrideKeys = new Set([
+    ...Object.keys(installation.templateOverrides ?? {}),
+    ...Object.keys(installation.draftTemplateOverrides ?? {}),
+  ]);
 
   function setDraft(key: string, value: string) {
     setSavedMessage(null);
@@ -749,8 +775,8 @@ function ThemeTemplatesSection({
     setDrafts((current) => ({ ...current, [key]: value }));
   }
 
-  async function save() {
-    if (isSavingTemplates) return;
+  async function save(mode: "draft" | "publish") {
+    if (isSavingTemplates || isDiscardingDraft) return;
     setFormError(null);
     setSavedMessage(null);
 
@@ -758,9 +784,7 @@ function ThemeTemplatesSection({
     for (const summary of summaries) {
       const draft = drafts[summary.key] ?? "";
       const changed = draft !== (initialDrafts[summary.key] ?? "");
-      if (!changed && !overrideKeys.has(summary.key)) {
-        continue;
-      }
+      if (!changed && !overrideKeys.has(summary.key)) continue;
       const parsed = parseTemplateDraft(draft);
       if (!parsed.ok) {
         setFormError(`${summary.key}: ${parsed.error}`);
@@ -770,7 +794,11 @@ function ThemeTemplatesSection({
     }
 
     if (Object.keys(templates).length === 0) {
-      setSavedMessage("No template changes to save.");
+      setSavedMessage(
+        mode === "draft"
+          ? "No template changes to save."
+          : "No template changes to publish."
+      );
       return;
     }
 
@@ -778,8 +806,25 @@ function ThemeTemplatesSection({
       await saveThemeTemplates({
         installationId: installation.id,
         templates,
+        mode,
       });
-      setSavedMessage("Template overrides saved. The storefront is updated.");
+      setSavedMessage(
+        mode === "draft"
+          ? "Template draft saved. It is not visible on the storefront."
+          : "Template overrides published. The storefront is updated."
+      );
+    } catch (error) {
+      setFormError(adminErrorMessage(error));
+    }
+  }
+
+  async function discard() {
+    if (isSavingTemplates || isDiscardingDraft) return;
+    setFormError(null);
+    setSavedMessage(null);
+    try {
+      await discardThemeDraft(installation.id);
+      setSavedMessage("Draft discarded.");
     } catch (error) {
       setFormError(adminErrorMessage(error));
     }
@@ -798,11 +843,13 @@ function ThemeTemplatesSection({
                     <span className="font-mono">{summary.key}</span>
                   </h3>
                   <span className="text-xs text-muted-foreground">
-                    {summary.source === "override"
-                      ? "Override"
-                      : summary.source === "release"
-                        ? "Release template"
-                        : "Not declared"}
+                    {summary.source === "draft"
+                      ? "Draft"
+                      : summary.source === "override"
+                        ? "Override"
+                        : summary.source === "release"
+                          ? "Release template"
+                          : "Not declared"}
                   </span>
                 </div>
 
@@ -859,17 +906,34 @@ function ThemeTemplatesSection({
           </p>
         )}
 
-        <Button
-          type="button"
-          size="sm"
-          onClick={save}
-          disabled={isSavingTemplates}
-        >
-          {isSavingTemplates && (
-            <Loader2 className="animate-spin" aria-hidden="true" />
-          )}
-          Save template overrides
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => save("draft")}
+            disabled={isSavingTemplates || isDiscardingDraft}
+          >
+            Save draft
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => save("publish")}
+            disabled={isSavingTemplates || isDiscardingDraft}
+          >
+            Publish
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={discard}
+            disabled={isSavingTemplates || isDiscardingDraft}
+          >
+            Discard draft
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );

@@ -50,7 +50,7 @@ export interface ThemeTemplateSectionSummary {
 
 export interface ThemeTemplateSummary {
   key: ThemeTemplateEditorKey;
-  source: "override" | "release" | "none";
+  source: "draft" | "override" | "release" | "none";
   sections: ThemeTemplateSectionSummary[];
   value: unknown;
 }
@@ -80,25 +80,30 @@ export function summarizeThemeSections(
 }
 
 /**
- * Builds the template list shown in the admin. Overrides win over the release
- * template so editors start from what the storefront currently renders.
+ * Builds the template list shown in the admin. Draft overrides win over
+ * published overrides, which win over the release template, so editors start
+ * from what the preview currently renders.
  */
 export function themeTemplateSummaries(
   releaseTemplates: Record<string, unknown> | null | undefined,
-  overrides: Record<string, unknown> | null | undefined
+  overrides: Record<string, unknown> | null | undefined,
+  draftOverrides: Record<string, unknown> | null | undefined = null
 ): ThemeTemplateSummary[] {
   return THEME_TEMPLATE_EDITOR_KEYS.map((key) => {
+    const draft = isRecord(draftOverrides) ? draftOverrides[key] : undefined;
     const override = isRecord(overrides) ? overrides[key] : undefined;
     const base = isRecord(releaseTemplates) ? releaseTemplates[key] : undefined;
-    const value = override ?? base ?? { key, sections: [] };
+    const value = draft ?? override ?? base ?? { key, sections: [] };
     return {
       key,
       source:
-        override !== undefined
-          ? "override"
-          : base !== undefined
-            ? "release"
-            : "none",
+        draft !== undefined
+          ? "draft"
+          : override !== undefined
+            ? "override"
+            : base !== undefined
+              ? "release"
+              : "none",
       sections: summarizeThemeSections(value),
       value,
     };

@@ -88,6 +88,33 @@ describe("theme template summaries", () => {
     expect(summaries.map((summary) => summary.key)).toContain("404");
   });
 
+  it("prefers draft overrides and labels their source", () => {
+    const summaries = themeTemplateSummaries(
+      {
+        index: {
+          key: "index",
+          sections: [{ id: "release", type: "hero" }],
+        },
+      },
+      {
+        index: {
+          key: "index",
+          sections: [{ id: "published", type: "hero" }],
+        },
+      },
+      {
+        index: {
+          key: "index",
+          sections: [{ id: "draft", type: "hero" }],
+        },
+      }
+    );
+
+    const index = summaries.find((summary) => summary.key === "index");
+    expect(index?.source).toBe("draft");
+    expect(index?.sections.map((section) => section.id)).toEqual(["draft"]);
+  });
+
   it("formats and parses template drafts", () => {
     const text = themeTemplateDraft({
       key: "index",

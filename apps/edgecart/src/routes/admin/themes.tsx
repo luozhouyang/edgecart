@@ -286,7 +286,10 @@ function InstalledThemeCard({
     }
     setActionError(null);
     try {
-      const result = await previewTheme(installation.id);
+      const result = await previewTheme({
+        installationId: installation.id,
+        mode: "published",
+      });
       window.open(result.url, "_blank", "noopener,noreferrer");
     } catch (error) {
       setActionError(adminErrorMessage(error));

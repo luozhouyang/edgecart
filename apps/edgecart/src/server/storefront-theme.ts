@@ -3,6 +3,7 @@ import {
   baselineSettings,
   baselineTemplates,
 } from "@/lib/theme/baseline-templates";
+import { THEME_PREVIEW_COOKIE } from "@/lib/theme/preview-cookie";
 import {
   themeBucket,
   themeCache,
@@ -23,8 +24,14 @@ import {
   type ActiveTheme,
 } from "@edgecart/theme-runtime";
 import { Hono } from "hono";
+import { deleteCookie } from "hono/cookie";
 
 const router = new Hono<HonoRuntimeContext>();
+
+router.get("/storefront/theme-preview/exit", (c) => {
+  deleteCookie(c, THEME_PREVIEW_COOKIE, { path: "/" });
+  return c.redirect("/");
+});
 
 /** The payload the storefront renderer expects when no theme is active. */
 export function builtinActiveTheme(): ActiveTheme {

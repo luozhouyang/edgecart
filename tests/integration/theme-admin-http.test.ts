@@ -1,7 +1,10 @@
+import { env } from "cloudflare:workers";
 import { zipSync } from "fflate";
 import { beforeEach, describe, expect, test } from "vitest";
 
 import app from "../../apps/edgecart/src/server/app.ts";
+import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
+import { verifyThemePreviewToken } from "../../packages/theme-runtime/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPaymentCollection } from "./helpers";
 
@@ -341,6 +344,21 @@ describe("admin theme HTTP API", () => {
       `http://localhost/api/storefront/theme?themePreview=not-a-token`
     );
     expect(tampered.status).toBe(404);
+  });
+
+  test("preview with mode=draft carries the draft flag", async () => {
+    const { installation } = await uploadInstallAndConsent();
+    const response = await request(
+      `/themes/${installation.id}/preview?mode=draft`,
+      { method: "POST" }
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { token: string };
+    const claims = await verifyThemePreviewToken(
+      themePreviewSecret(env),
+      body.token
+    );
+    expect(claims.draft).toBe(true);
   });
 
   test("rejects rollback without a previous release", async () => {

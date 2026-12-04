@@ -206,6 +206,25 @@ describe("GET /api/storefront/theme preview", () => {
   });
 });
 
+describe("GET /api/storefront/theme-preview/exit", () => {
+  test("exit clears the preview cookie and redirects home", async () => {
+    const response = await app.request(
+      "http://localhost/api/storefront/theme-preview/exit",
+      {
+        headers: {
+          cookie: ["edgecart_theme_preview", "placeholder-token"].join("="),
+        },
+      }
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/");
+    expect(response.headers.get("set-cookie")).toContain(
+      "edgecart_theme_preview="
+    );
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+});
+
 describe("GET /api/storefront/themes/:releaseId/assets/*", () => {
   test("serves versioned assets with immutable caching", async () => {
     const seeded = await seedActiveTheme();

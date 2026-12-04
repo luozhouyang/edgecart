@@ -448,6 +448,7 @@ router.post(
     requireStore("header", "admin"),
     async (c) => {
         const storeId = c.get("storeId")!;
+        const mode = c.req.query("mode") === "draft" ? "draft" : "published";
         const installation = await requireInstallation(
             c.get("db"),
             storeId,
@@ -460,6 +461,7 @@ router.post(
                 storeId,
                 installationId: installation.id,
                 releaseId: installation.releaseId,
+                draft: mode === "draft",
                 exp: Date.now() + PREVIEW_TTL_MS,
             }
         );

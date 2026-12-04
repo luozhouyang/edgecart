@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ensureDefaultSalesChannel, productSalesChannel, store, storeCurrency, storeMember } from "../../packages/commerce/src/index.ts";
+import { ensureDefaultSalesChannel, product, productSalesChannel, salesChannel, store, storeCurrency, storeMember } from "../../packages/commerce/src/index.ts";
 import { loadIndexPageData, loadProductPageData } from "../../apps/edgecart/src/server/storefront-page-data.server.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
@@ -17,6 +17,22 @@ async function seedStorefront() {
   await db.insert(productSalesChannel).values({
     productId: seeded.productId,
     salesChannelId: channel.id,
+  });
+  await db.insert(salesChannel).values({
+    id: "sc_hidden",
+    storeId,
+    name: "Wholesale",
+  });
+  await db.insert(product).values({
+    id: "prod_hidden_channel",
+    storeId,
+    title: "Hidden channel product",
+    handle: "hidden-channel-product",
+    status: "published",
+  });
+  await db.insert(productSalesChannel).values({
+    productId: "prod_hidden_channel",
+    salesChannelId: "sc_hidden",
   });
   await db.insert(storeMember).values({
     id: "stmem_page",
@@ -41,6 +57,11 @@ describe("storefront page data", () => {
     expect(data.products.map((product) => product.id)).toContain(
       seeded.productId
     );
+    expect(data.products.map((product) => product.id)).not.toContain(
+      "prod_hidden_channel"
+    );
+    expect(Array.isArray(data.categories)).toBe(true);
+    expect(Array.isArray(data.collections)).toBe(true);
     expect(data.productCount).toBeGreaterThan(0);
     expect(data.pageSize).toBe(24);
   });

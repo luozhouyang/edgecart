@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
 } from "@/lib/storefront/page-data-select";
 import type { ThemePageData } from "@/lib/storefront/page-data";
+import { getIndexPageData } from "@/lib/storefront/page-data-functions";
+import { Route } from "@/routes/_storefront/index";
+
+vi.mock("@/lib/storefront/page-data-functions", () => ({
+  getIndexPageData: vi.fn(),
+}));
 
 const indexData = {
   pageType: "index",
@@ -47,5 +53,23 @@ describe("page data selection", () => {
     } as unknown as ThemePageData;
     expect(selectInitialTaxonomyData(data, "collection", "summer")).toBe(data);
     expect(selectInitialTaxonomyData(data, "category", "summer")).toBeNull();
+  });
+});
+
+describe("index route data guard", () => {
+  it("returns null without invoking page data when no publishable key is configured", async () => {
+    vi.mocked(getIndexPageData).mockClear();
+    const result = await Route.options.loader!({
+      context: { storefront: { config: { publishableKey: null } } },
+    } as never);
+
+    expect(result).toBeNull();
+    expect(getIndexPageData).not.toHaveBeenCalled();
+  });
+
+  it("uses the Shop title when loader data is null", async () => {
+    const result = await Route.options.head!({ loaderData: null } as never);
+
+    expect(result.meta).toEqual([{ title: "Shop" }]);
   });
 });

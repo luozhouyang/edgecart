@@ -1,5 +1,22 @@
-import { THEME_PAGE_TYPES } from "@edgecart/theme-sdk";
+import { THEME_PAGE_TYPES, type ThemeManifest } from "@edgecart/theme-sdk";
 import type { ThemeValidationIssue } from "@edgecart/theme-package";
+
+/**
+ * Returns human-readable warnings about manifest features the current runtime
+ * ignores, so the admin can explain why a theme behaves unexpectedly.
+ */
+export function themeCompatibilityWarnings(
+  manifest: ThemeManifest | null | undefined
+): string[] {
+  if (!manifest) return [];
+  const warnings: string[] = [];
+  if (manifest.extends) {
+    warnings.push(
+      'This theme declares "extends"; inheritance is not supported and is ignored.'
+    );
+  }
+  return warnings;
+}
 
 /**
  * Groups validation issues by the package path they belong to. Issues that do

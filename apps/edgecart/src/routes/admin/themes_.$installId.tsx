@@ -25,6 +25,7 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import {
   parseTemplateDraft,
+  themeCompatibilityWarnings,
   themeTemplateDraft,
   themeTemplateSummaries,
   type ThemeTemplateSummary,
@@ -140,6 +141,17 @@ function ThemeDetailPage() {
         manifest={manifest}
         active={active}
       />
+
+      {themeCompatibilityWarnings(manifest).map((warning) => (
+        <div
+          key={warning}
+          role="status"
+          className="flex items-start gap-2 rounded-lg border border-amber-600/40 bg-amber-500/10 px-4 py-3 text-sm"
+        >
+          <ShieldAlert className="mt-0.5 h-4 w-4" aria-hidden="true" />
+          <span>{warning}</span>
+        </div>
+      ))}
 
       <section aria-labelledby="theme-settings-heading" className="space-y-3">
         <div>

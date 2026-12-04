@@ -373,3 +373,36 @@ describe("computeThemeContentHash", () => {
     );
   });
 });
+
+it("rejects extends until inheritance is implemented", async () => {
+  const manifest = {
+    schemaVersion: 1,
+    kind: "theme",
+    id: "acme.child",
+    name: "Child",
+    version: "1.0.0",
+    engines: { edgecart: "^0.1.0" },
+    runtime: "declarative",
+    extends: "edgecart.baseline",
+    capabilities: [],
+    allowedHosts: [],
+    settings: [],
+    templates: ["index"],
+    slots: [],
+    assets: { css: "assets/theme.css", js: null },
+  };
+  const report = await validateThemePackage([
+    { path: "theme.json", bytes: strToU8(JSON.stringify(manifest)) },
+    { path: "templates/index.json", bytes: strToU8('{"sections":[]}') },
+    { path: "assets/theme.css", bytes: strToU8("body{}") },
+  ]);
+
+  expect(report.ok).toBe(false);
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      severity: "error",
+      code: "THEME_INHERITANCE_UNSUPPORTED",
+      path: "theme.json",
+    })
+  );
+});

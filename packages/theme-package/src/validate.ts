@@ -143,6 +143,16 @@ export async function validateThemePackage(
     };
   }
 
+  if (manifest.extends) {
+    issues.push({
+      severity: "error",
+      code: "THEME_INHERITANCE_UNSUPPORTED",
+      path: "theme.json",
+      message:
+        "Theme inheritance is not supported yet. Remove extends and ship complete templates/settings.",
+    });
+  }
+
   const cssFile = get(manifest.assets.css);
   if (!cssFile) {
     issues.push({

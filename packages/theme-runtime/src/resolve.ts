@@ -18,6 +18,16 @@ import type { ActiveTheme, ThemeCache } from "./types";
 const ACTIVE_CACHE_KEY = (storeId: string) => `theme:active:${storeId}`;
 const ACTIVE_CACHE_TTL_SECONDS = 60;
 
+export function warnOnUnsupportedExtends(
+  manifest: { extends?: string },
+  label: string
+): void {
+  if (!manifest.extends) return;
+  console.warn(
+    `[theme-runtime] ${label} declares extends=${manifest.extends}; inheritance is not supported and is ignored`
+  );
+}
+
 function templatesOf(
   value: unknown
 ): Partial<Record<ThemeTemplateKey, ThemeTemplate>> {
@@ -32,6 +42,7 @@ function buildActiveTheme(
   release: ThemeReleaseRow
 ): ActiveTheme {
   const manifest = parseThemeManifest(release.manifest);
+  warnOnUnsupportedExtends(manifest, `${release.themeId}@${release.version}`);
   const validation = validateThemeSettings(
     manifest.settings,
     installation.settings

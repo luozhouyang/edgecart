@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
+import { THEME_PREVIEW_COOKIE } from "../../apps/edgecart/src/lib/theme/preview-cookie.ts";
 import {
   themeInstallation,
   type CommerceDatabase,
@@ -243,6 +244,37 @@ describe("GET /api/storefront/theme preview", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as ThemeResponse;
     expect(body.templates.index.sections[0]?.id).toBe("draft");
+  });
+
+  test("clears an expired preview cookie and serves the active theme", async () => {
+    const seeded = await seedActiveTheme();
+    const token = await createThemePreviewToken(themePreviewSecret(env), {
+      v: 1,
+      storeId,
+      installationId: seeded.installationId,
+      releaseId: seeded.releaseId,
+      exp: Date.now() - 1_000,
+    });
+
+    const response = await app.request(
+      "http://localhost/api/storefront/theme",
+      {
+        headers: {
+          cookie: THEME_PREVIEW_COOKIE + "=" + token,
+        },
+      }
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("set-cookie")).toContain(
+      `${THEME_PREVIEW_COOKIE}=`
+    );
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+
+    const body = (await response.json()) as ThemeResponse;
+    expect(body.source).toBe("installed");
+    expect(body.installationId).toBe(seeded.installationId);
   });
 });
 

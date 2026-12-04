@@ -31,7 +31,7 @@ router.get("/storefront/theme", async (c) => {
   const cookieToken = getCookie(c, THEME_PREVIEW_COOKIE);
   const previewToken = queryToken ?? cookieToken;
   try {
-    const { bootstrap } = await loadStorefrontBootstrap({
+    const { bootstrap, previewCookie } = await loadStorefrontBootstrap({
       previewToken: previewToken ?? undefined,
       previewTokenSource: queryToken
         ? "url"
@@ -39,6 +39,9 @@ router.get("/storefront/theme", async (c) => {
           ? "cookie"
           : "none",
     });
+    if (previewCookie === "clear") {
+      deleteCookie(c, THEME_PREVIEW_COOKIE, { path: "/" });
+    }
     c.header("Cache-Control", "no-store");
     return c.json(bootstrap.theme);
   } catch (error) {

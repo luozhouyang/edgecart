@@ -47,6 +47,11 @@ interface EdgeCartEnvBindings {
    * development (a fixed local value is used); required in production.
    */
   THEME_PREVIEW_SECRET?: string;
+  /**
+   * Theme engine kill switch. Set to "off" to render StorefrontShell without
+   * loading theme templates. Storefront rendering remains SSR.
+   */
+  THEME_ENGINE?: string;
 }
 
 // The generated runtime declares both the global `Env` and `Cloudflare.Env`

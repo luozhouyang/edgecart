@@ -1,8 +1,4 @@
-import { baselineTheme } from "@/lib/theme/baseline-manifest";
-import {
-  baselineSettings,
-  baselineTemplates,
-} from "@/lib/theme/baseline-templates";
+import { baselineActiveTheme } from "@/lib/theme/builtin";
 import { THEME_PREVIEW_COOKIE } from "@/lib/theme/preview-cookie";
 import {
   themeBucket,
@@ -21,7 +17,6 @@ import {
   resolveThemeInstallation,
   serveThemeAsset,
   verifyThemePreviewToken,
-  type ActiveTheme,
 } from "@edgecart/theme-runtime";
 import { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
@@ -32,21 +27,6 @@ router.get("/storefront/theme-preview/exit", (c) => {
   deleteCookie(c, THEME_PREVIEW_COOKIE, { path: "/" });
   return c.redirect("/");
 });
-
-/** The payload the storefront renderer expects when no theme is active. */
-export function builtinActiveTheme(): ActiveTheme {
-  return {
-    source: "builtin",
-    installationId: null,
-    releaseId: null,
-    themeId: baselineTheme.id,
-    version: baselineTheme.version,
-    manifest: baselineTheme,
-    settings: baselineSettings,
-    templates: baselineTemplates,
-    assetBaseUrl: "",
-  };
-}
 
 /**
  * Public theme payload for the storefront. A preview token resolves a specific
@@ -92,7 +72,7 @@ router.get("/storefront/theme", async (c) => {
     storeId: store.id,
   });
   c.header("Cache-Control", "no-store");
-  return c.json(theme ?? builtinActiveTheme());
+  return c.json(theme ?? baselineActiveTheme);
 });
 
 /** Versioned assets are immutable, so they can be cached for a year. */

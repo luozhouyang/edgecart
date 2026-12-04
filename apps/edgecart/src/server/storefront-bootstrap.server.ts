@@ -18,6 +18,7 @@ import type {
 } from "@/lib/storefront/bootstrap-types";
 import { StorefrontPreviewError } from "@/lib/storefront/bootstrap-types";
 import { resolveStorefrontLocale } from "@/lib/storefront/locale";
+import { logStorefrontTiming } from "@/lib/storefront/timing";
 import { getDb } from "@/server/db";
 import { themeCache, themePreviewSecret } from "@/server/bindings";
 import { themeEngineEnabled } from "@/server/theme-flags";
@@ -104,6 +105,7 @@ async function resolvePreviewTheme(
 export async function loadStorefrontBootstrap(
   input: LoadStorefrontBootstrapInput = {}
 ): Promise<LoadStorefrontBootstrapResult> {
+  const startedAt = performance.now();
   const db = input.db ?? getDb();
   const cache = input.cache ?? themeCache(undefined);
   const engineEnabled = input.engineEnabled ?? themeEngineEnabled();
@@ -127,6 +129,14 @@ export async function loadStorefrontBootstrap(
         throw error;
       }
     }
+
+    logStorefrontTiming("theme.bootstrap", startedAt, {
+      storeId: config.store.id,
+      themeId: baselineActiveTheme.themeId,
+      engineEnabled: false,
+      themeFallback: false,
+      preview: "none",
+    });
 
     return {
       bootstrap: {
@@ -172,6 +182,14 @@ export async function loadStorefrontBootstrap(
     }
     theme ??= baselineActiveTheme;
   }
+
+  logStorefrontTiming("theme.bootstrap", startedAt, {
+    storeId: config.store.id,
+    themeId: theme.themeId,
+    engineEnabled,
+    themeFallback,
+    preview: preview?.status ?? "none",
+  });
 
   return {
     bootstrap: {

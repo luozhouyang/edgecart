@@ -11,6 +11,7 @@ import {
   type StorefrontContext,
 } from "@edgecart/commerce";
 import { resolveStorefrontLocale } from "@/lib/storefront/locale";
+import { logStorefrontTiming } from "@/lib/storefront/timing";
 import type {
   ThemeIndexPageData,
   ThemeProductPageData,
@@ -63,6 +64,7 @@ export async function loadIndexPageData(
   db: CommerceDatabase,
   input: { locale: string | null; limit: number }
 ): Promise<ThemeIndexPageData> {
+  const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(db, input.locale);
   const [products, categories, collections] = await Promise.all([
     listStorefrontProducts(
@@ -88,6 +90,10 @@ export async function loadIndexPageData(
       read.locale ?? undefined
     ),
   ]);
+  logStorefrontTiming("storefront.page_data", startedAt, {
+    storeId: read.storeId,
+    pageType: "index",
+  });
   return {
     pageType: "index",
     title: read.config.store.name,
@@ -103,6 +109,7 @@ export async function loadProductPageData(
   db: CommerceDatabase,
   input: { locale: string | null; handle: string }
 ): Promise<ThemeProductPageData | null> {
+  const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(db, input.locale);
   const result = await listStorefrontProducts(
     read.db,
@@ -113,7 +120,19 @@ export async function loadProductPageData(
     read.locale ?? undefined
   );
   const product = result.products[0];
-  if (!product) return null;
+  if (!product) {
+    logStorefrontTiming("storefront.page_data", startedAt, {
+      storeId: read.storeId,
+      pageType: "product",
+      handle: input.handle,
+    });
+    return null;
+  }
+  logStorefrontTiming("storefront.page_data", startedAt, {
+    storeId: read.storeId,
+    pageType: "product",
+    handle: input.handle,
+  });
   return { pageType: "product", title: product.title, product };
 }
 
@@ -125,6 +144,7 @@ export async function loadTaxonomyPageData(
     handle: string;
   }
 ): Promise<ThemeTaxonomyPageData | null> {
+  const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(db, input.locale);
   let taxonomy:
     | { id: string; handle: string; title: string; description: string | null }
@@ -170,7 +190,14 @@ export async function loadTaxonomyPageData(
     }
   }
 
-  if (!taxonomy) return null;
+  if (!taxonomy) {
+    logStorefrontTiming("storefront.page_data", startedAt, {
+      storeId: read.storeId,
+      pageType: input.kind,
+      handle: input.handle,
+    });
+    return null;
+  }
 
   const products = await listStorefrontProducts(
     read.db,
@@ -182,6 +209,12 @@ export async function loadTaxonomyPageData(
     read.context,
     read.locale ?? undefined
   );
+
+  logStorefrontTiming("storefront.page_data", startedAt, {
+    storeId: read.storeId,
+    pageType: input.kind,
+    handle: input.handle,
+  });
 
   return {
     pageType: input.kind,

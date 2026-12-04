@@ -50,8 +50,8 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             {
-                regionId: c.req.query("region_id") || undefined,
-                currencyCode: c.req.query("currency_code") || undefined,
+                regionId: c.req.query("regionId") || undefined,
+                currencyCode: c.req.query("currencyCode") || undefined,
                 quantity: readQuantity(c.req.query("quantity")),
                 customerId: c.get("customerId"),
                 salesChannelIds: c.get("salesChannelIds") ?? [],
@@ -64,9 +64,9 @@ router.get(
             params,
             {
                 handle: c.req.query("handle") || undefined,
-                typeId: c.req.query("type_id") || undefined,
-                collectionId: c.req.query("collection_id") || undefined,
-                categoryId: c.req.query("category_id") || undefined,
+                typeId: c.req.query("typeId") || undefined,
+                collectionId: c.req.query("collectionId") || undefined,
+                categoryId: c.req.query("categoryId") || undefined,
             },
             context,
             readLocale(c)
@@ -87,8 +87,8 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             {
-                regionId: c.req.query("region_id") || undefined,
-                currencyCode: c.req.query("currency_code") || undefined,
+                regionId: c.req.query("regionId") || undefined,
+                currencyCode: c.req.query("currencyCode") || undefined,
                 quantity: readQuantity(c.req.query("quantity")),
                 customerId: c.get("customerId"),
                 salesChannelIds: c.get("salesChannelIds") ?? [],
@@ -177,7 +177,7 @@ router.get("/store/storefront", requirePublishableKey, async (c) => {
     });
     const defaultRegion =
         regions.regions.find(
-            (region) => region.id === record.default_region_id
+            (region) => region.id === record.defaultRegionId
         ) ?? null;
     return c.json({
         store: {
@@ -185,12 +185,12 @@ router.get("/store/storefront", requirePublishableKey, async (c) => {
             name: record.name,
             handle: record.handle,
             description: record.description,
-            logo_url: record.logo_url,
-            default_region_id: record.default_region_id,
-            supported_currencies: record.supported_currencies,
-            supported_locales: record.supported_locales,
+            logoUrl: record.logoUrl,
+            defaultRegionId: record.defaultRegionId,
+            supportedCurrencies: record.supportedCurrencies,
+            supportedLocales: record.supportedLocales,
         },
-        default_region: defaultRegion,
+        defaultRegion: defaultRegion,
     });
 });
 

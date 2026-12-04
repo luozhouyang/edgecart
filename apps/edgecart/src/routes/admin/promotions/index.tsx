@@ -69,9 +69,9 @@ function PromotionsPage() {
         body: {
           code: code.trim().toUpperCase(),
           status: "active",
-          application_method: {
+          applicationMethod: {
             type: "percentage",
-            target_type: "order",
+            targetType: "order",
             value,
           },
         },

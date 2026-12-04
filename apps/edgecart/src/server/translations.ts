@@ -18,8 +18,8 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             {
-                entityType: c.req.query("entity_type") || undefined,
-                entityId: c.req.query("entity_id") || undefined,
+                entityType: c.req.query("entityType") || undefined,
+                entityId: c.req.query("entityId") || undefined,
                 locale: c.req.query("locale") || undefined,
             }
         );

@@ -28,7 +28,7 @@ router.get(
 
         return c.json(
             listResponse(
-                "stock_locations",
+                "stockLocations",
                 result.stockLocations,
                 result.count,
                 params
@@ -48,7 +48,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("stock_location", location), 201);
+        return c.json(entityResponse("stockLocation", location), 201);
     }
 );
 
@@ -62,7 +62,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("stock_location", location));
+        return c.json(entityResponse("stockLocation", location));
     }
 );
 
@@ -78,7 +78,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("stock_location", location));
+        return c.json(entityResponse("stockLocation", location));
     }
 );
 
@@ -111,12 +111,12 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             params,
-            { locationId: c.req.query("location_id") || undefined }
+            { locationId: c.req.query("locationId") || undefined }
         );
 
         return c.json(
             listResponse(
-                "inventory_items",
+                "inventoryItems",
                 result.inventoryItems,
                 result.count,
                 params
@@ -136,7 +136,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("inventory_item", item), 201);
+        return c.json(entityResponse("inventoryItem", item), 201);
     }
 );
 
@@ -150,7 +150,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("inventory_item", item));
+        return c.json(entityResponse("inventoryItem", item));
     }
 );
 
@@ -166,7 +166,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("inventory_level", level));
+        return c.json(entityResponse("inventoryLevel", level));
     }
 );
 
@@ -182,7 +182,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("inventory_item", item));
+        return c.json(entityResponse("inventoryItem", item));
     }
 );
 
@@ -217,8 +217,8 @@ router.get(
             params,
             {
                 inventoryItemId:
-                    c.req.query("inventory_item_id") || undefined,
-                locationId: c.req.query("location_id") || undefined,
+                    c.req.query("inventoryItemId") || undefined,
+                locationId: c.req.query("locationId") || undefined,
             }
         );
 
@@ -290,7 +290,7 @@ router.post(
             c.req.param("variantId"),
             body
         );
-        return c.json(entityResponse("inventory_item_link", link), 201);
+        return c.json(entityResponse("inventoryItemLink", link), 201);
     }
 );
 

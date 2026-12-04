@@ -79,8 +79,8 @@ router.post(
             interactionJson: JSON.stringify(interaction),
         });
         const response: AdminBlockResponse = JSON.parse(responseJson);
-        return c.json<{ plugin_admin: AdminBlockResponse }>({
-            plugin_admin: response,
+        return c.json<{ pluginAdmin: AdminBlockResponse }>({
+            pluginAdmin: response,
         });
     }
 );
@@ -101,8 +101,8 @@ router.post(
             interactionJson: JSON.stringify(interaction),
         });
         const response: AdminBlockResponse = JSON.parse(responseJson);
-        return c.json<{ plugin_admin: AdminBlockResponse }>({
-            plugin_admin: response,
+        return c.json<{ pluginAdmin: AdminBlockResponse }>({
+            pluginAdmin: response,
         });
     }
 );

@@ -19,7 +19,7 @@ router.get(
             c.get("storeId")!
         );
         return c.json({
-            webhook_endpoints: result.webhookEndpoints,
+            webhookEndpoints: result.webhookEndpoints,
             count: result.count,
         });
     }
@@ -36,7 +36,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("webhook_endpoint", endpoint), 201);
+        return c.json(entityResponse("webhookEndpoint", endpoint), 201);
     }
 );
 
@@ -50,7 +50,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("webhook_endpoint", endpoint));
+        return c.json(entityResponse("webhookEndpoint", endpoint));
     }
 );
 
@@ -66,7 +66,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("webhook_endpoint", endpoint));
+        return c.json(entityResponse("webhookEndpoint", endpoint));
     }
 );
 
@@ -94,7 +94,7 @@ router.post(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("webhook_endpoint", endpoint));
+        return c.json(entityResponse("webhookEndpoint", endpoint));
     }
 );
 
@@ -113,13 +113,13 @@ router.get(
             c.get("storeId")!,
             params,
             {
-                endpointId: c.req.query("endpoint_id") || undefined,
+                endpointId: c.req.query("endpointId") || undefined,
                 status: c.req.query("status") || undefined,
             }
         );
         return c.json(
             listResponse(
-                "webhook_deliveries",
+                "webhookDeliveries",
                 result.webhookDeliveries,
                 result.count,
                 params

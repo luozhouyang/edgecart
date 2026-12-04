@@ -225,7 +225,7 @@ function ProductsPage() {
                     {product.variants.length}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {new Date(product.updated_at).toLocaleString()}
+                    {new Date(product.updatedAt).toLocaleString()}
                   </td>
                 </tr>
               ))}

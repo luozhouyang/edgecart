@@ -32,9 +32,9 @@ router.get(
             c.get("storeId")!,
             params,
             {
-                parentId: c.req.query("parent_category_id") || undefined,
-                isActive: readBoolean(c.req.query("is_active")),
-                isInternal: readBoolean(c.req.query("is_internal")),
+                parentId: c.req.query("parentCategoryId") || undefined,
+                isActive: readBoolean(c.req.query("isActive")),
+                isInternal: readBoolean(c.req.query("isInternal")),
             }
         );
 

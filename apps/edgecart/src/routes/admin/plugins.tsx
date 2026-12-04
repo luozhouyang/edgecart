@@ -71,10 +71,10 @@ function PluginsPage() {
     releases.map((release) => [release.id, release])
   );
   const installedPluginIds = new Set(
-    installations.map((installation) => installation.plugin_id)
+    installations.map((installation) => installation.pluginId)
   );
   const catalogReleases = releases.filter(
-    (release) => !installedPluginIds.has(release.plugin_id)
+    (release) => !installedPluginIds.has(release.pluginId)
   );
 
   return (
@@ -137,7 +137,7 @@ function PluginsPage() {
                   <InstalledPluginCard
                     key={installation.id}
                     installation={installation}
-                    release={releasesById.get(installation.release_id) ?? null}
+                    release={releasesById.get(installation.releaseId) ?? null}
                   />
                 ))}
               </div>
@@ -253,22 +253,22 @@ function InstalledPluginCard({
 }) {
   const manifest = readPluginManifest(release);
   const admin = readPluginAdmin(release?.manifest);
-  const name = manifest?.name ?? installation.plugin_id;
+  const name = manifest?.name ?? installation.pluginId;
   const active = installation.status === "active";
   const showAdminUi =
-    installation.granted_capabilities.includes("admin:ui");
+    installation.grantedCapabilities.includes("admin:ui");
   const consolePages = admin.config?.pages ?? [];
   const releaseUsable =
     release !== null &&
-    release.review_status === "approved" &&
-    !release.yanked_at;
+    release.reviewStatus === "approved" &&
+    !release.yankedAt;
   const showConsole =
     active && showAdminUi && releaseUsable && consolePages.length > 0;
   const settingsSchema = admin.config?.settings ?? [];
   const showSettings =
     consolePages.length === 0 &&
     settingsSchema.length > 0 &&
-    installation.granted_capabilities.includes("settings");
+    installation.grantedCapabilities.includes("settings");
   const { setEnabled, isToggling } = useSetPluginEnabled();
   const { uninstall, isUninstalling } = useUninstallPlugin();
   const [showInvocations, setShowInvocations] = useState(false);
@@ -313,11 +313,11 @@ function InstalledPluginCard({
               <StatusBadge status={installation.status} />
             </CardTitle>
             <CardDescription>
-              {installation.plugin_id} · v{installation.version}
+              {installation.pluginId} · v{installation.version}
               {manifest?.publisher?.name
                 ? ` · ${manifest.publisher.name}`
-                : release?.publisher_id
-                  ? ` · ${release.publisher_id}`
+                : release?.publisherId
+                  ? ` · ${release.publisherId}`
                   : ""}
             </CardDescription>
           </div>
@@ -375,17 +375,17 @@ function InstalledPluginCard({
             Granted capabilities
           </h3>
           <CapabilityList
-            capabilities={installation.granted_capabilities}
+            capabilities={installation.grantedCapabilities}
             label="Granted capabilities"
           />
         </div>
 
-        {installation.last_error && (
+        {installation.lastError && (
           <p
             role="alert"
             className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
           >
-            Last error: {installation.last_error}
+            Last error: {installation.lastError}
           </p>
         )}
 
@@ -545,7 +545,7 @@ function InvocationLog({ installId }: { installId: string }) {
           {invocations.map((invocation) => (
             <tr key={invocation.id}>
               <td className="px-3 py-2 align-top whitespace-nowrap text-muted-foreground">
-                {new Date(invocation.created_at).toLocaleString()}
+                {new Date(invocation.createdAt).toLocaleString()}
               </td>
               <td className="px-3 py-2 align-top font-mono">
                 {invocation.hook}
@@ -564,16 +564,16 @@ function InvocationLog({ installId }: { installId: string }) {
                 >
                   {invocation.status}
                 </span>
-                {invocation.error_code && (
+                {invocation.errorCode && (
                   <span className="block text-muted-foreground">
-                    {invocation.error_code}
+                    {invocation.errorCode}
                   </span>
                 )}
               </td>
               <td className="px-3 py-2 text-right align-top whitespace-nowrap">
-                {invocation.duration_ms === null
+                {invocation.durationMs === null
                   ? "—"
-                  : `${invocation.duration_ms} ms`}
+                  : `${invocation.durationMs} ms`}
               </td>
             </tr>
           ))}
@@ -939,9 +939,9 @@ function CatalogCard({
   onInstall: () => void;
 }) {
   const manifest = readPluginManifest(release);
-  const name = manifest?.name ?? release.plugin_id;
+  const name = manifest?.name ?? release.pluginId;
   const publisher =
-    manifest?.publisher?.name ?? release.publisher_id ?? "Unknown publisher";
+    manifest?.publisher?.name ?? release.publisherId ?? "Unknown publisher";
   const blockReason = pluginInstallBlockReason(release, manifest);
   const allowedHosts = manifest?.allowedHosts ?? [];
 
@@ -952,7 +952,7 @@ function CatalogCard({
           <div className="space-y-1">
             <CardTitle>{name}</CardTitle>
             <CardDescription>
-              {release.plugin_id} · v{release.version} · {publisher}
+              {release.pluginId} · v{release.version} · {publisher}
             </CardDescription>
           </div>
           <Button
@@ -1066,7 +1066,7 @@ function ConsentDialog({
     try {
       await install({
         releaseId: release.id,
-        trustHash: release.trust_hash,
+        trustHash: release.trustHash,
         grantedCapabilities: manifest.capabilities,
       });
       onClose();
@@ -1091,7 +1091,7 @@ function ConsentDialog({
       <form onSubmit={onSubmit} className="space-y-4 p-6">
         <div className="space-y-1">
           <h2 id={titleId} className="text-lg font-semibold">
-            Install {manifest?.name ?? release.plugin_id}
+            Install {manifest?.name ?? release.pluginId}
           </h2>
           <p id={descriptionId} className="text-sm text-muted-foreground">
             Version {release.version} · confirm the trust contract below
@@ -1105,7 +1105,7 @@ function ConsentDialog({
               Trust hash
             </h3>
             <code className="block rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs break-all">
-              {release.trust_hash}
+              {release.trustHash}
             </code>
             <p className="text-xs text-muted-foreground">
               Confirm this hash matches what the publisher announced. A

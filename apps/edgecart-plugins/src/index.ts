@@ -589,7 +589,7 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
 
   private async assertBundleAvailable(releaseId: string): Promise<void> {
     const release = await getPluginRelease(db(this.env), releaseId);
-    const object = await this.env.PLUGIN_BUNDLES.head(release.bundle_key);
+    const object = await this.env.PLUGIN_BUNDLES.head(release.bundleKey);
     if (!object) {
       throw new CommerceError(
         "conflict",

@@ -11,12 +11,12 @@ import { Hono } from "hono";
 const router = new Hono<HonoRuntimeContext>();
 
 const TOTALS_FIELDS = [
-    "item_total",
-    "item_subtotal",
-    "shipping_total",
-    "shipping_subtotal",
-    "discount_total",
-    "tax_total",
+    "itemTotal",
+    "itemSubtotal",
+    "shippingTotal",
+    "shippingSubtotal",
+    "discountTotal",
+    "taxTotal",
     "subtotal",
     "total",
 ] as const;
@@ -37,7 +37,7 @@ router.get(
             listMerchantRuleSets(c.get("db"), storeId),
             getActiveMerchantRuleSet(c.get("db"), storeId),
         ]);
-        return c.json({ rule_sets: ruleSets, active });
+        return c.json({ ruleSets: ruleSets, active });
     }
 );
 
@@ -52,7 +52,7 @@ router.post(
             await readJsonObjectWithSchema(c, createMerchantRuleSetSchema),
             c.get("session")?.user.id
         );
-        return c.json({ merchant_rule_set: ruleSet }, 201);
+        return c.json({ merchantRuleSet: ruleSet }, 201);
     }
 );
 
@@ -102,15 +102,15 @@ router.post(
         }
 
         return c.json({
-            cart_id: cart.id,
-            rule_set_id: ruleSetId,
-            currency_code: cart.currency_code,
+            cartId: cart.id,
+            ruleSetId: ruleSetId,
+            currencyCode: cart.currencyCode,
             adjustments: evaluation.adjustments,
             block: evaluation.block ?? null,
             matched: evaluation.matched,
             dropped: evaluation.dropped,
             totals: pickTotals(adjusted),
-            original_totals: pickTotals(cart),
+            originalTotals: pickTotals(cart),
         });
     }
 );
@@ -126,7 +126,7 @@ router.post(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json({ merchant_rule_set: ruleSet });
+        return c.json({ merchantRuleSet: ruleSet });
     }
 );
 
@@ -141,7 +141,7 @@ router.delete(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json({ merchant_rule_set: ruleSet });
+        return c.json({ merchantRuleSet: ruleSet });
     }
 );
 

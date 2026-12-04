@@ -112,7 +112,7 @@ export function AdminConsole({
   }, [toast]);
 
   const current = override ?? consolePage;
-  const pluginName = manifest.name || installation.plugin_id;
+  const pluginName = manifest.name || installation.pluginId;
 
   async function handleAction(action: PluginAdminActionArgs) {
     setActionError(null);
@@ -189,9 +189,9 @@ export function AdminConsole({
             </span>
           </h1>
           <p className="text-sm text-muted-foreground">
-            {installation.plugin_id} · v{installation.version}
-            {manifest.publisher?.name ?? release.publisher_id
-              ? ` · ${manifest.publisher?.name ?? release.publisher_id}`
+            {installation.pluginId} · v{installation.version}
+            {manifest.publisher?.name ?? release.publisherId
+              ? ` · ${manifest.publisher?.name ?? release.publisherId}`
               : ""}
           </p>
         </div>

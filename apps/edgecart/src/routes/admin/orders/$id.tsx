@@ -101,9 +101,9 @@ function OrderDetailPage() {
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Order #{order.display_id}</h1>
+          <h1 className="text-2xl font-bold">Order #{order.displayId}</h1>
           <p className="text-sm text-muted-foreground">
-            {new Date(order.created_at).toLocaleString()} ·{" "}
+            {new Date(order.createdAt).toLocaleString()} ·{" "}
             {order.email ?? "Guest checkout"}
           </p>
         </div>
@@ -112,10 +112,10 @@ function OrderDetailPage() {
             {order.status.replaceAll("_", " ")}
           </span>
           <span className="rounded-full border px-2.5 py-1">
-            Payment: {order.payment_status.replaceAll("_", " ")}
+            Payment: {order.paymentStatus.replaceAll("_", " ")}
           </span>
           <span className="rounded-full border px-2.5 py-1">
-            Fulfillment: {order.fulfillment_status.replaceAll("_", " ")}
+            Fulfillment: {order.fulfillmentStatus.replaceAll("_", " ")}
           </span>
         </div>
       </div>
@@ -140,9 +140,9 @@ function OrderDetailPage() {
                   <tr key={item.id}>
                     <td className="px-4 py-2.5">
                       <span className="block">{item.title}</span>
-                      {item.variant_title && (
+                      {item.variantTitle && (
                         <span className="text-xs text-muted-foreground">
-                          {item.variant_title}
+                          {item.variantTitle}
                         </span>
                       )}
                     </td>
@@ -150,10 +150,10 @@ function OrderDetailPage() {
                       {item.quantity}
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      {formatMoney(item.unit_price, order.currency_code)}
+                      {formatMoney(item.unitPrice, order.currencyCode)}
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      {formatMoney(item.total, order.currency_code)}
+                      {formatMoney(item.total, order.currencyCode)}
                     </td>
                   </tr>
                 ))}
@@ -166,44 +166,44 @@ function OrderDetailPage() {
             <dl className="space-y-1.5 text-sm">
               <Row
                 label="Subtotal"
-                value={formatMoney(order.item_subtotal, order.currency_code)}
+                value={formatMoney(order.itemSubtotal, order.currencyCode)}
               />
-              {order.discount_total > 0 && (
+              {order.discountTotal > 0 && (
                 <Row
                   label="Discounts"
-                  value={`−${formatMoney(order.discount_total, order.currency_code)}`}
+                  value={`−${formatMoney(order.discountTotal, order.currencyCode)}`}
                 />
               )}
-              {order.shipping_total > 0 && (
+              {order.shippingTotal > 0 && (
                 <Row
                   label="Shipping"
-                  value={formatMoney(order.shipping_total, order.currency_code)}
+                  value={formatMoney(order.shippingTotal, order.currencyCode)}
                 />
               )}
-              {order.tax_total > 0 && (
+              {order.taxTotal > 0 && (
                 <Row
                   label="Tax"
-                  value={formatMoney(order.tax_total, order.currency_code)}
+                  value={formatMoney(order.taxTotal, order.currencyCode)}
                 />
               )}
               <div className="flex justify-between border-t pt-2 font-semibold">
                 <dt>Total</dt>
-                <dd>{formatMoney(order.total, order.currency_code)}</dd>
+                <dd>{formatMoney(order.total, order.currencyCode)}</dd>
               </div>
             </dl>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            {order.shipping_address && (
+            {order.shippingAddress && (
               <AddressCard
                 title="Shipping address"
-                address={order.shipping_address}
+                address={order.shippingAddress}
               />
             )}
-            {order.billing_address && (
+            {order.billingAddress && (
               <AddressCard
                 title="Billing address"
-                address={order.billing_address}
+                address={order.billingAddress}
               />
             )}
           </div>
@@ -212,7 +212,7 @@ function OrderDetailPage() {
         <section className="space-y-4">
           <PaymentPanel
             orderId={order.id}
-            currencyCode={order.currency_code}
+            currencyCode={order.currencyCode}
             collection={collection}
             onChanged={refresh}
           />
@@ -265,15 +265,15 @@ function OrderPluginPanels() {
     if (installation.status !== "active") {
       continue;
     }
-    if (!installation.granted_capabilities.includes("admin:ui")) {
+    if (!installation.grantedCapabilities.includes("admin:ui")) {
       continue;
     }
-    const release = releasesById.get(installation.release_id);
+    const release = releasesById.get(installation.releaseId);
     if (!release) {
       continue;
     }
     const name =
-      readPluginManifest(release)?.name ?? installation.plugin_id;
+      readPluginManifest(release)?.name ?? installation.pluginId;
     const admin = readPluginAdmin(release.manifest);
     if (admin.error) {
       warnings.push({
@@ -343,34 +343,34 @@ function AddressCard({
 }: {
   title: string;
   address: {
-    first_name: string | null;
-    last_name: string | null;
+    firstName: string | null;
+    lastName: string | null;
     company: string | null;
-    address_1: string | null;
-    address_2: string | null;
+    address1: string | null;
+    address2: string | null;
     city: string | null;
     province: string | null;
-    postal_code: string | null;
-    country_code: string | null;
+    postalCode: string | null;
+    countryCode: string | null;
   };
 }) {
   return (
     <div className="rounded-lg border p-4 text-sm">
       <h2 className="mb-2 font-semibold">{title}</h2>
       <p className="text-muted-foreground">
-        {[address.first_name, address.last_name]
+        {[address.firstName, address.lastName]
           .filter(Boolean)
           .join(" ") || "—"}
         {address.company ? `, ${address.company}` : ""}
         <br />
-        {address.address_1}
-        {address.address_2 ? `, ${address.address_2}` : ""}
+        {address.address1}
+        {address.address2 ? `, ${address.address2}` : ""}
         <br />
-        {[address.city, address.province, address.postal_code]
+        {[address.city, address.province, address.postalCode]
           .filter(Boolean)
           .join(", ")}
         <br />
-        {address.country_code}
+        {address.countryCode}
       </p>
     </div>
   );
@@ -428,15 +428,15 @@ function PaymentPanel({
               />
               <Row
                 label="Authorized"
-                value={formatMoney(collection.authorized_amount, currencyCode)}
+                value={formatMoney(collection.authorizedAmount, currencyCode)}
               />
               <Row
                 label="Captured"
-                value={formatMoney(collection.captured_amount, currencyCode)}
+                value={formatMoney(collection.capturedAmount, currencyCode)}
               />
               <Row
                 label="Refunded"
-                value={formatMoney(collection.refunded_amount, currencyCode)}
+                value={formatMoney(collection.refundedAmount, currencyCode)}
               />
             </dl>
 
@@ -452,7 +452,7 @@ function PaymentPanel({
                       className="flex justify-between gap-2"
                     >
                       <span>
-                        {session.provider_id} · {session.status.replaceAll("_", " ")}
+                        {session.providerId} · {session.status.replaceAll("_", " ")}
                       </span>
                       <span>
                         {formatMoney(session.amount, currencyCode)}
@@ -490,7 +490,7 @@ function PaymentPanel({
         </p>
       )}
 
-      {collection?.captured_amount === 0 && (
+      {collection?.capturedAmount === 0 && (
         <button
           type="button"
           onClick={cancelOrder}
@@ -623,12 +623,12 @@ function PaymentCard({
       <div className="flex items-start justify-between gap-2 text-sm">
         <div>
           <p className="font-medium">
-            {payment.provider_id} ·{" "}
+            {payment.providerId} ·{" "}
             {formatMoney(payment.amount, currencyCode)}
           </p>
           <p className="text-xs text-muted-foreground">
-            {payment.captured_at ? "Captured" : "Authorized"} ·{" "}
-            {new Date(payment.created_at).toLocaleString()}
+            {payment.capturedAt ? "Captured" : "Authorized"} ·{" "}
+            {new Date(payment.createdAt).toLocaleString()}
           </p>
         </div>
         <div className="text-right text-xs text-muted-foreground">

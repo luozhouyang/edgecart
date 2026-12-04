@@ -45,7 +45,7 @@ function formatAmount(minor: number, currencyCode: string): string {
 }
 
 function paymentLabel(order: OrderDTO): string {
-  switch (order.payment_status) {
+  switch (order.paymentStatus) {
     case "captured":
       return "Payment received";
     case "partially_captured":
@@ -68,20 +68,20 @@ function paymentLabel(order: OrderDTO): string {
 }
 
 function formatAddress(order: OrderDTO): string[] {
-  const address = order.shipping_address;
+  const address = order.shippingAddress;
   if (!address) {
     return [];
   }
-  const name = [address.first_name, address.last_name]
+  const name = [address.firstName, address.lastName]
     .filter((part): part is string => Boolean(part))
     .join(" ");
   const lines = [
     name,
     address.company ?? "",
-    address.address_1 ?? "",
-    address.address_2 ?? "",
-    [address.postal_code, address.city].filter(Boolean).join(" "),
-    [address.province, address.country_code].filter(Boolean).join(", "),
+    address.address1 ?? "",
+    address.address2 ?? "",
+    [address.postalCode, address.city].filter(Boolean).join(" "),
+    [address.province, address.countryCode].filter(Boolean).join(", "),
   ];
   return lines.map((line) => line.trim()).filter((line) => line.length > 0);
 }
@@ -95,28 +95,28 @@ export function renderOrderConfirmationEmail(
   input: OrderConfirmationEmailInput
 ): RenderedEmail {
   const { order, storeName } = input;
-  const currency = order.currency_code;
+  const currency = order.currencyCode;
   const subject = `Order #${input.orderNumber} confirmed — ${storeName}`;
 
   const items = order.items.map((item) => ({
     title: item.title,
-    variant: item.variant_title,
+    variant: item.variantTitle,
     quantity: item.quantity,
-    unitPrice: item.unit_price,
+    unitPrice: item.unitPrice,
     total: item.total,
   }));
 
   const totals: { label: string; amount: number; strong?: boolean }[] = [
-    { label: "Subtotal", amount: order.item_subtotal },
+    { label: "Subtotal", amount: order.itemSubtotal },
   ];
-  if (order.discount_total > 0) {
-    totals.push({ label: "Discount", amount: -order.discount_total });
+  if (order.discountTotal > 0) {
+    totals.push({ label: "Discount", amount: -order.discountTotal });
   }
-  if (order.shipping_total > 0) {
-    totals.push({ label: "Shipping", amount: order.shipping_total });
+  if (order.shippingTotal > 0) {
+    totals.push({ label: "Shipping", amount: order.shippingTotal });
   }
-  if (order.tax_total > 0) {
-    totals.push({ label: "Tax", amount: order.tax_total });
+  if (order.taxTotal > 0) {
+    totals.push({ label: "Tax", amount: order.taxTotal });
   }
   totals.push({ label: "Total", amount: order.total, strong: true });
 

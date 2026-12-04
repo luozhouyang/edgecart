@@ -27,11 +27,11 @@ export const requestObservability = createMiddleware<HonoRuntimeContext>(
         console.log(
             JSON.stringify({
                 type: "request",
-                request_id: requestId,
+                requestId: requestId,
                 method: c.req.method,
                 path: c.req.path,
                 status: c.res.status,
-                duration_ms: Date.now() - started,
+                durationMs: Date.now() - started,
                 store_id: c.get("storeId") ?? null,
                 user_id: c.get("session")?.user.id ?? null,
             })

@@ -70,11 +70,11 @@ function PluginConsoleRoute() {
     return <ConsoleMessage title="Plugin not installed" />;
   }
 
-  const release = releases.find((entry) => entry.id === installation.release_id);
+  const release = releases.find((entry) => entry.id === installation.releaseId);
   if (!release) {
     return <ConsoleMessage title="Plugin release is unavailable" />;
   }
-  if (release.yanked_at || release.review_status !== "approved") {
+  if (release.yankedAt || release.reviewStatus !== "approved") {
     return <ConsoleMessage title="This plugin release is no longer available" />;
   }
 
@@ -102,7 +102,7 @@ function PluginConsoleRoute() {
   if (pages.length === 0) {
     return <ConsoleMessage title="This plugin does not provide an admin console" />;
   }
-  if (!installation.granted_capabilities.includes("admin:ui")) {
+  if (!installation.grantedCapabilities.includes("admin:ui")) {
     return <ConsoleMessage title="The admin UI capability was not granted" />;
   }
   if (installation.status !== "active") {

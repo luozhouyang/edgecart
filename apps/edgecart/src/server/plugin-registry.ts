@@ -59,7 +59,7 @@ interface CreatePublisherRequest {
     name?: string;
     email?: string | null;
     homepage?: string | null;
-    public_key?: string;
+    publicKey?: string;
 }
 
 interface CreatePublisherKeyRequest {
@@ -71,9 +71,9 @@ interface ReviewReleaseRequest {
 }
 
 interface UpgradeInstallRequest {
-    release_id?: string;
-    trust_hash?: string;
-    granted_capabilities?: string[];
+    releaseId?: string;
+    trustHash?: string;
+    grantedCapabilities?: string[];
 }
 
 function kernel(c: {
@@ -250,20 +250,20 @@ router.get(
         for (const row of keyRows) {
             const dto: PluginPublisherKeyDTO = {
                 id: row.id,
-                publisher_id: row.publisherId,
+                publisherId: row.publisherId,
                 name: row.name,
                 prefix: row.prefix,
-                created_at: row.createdAt.toISOString(),
-                last_used_at: row.lastUsedAt
+                createdAt: row.createdAt.toISOString(),
+                lastUsedAt: row.lastUsedAt
                     ? row.lastUsedAt.toISOString()
                     : null,
-                revoked_at: row.revokedAt
+                revokedAt: row.revokedAt
                     ? row.revokedAt.toISOString()
                     : null,
             };
-            const list = keysByPublisher.get(dto.publisher_id) ?? [];
+            const list = keysByPublisher.get(dto.publisherId) ?? [];
             list.push(dto);
-            keysByPublisher.set(dto.publisher_id, list);
+            keysByPublisher.set(dto.publisherId, list);
         }
         return c.json({
             publishers: publishers.map((publisher) => ({
@@ -283,15 +283,15 @@ router.post(
             "name",
             "email",
             "homepage",
-            "public_key",
+            "publicKey",
         ]);
         const publisher = await createPluginPublisher(c.get("db"), {
             name: requiredString(body.name, "name", NAME_MAX),
             email: optionalString(body.email, "email", EMAIL_MAX),
             homepage: optionalString(body.homepage, "homepage", HOMEPAGE_MAX),
             publicKey: requiredString(
-                body.public_key,
-                "public_key",
+                body.publicKey,
+                "publicKey",
                 PUBLIC_KEY_MAX
             ),
         });
@@ -314,7 +314,7 @@ router.post(
         // idempotency middleware persist it in a response body.
         c.header("Cache-Control", "no-store");
         return c.json(
-            { key: created.key, publisher_key: created.publisherKey },
+            { key: created.key, publisherKey: created.publisherKey },
             201
         );
     }
@@ -343,7 +343,7 @@ router.delete(
             c.req.param("id"),
             c.req.param("keyId")
         );
-        return c.json({ publisher_key: publisherKey });
+        return c.json({ publisherKey: publisherKey });
     }
 );
 
@@ -353,8 +353,8 @@ router.get(
     requirePlatformAdmin,
     async (c) => {
         const page = await listRegistryReleases(c.get("db"), {
-            reviewStatus: c.req.query("review_status"),
-            pluginId: c.req.query("plugin_id"),
+            reviewStatus: c.req.query("reviewStatus"),
+            pluginId: c.req.query("pluginId"),
             limit: integerQuery(c.req.query("limit"), 50, 1, 100),
             offset: integerQuery(c.req.query("offset"), 0, 0, 1_000_000),
         });
@@ -430,30 +430,30 @@ router.post(
     requireStore("header", "admin"),
     async (c) => {
         const body = await readBody<UpgradeInstallRequest>(c, [
-            "release_id",
-            "trust_hash",
-            "granted_capabilities",
+            "releaseId",
+            "trustHash",
+            "grantedCapabilities",
         ]);
         const installation: PluginInstallationRpc = await kernel(c).upgradeInstall({
             storeId: c.get("storeId")!,
             installId: c.req.param("installId"),
             releaseId: requiredString(
-                body.release_id,
-                "release_id",
+                body.releaseId,
+                "releaseId",
                 RELEASE_ID_MAX
             ),
             trustHash: requiredString(
-                body.trust_hash,
-                "trust_hash",
+                body.trustHash,
+                "trustHash",
                 TRUST_HASH_MAX
             ),
             grantedCapabilities: stringArrayField(
-                body.granted_capabilities,
-                "granted_capabilities"
+                body.grantedCapabilities,
+                "grantedCapabilities"
             ),
             actorId: c.get("session")?.user.id,
         });
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 

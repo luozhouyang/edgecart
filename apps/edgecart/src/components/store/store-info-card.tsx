@@ -67,10 +67,10 @@ export function StoreInfoCard({ className }: { className?: string }) {
           <div className="flex justify-between">
             <span className="text-muted-foreground">Currency:</span>
             <span>
-              {currentStore.supported_currencies?.find(
-                (currency) => currency.is_default
-              )?.currency_code ??
-                currentStore.supported_currencies?.[0]?.currency_code ??
+              {currentStore.supportedCurrencies?.find(
+                (currency) => currency.isDefault
+              )?.currencyCode ??
+                currentStore.supportedCurrencies?.[0]?.currencyCode ??
                 "-"}
             </span>
           </div>

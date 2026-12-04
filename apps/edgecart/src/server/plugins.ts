@@ -37,9 +37,9 @@ function kernel(c: {
 }
 
 interface InstallPluginRequest {
-    release_id?: MetadataValue;
-    trust_hash?: MetadataValue;
-    granted_capabilities?: MetadataValue;
+    releaseId?: MetadataValue;
+    trustHash?: MetadataValue;
+    grantedCapabilities?: MetadataValue;
 }
 
 interface UpdatePluginSettingsRequest {
@@ -129,7 +129,7 @@ router.get(
         const missing = [
             ...new Set(
                 installations
-                    .map((installation) => installation.release_id)
+                    .map((installation) => installation.releaseId)
                     .filter((releaseId) => !known.has(releaseId))
             ),
         ];
@@ -145,8 +145,8 @@ router.get(
             })
         );
         return c.json({
-            plugin_releases: [...releases, ...fallback],
-            plugin_installations: installations,
+            pluginReleases: [...releases, ...fallback],
+            pluginInstallations: installations,
         });
     }
 );
@@ -160,15 +160,15 @@ router.post(
         const storeId = c.get("storeId")!;
         const installation = await kernel(c).install({
             storeId,
-            releaseId: requiredString(body.release_id, "release_id"),
-            trustHash: requiredString(body.trust_hash, "trust_hash"),
+            releaseId: requiredString(body.releaseId, "releaseId"),
+            trustHash: requiredString(body.trustHash, "trustHash"),
             grantedCapabilities: requiredStringArray(
-                body.granted_capabilities,
-                "granted_capabilities"
+                body.grantedCapabilities,
+                "grantedCapabilities"
             ),
             actorId: c.get("session")?.user.id,
         });
-        return c.json({ plugin_installation: installation }, 201);
+        return c.json({ pluginInstallation: installation }, 201);
     }
 );
 
@@ -181,7 +181,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 
@@ -196,7 +196,7 @@ router.post(
             true,
             c.get("session")?.user.id
         );
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 
@@ -211,7 +211,7 @@ router.post(
             false,
             c.get("session")?.user.id
         );
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 
@@ -227,7 +227,7 @@ router.patch(
             requiredSettings(body.settings, "settings"),
             c.get("session")?.user.id
         );
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 
@@ -241,7 +241,7 @@ router.delete(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json({ plugin_installation: installation });
+        return c.json({ pluginInstallation: installation });
     }
 );
 
@@ -260,7 +260,7 @@ router.get(
             limit
         );
         return c.json({
-            plugin_invocations: invocations,
+            pluginInvocations: invocations,
         });
     }
 );

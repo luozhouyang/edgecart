@@ -17,8 +17,8 @@ export interface AdminBootstrapResult {
 const DEFAULT_STORE = createStoreSchema.parse({
   name: "My Store",
   handle: "my-store",
-  currency_code: "usd",
-  locale_code: "en-US",
+  currencyCode: "usd",
+  localeCode: "en-US",
   timezone: "UTC",
 });
 

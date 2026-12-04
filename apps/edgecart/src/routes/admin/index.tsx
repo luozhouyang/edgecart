@@ -116,7 +116,7 @@ function DashboardPage() {
           <h2 className="text-2xl font-bold">Dashboard</h2>
           <p className="text-sm text-muted-foreground">
             Overview of {currentStore.name} for the last{" "}
-            {data?.range_days ?? 30} days.
+            {data?.rangeDays ?? 30} days.
           </p>
         </div>
         <StoreInfoCard className="w-full lg:w-80" />
@@ -142,11 +142,11 @@ function DashboardPage() {
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <StatCard
               label="Revenue"
-              value={formatMoney(data.revenue.current, data.currency_code)}
+              value={formatMoney(data.revenue.current, data.currencyCode)}
               hint={
                 <span className="flex items-center gap-2">
                   <Trend value={data.revenue.trend} />
-                  <span>vs previous {data.range_days} days</span>
+                  <span>vs previous {data.rangeDays} days</span>
                 </span>
               }
               icon={<DollarSign className="h-4 w-4" />}
@@ -165,7 +165,7 @@ function DashboardPage() {
             <StatCard
               label="Customers"
               value={String(data.customers.total)}
-              hint={`${data.customers.new_in_range} new in this period`}
+              hint={`${data.customers.newInRange} new in this period`}
               icon={<Users className="h-4 w-4" />}
             />
             <StatCard
@@ -195,7 +195,7 @@ function DashboardPage() {
                         className="group flex flex-1 flex-col items-center justify-end gap-1"
                         title={`${point.date}: ${formatMoney(
                           point.revenue,
-                          data.currency_code
+                          data.currencyCode
                         )} · ${point.orders} orders`}
                       >
                         <div
@@ -218,12 +218,12 @@ function DashboardPage() {
                 <CardDescription>Latest activity in this store</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                {data.recent_orders.length === 0 ? (
+                {data.recentOrders.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     No orders yet.
                   </p>
                 ) : (
-                  data.recent_orders.map((order) => (
+                  data.recentOrders.map((order) => (
                     <Link
                       key={order.id}
                       to="/admin/orders/$id"
@@ -231,17 +231,17 @@ function DashboardPage() {
                       className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-muted"
                     >
                       <span className="flex flex-col">
-                        <span className="font-medium">#{order.display_id}</span>
+                        <span className="font-medium">#{order.displayId}</span>
                         <span className="text-xs text-muted-foreground">
                           {order.email ?? "Guest"}
                         </span>
                       </span>
                       <span className="text-right">
                         <span className="block font-medium">
-                          {formatMoney(order.total, order.currency_code)}
+                          {formatMoney(order.total, order.currencyCode)}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {order.payment_status.replaceAll("_", " ")}
+                          {order.paymentStatus.replaceAll("_", " ")}
                         </span>
                       </span>
                     </Link>

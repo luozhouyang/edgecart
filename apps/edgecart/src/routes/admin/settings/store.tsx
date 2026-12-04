@@ -39,7 +39,7 @@ function formFromStore(store: Store): StoreSettingsForm {
     handle: store.handle,
     domain: store.domain ?? "",
     description: store.description ?? "",
-    logoUrl: store.logo_url ?? "",
+    logoUrl: store.logoUrl ?? "",
     timezone: store.timezone,
     status: store.status,
   };
@@ -60,7 +60,7 @@ function StoreSettingsPage() {
       return;
     }
     setForm(formFromStore(currentStore));
-  }, [currentStore?.id, currentStore?.updated_at]);
+  }, [currentStore?.id, currentStore?.updatedAt]);
 
   if (!currentStore || !form) {
     return (
@@ -71,11 +71,11 @@ function StoreSettingsPage() {
   }
 
   const currency =
-    currentStore.supported_currencies.find((entry) => entry.is_default)
-      ?.currency_code ??
-    currentStore.supported_currencies[0]?.currency_code ??
+    currentStore.supportedCurrencies.find((entry) => entry.isDefault)
+      ?.currencyCode ??
+    currentStore.supportedCurrencies[0]?.currencyCode ??
     "—";
-  const locale = currentStore.supported_locales[0]?.locale_code ?? "—";
+  const locale = currentStore.supportedLocales[0]?.localeCode ?? "—";
 
   function updateField<K extends keyof StoreSettingsForm>(
     key: K,
@@ -104,7 +104,7 @@ function StoreSettingsPage() {
       handle: form.handle.trim() || undefined,
       domain: form.domain.trim(),
       description: form.description.trim(),
-      logo_url: form.logoUrl.trim(),
+      logoUrl: form.logoUrl.trim(),
       timezone: form.timezone.trim() || "UTC",
       status: form.status,
     };

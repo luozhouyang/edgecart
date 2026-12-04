@@ -14,7 +14,7 @@ import useSWR from "swr";
 import useSWRMutation from "swr/mutation";
 
 interface PluginAdminEnvelope {
-  plugin_admin: AdminBlockResponse;
+  pluginAdmin: AdminBlockResponse;
 }
 
 type PluginAdminQueryKey = readonly [
@@ -95,7 +95,7 @@ export function usePluginAdminPage(
             body: { type: "page_load", page, query },
           }
         );
-        return response.plugin_admin;
+        return response.pluginAdmin;
       } catch (requestError) {
         throw asAdminApiError(requestError);
       }
@@ -153,7 +153,7 @@ export function usePluginAdminAction(
           body: { ...arg, page, query },
         }
       );
-      return response.plugin_admin;
+      return response.pluginAdmin;
     }
   );
 

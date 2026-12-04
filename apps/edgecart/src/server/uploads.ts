@@ -158,7 +158,7 @@ router.post(
                 upload: {
                     key,
                     url: `/api/uploads/${c.get("storeId")}/${file}`,
-                    content_type: contentType,
+                    contentType: contentType,
                     size: buffer.byteLength,
                 },
             },

@@ -19,7 +19,7 @@ interface CustomerListResponse {
 }
 
 interface GroupListResponse {
-  customer_groups: CustomerGroupDTO[];
+  customerGroups: CustomerGroupDTO[];
 }
 
 function CustomersPage() {
@@ -73,8 +73,8 @@ function CustomersPage() {
       await request!("/customers", {
         body: {
           email: email.trim(),
-          ...(firstName.trim() ? { first_name: firstName.trim() } : {}),
-          ...(lastName.trim() ? { last_name: lastName.trim() } : {}),
+          ...(firstName.trim() ? { firstName: firstName.trim() } : {}),
+          ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
         },
       });
       setEmail("");
@@ -210,7 +210,7 @@ function CustomersPage() {
                   {customerData.customers.map((customer) => (
                     <tr key={customer.id}>
                       <td className="px-3 py-2 font-medium">
-                        {[customer.first_name, customer.last_name]
+                        {[customer.firstName, customer.lastName]
                           .filter(Boolean)
                           .join(" ") || "—"}
                       </td>
@@ -218,7 +218,7 @@ function CustomersPage() {
                         {customer.email ?? "—"}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">
-                        {customer.has_account ? "Yes" : "No"}
+                        {customer.hasAccount ? "Yes" : "No"}
                       </td>
                       <td className="px-3 py-2 text-right">
                         <button
@@ -258,12 +258,12 @@ function CustomersPage() {
             </button>
           </form>
           <div className="divide-y rounded-md border">
-            {(groupData?.customer_groups ?? []).length === 0 ? (
+            {(groupData?.customerGroups ?? []).length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">
                 No groups yet.
               </p>
             ) : (
-              groupData?.customer_groups.map((group) => (
+              groupData?.customerGroups.map((group) => (
                 <div
                   key={group.id}
                   className="flex items-center justify-between px-3 py-2 text-sm"

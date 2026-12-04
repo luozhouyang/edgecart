@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_storefront/categories/$handle")({
 function CategoryPage() {
   const { handle } = Route.useParams();
   const { config, api, locale } = useStorefront();
-  const regionId = config.default_region?.id;
+  const regionId = config.defaultRegion?.id;
 
   const { data: categoryData } = useSWR(
     ["storefront-categories", locale],
@@ -28,8 +28,8 @@ function CategoryPage() {
       api.products.list({
         limit: 48,
         offset: 0,
-        region_id: regionId,
-        category_id: category!.id,
+        regionId: regionId,
+        categoryId: category!.id,
       }),
     { revalidateOnFocus: false }
   );

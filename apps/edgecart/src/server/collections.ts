@@ -26,7 +26,7 @@ router.get(
             params,
             {
                 handle: c.req.query("handle") || undefined,
-                externalId: c.req.query("external_id") || undefined,
+                externalId: c.req.query("externalId") || undefined,
             }
         );
 

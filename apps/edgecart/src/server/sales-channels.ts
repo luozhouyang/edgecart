@@ -28,7 +28,7 @@ router.get(
 
         return c.json(
             listResponse(
-                "sales_channels",
+                "salesChannels",
                 result.salesChannels,
                 result.count,
                 params
@@ -48,7 +48,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("sales_channel", channel), 201);
+        return c.json(entityResponse("salesChannel", channel), 201);
     }
 );
 

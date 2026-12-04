@@ -23,10 +23,10 @@ function variantPrice(
   currencyCode: string
 ): number | null {
   return (
-    variant.calculated_price?.calculated_amount ??
+    variant.calculatedPrice?.calculatedAmount ??
     variant.prices.find(
       (price) =>
-        price.currency_code.toUpperCase() === currencyCode.toUpperCase()
+        price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
     )?.amount ??
     null
   );
@@ -44,7 +44,7 @@ function ProductDetailPage() {
   const [added, setAdded] = useState(false);
   const [error, setError] = useState("");
 
-  const regionId = config.default_region?.id;
+  const regionId = config.defaultRegion?.id;
 
   const { data, error: loadError, isLoading } = useSWR(
     ["storefront-product", handle, regionId, locale],
@@ -52,14 +52,14 @@ function ProductDetailPage() {
       api.products.list({
         handle,
         limit: 1,
-        region_id: regionId,
+        regionId: regionId,
       }),
     { revalidateOnFocus: false }
   );
 
   const product: ProductDTO | null = data?.products[0] ?? null;
   const variants = useMemo(
-    () => (product?.variants ?? []).filter((variant) => variant.deleted_at === null),
+    () => (product?.variants ?? []).filter((variant) => variant.deletedAt === null),
     [product]
   );
   const selectedVariant =

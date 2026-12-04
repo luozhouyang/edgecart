@@ -24,8 +24,8 @@ export function useAdminOrders(query: OrderListQuery) {
       }
       return api.orders.list({
         status: query.status,
-        payment_status: query.paymentStatus,
-        fulfillment_status: query.fulfillmentStatus,
+        paymentStatus: query.paymentStatus,
+        fulfillmentStatus: query.fulfillmentStatus,
         limit: query.limit,
         offset: query.offset,
       });
@@ -86,7 +86,7 @@ export function useOrderPaymentCollection(order: OrderDTO | null) {
         throw new Error("Select an order before loading its payment");
       }
       return api.paymentCollections.list({
-        order_id: order.id,
+        orderId: order.id,
         limit: 1,
       });
     },
@@ -94,7 +94,7 @@ export function useOrderPaymentCollection(order: OrderDTO | null) {
   );
 
   return {
-    collection: data?.payment_collections[0] ?? null,
+    collection: data?.paymentCollections[0] ?? null,
     error,
     isLoading,
     mutate,

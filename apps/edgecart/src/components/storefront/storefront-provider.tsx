@@ -64,7 +64,7 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
 
   // Resolve synchronously from config so the first catalog request already
   // carries the locale: no effect-driven second render (and refetch).
-  const supportedLocales = data?.supported_locales ?? [];
+  const supportedLocales = data?.supportedLocales ?? [];
   const locale =
     localeChoice && supportedLocales.includes(localeChoice)
       ? localeChoice
@@ -81,16 +81,16 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
   }
 
   const value = useMemo<StorefrontContextValue | null>(() => {
-    if (!data || !data.publishable_key) {
+    if (!data || !data.publishableKey) {
       return null;
     }
     const headers = locale ? { "x-medusa-locale": locale } : undefined;
     const api = createStorefrontApi({
-      publishableKey: data.publishable_key,
+      publishableKey: data.publishableKey,
       headers,
     });
     const request = createStorefrontRequest({
-      publishableKey: data.publishable_key,
+      publishableKey: data.publishableKey,
       headers,
     });
     return {
@@ -98,8 +98,8 @@ export function StorefrontProvider({ children }: { children: ReactNode }) {
       api,
       request,
       currencyCode:
-        data.default_region?.currency_code ??
-        data.default_currency_code ??
+        data.defaultRegion?.currencyCode ??
+        data.defaultCurrencyCode ??
         "usd",
       locale,
       setLocale,

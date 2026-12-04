@@ -109,9 +109,9 @@ function CartPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate font-medium">{item.title}</p>
-                      {item.variant_title && (
+                      {item.variantTitle && (
                         <p className="text-sm text-muted-foreground">
-                          {item.variant_title}
+                          {item.variantTitle}
                         </p>
                       )}
                     </div>
@@ -219,24 +219,24 @@ function CartPage() {
         <dl className="space-y-2 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{formatMoney(cart.item_subtotal, currencyCode)}</dd>
+            <dd>{formatMoney(cart.itemSubtotal, currencyCode)}</dd>
           </div>
-          {cart.discount_total > 0 && (
+          {cart.discountTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{formatMoney(cart.discount_total, currencyCode)}</dd>
+              <dd>−{formatMoney(cart.discountTotal, currencyCode)}</dd>
             </div>
           )}
-          {cart.shipping_total > 0 && (
+          {cart.shippingTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{formatMoney(cart.shipping_total, currencyCode)}</dd>
+              <dd>{formatMoney(cart.shippingTotal, currencyCode)}</dd>
             </div>
           )}
-          {cart.tax_total > 0 && (
+          {cart.taxTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Tax</dt>
-              <dd>{formatMoney(cart.tax_total, currencyCode)}</dd>
+              <dd>{formatMoney(cart.taxTotal, currencyCode)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">

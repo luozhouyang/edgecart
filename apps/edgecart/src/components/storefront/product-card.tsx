@@ -17,10 +17,10 @@ export function productPrice(
   const amounts = product.variants
     .map(
       (variant) =>
-        variant.calculated_price?.calculated_amount ??
+        variant.calculatedPrice?.calculatedAmount ??
         variant.prices.find(
           (price) =>
-            price.currency_code.toUpperCase() === currencyCode.toUpperCase()
+            price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
         )?.amount
     )
     .filter((amount): amount is number => typeof amount === "number");

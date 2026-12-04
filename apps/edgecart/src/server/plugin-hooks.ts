@@ -19,21 +19,21 @@ import { pluginKernel } from "@/server/bindings";
 function cartHookPayload(cart: CartDTO): CartHookPayload {
     return {
         cart_id: cart.id,
-        customer_id: cart.customer_id,
-        currency_code: cart.currency_code,
+        customer_id: cart.customerId,
+        currency_code: cart.currencyCode,
         items: cart.items.map((item) => ({
             id: item.id,
-            product_id: item.product_id,
-            variant_id: item.variant_id,
+            product_id: item.productId,
+            variant_id: item.variantId,
             quantity: item.quantity,
-            unit_price: item.unit_price,
+            unit_price: item.unitPrice,
             subtotal: item.subtotal,
             total: item.total,
-            is_discountable: item.is_discountable,
+            is_discountable: item.isDiscountable,
         })),
-        shipping_methods: cart.shipping_methods.map((method) => ({
+        shipping_methods: cart.shippingMethods.map((method) => ({
             id: method.id,
-            shipping_option_id: method.shipping_option_id,
+            shipping_option_id: method.shippingOptionId,
             amount: method.amount,
         })),
         subtotal: cart.subtotal,
@@ -160,7 +160,7 @@ export async function applyPluginCartHooks(
     }
     const context: PluginHookContextInput = {
         requestId: input.requestId ?? crypto.randomUUID(),
-        currency: cart.currency_code,
+        currency: cart.currencyCode,
         ...(input.actor ? { actor: input.actor } : {}),
     };
     try {
@@ -205,7 +205,7 @@ export async function validatePluginCheckout(
         payload: cartHookPayload(input.cart),
         context: {
             requestId: input.requestId ?? crypto.randomUUID(),
-            currency: input.cart.currency_code,
+            currency: input.cart.currencyCode,
             ...(input.actor ? { actor: input.actor } : {}),
         },
     });

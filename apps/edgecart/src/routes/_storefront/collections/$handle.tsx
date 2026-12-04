@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_storefront/collections/$handle")({
 function CollectionPage() {
   const { handle } = Route.useParams();
   const { config, api, locale } = useStorefront();
-  const regionId = config.default_region?.id;
+  const regionId = config.defaultRegion?.id;
 
   const { data: collectionData } = useSWR(
     ["storefront-collections", locale],
@@ -31,8 +31,8 @@ function CollectionPage() {
       api.products.list({
         limit: 48,
         offset: 0,
-        region_id: regionId,
-        collection_id: collection!.id,
+        regionId: regionId,
+        collectionId: collection!.id,
       }),
     { revalidateOnFocus: false }
   );

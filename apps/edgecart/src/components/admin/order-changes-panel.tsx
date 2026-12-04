@@ -16,7 +16,7 @@ interface ExchangesResponse {
   exchanges: OrderExchangeDTO[];
 }
 interface ChangesResponse {
-  order_changes: OrderChangeDTO[];
+  orderChanges: OrderChangeDTO[];
 }
 
 /**
@@ -65,7 +65,7 @@ export function OrderChangesPanel({
   const claims = claimData?.claims ?? [];
   const exchanges = exchangeData?.exchanges ?? [];
   const changeStatus = new Map(
-    (changeData?.order_changes ?? []).map((change) => [
+    (changeData?.orderChanges ?? []).map((change) => [
       change.id,
       change.status,
     ])
@@ -253,14 +253,14 @@ export function OrderChangesPanel({
                   <p className="text-xs text-muted-foreground">
                     {entry.items.length} line
                     {entry.items.length === 1 ? "" : "s"} · refunded{" "}
-                    {formatMoney(entry.refund_amount, order.currency_code)}
+                    {formatMoney(entry.refundAmount, order.currencyCode)}
                   </p>
                 </div>
-                {entry.order_change_id &&
-                  changeStatus.get(entry.order_change_id) === "requested" && (
+                {entry.orderChangeId &&
+                  changeStatus.get(entry.orderChangeId) === "requested" && (
                     <button
                       type="button"
-                      onClick={() => void confirmChange(entry.order_change_id)}
+                      onClick={() => void confirmChange(entry.orderChangeId)}
                       disabled={busy !== null}
                       className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
                     >
@@ -268,11 +268,11 @@ export function OrderChangesPanel({
                     </button>
                   )}
               </div>
-              {entry.order_change_id &&
-                changeStatus.get(entry.order_change_id) === "confirmed" &&
+              {entry.orderChangeId &&
+                changeStatus.get(entry.orderChangeId) === "confirmed" &&
                 entry.status !== "canceled" &&
                 entry.items.some(
-                  (item) => item.quantity - item.received_quantity > 0
+                  (item) => item.quantity - item.receivedQuantity > 0
                 ) && (
                 <button
                   type="button"
@@ -283,11 +283,11 @@ export function OrderChangesPanel({
                       entry.items
                         .filter(
                           (item) =>
-                            item.quantity - item.received_quantity > 0
+                            item.quantity - item.receivedQuantity > 0
                         )
                         .map((item) => ({
                           id: item.id,
-                          quantity: item.quantity - item.received_quantity,
+                          quantity: item.quantity - item.receivedQuantity,
                         }))
                     )
                   }
@@ -341,25 +341,25 @@ export function OrderChangesPanel({
                   </p>
                   <p className="text-xs text-muted-foreground">
                     refunded{" "}
-                    {formatMoney(entry.refund_amount, order.currency_code)}
+                    {formatMoney(entry.refundAmount, order.currencyCode)}
                   </p>
                 </div>
-                {entry.order_change_id &&
-                  changeStatus.get(entry.order_change_id) === "requested" && (
+                {entry.orderChangeId &&
+                  changeStatus.get(entry.orderChangeId) === "requested" && (
                     <button
                       type="button"
-                      onClick={() => void confirmChange(entry.order_change_id)}
+                      onClick={() => void confirmChange(entry.orderChangeId)}
                       disabled={busy !== null}
                       className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
                     >
                       Confirm
                     </button>
                   )}
-                {entry.order_change_id &&
-                  changeStatus.get(entry.order_change_id) === "confirmed" &&
+                {entry.orderChangeId &&
+                  changeStatus.get(entry.orderChangeId) === "confirmed" &&
                   entry.status !== "canceled" &&
                   entry.items.some(
-                    (item) => item.quantity - item.received_quantity > 0
+                    (item) => item.quantity - item.receivedQuantity > 0
                   ) && (
                   <button
                     type="button"
@@ -370,12 +370,12 @@ export function OrderChangesPanel({
                         entry.items
                           .filter(
                             (item) =>
-                              item.quantity - item.received_quantity > 0
+                              item.quantity - item.receivedQuantity > 0
                           )
                           .map((item) => ({
                             id: item.id,
                             quantity:
-                              item.quantity - item.received_quantity,
+                              item.quantity - item.receivedQuantity,
                           }))
                       )
                     }
@@ -400,7 +400,7 @@ export function OrderChangesPanel({
             <div key={entry.id} className="flex justify-between rounded-md border p-2">
               <span>{entry.status.replaceAll("_", " ")}</span>
               <span className="text-xs text-muted-foreground">
-                refunded {formatMoney(entry.refund_amount, order.currency_code)}
+                refunded {formatMoney(entry.refundAmount, order.currencyCode)}
               </span>
             </div>
           ))}

@@ -15,16 +15,16 @@ import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
 
 export interface PluginCatalogResponse {
-  plugin_releases: PluginReleaseRpc[];
-  plugin_installations: PluginInstallationRpc[];
+  pluginReleases: PluginReleaseRpc[];
+  pluginInstallations: PluginInstallationRpc[];
 }
 
 export interface PluginInvocationsResponse {
-  plugin_invocations: PluginInvocationDTO[];
+  pluginInvocations: PluginInvocationDTO[];
 }
 
 interface PluginInstallationResponse {
-  plugin_installation: PluginInstallationRpc;
+  pluginInstallation: PluginInstallationRpc;
 }
 
 const CATALOG_KEY = "admin-plugins";
@@ -91,8 +91,8 @@ export function usePluginCatalog() {
   );
 
   return {
-    releases: data?.plugin_releases ?? [],
-    installations: data?.plugin_installations ?? [],
+    releases: data?.pluginReleases ?? [],
+    installations: data?.pluginInstallations ?? [],
     error,
     isLoading,
     mutate,
@@ -126,7 +126,7 @@ export function usePluginInvocations(
   );
 
   return {
-    invocations: data?.plugin_invocations ?? [],
+    invocations: data?.pluginInvocations ?? [],
     error,
     isLoading,
     mutate,
@@ -169,13 +169,13 @@ export function useInstallPlugin() {
         {
           method: "POST",
           body: {
-            release_id: arg.releaseId,
-            trust_hash: arg.trustHash,
-            granted_capabilities: arg.grantedCapabilities,
+            releaseId: arg.releaseId,
+            trustHash: arg.trustHash,
+            grantedCapabilities: arg.grantedCapabilities,
           },
         }
       );
-      return response.plugin_installation;
+      return response.pluginInstallation;
     },
     {
       onSuccess: () => revalidateCatalog(),
@@ -213,7 +213,7 @@ export function useSetPluginEnabled() {
         `/plugins/installs/${encodeURIComponent(arg.installationId)}/${action}`,
         { method: "POST" }
       );
-      return response.plugin_installation;
+      return response.pluginInstallation;
     },
     {
       onSuccess: () => revalidateCatalog(),
@@ -250,7 +250,7 @@ export function useUpdatePluginSettings() {
         `/plugins/installs/${encodeURIComponent(arg.installationId)}`,
         { method: "PATCH", body: { settings: arg.settings } }
       );
-      return response.plugin_installation;
+      return response.pluginInstallation;
     },
     {
       onSuccess: () => revalidateCatalog(),
@@ -282,7 +282,7 @@ export function useUninstallPlugin() {
         `/plugins/installs/${encodeURIComponent(installationId)}`,
         { method: "DELETE" }
       );
-      return response.plugin_installation;
+      return response.pluginInstallation;
     },
     {
       onSuccess: () => revalidateCatalog(),
@@ -322,13 +322,13 @@ export function pluginInstallBlockReason(
   release: PluginReleaseRpc,
   manifest: PluginManifest | null
 ): string | null {
-  if (release.yanked_at) {
+  if (release.yankedAt) {
     return "This release has been yanked and can no longer be installed.";
   }
-  if (release.review_status === "rejected") {
+  if (release.reviewStatus === "rejected") {
     return "This release was rejected in review.";
   }
-  if (release.review_status === "pending") {
+  if (release.reviewStatus === "pending") {
     return "This release is awaiting review.";
   }
   if (!manifest) {

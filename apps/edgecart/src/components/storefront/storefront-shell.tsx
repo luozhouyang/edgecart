@@ -10,7 +10,7 @@ import { ShoppingBag, Store, UserRound } from "lucide-react";
 export function StorefrontShell() {
   const { config, locale, setLocale } = useStorefront();
   const { cart } = useStorefrontCart();
-  const locales = config.supported_locales ?? [];
+  const locales = config.supportedLocales ?? [];
   const itemCount =
     cart?.items.reduce((total, item) => total + item.quantity, 0) ?? 0;
 
@@ -19,9 +19,9 @@ export function StorefrontShell() {
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4">
           <Link to="/" className="flex items-center gap-2 font-semibold">
-            {config.store.logo_url ? (
+            {config.store.logoUrl ? (
               <img
-                src={config.store.logo_url}
+                src={config.store.logoUrl}
                 alt=""
                 className="h-7 w-7 rounded-md object-cover"
               />

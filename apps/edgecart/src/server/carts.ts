@@ -223,7 +223,7 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                 // Carts started as a guest (or before sign-in) are claimed by
                 // the signed-in buyer at completion. Never move a cart that
                 // already belongs to another customer.
-                if (customerId && !prepared.customer_id) {
+                if (customerId && !prepared.customerId) {
                     prepared = await setCartCustomer(
                         c.get("db"),
                         storeId,

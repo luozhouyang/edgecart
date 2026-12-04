@@ -37,7 +37,7 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             params,
-            { hasAccount: readHasAccount(c.req.query("has_account")) }
+            { hasAccount: readHasAccount(c.req.query("hasAccount")) }
         );
 
         return c.json(

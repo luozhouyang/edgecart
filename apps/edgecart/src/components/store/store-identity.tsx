@@ -23,9 +23,9 @@ export function StoreIdentity({ className }: { className?: string }) {
         className
       )}
     >
-      {currentStore.logo_url ? (
+      {currentStore.logoUrl ? (
         <img
-          src={currentStore.logo_url}
+          src={currentStore.logoUrl}
           alt=""
           className="h-9 w-9 shrink-0 rounded-md border object-cover"
         />

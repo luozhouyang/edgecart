@@ -92,30 +92,30 @@ function validateOutboxMessage(
   }
 
   const id = nonEmptyString(body.id);
-  const eventType = nonEmptyString(body.event_type);
-  const storeId = nonEmptyString(body.store_id);
+  const eventType = nonEmptyString(body.eventType);
+  const storeId = nonEmptyString(body.storeId);
   if (!id || !eventType || !storeId) {
     return null;
   }
 
   const createdAt =
-    nonEmptyString(body.created_at) ?? new Date().toISOString();
+    nonEmptyString(body.createdAt) ?? new Date().toISOString();
 
   return {
     id,
-    event_type: eventType,
-    store_id: storeId,
-    aggregate_type: nonEmptyString(body.aggregate_type) ?? "",
-    aggregate_id: nonEmptyString(body.aggregate_id) ?? "",
+    eventType: eventType,
+    storeId: storeId,
+    aggregateType: nonEmptyString(body.aggregateType) ?? "",
+    aggregateId: nonEmptyString(body.aggregateId) ?? "",
     payload: isRecord(body.payload) ? body.payload : {},
     status: nonEmptyString(body.status) ?? "processed",
     attempts: typeof body.attempts === "number" ? body.attempts : 0,
-    available_at: nonEmptyString(body.available_at) ?? createdAt,
-    processed_at: nonEmptyString(body.processed_at),
+    availableAt: nonEmptyString(body.availableAt) ?? createdAt,
+    processedAt: nonEmptyString(body.processedAt),
     error: nonEmptyString(body.error),
     metadata: isRecord(body.metadata) ? body.metadata : {},
-    created_at: createdAt,
-    updated_at: nonEmptyString(body.updated_at) ?? createdAt,
+    createdAt: createdAt,
+    updatedAt: nonEmptyString(body.updatedAt) ?? createdAt,
   };
 }
 
@@ -172,11 +172,11 @@ export default {
         event: "outbox.drain",
         stores: result.stores,
         drained: result.drained,
-        webhook_deliveries: webhookDeliveries,
+        webhookDeliveries: webhookDeliveries,
         email_deliveries: emailDeliveries,
         plugin_deliveries: pluginDeliveries,
-        error_count: result.errorCount,
-        failed_store_ids: failedStoreIds,
+        errorCount: result.errorCount,
+        failedStoreIds: failedStoreIds,
       })
     );
 
@@ -420,7 +420,7 @@ export default {
         console.error(
           JSON.stringify({
             event: "outbox.queue.invalid",
-            message_id: message.id,
+            messageId: message.id,
           })
         );
         malformedMessageId ??= message.id;
@@ -430,11 +430,11 @@ export default {
       console.log(
         JSON.stringify({
           event: "outbox.queue.delivered",
-          event_id: event.id,
-          event_type: event.event_type,
-          store_id: event.store_id,
-          aggregate_type: event.aggregate_type,
-          aggregate_id: event.aggregate_id,
+          eventId: event.id,
+          eventType: event.eventType,
+          storeId: event.storeId,
+          aggregateType: event.aggregateType,
+          aggregateId: event.aggregateId,
           attempts: event.attempts,
         })
       );
@@ -516,12 +516,12 @@ export async function deliverOrderConfirmationEmail(
   let guestToken: string | null;
   try {
     [order, store, guestToken] = await Promise.all([
-      getOrderById(db, delivery.store_id, delivery.order_id),
-      getStoreById(db, delivery.store_id),
+      getOrderById(db, delivery.storeId, delivery.orderId),
+      getStoreById(db, delivery.storeId),
       getOrderGuestTokenForStore(
         db,
-        delivery.store_id,
-        delivery.order_id
+        delivery.storeId,
+        delivery.orderId
       ),
     ]);
   } catch (error) {
@@ -535,7 +535,7 @@ export async function deliverOrderConfirmationEmail(
     throw error;
   }
 
-  if (order.no_notification === true) {
+  if (order.noNotification === true) {
     return {
       ok: false,
       permanent: true,
@@ -545,7 +545,7 @@ export async function deliverOrderConfirmationEmail(
 
   const message = renderOrderConfirmationEmail({
     storeName: store.name,
-    orderNumber: String(order.display_id),
+    orderNumber: String(order.displayId),
     orderUrl: buildOrderUrl(env, store, order, guestToken),
     order,
   });

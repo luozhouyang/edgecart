@@ -17,9 +17,9 @@ router.get(
         const regions = await listTaxRegionsForStore(
             c.get("db"),
             c.get("storeId")!,
-            { countryCode: c.req.query("country_code") || undefined }
+            { countryCode: c.req.query("countryCode") || undefined }
         );
-        return c.json({ tax_regions: regions });
+        return c.json({ taxRegions: regions });
     }
 );
 
@@ -34,7 +34,7 @@ router.post(
             await readJsonWithSchema(c, createTaxRegionSchema),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("tax_region", region), 201);
+        return c.json(entityResponse("taxRegion", region), 201);
     }
 );
 
@@ -48,7 +48,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("tax_region", region));
+        return c.json(entityResponse("taxRegion", region));
     }
 );
 
@@ -71,9 +71,9 @@ router.get(
         const rates = await listTaxRatesForStore(
             c.get("db"),
             c.get("storeId")!,
-            { taxRegionId: c.req.query("tax_region_id") || undefined }
+            { taxRegionId: c.req.query("taxRegionId") || undefined }
         );
-        return c.json({ tax_rates: rates });
+        return c.json({ taxRates: rates });
     }
 );
 
@@ -88,7 +88,7 @@ router.post(
             await readJsonWithSchema(c, createTaxRateSchema),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("tax_rate", rate), 201);
+        return c.json(entityResponse("taxRate", rate), 201);
     }
 );
 
@@ -102,7 +102,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("tax_rate", rate));
+        return c.json(entityResponse("taxRate", rate));
     }
 );
 
@@ -125,9 +125,9 @@ router.get(
         const rules = await listTaxRateRulesForStore(
             c.get("db"),
             c.get("storeId")!,
-            { taxRateId: c.req.query("tax_rate_id") || undefined }
+            { taxRateId: c.req.query("taxRateId") || undefined }
         );
-        return c.json({ tax_rate_rules: rules });
+        return c.json({ taxRateRules: rules });
     }
 );
 
@@ -142,7 +142,7 @@ router.post(
             await readJsonWithSchema(c, createTaxRateRuleSchema),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("tax_rate_rule", rule), 201);
+        return c.json(entityResponse("taxRateRule", rule), 201);
     }
 );
 

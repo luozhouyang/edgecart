@@ -13,8 +13,8 @@ import type { PluginSettings } from "@edgecart/contract";
  */
 
 export interface StorefrontPluginUi {
-  install_id: string;
-  plugin_id: string;
+  installId: string;
+  pluginId: string;
   version: string;
   slots: Partial<Record<PluginStorefrontSlot, Block[]>>;
 }

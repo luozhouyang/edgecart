@@ -166,23 +166,23 @@ function OrdersPage() {
                       params={{ id: order.id }}
                       className="font-medium underline-offset-4 hover:underline"
                     >
-                      #{order.display_id}
+                      #{order.displayId}
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {new Date(order.created_at).toLocaleString()}
+                    {new Date(order.createdAt).toLocaleString()}
                   </td>
                   <td className="px-4 py-3">
                     {order.email ?? "Guest"}
                   </td>
                   <td className="px-4 py-3">
-                    <StatusBadge value={order.payment_status} />
+                    <StatusBadge value={order.paymentStatus} />
                   </td>
                   <td className="px-4 py-3">
-                    <StatusBadge value={order.fulfillment_status} />
+                    <StatusBadge value={order.fulfillmentStatus} />
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {formatMoney(order.total, order.currency_code)}
+                    {formatMoney(order.total, order.currencyCode)}
                   </td>
                 </tr>
               ))}

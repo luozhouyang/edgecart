@@ -19,7 +19,7 @@ router.get(
             c.get("db"),
             c.get("storeId")!
         );
-        return c.json({ fulfillment_sets: sets });
+        return c.json({ fulfillmentSets: sets });
     }
 );
 
@@ -33,7 +33,7 @@ router.post(
             c.get("storeId")!,
             await readJsonWithSchema(c, createFulfillmentSetSchema)
         );
-        return c.json(entityResponse("fulfillment_set", set), 201);
+        return c.json(entityResponse("fulfillmentSet", set), 201);
     }
 );
 
@@ -47,7 +47,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("fulfillment_set", set));
+        return c.json(entityResponse("fulfillmentSet", set));
     }
 );
 
@@ -59,9 +59,9 @@ router.get(
         const zones = await listServiceZonesForStore(
             c.get("db"),
             c.get("storeId")!,
-            { fulfillmentSetId: c.req.query("fulfillment_set_id") || undefined }
+            { fulfillmentSetId: c.req.query("fulfillmentSetId") || undefined }
         );
-        return c.json({ service_zones: zones });
+        return c.json({ serviceZones: zones });
     }
 );
 
@@ -75,7 +75,7 @@ router.post(
             c.get("storeId")!,
             await readJsonWithSchema(c, createServiceZoneSchema)
         );
-        return c.json(entityResponse("service_zone", zone), 201);
+        return c.json(entityResponse("serviceZone", zone), 201);
     }
 );
 
@@ -89,7 +89,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("service_zone", zone));
+        return c.json(entityResponse("serviceZone", zone));
     }
 );
 
@@ -102,7 +102,7 @@ router.get(
             c.get("db"),
             c.get("storeId")!
         );
-        return c.json({ shipping_profiles: profiles });
+        return c.json({ shippingProfiles: profiles });
     }
 );
 
@@ -116,7 +116,7 @@ router.post(
             c.get("storeId")!,
             await readJsonWithSchema(c, createShippingProfileSchema)
         );
-        return c.json(entityResponse("shipping_profile", profile), 201);
+        return c.json(entityResponse("shippingProfile", profile), 201);
     }
 );
 
@@ -130,7 +130,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("shipping_profile", profile));
+        return c.json(entityResponse("shippingProfile", profile));
     }
 );
 
@@ -143,7 +143,7 @@ router.get(
             c.get("db"),
             c.get("storeId")!
         );
-        return c.json({ shipping_option_types: types });
+        return c.json({ shippingOptionTypes: types });
     }
 );
 
@@ -157,7 +157,7 @@ router.post(
             c.get("storeId")!,
             await readJsonWithSchema(c, createShippingOptionTypeSchema)
         );
-        return c.json(entityResponse("shipping_option_type", type), 201);
+        return c.json(entityResponse("shippingOptionType", type), 201);
     }
 );
 
@@ -178,16 +178,16 @@ router.get(
             params,
             {
                 serviceZoneId:
-                    c.req.query("service_zone_id") || undefined,
+                    c.req.query("serviceZoneId") || undefined,
                 shippingProfileId:
-                    c.req.query("shipping_profile_id") || undefined,
-                providerId: c.req.query("provider_id") || undefined,
+                    c.req.query("shippingProfileId") || undefined,
+                providerId: c.req.query("providerId") || undefined,
             }
         );
 
         return c.json(
             listResponse(
-                "shipping_options",
+                "shippingOptions",
                 result.shippingOptions,
                 result.count,
                 params
@@ -206,7 +206,7 @@ router.post(
             c.get("storeId")!,
             await readJsonWithSchema(c, createShippingOptionSchema)
         );
-        return c.json(entityResponse("shipping_option", option), 201);
+        return c.json(entityResponse("shippingOption", option), 201);
     }
 );
 
@@ -220,7 +220,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("shipping_option", option));
+        return c.json(entityResponse("shippingOption", option));
     }
 );
 
@@ -235,7 +235,7 @@ router.post(
             c.req.param("id"),
             await readJsonWithSchema(c, updateShippingOptionSchema)
         );
-        return c.json(entityResponse("shipping_option", option));
+        return c.json(entityResponse("shippingOption", option));
     }
 );
 
@@ -262,13 +262,13 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             {
-                cartId: c.req.query("cart_id") || undefined,
-                countryCode: c.req.query("country_code") || undefined,
-                currencyCode: c.req.query("currency_code") || undefined,
-                regionId: c.req.query("region_id") || undefined,
+                cartId: c.req.query("cartId") || undefined,
+                countryCode: c.req.query("countryCode") || undefined,
+                currencyCode: c.req.query("currencyCode") || undefined,
+                regionId: c.req.query("regionId") || undefined,
             }
         );
-        return c.json({ shipping_options: options });
+        return c.json({ shippingOptions: options });
     }
 );
 

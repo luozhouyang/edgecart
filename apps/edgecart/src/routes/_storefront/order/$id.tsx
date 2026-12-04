@@ -21,8 +21,8 @@ export const Route = createFileRoute("/_storefront/order/$id")({
 });
 
 function statusLabel(order: OrderDTO): string {
-  if (order.canceled_at) return "Canceled";
-  switch (order.fulfillment_status) {
+  if (order.canceledAt) return "Canceled";
+  switch (order.fulfillmentStatus) {
     case "delivered":
       return "Delivered";
     case "shipped":
@@ -39,7 +39,7 @@ function statusLabel(order: OrderDTO): string {
 }
 
 function paymentLabel(order: OrderDTO): string {
-  switch (order.payment_status) {
+  switch (order.paymentStatus) {
     case "captured":
       return "Paid";
     case "partially_captured":
@@ -104,8 +104,8 @@ function OrderPage() {
   const order = data;
   // Amounts are formatted in the order currency, not the storefront's
   // current default, so a later region change does not relabel old orders.
-  const currencyCode = order.currency_code;
-  const address = order.shipping_address;
+  const currencyCode = order.currencyCode;
+  const address = order.shippingAddress;
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
@@ -113,7 +113,7 @@ function OrderPage() {
         <CheckCircle2 className="mt-1 h-8 w-8 shrink-0 text-emerald-600" />
         <div>
           <h1 className="text-xl font-semibold">
-            Thank you — order #{order.display_id}
+            Thank you — order #{order.displayId}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {paymentLabel(order)}.
@@ -140,7 +140,7 @@ function OrderPage() {
               <span className="min-w-0">
                 <span className="block truncate font-medium">{item.title}</span>
                 <span className="text-muted-foreground">
-                  {item.variant_title ? `${item.variant_title} · ` : ""}×{" "}
+                  {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
                   {item.quantity}
                 </span>
               </span>
@@ -151,24 +151,24 @@ function OrderPage() {
         <dl className="space-y-2 border-t px-5 py-4 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{formatMoney(order.item_subtotal, currencyCode)}</dd>
+            <dd>{formatMoney(order.itemSubtotal, currencyCode)}</dd>
           </div>
-          {order.discount_total > 0 && (
+          {order.discountTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{formatMoney(order.discount_total, currencyCode)}</dd>
+              <dd>−{formatMoney(order.discountTotal, currencyCode)}</dd>
             </div>
           )}
-          {order.shipping_total > 0 && (
+          {order.shippingTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{formatMoney(order.shipping_total, currencyCode)}</dd>
+              <dd>{formatMoney(order.shippingTotal, currencyCode)}</dd>
             </div>
           )}
-          {order.tax_total > 0 && (
+          {order.taxTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Tax</dt>
-              <dd>{formatMoney(order.tax_total, currencyCode)}</dd>
+              <dd>{formatMoney(order.taxTotal, currencyCode)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">
@@ -182,19 +182,19 @@ function OrderPage() {
         <section className="rounded-xl border p-5 text-sm">
           <h2 className="mb-2 font-semibold">Shipping to</h2>
           <p className="text-muted-foreground">
-            {[address.first_name, address.last_name]
+            {[address.firstName, address.lastName]
               .filter(Boolean)
               .join(" ")}
             {address.company ? `, ${address.company}` : ""}
             <br />
-            {address.address_1}
-            {address.address_2 ? `, ${address.address_2}` : ""}
+            {address.address1}
+            {address.address2 ? `, ${address.address2}` : ""}
             <br />
-            {[address.city, address.province, address.postal_code]
+            {[address.city, address.province, address.postalCode]
               .filter(Boolean)
               .join(", ")}
             <br />
-            {address.country_code}
+            {address.countryCode}
           </p>
         </section>
       )}

@@ -116,8 +116,8 @@ router.get(
             if (Object.keys(slots).length === 0) continue;
 
             entries.push({
-                install_id: installation.installation.id,
-                plugin_id: installation.installation.pluginId,
+                installId: installation.installation.id,
+                pluginId: installation.installation.pluginId,
                 version: installation.installation.version,
                 slots,
             });

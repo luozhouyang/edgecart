@@ -47,21 +47,21 @@ router.get(
             {
                 status: readStatusFilter(c.req.query("status")),
                 handle: c.req.query("handle") || undefined,
-                typeId: c.req.query("type_id") || undefined,
-                collectionId: c.req.query("collection_id") || undefined,
-                externalId: c.req.query("external_id") || undefined,
+                typeId: c.req.query("typeId") || undefined,
+                collectionId: c.req.query("collectionId") || undefined,
+                externalId: c.req.query("externalId") || undefined,
                 extra: buildFilterConditions(
                     new URL(c.req.url).searchParams,
                     {
                         status: { column: productTable.status },
                         handle: { column: productTable.handle },
                         title: { column: productTable.title },
-                        external_id: { column: productTable.externalId },
-                        created_at: {
+                        externalId: { column: productTable.externalId },
+                        createdAt: {
                             column: productTable.createdAt,
                             type: "date",
                         },
-                        updated_at: {
+                        updatedAt: {
                             column: productTable.updatedAt,
                             type: "date",
                         },

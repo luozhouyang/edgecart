@@ -37,13 +37,13 @@ export interface CreatePublisherInput {
   name: string;
   email?: string;
   homepage?: string;
-  public_key: string;
+  publicKey: string;
 }
 
 export interface UpgradeInstallInput {
-  release_id: string;
-  trust_hash: string;
-  granted_capabilities: string[];
+  releaseId: string;
+  trustHash: string;
+  grantedCapabilities: string[];
 }
 
 function currentPeriod(): string {
@@ -78,8 +78,8 @@ export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
   const search = new URLSearchParams();
   search.set("limit", String(query.limit ?? 50));
   search.set("offset", String(query.offset ?? 0));
-  if (query.reviewStatus) search.set("review_status", query.reviewStatus);
-  if (query.pluginId) search.set("plugin_id", query.pluginId);
+  if (query.reviewStatus) search.set("reviewStatus", query.reviewStatus);
+  if (query.pluginId) search.set("pluginId", query.pluginId);
   const searchString = search.toString();
 
   const { data, error, isLoading, mutate } =
@@ -137,7 +137,7 @@ export function usePluginRegistryActions() {
       createPublisherKey(publisherId: string, name: string) {
         return requireRequest()<{
           key: string;
-          publisher_key: PluginPublisherKeyDTO;
+          publisherKey: PluginPublisherKeyDTO;
         }>(`/plugin-registry/publishers/${publisherId}/keys`, {
           method: "POST",
           body: { name },
@@ -150,7 +150,7 @@ export function usePluginRegistryActions() {
         );
       },
       revokePublisherKey(publisherId: string, keyId: string) {
-        return requireRequest()<{ publisher_key: PluginPublisherKeyDTO }>(
+        return requireRequest()<{ publisherKey: PluginPublisherKeyDTO }>(
           `/plugin-registry/publishers/${publisherId}/keys/${keyId}`,
           { method: "DELETE" }
         );
@@ -180,7 +180,7 @@ export function usePluginRegistryActions() {
         );
       },
       upgradeInstall(installId: string, input: UpgradeInstallInput) {
-        return requireRequest()<{ plugin_installation: PluginInstallationDTO }>(
+        return requireRequest()<{ pluginInstallation: PluginInstallationDTO }>(
           `/plugin-registry/installs/${installId}/upgrade`,
           { method: "POST", body: input }
         );

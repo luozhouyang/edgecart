@@ -17,7 +17,7 @@ function ProductListPage() {
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const regionId = config.default_region?.id;
+  const regionId = config.defaultRegion?.id;
 
   const { data, error, isLoading } = useSWR(
     ["storefront-products", regionId, page, search, locale],
@@ -25,7 +25,7 @@ function ProductListPage() {
       api.products.list({
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
-        region_id: regionId,
+        regionId: regionId,
         q: search || undefined,
       }),
     { revalidateOnFocus: false }

@@ -184,16 +184,16 @@ export function PluginSlotContent({
         const blocks = plugin.slots[slot] ?? [];
         if (blocks.length === 0) return null;
         return (
-          <PluginBlocksBoundary key={plugin.install_id}>
+          <PluginBlocksBoundary key={plugin.installId}>
             <section
               className="space-y-4"
-              data-plugin-id={plugin.plugin_id}
+              data-plugin-id={plugin.pluginId}
             >
               {blocks.map((block, index) => (
                 <BlockView
-                  key={`${plugin.install_id}:${index}`}
+                  key={`${plugin.installId}:${index}`}
                   block={block}
-                  installId={plugin.install_id}
+                  installId={plugin.installId}
                 />
               ))}
             </section>

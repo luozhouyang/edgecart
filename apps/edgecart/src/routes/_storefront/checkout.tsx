@@ -65,10 +65,10 @@ function shippingOptionAmount(
   currencyCode: string
 ): number {
   return (
-    option.calculated_price?.calculated_amount ??
+    option.calculatedPrice?.calculatedAmount ??
     option.prices.find(
       (price) =>
-        price.currency_code.toUpperCase() === currencyCode.toUpperCase()
+        price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
     )?.amount ??
     0
   );
@@ -111,8 +111,8 @@ function CheckoutPage() {
     { revalidateOnFocus: false }
   );
   const stripeKey =
-    providers?.publishable_key && isStripeKey(providers.publishable_key)
-      ? providers.publishable_key
+    providers?.publishableKey && isStripeKey(providers.publishableKey)
+      ? providers.publishableKey
       : null;
 
   // Prefill the address form from the cart once it first loads. A ref keeps
@@ -123,24 +123,24 @@ function CheckoutPage() {
     prefilled.current = true;
     setAddress({
       email: cart.email ?? "",
-      firstName: cart.shipping_address?.first_name ?? "",
-      lastName: cart.shipping_address?.last_name ?? "",
-      address1: cart.shipping_address?.address_1 ?? "",
-      address2: cart.shipping_address?.address_2 ?? "",
-      city: cart.shipping_address?.city ?? "",
-      province: cart.shipping_address?.province ?? "",
-      postalCode: cart.shipping_address?.postal_code ?? "",
-      countryCode: cart.shipping_address?.country_code ?? "",
-      phone: cart.shipping_address?.phone ?? "",
+      firstName: cart.shippingAddress?.firstName ?? "",
+      lastName: cart.shippingAddress?.lastName ?? "",
+      address1: cart.shippingAddress?.address1 ?? "",
+      address2: cart.shippingAddress?.address2 ?? "",
+      city: cart.shippingAddress?.city ?? "",
+      province: cart.shippingAddress?.province ?? "",
+      postalCode: cart.shippingAddress?.postalCode ?? "",
+      countryCode: cart.shippingAddress?.countryCode ?? "",
+      phone: cart.shippingAddress?.phone ?? "",
     });
   }, [cart]);
 
-  const regionCountries = config.default_region?.countries ?? [];
+  const regionCountries = config.defaultRegion?.countries ?? [];
 
   const loadShippingOptions = useCallback(
     async (cartIdToUse: string) => {
       const options = await api.shippingOptions.list({
-        cart_id: cartIdToUse,
+        cartId: cartIdToUse,
       });
       setShippingOptions(options);
       setSelectedOptionId((current) => {
@@ -190,7 +190,7 @@ function CheckoutPage() {
             );
           }
           if (
-            current.authorized_amount >= total ||
+            current.authorizedAmount >= total ||
             current.status === "completed"
           ) {
             authorized = true;
@@ -218,8 +218,8 @@ function CheckoutPage() {
         idempotencyKey: getCheckoutIdempotencyKey(params.cartIdToUse),
       });
 
-      if (order.guest_token) {
-        storeOrderToken(order.id, order.guest_token);
+      if (order.guestToken) {
+        storeOrderToken(order.id, order.guestToken);
       }
       clearCheckoutIdempotencyKey(params.cartIdToUse);
       clearCheckoutState(params.cartIdToUse);
@@ -261,23 +261,23 @@ function CheckoutPage() {
     try {
       const updated = await updateCart({
         email: address.email.trim(),
-        shipping_address: {
-          first_name: address.firstName.trim() || null,
-          last_name: address.lastName.trim() || null,
-          address_1: address.address1.trim() || null,
-          address_2: address.address2.trim() || null,
+        shippingAddress: {
+          firstName: address.firstName.trim() || null,
+          lastName: address.lastName.trim() || null,
+          address1: address.address1.trim() || null,
+          address2: address.address2.trim() || null,
           city: address.city.trim() || null,
           province: address.province.trim() || null,
-          postal_code: address.postalCode.trim() || null,
-          country_code: address.countryCode.trim() || null,
+          postalCode: address.postalCode.trim() || null,
+          countryCode: address.countryCode.trim() || null,
           phone: address.phone.trim() || null,
         },
       });
 
       const needsShipping = updated.items.some(
-        (item) => item.requires_shipping && !item.is_giftcard
+        (item) => item.requiresShipping && !item.isGiftcard
       );
-      if (needsShipping && updated.shipping_address) {
+      if (needsShipping && updated.shippingAddress) {
         const options = await loadShippingOptions(updated.id);
         if (options.length > 0) {
           setStep("shipping");
@@ -306,7 +306,7 @@ function CheckoutPage() {
     try {
       const updated = await selectShippingOption(
         selectedOptionId,
-        cart.shipping_methods.map((method) => method.id)
+        cart.shippingMethods.map((method) => method.id)
       );
       await preparePayment(updated);
     } catch (err) {
@@ -332,7 +332,7 @@ function CheckoutPage() {
     }
 
     const collected = await api.paymentCollections.create({
-      cart_id: cartToPay.id,
+      cartId: cartToPay.id,
     });
 
     let nextCollection = collected;
@@ -342,7 +342,7 @@ function CheckoutPage() {
     // skip straight to completion instead of trying to create a second
     // session, which the server would reject as "already authorized".
     if (
-      nextCollection.authorized_amount >= cartToPay.total ||
+      nextCollection.authorizedAmount >= cartToPay.total ||
       nextCollection.status === "completed"
     ) {
       setCollection(nextCollection);
@@ -369,7 +369,7 @@ function CheckoutPage() {
 
       const created = await api.paymentCollections.sessions.create(
         nextCollection.id,
-        { provider_id: "stripe" }
+        { providerId: "stripe" }
       );
       nextCollection = created;
       active = findActivePaymentSession(nextCollection);
@@ -633,10 +633,10 @@ function CheckoutPage() {
                         <option value="">Country</option>
                         {regionCountries.map((country) => (
                           <option
-                            key={country.iso_2}
-                            value={country.iso_2}
+                            key={country.iso2}
+                            value={country.iso2}
                           >
-                            {country.display_name || country.name}
+                            {country.displayName || country.name}
                           </option>
                         ))}
                       </select>
@@ -787,7 +787,7 @@ function CheckoutPage() {
               <span className="min-w-0">
                 <span className="block truncate">{item.title}</span>
                 <span className="text-muted-foreground">
-                  {item.variant_title ? `${item.variant_title} · ` : ""}×{" "}
+                  {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
                   {item.quantity}
                 </span>
               </span>
@@ -798,24 +798,24 @@ function CheckoutPage() {
         <dl className="space-y-2 border-t pt-3 text-sm">
           <div className="flex justify-between">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{formatMoney(cart.item_subtotal, currencyCode)}</dd>
+            <dd>{formatMoney(cart.itemSubtotal, currencyCode)}</dd>
           </div>
-          {cart.discount_total > 0 && (
+          {cart.discountTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{formatMoney(cart.discount_total, currencyCode)}</dd>
+              <dd>−{formatMoney(cart.discountTotal, currencyCode)}</dd>
             </div>
           )}
-          {cart.shipping_total > 0 && (
+          {cart.shippingTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{formatMoney(cart.shipping_total, currencyCode)}</dd>
+              <dd>{formatMoney(cart.shippingTotal, currencyCode)}</dd>
             </div>
           )}
-          {cart.tax_total > 0 && (
+          {cart.taxTotal > 0 && (
             <div className="flex justify-between">
               <dt className="text-muted-foreground">Tax</dt>
-              <dd>{formatMoney(cart.tax_total, currencyCode)}</dd>
+              <dd>{formatMoney(cart.taxTotal, currencyCode)}</dd>
             </div>
           )}
           <div className="flex justify-between border-t pt-2 text-base font-semibold">
@@ -823,9 +823,9 @@ function CheckoutPage() {
             <dd>{formatMoney(cart.total, currencyCode)}</dd>
           </div>
         </dl>
-        {cart.shipping_methods.length > 0 && (
+        {cart.shippingMethods.length > 0 && (
           <div className="border-t pt-3 text-sm text-muted-foreground">
-            {cart.shipping_methods.map((method) => (
+            {cart.shippingMethods.map((method) => (
               <div key={method.id} className="flex justify-between">
                 <span>{method.name}</span>
                 <span>{formatMoney(method.total, currencyCode)}</span>

@@ -20,7 +20,7 @@ function readWithDeleted(
     if (!role || !hasStoreRole(role, "admin")) {
         throw new CommerceError(
             "not_allowed",
-            "with_deleted requires a store admin"
+            "withDeleted requires a store admin"
         );
     }
     return true;
@@ -56,33 +56,33 @@ router.get(
             params,
             {
                 status: readStatus(c.req.query("status")),
-                customerId: c.req.query("customer_id") || undefined,
+                customerId: c.req.query("customerId") || undefined,
                 email: c.req.query("email") || undefined,
                 withDeleted: readWithDeleted(
-                    c.req.query("with_deleted"),
+                    c.req.query("withDeleted"),
                     c.get("membership")?.role
                 ),
                 extra: buildFilterConditions(
                     new URL(c.req.url).searchParams,
                     {
                         status: { column: orderTable.status },
-                        payment_status: {
+                        paymentStatus: {
                             column: orderTable.paymentStatus,
                         },
-                        fulfillment_status: {
+                        fulfillmentStatus: {
                             column: orderTable.fulfillmentStatus,
                         },
                         email: { column: orderTable.email },
-                        customer_id: { column: orderTable.customerId },
-                        display_id: {
+                        customerId: { column: orderTable.customerId },
+                        displayId: {
                             column: orderTable.displayId,
                             type: "number",
                         },
-                        created_at: {
+                        createdAt: {
                             column: orderTable.createdAt,
                             type: "date",
                         },
-                        updated_at: {
+                        updatedAt: {
                             column: orderTable.updatedAt,
                             type: "date",
                         },
@@ -115,7 +115,7 @@ router.get(
             c.req.param("id"),
             {
                 withDeleted: readWithDeleted(
-                    c.req.query("with_deleted"),
+                    c.req.query("withDeleted"),
                     c.get("membership")?.role
                 ),
             }

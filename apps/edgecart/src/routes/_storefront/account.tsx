@@ -99,15 +99,15 @@ function AccountPage() {
                   >
                     <span>
                       <span className="block font-medium">
-                        #{order.display_id}
+                        #{order.displayId}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {new Date(order.created_at).toLocaleDateString()} ·{" "}
-                        {order.payment_status.replaceAll("_", " ")}
+                        {new Date(order.createdAt).toLocaleDateString()} ·{" "}
+                        {order.paymentStatus.replaceAll("_", " ")}
                       </span>
                     </span>
                     <span className="font-medium">
-                      {formatMoney(order.total, order.currency_code)}
+                      {formatMoney(order.total, order.currencyCode)}
                     </span>
                   </Link>
                 ))}
@@ -145,12 +145,12 @@ function AddressPanel({
     setError(null);
     try {
       await api.customers.addresses.create({
-        address_1: address1.trim(),
+        address1: address1.trim(),
         city: city.trim(),
-        country_code: country.trim().toLowerCase(),
-        postal_code: postal.trim() || undefined,
-        is_default_shipping: addresses.length === 0,
-        is_default_billing: addresses.length === 0,
+        countryCode: country.trim().toLowerCase(),
+        postalCode: postal.trim() || undefined,
+        isDefaultShipping: addresses.length === 0,
+        isDefaultBilling: addresses.length === 0,
       });
       setAddress1("");
       setCity("");
@@ -240,14 +240,14 @@ function AddressPanel({
             >
               <span>
                 <span className="block">
-                  {address.address_1}
-                  {address.address_2 ? `, ${address.address_2}` : ""}
+                  {address.address1}
+                  {address.address2 ? `, ${address.address2}` : ""}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {[address.city, address.postal_code, address.country_code]
+                  {[address.city, address.postalCode, address.countryCode]
                     .filter(Boolean)
                     .join(", ")}
-                  {address.is_default_shipping ? " · default" : ""}
+                  {address.isDefaultShipping ? " · default" : ""}
                 </span>
               </span>
               <button

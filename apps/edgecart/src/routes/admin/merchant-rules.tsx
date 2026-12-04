@@ -8,8 +8,8 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useMerchantRules, type MerchantRuleDocumentRequest, type MerchantTotals } from "@/hooks/use-merchant-rules";
-import type { MerchantSimulationResponse } from "@edgecart/contract";
+import { useMerchantRules, type MerchantRuleDocumentRequest } from "@/hooks/use-merchant-rules";
+import type { MerchantSimulationResponse, MerchantSimulationTotals } from "@edgecart/contract";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { MerchantRuleSetDTO } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
@@ -71,14 +71,14 @@ function Totals({
   currency,
   label,
 }: {
-  totals: MerchantTotals;
+  totals: MerchantSimulationTotals;
   currency: string;
   label: string;
 }) {
   const rows: { label: string; value: number }[] = [
     { label: "Subtotal", value: totals.subtotal },
-    { label: "Discounts", value: totals.discount_total },
-    { label: "Tax", value: totals.tax_total },
+    { label: "Discounts", value: totals.discountTotal },
+    { label: "Tax", value: totals.taxTotal },
     { label: "Total", value: totals.total },
   ];
   return (
@@ -124,13 +124,13 @@ function SimulationResult({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Totals
-          totals={simulation.original_totals}
-          currency={simulation.currency_code}
+          totals={simulation.originalTotals}
+          currency={simulation.currencyCode}
           label="Before rules"
         />
         <Totals
           totals={simulation.totals}
-          currency={simulation.currency_code}
+          currency={simulation.currencyCode}
           label="After rules"
         />
       </div>
@@ -233,7 +233,7 @@ function VersionRow({
           {" · "}
           <span className="font-mono">{ruleSet.id}</span>
           {" · "}
-          {new Date(ruleSet.created_at).toLocaleString()}
+          {new Date(ruleSet.createdAt).toLocaleString()}
         </p>
       </div>
       <div className="flex gap-2">
@@ -393,7 +393,7 @@ function MerchantRulesPage() {
     try {
       const result = await simulate({
         rules: Array.isArray(document) ? document : (document.rules ?? []),
-        cart_id: cartId.trim(),
+        cartId: cartId.trim(),
       });
       setSimulation(result);
     } catch (simulateFailure) {

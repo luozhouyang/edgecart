@@ -50,7 +50,7 @@ router.post(
             providerOptions(c)
         );
         return c.json(
-            entityResponse("payment_collection", collection),
+            entityResponse("paymentCollection", collection),
             201
         );
     }
@@ -65,7 +65,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("payment_collection", collection));
+        return c.json(entityResponse("paymentCollection", collection));
     }
 );
 
@@ -81,7 +81,7 @@ router.post(
             body,
             providerOptions(c)
         );
-        return c.json(entityResponse("payment_collection", collection), 201);
+        return c.json(entityResponse("paymentCollection", collection), 201);
     }
 );
 
@@ -101,8 +101,8 @@ router.get(
             providers.push({ id: "stripe" });
         }
         return c.json({
-            payment_providers: providers,
-            publishable_key: stripeConfigured
+            paymentProviders: providers,
+            publishableKey: stripeConfigured
                 ? c.env.STRIPE_PUBLISHABLE_KEY ?? null
                 : null,
         });
@@ -119,7 +119,7 @@ router.post(
             c.req.param("id"),
             providerOptions(c)
         );
-        return c.json(entityResponse("payment_collection", collection));
+        return c.json(entityResponse("paymentCollection", collection));
     }
 );
 
@@ -140,14 +140,14 @@ router.get(
             params,
             {
                 status: c.req.query("status") || undefined,
-                orderId: c.req.query("order_id") || undefined,
-                cartId: c.req.query("cart_id") || undefined,
+                orderId: c.req.query("orderId") || undefined,
+                cartId: c.req.query("cartId") || undefined,
             }
         );
 
         return c.json(
             listResponse(
-                "payment_collections",
+                "paymentCollections",
                 result.paymentCollections.map(redactCollectionSecrets),
                 result.count,
                 params
@@ -168,7 +168,7 @@ router.get(
         );
         return c.json(
             entityResponse(
-                "payment_collection",
+                "paymentCollection",
                 redactCollectionSecrets(collection)
             )
         );
@@ -192,7 +192,7 @@ router.get(
             params,
             {
                 paymentCollectionId:
-                    c.req.query("payment_collection_id") || undefined,
+                    c.req.query("paymentCollectionId") || undefined,
             }
         );
 
@@ -230,7 +230,7 @@ router.post(
             providerOptions(c)
         );
         return c.json(
-            entityResponse("payment_collection", collection)
+            entityResponse("paymentCollection", collection)
         );
     }
 );
@@ -249,7 +249,7 @@ router.post(
             providerOptions(c)
         );
         return c.json(
-            entityResponse("payment_collection", collection)
+            entityResponse("paymentCollection", collection)
         );
     }
 );

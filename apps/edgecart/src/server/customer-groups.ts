@@ -28,7 +28,7 @@ router.get(
 
         return c.json(
             listResponse(
-                "customer_groups",
+                "customerGroups",
                 result.customerGroups,
                 result.count,
                 params
@@ -48,7 +48,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("customer_group", group), 201);
+        return c.json(entityResponse("customerGroup", group), 201);
     }
 );
 
@@ -62,7 +62,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("customer_group", group));
+        return c.json(entityResponse("customerGroup", group));
     }
 );
 
@@ -78,7 +78,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("customer_group", group));
+        return c.json(entityResponse("customerGroup", group));
     }
 );
 
@@ -107,7 +107,7 @@ router.get(
             c.req.param("id")
         );
         return c.json({
-            customer_ids: customerIds,
+            customerIds: customerIds,
             count: customerIds.length,
         });
     }
@@ -125,7 +125,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("customer_group", group));
+        return c.json(entityResponse("customerGroup", group));
     }
 );
 

@@ -269,7 +269,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json({ order_changes: changes });
+        return c.json({ orderChanges: changes });
     }
 );
 
@@ -283,7 +283,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("order_change", change));
+        return c.json(entityResponse("orderChange", change));
     }
 );
 
@@ -298,7 +298,7 @@ router.post(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("order_change", change));
+        return c.json(entityResponse("orderChange", change));
     }
 );
 
@@ -313,7 +313,7 @@ router.post(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("order_change", change));
+        return c.json(entityResponse("orderChange", change));
     }
 );
 
@@ -328,7 +328,7 @@ router.post(
             c.req.param("id"),
             c.get("session")?.user.id
         );
-        return c.json(entityResponse("order_change", change));
+        return c.json(entityResponse("orderChange", change));
     }
 );
 

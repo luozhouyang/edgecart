@@ -73,13 +73,13 @@ router.get(
             params,
             {
                 resource: c.req.query("resource") || undefined,
-                actorId: c.req.query("actor_id") || undefined,
+                actorId: c.req.query("actorId") || undefined,
             }
         );
 
         return c.json(
             listResponse(
-                "audit_logs",
+                "auditLogs",
                 result.auditLogs,
                 result.count,
                 params
@@ -101,7 +101,7 @@ router.get(
                 limit: readLimit(c.req.query("limit")),
             }
         );
-        return c.json({ outbox_events: events });
+        return c.json({ outboxEvents: events });
     }
 );
 

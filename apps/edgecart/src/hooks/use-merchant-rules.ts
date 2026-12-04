@@ -1,52 +1,24 @@
 import { useState } from "react";
 import useSWR from "swr";
 
-import type { HostCartAdjustment } from "@edgecart/contract";
-import type { MerchantRuleSetDTO } from "@edgecart/contract";
-import type { MerchantRuleDocumentInput, MerchantRuleInput } from "@edgecart/contract";
+import type {
+  CreateMerchantRuleSetRequest,
+  MerchantRuleSetDTO,
+  MerchantSimulationResponse,
+  SimulateMerchantRulesRequest,
+} from "@edgecart/contract";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 
 export interface MerchantRuleSetListResponse {
-  rule_sets: MerchantRuleSetDTO[];
+  ruleSets: MerchantRuleSetDTO[];
   active: MerchantRuleSetDTO | null;
 }
 
 export interface MerchantRuleSetResponse {
-  merchant_rule_set: MerchantRuleSetDTO;
+  merchantRuleSet: MerchantRuleSetDTO;
 }
 
-export interface MerchantTotals {
-  item_total: number;
-  item_subtotal: number;
-  shipping_total: number;
-  shipping_subtotal: number;
-  discount_total: number;
-  tax_total: number;
-  subtotal: number;
-  total: number;
-}
-
-export interface MerchantSimulationResponse {
-  cart_id: string;
-  rule_set_id: string | null;
-  currency_code: string;
-  adjustments: HostCartAdjustment[];
-  block: { ruleId: string; reason: string } | null;
-  matched: string[];
-  dropped: { ruleId: string; reason: string }[];
-  totals: MerchantTotals;
-  original_totals: MerchantTotals;
-}
-
-export type MerchantRuleDocumentRequest =
-  | MerchantRuleDocumentInput
-  | MerchantRuleInput[];
-
-export interface MerchantSimulationInput {
-  rules?: MerchantRuleInput[];
-  rule_set_id?: string;
-  cart_id: string;
-}
+export type MerchantRuleDocumentRequest = CreateMerchantRuleSetRequest;
 
 export type MerchantPendingAction =
   | "save"
@@ -97,7 +69,7 @@ export function useMerchantRules() {
         { method: "POST", body: document }
       );
       await mutate();
-      return result.merchant_rule_set;
+      return result.merchantRuleSet;
     });
   }
 
@@ -108,7 +80,7 @@ export function useMerchantRules() {
         { method: "POST" }
       );
       await mutate();
-      return result.merchant_rule_set;
+      return result.merchantRuleSet;
     });
   }
 
@@ -119,12 +91,12 @@ export function useMerchantRules() {
         { method: "DELETE" }
       );
       await mutate();
-      return result.merchant_rule_set;
+      return result.merchantRuleSet;
     });
   }
 
   async function simulate(
-    input: MerchantSimulationInput
+    input: SimulateMerchantRulesRequest
   ): Promise<MerchantSimulationResponse> {
     return run("simulate", () =>
       requireRequest()<MerchantSimulationResponse>("/merchant-rules/simulate", {
@@ -136,7 +108,7 @@ export function useMerchantRules() {
 
   return {
     storeId,
-    ruleSets: data?.rule_sets ?? [],
+    ruleSets: data?.ruleSets ?? [],
     active: data?.active ?? null,
     isLoading,
     error,

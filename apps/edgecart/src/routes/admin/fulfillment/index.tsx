@@ -13,20 +13,20 @@ export const Route = createFileRoute("/admin/fulfillment/")({
 });
 
 interface SetsResponse {
-  fulfillment_sets: FulfillmentSetDTO[];
+  fulfillmentSets: FulfillmentSetDTO[];
 }
 interface ZonesResponse {
-  service_zones: ServiceZoneDTO[];
+  serviceZones: ServiceZoneDTO[];
 }
 interface OptionsResponse {
-  shipping_options: ShippingOptionDTO[];
+  shippingOptions: ShippingOptionDTO[];
   count: number;
 }
 interface TaxRegionsResponse {
-  tax_regions: TaxRegionDTO[];
+  taxRegions: TaxRegionDTO[];
 }
 interface TaxRatesResponse {
-  tax_rates: TaxRateDTO[];
+  taxRates: TaxRateDTO[];
 }
 
 function FulfillmentPage() {
@@ -96,9 +96,9 @@ function FulfillmentPage() {
   // A shipping-option price in the wrong currency is silently invisible to the
   // storefront, so default to the store's configured default currency.
   const storeCurrency =
-    currentStore?.supported_currencies?.find((entry) => entry.is_default)
-      ?.currency_code ??
-    currentStore?.supported_currencies?.[0]?.currency_code ??
+    currentStore?.supportedCurrencies?.find((entry) => entry.isDefault)
+      ?.currencyCode ??
+    currentStore?.supportedCurrencies?.[0]?.currencyCode ??
     null;
 
   useEffect(() => {
@@ -143,8 +143,8 @@ function FulfillmentPage() {
       await request!("/service-zones", {
         body: {
           name: zoneName.trim(),
-          fulfillment_set_id: zoneSetId,
-          geo_zones: [{ country_code: zoneCountry.trim().toLowerCase() }],
+          fulfillmentSetId: zoneSetId,
+          geoZones: [{ countryCode: zoneCountry.trim().toLowerCase() }],
         },
       });
       setZoneName("");
@@ -164,10 +164,10 @@ function FulfillmentPage() {
       await request!("/shipping-options", {
         body: {
           name: optionName.trim(),
-          service_zone_id: optionZoneId,
+          serviceZoneId: optionZoneId,
           prices: [
             {
-              currency_code:
+              currencyCode:
                 optionCurrency.trim().toLowerCase() ||
                 storeCurrency ||
                 "usd",
@@ -192,7 +192,7 @@ function FulfillmentPage() {
     event.preventDefault();
     await run(async () => {
       await request!("/tax-regions", {
-        body: { country_code: taxCountry.trim().toLowerCase() },
+        body: { countryCode: taxCountry.trim().toLowerCase() },
       });
       await mutateTaxRegions();
     });
@@ -200,7 +200,7 @@ function FulfillmentPage() {
 
   async function addTaxRate(event: FormEvent) {
     event.preventDefault();
-    const regionId = taxRegionId || taxRegionData?.tax_regions[0]?.id;
+    const regionId = taxRegionId || taxRegionData?.taxRegions[0]?.id;
     if (!regionId || !taxName.trim()) return;
     const rate = Number(taxRate);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
@@ -210,10 +210,10 @@ function FulfillmentPage() {
     await run(async () => {
       await request!("/tax-rates", {
         body: {
-          tax_region_id: regionId,
+          taxRegionId: regionId,
           name: taxName.trim(),
           rate,
-          is_default: taxDefault,
+          isDefault: taxDefault,
         },
       });
       await mutateTaxRates();
@@ -228,11 +228,11 @@ function FulfillmentPage() {
     });
   }
 
-  const zones = zoneData?.service_zones ?? [];
-  const sets = setData?.fulfillment_sets ?? [];
-  const options = optionData?.shipping_options ?? [];
-  const taxRegions = taxRegionData?.tax_regions ?? [];
-  const taxRates = taxRateData?.tax_rates ?? [];
+  const zones = zoneData?.serviceZones ?? [];
+  const sets = setData?.fulfillmentSets ?? [];
+  const options = optionData?.shippingOptions ?? [];
+  const taxRegions = taxRegionData?.taxRegions ?? [];
+  const taxRates = taxRateData?.taxRates ?? [];
 
   return (
     <div className="space-y-6 p-8">
@@ -385,7 +385,7 @@ function FulfillmentPage() {
                 <span>
                   <span className="font-medium">{option.name}</span>
                   <span className="ml-2 text-xs text-muted-foreground">
-                    {option.service_zone_id ?? "no zone"}
+                    {option.serviceZoneId ?? "no zone"}
                   </span>
                 </span>
                 <button
@@ -422,8 +422,8 @@ function FulfillmentPage() {
             <ul className="space-y-1 pt-2 text-sm text-muted-foreground">
               {taxRegions.map((region) => (
                 <li key={region.id}>
-                  {region.country_code}
-                  {region.province_code ? ` / ${region.province_code}` : ""}
+                  {region.countryCode}
+                  {region.provinceCode ? ` / ${region.provinceCode}` : ""}
                 </li>
               ))}
             </ul>
@@ -439,8 +439,8 @@ function FulfillmentPage() {
               <option value="">First tax region</option>
               {taxRegions.map((region) => (
                 <option key={region.id} value={region.id}>
-                  {region.country_code}
-                  {region.province_code ? ` / ${region.province_code}` : ""}
+                  {region.countryCode}
+                  {region.provinceCode ? ` / ${region.provinceCode}` : ""}
                 </option>
               ))}
             </select>
@@ -486,7 +486,7 @@ function FulfillmentPage() {
                 <span>
                   <span className="font-medium">{rate.name}</span>
                   <span className="ml-2 text-xs text-muted-foreground">
-                    {rate.rate}%{rate.is_default ? " · default" : ""}
+                    {rate.rate}%{rate.isDefault ? " · default" : ""}
                   </span>
                 </span>
                 <button

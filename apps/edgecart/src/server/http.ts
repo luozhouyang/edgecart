@@ -143,7 +143,7 @@ export async function readJsonObjectWithSchema<T>(
  * key on their own row (captures/refunds). An explicit body field wins.
  */
 export async function readJsonWithIdempotency<
-    T extends { idempotency_key?: string },
+    T extends { idempotencyKey?: string },
 >(c: Context<HonoRuntimeContext>): Promise<T> {
     const body = await readJson<T>(c);
     const header = c.req.header("Idempotency-Key");
@@ -151,10 +151,10 @@ export async function readJsonWithIdempotency<
         return body;
     }
 
-    if (body.idempotency_key !== undefined) {
+    if (body.idempotencyKey !== undefined) {
         return body;
     }
-    return { ...body, idempotency_key: header };
+    return { ...body, idempotencyKey: header };
 }
 
 export async function readJsonWithIdempotencyWithSchema<T>(
@@ -162,7 +162,7 @@ export async function readJsonWithIdempotencyWithSchema<T>(
     schema: ZodType<T>
 ): Promise<T> {
     const body = await readJsonWithIdempotency<
-        { idempotency_key?: string } & Record<string, unknown>
+        { idempotencyKey?: string } & Record<string, unknown>
     >(c);
     return parseRequest(schema, body);
 }

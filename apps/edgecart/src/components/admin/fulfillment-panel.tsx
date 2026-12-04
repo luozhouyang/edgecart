@@ -42,12 +42,12 @@ export function FulfillmentPanel({
     .map((item) => ({
       id: item.id,
       title: item.title,
-      variantTitle: item.variant_title,
-      remaining: item.quantity - item.fulfilled_quantity,
+      variantTitle: item.variantTitle,
+      remaining: item.quantity - item.fulfilledQuantity,
     }))
     .filter((item) => item.remaining > 0);
   const packed = fulfillments.filter(
-    (fulfillment) => !fulfillment.shipped_at && !fulfillment.canceled_at
+    (fulfillment) => !fulfillment.shippedAt && !fulfillment.canceledAt
   );
 
   async function createFulfillment() {
@@ -80,7 +80,7 @@ export function FulfillmentPanel({
     setError("");
     try {
       await api.fulfillments.ship(fulfillment.id, {
-        tracking_numbers: [trackingNumber],
+        trackingNumbers: [trackingNumber],
       });
       await Promise.all([mutateFulfillments(), onChanged()]);
     } catch (err) {
@@ -124,7 +124,7 @@ export function FulfillmentPanel({
             <dl className="space-y-1.5 text-sm">
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Status</dt>
-                <dd>{order.fulfillment_status.replaceAll("_", " ")}</dd>
+                <dd>{order.fulfillmentStatus.replaceAll("_", " ")}</dd>
               </div>
               {openItems.length > 0 && (
                 <div className="flex justify-between">
@@ -151,7 +151,7 @@ export function FulfillmentPanel({
                         {fulfillment.status.replaceAll("_", " ")}
                         {fulfillment.labels[0] && (
                           <span className="ml-2 text-muted-foreground">
-                            {fulfillment.labels[0].tracking_number}
+                            {fulfillment.labels[0].trackingNumber}
                           </span>
                         )}
                       </span>
@@ -159,9 +159,9 @@ export function FulfillmentPanel({
                         {busy === fulfillment.id && (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         )}
-                        {fulfillment.shipped_at &&
-                          !fulfillment.delivered_at &&
-                          !fulfillment.canceled_at && (
+                        {fulfillment.shippedAt &&
+                          !fulfillment.deliveredAt &&
+                          !fulfillment.canceledAt && (
                             <button
                               type="button"
                               onClick={() => deliver(fulfillment)}
@@ -175,7 +175,7 @@ export function FulfillmentPanel({
                       </span>
                     </div>
 
-                    {!fulfillment.shipped_at && !fulfillment.canceled_at && (
+                    {!fulfillment.shippedAt && !fulfillment.canceledAt && (
                       <div className="flex gap-1.5">
                         <input
                           value={tracking[fulfillment.id] ?? ""}

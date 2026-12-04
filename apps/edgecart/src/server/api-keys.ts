@@ -42,7 +42,7 @@ router.get(
         );
 
         return c.json(
-            listResponse("api_keys", result.apiKeys, result.count, params)
+            listResponse("apiKeys", result.apiKeys, result.count, params)
         );
     }
 );
@@ -59,7 +59,7 @@ router.post(
             c.get("session")!.user.id,
             body
         );
-        return c.json(entityResponse("api_key", apiKey), 201);
+        return c.json(entityResponse("apiKey", apiKey), 201);
     }
 );
 

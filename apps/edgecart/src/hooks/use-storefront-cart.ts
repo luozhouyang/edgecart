@@ -83,8 +83,8 @@ export function useStorefrontCart() {
           throw new Error("Cart is empty");
         }
         const cart = await api.carts.create({
-          region_id: config.default_region?.id,
-          currency_code: config.default_region?.currency_code,
+          regionId: config.defaultRegion?.id,
+          currencyCode: config.defaultRegion?.currencyCode,
         });
         cartId = cart.id;
         storeCartId(storeHandle, cartId);
@@ -94,7 +94,7 @@ export function useStorefrontCart() {
       await mutate({ cart, cartId }, { revalidate: false });
       return cart;
     },
-    [api, config.default_region, data?.cartId, mutate, storeHandle]
+    [api, config.defaultRegion, data?.cartId, mutate, storeHandle]
   );
 
   const addItem = useCallback(
@@ -102,7 +102,7 @@ export function useStorefrontCart() {
       return mutateCart(
         async (cartId) =>
           await api.carts.lineItems.add(cartId, {
-            variant_id: variantId,
+            variantId: variantId,
             quantity,
           }),
         { createIfMissing: true }
@@ -153,7 +153,7 @@ export function useStorefrontCart() {
           await api.carts.shippingMethods.remove(cartId, methodId);
         }
         return await api.carts.shippingMethods.add(cartId, {
-          shipping_option_id: shippingOptionId,
+          shippingOptionId: shippingOptionId,
         });
       });
     },

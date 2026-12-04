@@ -225,8 +225,8 @@ router.get(
         );
 
         return c.json({
-            currency_code: currencyCode,
-            range_days: RANGE_DAYS,
+            currencyCode: currencyCode,
+            rangeDays: RANGE_DAYS,
             orders: {
                 current: current.orders,
                 previous: previous.orders,
@@ -239,14 +239,14 @@ router.get(
             },
             customers: {
                 total: Number(customersTotal[0]?.value ?? 0),
-                new_in_range: Number(customersNew[0]?.value ?? 0),
+                newInRange: Number(customersNew[0]?.value ?? 0),
             },
             products: {
                 total: Number(productsRow[0]?.total ?? 0),
                 published: Number(productsRow[0]?.published ?? 0),
             },
             series,
-            recent_orders: recent.orders,
+            recentOrders: recent.orders,
         });
     }
 );

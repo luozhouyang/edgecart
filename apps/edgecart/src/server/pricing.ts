@@ -63,7 +63,7 @@ router.get(
 
         return c.json(
             listResponse(
-                "price_lists",
+                "priceLists",
                 result.priceLists,
                 result.count,
                 params
@@ -83,7 +83,7 @@ router.post(
             c.get("storeId")!,
             body
         );
-        return c.json(entityResponse("price_list", priceList), 201);
+        return c.json(entityResponse("priceList", priceList), 201);
     }
 );
 
@@ -97,7 +97,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(entityResponse("price_list", priceList));
+        return c.json(entityResponse("priceList", priceList));
     }
 );
 
@@ -113,7 +113,7 @@ router.post(
             c.req.param("id"),
             body
         );
-        return c.json(entityResponse("price_list", priceList));
+        return c.json(entityResponse("priceList", priceList));
     }
 );
 
@@ -147,9 +147,9 @@ router.get(
             c.get("storeId")!,
             params,
             {
-                priceListId: c.req.query("price_list_id") || undefined,
-                priceSetId: c.req.query("price_set_id") || undefined,
-                currencyCode: c.req.query("currency_code") || undefined,
+                priceListId: c.req.query("priceListId") || undefined,
+                priceSetId: c.req.query("priceSetId") || undefined,
+                currencyCode: c.req.query("currencyCode") || undefined,
             }
         );
 

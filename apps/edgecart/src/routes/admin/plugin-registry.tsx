@@ -108,7 +108,7 @@ function KeyCreator({
         publisher.id,
         name.trim()
       );
-      onCreated(created.key, created.publisher_key.name, publisher.name);
+      onCreated(created.key, created.publisherKey.name, publisher.name);
       setName("");
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error(String(cause)));
@@ -168,7 +168,7 @@ function PublisherSection() {
         name: name.trim(),
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(homepage.trim() ? { homepage: homepage.trim() } : {}),
-        public_key: publicKey.trim(),
+        publicKey: publicKey.trim(),
       });
       setName("");
       setEmail("");
@@ -366,9 +366,9 @@ function PublisherSection() {
                         </code>
                         <span>{key.name}</span>
                         <span className="text-muted-foreground">
-                          {key.last_used_at
+                          {key.lastUsedAt
                             ? `last used ${new Date(
-                                key.last_used_at
+                                key.lastUsedAt
                               ).toLocaleString()}`
                             : "never used"}
                         </span>
@@ -428,16 +428,16 @@ function ReleaseRow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-medium">
-            {release.plugin_id}@{release.version}
+            {release.pluginId}@{release.version}
           </p>
           <p className="text-xs text-muted-foreground">
             {release.publisher?.name ?? "Operator publish"} ·{" "}
-            {new Date(release.published_at).toLocaleString()}
+            {new Date(release.publishedAt).toLocaleString()}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge value={release.review_status} />
-          {release.yanked_at ? (
+          <StatusBadge value={release.reviewStatus} />
+          {release.yankedAt ? (
             <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
               yanked
             </span>
@@ -446,10 +446,10 @@ function ReleaseRow({
       </div>
 
       <p className="break-all font-mono text-xs text-muted-foreground">
-        trust {release.trust_hash}
+        trust {release.trustHash}
       </p>
 
-      {release.review_status === "pending" ? (
+      {release.reviewStatus === "pending" ? (
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex min-w-64 flex-1 flex-col gap-1">
             <Label htmlFor={`review-note-${release.id}`}>
@@ -489,7 +489,7 @@ function ReleaseRow({
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        {release.yanked_at ? (
+        {release.yankedAt ? (
           <Button
             type="button"
             variant="outline"
@@ -662,16 +662,16 @@ function UsageSection() {
               </thead>
               <tbody className="divide-y">
                 {usage.map((row) => (
-                  <tr key={row.install_id}>
+                  <tr key={row.installId}>
                     <td className="px-4 py-3 font-mono text-xs">
-                      {row.install_id}
+                      {row.installId}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {row.invocations}
                     </td>
                     <td className="px-4 py-3 text-right">{row.errors}</td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      {new Date(row.updated_at).toLocaleString()}
+                      {new Date(row.updatedAt).toLocaleString()}
                     </td>
                   </tr>
                 ))}

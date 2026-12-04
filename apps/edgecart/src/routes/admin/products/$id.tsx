@@ -37,7 +37,7 @@ function formFromProduct(product: ProductDTO): ProductFormState {
     status: product.status,
     thumbnail: product.thumbnail ?? "",
     tags: product.tags.map((tag) => tag.value).join(", "),
-    collectionId: product.collection_id ?? "",
+    collectionId: product.collectionId ?? "",
     categoryIds: product.categories.map((category) => category.id),
   };
 }
@@ -71,9 +71,9 @@ function ProductEditorPage() {
   // Prices created without an explicit currency must use the store's default,
   // otherwise a non-USD storefront cannot resolve them.
   const storeCurrency =
-    currentStore?.supported_currencies?.find((entry) => entry.is_default)
-      ?.currency_code ??
-    currentStore?.supported_currencies?.[0]?.currency_code ??
+    currentStore?.supportedCurrencies?.find((entry) => entry.isDefault)
+      ?.currencyCode ??
+    currentStore?.supportedCurrencies?.[0]?.currencyCode ??
     null;
 
   useEffect(() => {
@@ -102,10 +102,10 @@ function ProductEditorPage() {
   );
 
   const { data: inventoryData, mutate: mutateInventory } = useSWR<{
-    inventory_items: InventoryItemDTO[];
+    inventoryItems: InventoryItemDTO[];
   }>(
     currentStoreId ? ["admin-inventory-items", currentStoreId] : null,
-    () => request!<{ inventory_items: InventoryItemDTO[] }>("/inventory-items?limit=100"),
+    () => request!<{ inventoryItems: InventoryItemDTO[] }>("/inventory-items?limit=100"),
     { revalidateOnFocus: false }
   );
 
@@ -113,7 +113,7 @@ function ProductEditorPage() {
     if (!product) return;
     setForm(formFromProduct(product));
     setImages(product.images.map(({ url, rank }) => ({ url, rank })));
-  }, [product?.id, product?.updated_at]);
+  }, [product?.id, product?.updatedAt]);
 
   if (!currentStoreId || !api) {
     return (
@@ -168,8 +168,8 @@ function ProductEditorPage() {
           .split(",")
           .map((tag) => tag.trim())
           .filter(Boolean),
-        category_ids: form.categoryIds,
-        collection_id: form.collectionId || null,
+        categoryIds: form.categoryIds,
+        collectionId: form.collectionId || null,
         images: images.map((image, index) => ({
           url: image.url,
           rank: index,
@@ -231,7 +231,7 @@ function ProductEditorPage() {
             `/products/${id}/variants/${created.id}/prices`,
             {
               body: {
-                currency_code:
+                currencyCode:
                   variantCurrency.trim().toLowerCase() ||
                   storeCurrency ||
                   "usd",
@@ -276,7 +276,7 @@ function ProductEditorPage() {
     try {
       await request!(`/products/${id}/variants/${variantId}/prices`, {
         body: {
-          currency_code: newPriceCurrency.trim().toLowerCase() || storeCurrency || "usd",
+          currencyCode: newPriceCurrency.trim().toLowerCase() || storeCurrency || "usd",
           amount,
         },
       });
@@ -306,8 +306,8 @@ function ProductEditorPage() {
         `/products/${id}/variants/${variantId}/inventory-items`,
         {
           body: {
-            inventory_item_id: linkInventoryItemId,
-            required_quantity: requiredQuantity,
+            inventoryItemId: linkInventoryItemId,
+            requiredQuantity: requiredQuantity,
           },
         }
       );
@@ -638,12 +638,12 @@ function ProductEditorPage() {
                         ? "—"
                         : variant.prices
                             .map((price) =>
-                              formatMoney(price.amount, price.currency_code)
+                              formatMoney(price.amount, price.currencyCode)
                             )
                             .join(", ")}
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">
-                      {variant.inventory_quantity ?? "∞"}
+                      {variant.inventoryQuantity ?? "∞"}
                     </td>
                     <td className="px-3 py-2 text-right">
                       <button
@@ -767,7 +767,7 @@ function ProductEditorPage() {
               className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             >
               <option value="">Select inventory item</option>
-              {(inventoryData?.inventory_items ?? []).map((item) => (
+              {(inventoryData?.inventoryItems ?? []).map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.title ?? item.sku ?? item.id}
                 </option>

@@ -85,7 +85,7 @@ router.get(
             c.get("storeId")!,
             {
                 status: readStatus(c.req.query("status")),
-                campaignId: c.req.query("campaign_id") || undefined,
+                campaignId: c.req.query("campaignId") || undefined,
             }
         );
         return c.json({ promotions });
@@ -157,7 +157,7 @@ router.post(
             c.req.param("id"),
             await readJsonWithSchema(c, promotionRuleCreateSchema)
         );
-        return c.json(entityResponse("promotion_rule", rule), 201);
+        return c.json(entityResponse("promotionRule", rule), 201);
     }
 );
 

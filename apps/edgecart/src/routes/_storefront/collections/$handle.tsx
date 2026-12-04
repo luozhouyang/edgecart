@@ -6,6 +6,7 @@ import {
 } from "@/components/storefront/theme/theme-provider";
 import { ThemeNotFound } from "@/components/storefront/theme/theme-not-found";
 import { ThemePageDataProvider } from "@/lib/storefront/page-data";
+import { taxonomyPageTitle } from "@/lib/storefront/page-data-select";
 import { getTaxonomyPageData } from "@/lib/storefront/page-data-functions";
 import { ThemeTemplate } from "@edgecart/theme-renderer";
 import { createFileRoute, notFound } from "@tanstack/react-router";
@@ -26,8 +27,16 @@ export const Route = createFileRoute("/_storefront/collections/$handle")({
   head: ({ loaderData }) => ({
     meta: loaderData
       ? [
-          { title: `${loaderData.title} — Shop` },
-          { property: "og:title", content: `${loaderData.title} — Shop` },
+          {
+            title: taxonomyPageTitle(loaderData, "Collection not found — Shop"),
+          },
+          {
+            property: "og:title",
+            content: taxonomyPageTitle(
+              loaderData,
+              "Collection not found — Shop"
+            ),
+          },
           { property: "og:type", content: "website" },
           ...(loaderData.description
             ? [
@@ -39,7 +48,7 @@ export const Route = createFileRoute("/_storefront/collections/$handle")({
               ]
             : []),
         ]
-      : [{ title: "Collection not found — Shop" }],
+      : [{ title: taxonomyPageTitle(loaderData, "Collection not found — Shop") }],
   }),
   notFoundComponent: ThemeNotFound,
   component: CollectionPage,

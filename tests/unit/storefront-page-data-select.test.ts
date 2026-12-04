@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   indexPageTitle,
+  productPageTitle,
   selectedProduct,
   selectedProducts,
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
   shouldLoadStorefrontPageData,
+  taxonomyPageTitle,
 } from "@/lib/storefront/page-data-select";
-import type { ThemePageData } from "@/lib/storefront/page-data";
+import type {
+  ThemePageData,
+  ThemeProductPageData,
+  ThemeTaxonomyPageData,
+} from "@/lib/storefront/page-data";
 
 const indexData = {
   pageType: "index",
@@ -100,8 +106,44 @@ describe("index page data guards", () => {
     );
   });
 
-  it("uses the Shop title when loader data is null", () => {
-    expect(indexPageTitle(null)).toBe("Shop");
+  it("uses the configured-store title when loader data is null", () => {
+    expect(indexPageTitle(null)).toBe("Storefront not configured — Shop");
+    expect(indexPageTitle(undefined)).toBe("Storefront not configured — Shop");
     expect(indexPageTitle({ title: "Store" })).toBe("Store — Shop");
+  });
+});
+
+describe("entity page titles", () => {
+  it("distinguishes configured, not-found and loaded products", () => {
+    const data = {
+      pageType: "product",
+      title: "Shirt",
+      product: { id: "prod_1", handle: "shirt", title: "Shirt" },
+    } as ThemeProductPageData;
+    expect(productPageTitle(data)).toBe("Shirt — Shop");
+    expect(productPageTitle(null)).toBe("Storefront not configured — Shop");
+    expect(productPageTitle(undefined)).toBe("Product not found — Shop");
+  });
+
+  it("distinguishes configured, not-found and loaded taxonomies", () => {
+    const data = {
+      pageType: "collection",
+      title: "Summer",
+      description: null,
+      taxonomyId: "col_1",
+      products: [],
+      productCount: 0,
+      pageSize: 48,
+      handle: "summer",
+    } as unknown as ThemeTaxonomyPageData;
+    expect(taxonomyPageTitle(data, "Collection not found — Shop")).toBe(
+      "Summer — Shop"
+    );
+    expect(taxonomyPageTitle(null, "Collection not found — Shop")).toBe(
+      "Storefront not configured — Shop"
+    );
+    expect(taxonomyPageTitle(undefined, "Collection not found — Shop")).toBe(
+      "Collection not found — Shop"
+    );
   });
 });

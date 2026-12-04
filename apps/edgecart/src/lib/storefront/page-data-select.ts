@@ -25,8 +25,27 @@ export function shouldLoadStorefrontPageData(config: {
   return config.publishableKey !== null;
 }
 
-export function indexPageTitle(data: { title: string } | null): string {
-  return data ? `${data.title} — Shop` : "Shop";
+export function indexPageTitle(
+  data: { title: string } | null | undefined
+): string {
+  return data ? `${data.title} — Shop` : "Storefront not configured — Shop";
+}
+
+export function productPageTitle(
+  data: ThemeProductPageData | null | undefined
+): string {
+  if (data) return `${data.product.title} — Shop`;
+  return data === null
+    ? "Storefront not configured — Shop"
+    : "Product not found — Shop";
+}
+
+export function taxonomyPageTitle(
+  data: ThemeTaxonomyPageData | null | undefined,
+  notFoundTitle: string
+): string {
+  if (data) return `${data.title} — Shop`;
+  return data === null ? "Storefront not configured — Shop" : notFoundTitle;
 }
 
 export function selectInitialIndexData(

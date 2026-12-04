@@ -6,6 +6,7 @@ import {
 } from "@/components/storefront/theme/theme-provider";
 import { ThemeNotFound } from "@/components/storefront/theme/theme-not-found";
 import { ThemePageDataProvider } from "@/lib/storefront/page-data";
+import { productPageTitle } from "@/lib/storefront/page-data-select";
 import { getProductPageData } from "@/lib/storefront/page-data-functions";
 import { ThemeTemplate } from "@edgecart/theme-renderer";
 import { createFileRoute, notFound } from "@tanstack/react-router";
@@ -22,10 +23,10 @@ export const Route = createFileRoute("/_storefront/products/$handle")({
   head: ({ loaderData }) => ({
     meta: loaderData
       ? [
-          { title: `${loaderData.product.title} — Shop` },
+          { title: productPageTitle(loaderData) },
           {
             property: "og:title",
-            content: `${loaderData.product.title} — Shop`,
+            content: productPageTitle(loaderData),
           },
           { property: "og:type", content: "product" },
           ...(loaderData.product.description
@@ -41,7 +42,7 @@ export const Route = createFileRoute("/_storefront/products/$handle")({
               ]
             : []),
         ]
-      : [{ title: "Product not found — Shop" }],
+      : [{ title: productPageTitle(loaderData) }],
   }),
   notFoundComponent: ThemeNotFound,
   component: ProductDetailPage,

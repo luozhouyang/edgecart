@@ -113,6 +113,21 @@ export async function loadStorefrontBootstrap(
   const source = input.previewTokenSource ?? (token ? "url" : "none");
 
   if (!engineEnabled) {
+    if (token && source === "url") {
+      const secret = input.previewSecret ?? themePreviewSecret(undefined);
+      try {
+        const claims = await verifyThemePreviewToken(secret, token);
+        if (claims.storeId !== config.store.id) {
+          throw new ThemePreviewError("TOKEN_INVALID", "preview store mismatch");
+        }
+      } catch (error) {
+        if (error instanceof ThemePreviewError) {
+          throw new StorefrontPreviewError();
+        }
+        throw error;
+      }
+    }
+
     return {
       bootstrap: {
         config,

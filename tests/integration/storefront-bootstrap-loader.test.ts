@@ -179,6 +179,44 @@ describe("loadStorefrontBootstrap", () => {
     ).rejects.toBeInstanceOf(StorefrontPreviewError);
   });
 
+  it("rejects an invalid URL preview token when the engine is off", async () => {
+    const { db } = await seedActiveTheme();
+    await expect(
+      loadStorefrontBootstrap({
+        db,
+        cache: memoryThemeCache(),
+        previewToken: "not-a-token",
+        previewTokenSource: "url",
+        previewSecret: SECRET,
+        engineEnabled: false,
+      })
+    ).rejects.toBeInstanceOf(StorefrontPreviewError);
+  });
+
+  it("clears a valid URL preview token when the engine is off", async () => {
+    const { db, installationId, releaseId } = await seedActiveTheme();
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() + 60_000,
+    });
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "url",
+      previewSecret: SECRET,
+      engineEnabled: false,
+    });
+
+    expect(result.bootstrap.theme.source).toBe("builtin");
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+    expect(result.bootstrap.preview).toBeNull();
+    expect(result.previewCookie).toBe("clear");
+  });
+
   it("returns the baseline theme when no theme is active", async () => {
     const result = await loadStorefrontBootstrap({
       db: testDb(),

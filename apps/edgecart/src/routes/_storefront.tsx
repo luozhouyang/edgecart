@@ -123,7 +123,7 @@ function StorefrontRouteError({ error }: { error: unknown }) {
             : "The storefront could not be loaded. Please try again."}
         </p>
         <a
-          href="/"
+          href="/api/storefront/theme-preview/exit"
           className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
         >
           Exit preview

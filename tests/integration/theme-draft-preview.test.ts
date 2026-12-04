@@ -145,6 +145,33 @@ describe("draft-aware theme resolution", () => {
     expect(draft?.templates.index?.sections[0]?.id).toBe("draft");
   });
 
+  it("ignores malformed draft templates and keeps valid drafts", async () => {
+    const { db, installationId } = await seed();
+    await db
+      .update(themeInstallation)
+      .set({
+        draftTemplateOverrides: {
+          index: { key: "index", sections: "not-an-array" },
+          product: {
+            key: "product",
+            sections: [{ id: "draft-product", type: "hero" }],
+          },
+          not_a_template: { sections: [] },
+        },
+      })
+      .where(eq(themeInstallation.id, installationId));
+
+    const draft = await resolveThemeInstallation(db, {
+      storeId: STORE_ID,
+      installationId,
+      useDraft: true,
+    });
+
+    expect(draft?.templates.index?.sections[0]?.id).toBe("hero");
+    expect(draft?.templates.product?.sections[0]?.id).toBe("draft-product");
+    expect(draft?.templates).not.toHaveProperty("not_a_template");
+  });
+
   it("falls back to published settings when draft settings are invalid", async () => {
     const { db, installationId } = await seed();
     await db

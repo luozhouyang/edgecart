@@ -9,7 +9,10 @@ import {
 } from "@edgecart/commerce-core";
 import {
   parseThemeManifest,
+  parseThemeTemplate,
   validateThemeSettings,
+  THEME_LAYOUT_TEMPLATE,
+  THEME_PAGE_TYPES,
   type ThemeManifest,
   type ThemeTemplate,
   type ThemeTemplateKey,
@@ -18,6 +21,10 @@ import type { ActiveTheme, ThemeCache } from "./types";
 
 const ACTIVE_CACHE_KEY = (storeId: string) => `theme:active:${storeId}`;
 const ACTIVE_CACHE_TTL_SECONDS = 60;
+const TEMPLATE_KEYS = new Set<string>([
+  ...THEME_PAGE_TYPES,
+  THEME_LAYOUT_TEMPLATE,
+]);
 
 export function warnOnUnsupportedExtends(
   manifest: { extends?: string },
@@ -41,6 +48,42 @@ function templatesOf(
     return fallback;
   }
   return value as Partial<Record<ThemeTemplateKey, ThemeTemplate>>;
+}
+
+/**
+ * Draft templates are API-validated on write, but stored data can still be
+ * stale or corrupted. Parse each draft independently so one bad template
+ * cannot break preview rendering; the published/release template for that
+ * key remains in place.
+ */
+function draftTemplatesOf(
+  value: unknown,
+  installationId: string
+): Partial<Record<ThemeTemplateKey, ThemeTemplate>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
+  }
+  const templates: Partial<Record<ThemeTemplateKey, ThemeTemplate>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!TEMPLATE_KEYS.has(key)) {
+      console.warn(
+        `[theme-runtime] ignoring unknown draft template ${key} for ${installationId}`
+      );
+      continue;
+    }
+    try {
+      templates[key as ThemeTemplateKey] = parseThemeTemplate(
+        key as ThemeTemplateKey,
+        raw
+      );
+    } catch (error) {
+      console.warn(
+        `[theme-runtime] invalid draft template ${key} for ${installationId}; using the published template`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+  return templates;
 }
 
 function resolveSettings(
@@ -76,7 +119,7 @@ function buildActiveTheme(
   );
   const publishedTemplates = templatesOf(installation.templateOverrides);
   const draftTemplates = options.useDraft
-    ? templatesOf(installation.draftTemplateOverrides)
+    ? draftTemplatesOf(installation.draftTemplateOverrides, installation.id)
     : {};
   return {
     source: "installed",

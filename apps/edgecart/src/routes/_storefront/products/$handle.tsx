@@ -23,8 +23,22 @@ export const Route = createFileRoute("/_storefront/products/$handle")({
     meta: loaderData
       ? [
           { title: `${loaderData.product.title} — Shop` },
+          {
+            property: "og:title",
+            content: `${loaderData.product.title} — Shop`,
+          },
+          { property: "og:type", content: "product" },
           ...(loaderData.product.description
-            ? [{ name: "description", content: loaderData.product.description }]
+            ? [
+                {
+                  name: "description",
+                  content: loaderData.product.description,
+                },
+                {
+                  property: "og:description",
+                  content: loaderData.product.description,
+                },
+              ]
             : []),
         ]
       : [{ title: "Product not found — Shop" }],

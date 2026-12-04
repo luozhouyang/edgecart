@@ -110,6 +110,30 @@ export function themeTemplateSummaries(
   });
 }
 
+export interface ThemeTemplateSavePlanInput {
+  keys: readonly string[];
+  drafts: Record<string, string>;
+  initialDrafts: Record<string, string>;
+  draftKeys?: readonly string[];
+  mode: "draft" | "publish";
+}
+
+/**
+ * Keys whose editor content should be sent for the given save mode.
+ * Draft mode sends only changed keys. Publish sends changed keys plus every
+ * existing draft key, because publishing intentionally promotes drafts.
+ */
+export function themeTemplateSaveKeys(
+  input: ThemeTemplateSavePlanInput
+): string[] {
+  const draftKeys = new Set(input.draftKeys ?? []);
+  return input.keys.filter((key) => {
+    const changed =
+      (input.drafts[key] ?? "") !== (input.initialDrafts[key] ?? "");
+    return changed || (input.mode === "publish" && draftKeys.has(key));
+  });
+}
+
 export function themeTemplateDraft(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }

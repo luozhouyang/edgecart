@@ -27,8 +27,16 @@ export const Route = createFileRoute("/_storefront/categories/$handle")({
     meta: loaderData
       ? [
           { title: `${loaderData.title} — Shop` },
+          { property: "og:title", content: `${loaderData.title} — Shop` },
+          { property: "og:type", content: "website" },
           ...(loaderData.description
-            ? [{ name: "description", content: loaderData.description }]
+            ? [
+                { name: "description", content: loaderData.description },
+                {
+                  property: "og:description",
+                  content: loaderData.description,
+                },
+              ]
             : []),
         ]
       : [{ title: "Category not found — Shop" }],

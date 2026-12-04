@@ -5,6 +5,7 @@ import {
   summarizeThemeSections,
   themeCompatibilityWarnings,
   themeTemplateDraft,
+  themeTemplateSaveKeys,
   themeTemplateSummaries,
 } from "@/lib/theme/admin-ui";
 
@@ -33,6 +34,57 @@ describe("groupThemeIssues", () => {
     ]);
     expect(grouped.theme).toHaveLength(1);
     expect(grouped.theme?.[0]?.code).toBe("Z");
+  });
+});
+
+describe("theme template save keys", () => {
+  const keys = ["published", "savedDraft", "changed"];
+  const initialDrafts = {
+    published: '{"sections":[]}',
+    savedDraft: '{"sections":[{"id":"draft"}]}',
+    changed: '{"sections":[]}',
+  };
+  const drafts = {
+    ...initialDrafts,
+    changed: '{"sections":[{"id":"updated"}]}',
+  };
+
+  it("publishes saved drafts but not untouched published-only overrides", () => {
+    expect(
+      themeTemplateSaveKeys({
+        keys,
+        drafts: initialDrafts,
+        initialDrafts,
+        draftKeys: ["savedDraft"],
+        mode: "publish",
+      })
+    ).toEqual(["savedDraft"]);
+  });
+
+  it("saves only changed keys in draft mode", () => {
+    expect(
+      themeTemplateSaveKeys({
+        keys,
+        drafts,
+        initialDrafts,
+        draftKeys: ["savedDraft"],
+        mode: "draft",
+      })
+    ).toEqual(["changed"]);
+  });
+
+  it("includes changed keys in both modes", () => {
+    for (const mode of ["draft", "publish"] as const) {
+      expect(
+        themeTemplateSaveKeys({
+          keys,
+          drafts,
+          initialDrafts,
+          draftKeys: ["savedDraft"],
+          mode,
+        })
+      ).toContain("changed");
+    }
   });
 });
 

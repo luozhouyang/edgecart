@@ -28,6 +28,7 @@ import {
   parseTemplateDraft,
   themeCompatibilityWarnings,
   themeTemplateDraft,
+  themeTemplateSaveKeys,
   themeTemplateSummaries,
   type ThemeTemplateSummary,
 } from "@/lib/theme/admin-ui";
@@ -764,10 +765,7 @@ function ThemeTemplatesSection({
   const { saveThemeTemplates, isSavingTemplates } = useSaveThemeTemplates();
   const { discardThemeDraft, isDiscardingDraft } = useDiscardThemeDraft();
   const baseId = useId();
-  const overrideKeys = new Set([
-    ...Object.keys(installation.templateOverrides ?? {}),
-    ...Object.keys(installation.draftTemplateOverrides ?? {}),
-  ]);
+  const draftKeys = Object.keys(installation.draftTemplateOverrides ?? {});
 
   function setDraft(key: string, value: string) {
     setSavedMessage(null);
@@ -781,10 +779,18 @@ function ThemeTemplatesSection({
     setSavedMessage(null);
 
     const templates: Record<string, unknown> = {};
+    const keysToSave = new Set(
+      themeTemplateSaveKeys({
+        keys: summaries.map((summary) => summary.key),
+        drafts,
+        initialDrafts,
+        draftKeys,
+        mode,
+      })
+    );
     for (const summary of summaries) {
+      if (!keysToSave.has(summary.key)) continue;
       const draft = drafts[summary.key] ?? "";
-      const changed = draft !== (initialDrafts[summary.key] ?? "");
-      if (!changed && !overrideKeys.has(summary.key)) continue;
       const parsed = parseTemplateDraft(draft);
       if (!parsed.ok) {
         setFormError(`${summary.key}: ${parsed.error}`);
@@ -906,6 +912,12 @@ function ThemeTemplatesSection({
           </p>
         )}
 
+        {draftKeys.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Publish promotes all {draftKeys.length} saved template draft(s).
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="button"
@@ -919,10 +931,20 @@ function ThemeTemplatesSection({
           <Button
             type="button"
             size="sm"
-            onClick={() => save("publish")}
+            onClick={() => {
+              if (
+                draftKeys.length > 0 &&
+                !window.confirm(
+                  `Publish ${draftKeys.length} saved draft template(s) to the storefront?`
+                )
+              ) {
+                return;
+              }
+              void save("publish");
+            }}
             disabled={isSavingTemplates || isDiscardingDraft}
           >
-            Publish
+            {draftKeys.length > 0 ? "Publish all drafts" : "Publish"}
           </Button>
           <Button
             type="button"

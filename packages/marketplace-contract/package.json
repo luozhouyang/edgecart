@@ -1,6 +1,6 @@
 {
   "name": "@edgecart/marketplace-contract",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -16,6 +16,11 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261123.1",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vite-plus": "0.2.4"
+  },
+  "scripts": {
+    "build": "node scripts/build-dts-input.mjs && vp pack && PACK_TARGET=dts vp pack && node scripts/finalize-release.mjs",
+    "typecheck": "tsc --noEmit"
   }
 }

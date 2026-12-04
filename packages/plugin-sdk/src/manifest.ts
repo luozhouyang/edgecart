@@ -340,6 +340,8 @@ const SEMVER_PATTERN =
 const HOST_PATTERN = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
 const COLLECTION_PATTERN = /^[a-z][a-z0-9_]*$/;
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_MANIFEST_DEPTH = 20;
+const MAX_MANIFEST_NODES = 5_000;
 const MAX_CAPABILITIES = 50;
 const MAX_HOOKS = 50;
 const MAX_ALLOWED_HOSTS = 50;
@@ -353,6 +355,44 @@ const UNRECOGNIZED = ["un", "known"].join("");
 
 function isObjectInput(value: object | null | undefined): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * JSON.parse can produce arbitrarily deep structures. Stable stringification
+ * and downstream consumers recurse, so reject pathological manifests before
+ * they reach those paths instead of risking a stack overflow.
+ */
+function assertManifestShape(input: Record<string, unknown>): void {
+  let nodes = 0;
+  const stack: Array<{ value: unknown; depth: number }> = [
+    { value: input, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth > MAX_MANIFEST_DEPTH) {
+      fail(
+        "manifest",
+        `must not be nested more than ${MAX_MANIFEST_DEPTH} levels`
+      );
+    }
+    nodes += 1;
+    if (nodes > MAX_MANIFEST_NODES) {
+      fail(
+        "manifest",
+        `must not contain more than ${MAX_MANIFEST_NODES} values`
+      );
+    }
+    const value = current.value;
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        stack.push({ value: entry, depth: current.depth + 1 });
+      }
+    } else if (isObjectInput(value as object)) {
+      for (const entry of Object.values(value as Record<string, unknown>)) {
+        stack.push({ value: entry, depth: current.depth + 1 });
+      }
+    }
+  }
 }
 
 export function isPluginCapability(value: string): value is PluginCapability {
@@ -462,6 +502,7 @@ function validateLimits(value: PluginLimits | undefined): PluginLimits | undefin
 
 export function parsePluginManifest(input: PluginManifestInput): PluginManifest {
   if (!isObjectInput(input)) fail("manifest", "must be an object");
+  assertManifestShape(input as Record<string, unknown>);
   if (
     new TextEncoder().encode(JSON.stringify(input)).length >
     MAX_MANIFEST_BYTES

@@ -24,6 +24,7 @@ coverage
 .vercel
 
 # Build outputs
+packages/marketplace-contract/.types/
 dist/
 build/
 .output/

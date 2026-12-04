@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  compareSemver,
   computePluginManifestHash,
   computePluginTrustHash,
   generateReleaseSigningKeyPair,
@@ -139,6 +140,19 @@ describe("marketplace SemVer compatibility", () => {
     expect(isEdgecartCompatible({ engines: {} }, "1.0.0")).toBe(true);
   });
 
+  test("rejects pathologically deep manifests", () => {
+    let nested: Record<string, unknown> = { leaf: true };
+    for (let index = 0; index < 40; index += 1) {
+      nested = { nested };
+    }
+    expect(() =>
+      parsePluginManifest({
+        ...MANIFEST_INPUT,
+        admin: nested,
+      } as PluginManifestInput)
+    ).toThrow(/nested more than/);
+  });
+
   test("validates engines.edgecart in the manifest parser", () => {
     expect(() =>
       parsePluginManifest({ ...MANIFEST_INPUT, engines: { edgecart: "latest" } })
@@ -149,6 +163,21 @@ describe("marketplace SemVer compatibility", () => {
         engines: { edgecart: ">=0.1.0 <1.0.0" },
       })
     ).not.toThrow();
+  });
+});
+
+describe("contract helpers", () => {
+  test("sha256Hex accepts strings and bytes", async () => {
+    const expected =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    expect(await sha256Hex("abc")).toBe(expected);
+    expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(expected);
+  });
+
+  test("compareSemver accepts strings and parsed versions", () => {
+    expect(compareSemver("1.2.3", "1.3.0")).toBeLessThan(0);
+    expect(compareSemver("2.0.0", "1.9.9")).toBeGreaterThan(0);
+    expect(compareSemver("1.0.0", "1.0.0")).toBe(0);
   });
 });
 

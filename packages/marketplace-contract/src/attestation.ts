@@ -367,7 +367,7 @@ export async function verifyMarketplaceReleaseAttestation(
 }
 
 export function parseMarketplaceAttestationEnvelope(
-  input: MetadataValue
+  input: MetadataValue | undefined
 ): MarketplaceAttestationEnvelope {
   if (!isRecord(input)) {
     contractError(
@@ -397,7 +397,7 @@ export function parseMarketplaceAttestationEnvelope(
 
 export async function verifyMarketplaceAttestationEnvelope(
   publicKeyBase64: string,
-  input: MetadataValue
+  input: MetadataValue | undefined
 ): Promise<MarketplaceReleaseAttestation | null> {
   try {
     const envelope = parseMarketplaceAttestationEnvelope(input);

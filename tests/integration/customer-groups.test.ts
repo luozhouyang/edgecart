@@ -12,6 +12,7 @@ import {
   updateCustomerGroupForStore,
   updateCustomerGroupMembersForStore,
 } from "../../packages/commerce/src/index.ts";
+import { updateCustomerGroupMembersSchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 beforeEach(async () => {
@@ -45,7 +46,9 @@ test("customer groups support CRUD and membership updates", async () => {
     db,
     storeId,
     group.id,
-    { add: [customerId, customerId] }
+    updateCustomerGroupMembersSchema.parse({
+      add: [customerId, customerId],
+    })
   );
   expect(withCustomer.customers_count).toBe(1);
 
@@ -78,7 +81,9 @@ test("customer groups support CRUD and membership updates", async () => {
     db,
     storeId,
     group.id,
-    { remove: [customerId] }
+    updateCustomerGroupMembersSchema.parse({
+      remove: [customerId],
+    })
   );
   expect(cleared.customers_count).toBe(0);
   expect(
@@ -104,8 +109,13 @@ test("customer group membership rejects unknown customers", async () => {
   });
 
   await expect(
-    updateCustomerGroupMembersForStore(db, storeId, group.id, {
-      add: ["cus_missing"],
-    })
+    updateCustomerGroupMembersForStore(
+      db,
+      storeId,
+      group.id,
+      updateCustomerGroupMembersSchema.parse({
+        add: ["cus_missing"],
+      })
+    )
   ).rejects.toMatchObject({ type: "not_found" });
 });

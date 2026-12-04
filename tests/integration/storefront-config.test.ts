@@ -12,6 +12,7 @@ import {
   storeLocale,
   storeMember,
 } from "../../packages/commerce/src/index.ts";
+import { createApiKeySchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
 beforeEach(async () => {
@@ -101,14 +102,24 @@ describe("resolveStorefrontConfig", () => {
   test("returns the newest live publishable key and ignores revoked keys", async () => {
     const { db, storeId } = await seedStorefront();
 
-    const older = await createApiKeyForStore(db, storeId, "user_owner", {
-      title: "Older",
-      type: "publishable",
-    });
-    const revoked = await createApiKeyForStore(db, storeId, "user_owner", {
-      title: "Revoked",
-      type: "publishable",
-    });
+    const older = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Older",
+        type: "publishable",
+      })
+    );
+    const revoked = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Revoked",
+        type: "publishable",
+      })
+    );
     await db
       .update(apiKey)
       .set({ revokedAt: new Date() })
@@ -120,10 +131,15 @@ describe("resolveStorefrontConfig", () => {
 
   test("does not mint a replacement when the only key is a legacy key without a public token", async () => {
     const { db, storeId } = await seedStorefront();
-    await createApiKeyForStore(db, storeId, "user_owner", {
-      title: "Legacy",
-      type: "publishable",
-    });
+    await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Legacy",
+        type: "publishable",
+      })
+    );
     // Simulate a key created before raw tokens were stored.
     await db.update(apiKey).set({ publicToken: null });
     const before = await db.select({ id: apiKey.id }).from(apiKey);
@@ -141,12 +157,17 @@ describe("resolveStorefrontConfig", () => {
       db,
       storeId,
       "user_owner",
-      { title: "Readable", type: "publishable" }
+      createApiKeySchema.parse({ title: "Readable", type: "publishable" })
     );
-    const legacy = await createApiKeyForStore(db, storeId, "user_owner", {
-      title: "Legacy",
-      type: "publishable",
-    });
+    const legacy = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Legacy",
+        type: "publishable",
+      })
+    );
     await db
       .update(apiKey)
       .set({ publicToken: null })
@@ -192,15 +213,20 @@ describe("resolveStorefrontConfig", () => {
   test("never returns a secret key as the publishable key", async () => {
     const { db, storeId } = await seedStorefront();
 
-    await createApiKeyForStore(db, storeId, "user_owner", {
-      title: "Server key",
-      type: "secret",
-    });
+    await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Server key",
+        type: "secret",
+      })
+    );
     const publishable = await createApiKeyForStore(
       db,
       storeId,
       "user_owner",
-      { title: "Browser key", type: "publishable" }
+      createApiKeySchema.parse({ title: "Browser key", type: "publishable" })
     );
 
     const config = await resolveStorefrontConfig(db);

@@ -6,6 +6,10 @@ import {
   getStoreById,
   updateStoreForUser,
 } from "../../packages/commerce/src/index.ts";
+import {
+  createStoreSchema,
+  updateStoreSchema,
+} from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 beforeEach(async () => {
@@ -22,14 +26,22 @@ beforeEach(async () => {
 describe("updateStoreForUser", () => {
   test("clears the domain when an explicit empty string is sent", async () => {
     const db = testDb();
-    const created = await createStoreForUser(db, "user_owner", {
-      name: "Existing",
-      handle: "existing",
-      domain: "shop.example.com",
-    });
+    const created = await createStoreForUser(
+      db,
+      "user_owner",
+      createStoreSchema.parse({
+        name: "Existing",
+        handle: "existing",
+        domain: "shop.example.com",
+      })
+    );
     expect(created.domain).toBe("shop.example.com");
 
-    await updateStoreForUser(db, created.id, { domain: "" });
+    await updateStoreForUser(
+      db,
+      created.id,
+      updateStoreSchema.parse({ domain: "" })
+    );
 
     const updated = await getStoreById(db, created.id);
     expect(updated.domain).toBeNull();

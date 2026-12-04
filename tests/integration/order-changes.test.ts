@@ -21,6 +21,11 @@ import {
   listOrderChangesForStore,
   listReturnsForStore,
 } from "../../packages/commerce-order-changes/src/index.ts";
+import {
+  createClaimSchema,
+  createExchangeSchema,
+  createReturnSchema,
+} from "../../packages/api-schemas/src/index.ts";
 import { eq } from "drizzle-orm";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -88,7 +93,9 @@ describe("returns", () => {
       db,
       storeId,
       ORDER_ID,
-      { items: [{ id: LINE_ID, quantity: 1, reason: "damaged" }] },
+      createReturnSchema.parse({
+        items: [{ id: LINE_ID, quantity: 1, reason: "damaged" }],
+      }),
       "user_1"
     );
 
@@ -116,9 +123,14 @@ describe("returns", () => {
   });
 
   test("confirms a return and records the requested quantity", async () => {
-    const created = await createReturnForStore(db, storeId, ORDER_ID, {
-      items: [{ id: LINE_ID, quantity: 1 }],
-    });
+    const created = await createReturnForStore(
+      db,
+      storeId,
+      ORDER_ID,
+      createReturnSchema.parse({
+        items: [{ id: LINE_ID, quantity: 1 }],
+      })
+    );
 
     const confirmed = await confirmOrderChangeForStore(
       db,
@@ -132,9 +144,14 @@ describe("returns", () => {
   });
 
   test("canceling a confirmed return reverts the requested quantity", async () => {
-    const created = await createReturnForStore(db, storeId, ORDER_ID, {
-      items: [{ id: LINE_ID, quantity: 1 }],
-    });
+    const created = await createReturnForStore(
+      db,
+      storeId,
+      ORDER_ID,
+      createReturnSchema.parse({
+        items: [{ id: LINE_ID, quantity: 1 }],
+      })
+    );
     await confirmOrderChangeForStore(
       db,
       storeId,
@@ -161,18 +178,33 @@ describe("returns", () => {
 
   test("rejects over-returning a line item", async () => {
     await expect(
-      createReturnForStore(db, storeId, ORDER_ID, {
-        items: [{ id: LINE_ID, quantity: 3 }],
-      })
+      createReturnForStore(
+        db,
+        storeId,
+        ORDER_ID,
+        createReturnSchema.parse({
+          items: [{ id: LINE_ID, quantity: 3 }],
+        })
+      )
     ).rejects.toMatchObject({ type: "invalid_data" });
 
-    await createReturnForStore(db, storeId, ORDER_ID, {
-      items: [{ id: LINE_ID, quantity: 2 }],
-    });
-    await expect(
-      createReturnForStore(db, storeId, ORDER_ID, {
-        items: [{ id: LINE_ID, quantity: 1 }],
+    await createReturnForStore(
+      db,
+      storeId,
+      ORDER_ID,
+      createReturnSchema.parse({
+        items: [{ id: LINE_ID, quantity: 2 }],
       })
+    );
+    await expect(
+      createReturnForStore(
+        db,
+        storeId,
+        ORDER_ID,
+        createReturnSchema.parse({
+          items: [{ id: LINE_ID, quantity: 1 }],
+        })
+      )
     ).rejects.toMatchObject({ type: "invalid_data" });
   });
 });
@@ -183,7 +215,10 @@ describe("claims", () => {
       db,
       storeId,
       ORDER_ID,
-      { items: [{ id: LINE_ID, quantity: 1 }], type: "refund" },
+      createClaimSchema.parse({
+        items: [{ id: LINE_ID, quantity: 1 }],
+        type: "refund",
+      }),
       "user_1"
     );
     expect(claim.status).toBe("requested");
@@ -209,7 +244,9 @@ describe("exchanges", () => {
       db,
       storeId,
       ORDER_ID,
-      { return_items: [{ id: LINE_ID, quantity: 1 }] },
+      createExchangeSchema.parse({
+        return_items: [{ id: LINE_ID, quantity: 1 }],
+      }),
       "user_1"
     );
     expect(exchange.status).toBe("requested");

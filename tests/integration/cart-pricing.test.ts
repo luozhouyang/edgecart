@@ -19,10 +19,10 @@ test("cart line pricing applies a matching region price rule", async () => {
   const { db, storeId, regionId, variantId } = await seedPricedVariant();
 
   const cart = await createCartForStore(db, storeId, [], {
-    region_id: regionId,
+    regionId: regionId,
   });
   const updated = await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity: 2,
   });
 
@@ -35,10 +35,10 @@ test("cart line pricing falls back to the base price without matching context", 
   const { db, storeId, variantId } = await seedPricedVariant();
 
   const cart = await createCartForStore(db, storeId, [], {
-    currency_code: "usd",
+    currencyCode: "usd",
   });
   const updated = await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity: 2,
   });
 
@@ -52,17 +52,17 @@ test("customer group price rules apply and reprice an existing line", async () =
   const { customerId } = await seedCustomerGroupPricing(db, storeId);
 
   const cart = await createCartForStore(db, storeId, [], {
-    region_id: regionId,
-    currency_code: "usd",
+    regionId: regionId,
+    currencyCode: "usd",
   });
   const added = await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity: 1,
   });
   expect(added.items[0].unit_price).toBe(4_000);
 
   const withCustomer = await setCartCustomer(db, storeId, cart.id, {
-    customer_id: customerId,
+    customerId: customerId,
   });
   expect(withCustomer.items[0].unit_price).toBe(3_000);
   expect(withCustomer.item_subtotal).toBe(3_000);

@@ -8,6 +8,7 @@ import {
   updateProductForStore,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
+import { createProductSchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 let db: CommerceDatabase;
@@ -30,19 +31,27 @@ beforeEach(async () => {
     name: "Search store",
     handle: "search-store",
   });
-  await createProductForStore(db, storeId, {
-    title: "Blue Cotton Shirt",
-    subtitle: "Summer collection",
-    description: "A lightweight shirt for warm days",
-    handle: "blue-cotton-shirt",
-    status: "published",
-  });
-  await createProductForStore(db, storeId, {
-    title: "Leather Hiking Boots",
-    description: "Waterproof boots for the trail",
-    handle: "leather-hiking-boots",
-    status: "published",
-  });
+  await createProductForStore(
+    db,
+    storeId,
+    createProductSchema.parse({
+      title: "Blue Cotton Shirt",
+      subtitle: "Summer collection",
+      description: "A lightweight shirt for warm days",
+      handle: "blue-cotton-shirt",
+      status: "published",
+    })
+  );
+  await createProductForStore(
+    db,
+    storeId,
+    createProductSchema.parse({
+      title: "Leather Hiking Boots",
+      description: "Waterproof boots for the trail",
+      handle: "leather-hiking-boots",
+      status: "published",
+    })
+  );
 });
 
 describe("product full-text search", () => {
@@ -85,10 +94,14 @@ describe("product full-text search", () => {
   });
 
   test("does not index soft-deleted products", async () => {
-    const deleted = await createProductForStore(db, storeId, {
-      title: "Archived Cotton Jacket",
-      handle: "archived-cotton-jacket",
-    });
+    const deleted = await createProductForStore(
+      db,
+      storeId,
+      createProductSchema.parse({
+        title: "Archived Cotton Jacket",
+        handle: "archived-cotton-jacket",
+      })
+    );
     expect((await search("jacket")).products.map((p) => p.title)).toEqual([
       "Archived Cotton Jacket",
     ]);

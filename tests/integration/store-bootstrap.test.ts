@@ -11,6 +11,7 @@ import {
   storeLocale,
   storeMember,
 } from "../../packages/commerce/src/index.ts";
+import { createStoreSchema } from "../../packages/api-schemas/src/index.ts";
 import { ensureDeploymentStoreForUser } from "../../apps/edgecart/src/server/store-bootstrap.ts";
 import { resetDatabase, testDb } from "./helpers";
 
@@ -76,10 +77,14 @@ describe("ensureDeploymentStoreForUser", () => {
 
   test("returns the existing store to a member", async () => {
     const db = testDb();
-    const created = await createStoreForUser(db, "user_owner", {
-      name: "Existing",
-      handle: "existing",
-    });
+    const created = await createStoreForUser(
+      db,
+      "user_owner",
+      createStoreSchema.parse({
+        name: "Existing",
+        handle: "existing",
+      })
+    );
 
     const result = await ensureDeploymentStoreForUser(db, "user_owner");
 
@@ -93,10 +98,14 @@ describe("ensureDeploymentStoreForUser", () => {
 
   test("rejects a signed-in user who is not a store member", async () => {
     const db = testDb();
-    await createStoreForUser(db, "user_owner", {
-      name: "Existing",
-      handle: "existing",
-    });
+    await createStoreForUser(
+      db,
+      "user_owner",
+      createStoreSchema.parse({
+        name: "Existing",
+        handle: "existing",
+      })
+    );
 
     await expect(
       ensureDeploymentStoreForUser(db, "user_other")
@@ -111,14 +120,22 @@ describe("ensureDeploymentStoreForUser", () => {
 
   test("returns the oldest store and keeps storefront selection separate", async () => {
     const db = testDb();
-    const older = await createStoreForUser(db, "user_owner", {
-      name: "Older",
-      handle: "older",
-    });
-    const newer = await createStoreForUser(db, "user_owner", {
-      name: "Newer",
-      handle: "newer",
-    });
+    const older = await createStoreForUser(
+      db,
+      "user_owner",
+      createStoreSchema.parse({
+        name: "Older",
+        handle: "older",
+      })
+    );
+    const newer = await createStoreForUser(
+      db,
+      "user_owner",
+      createStoreSchema.parse({
+        name: "Newer",
+        handle: "newer",
+      })
+    );
 
     await db
       .update(store)

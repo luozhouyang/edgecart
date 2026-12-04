@@ -28,19 +28,19 @@ beforeEach(async () => {
 
 async function openCart() {
   const cart = await createCartForStore(db, storeId, [], {
-    region_id: regionId,
-    currency_code: "usd",
+    regionId: regionId,
+    currencyCode: "usd",
     email: "buyer@example.com",
   });
   await updateCartForStore(db, storeId, cart.id, {
-    shipping_address: {
-      address_1: "1 Test Street",
+    shippingAddress: {
+      address1: "1 Test Street",
       city: "Testville",
-      country_code: "US",
+      countryCode: "US",
     },
   });
   return await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity: 1,
   });
 }
@@ -68,6 +68,7 @@ describe("checkout shipping requirement", () => {
     await addCartShippingMethod(db, storeId, cart.id, {
       name: "Standard",
       amount: 0,
+      isTaxInclusive: false,
     });
 
     const order = await completeCartForStore(db, storeId, cart.id, {

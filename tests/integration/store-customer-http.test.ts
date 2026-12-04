@@ -10,6 +10,10 @@ import {
   productSalesChannel,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
+import {
+  createApiKeySchema,
+  createCustomerSchema,
+} from "../../packages/api-schemas/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -33,10 +37,15 @@ beforeEach(async () => {
   const user = await env.DB.prepare("select id from user where email = ?")
     .bind(EMAIL)
     .first<{ id: string }>();
-  const created = await createApiKeyForStore(db, storeId, user!.id, {
-    title: "Storefront",
-    type: "publishable",
-  });
+  const created = await createApiKeyForStore(
+    db,
+    storeId,
+    user!.id,
+    createApiKeySchema.parse({
+      title: "Storefront",
+      type: "publishable",
+    })
+  );
   publishableKey = created.token;
 
   // The auto-provisioned publishable key gets a default sales channel; the
@@ -270,10 +279,14 @@ describe("storefront customer account", () => {
   });
 
   test("links an admin-created customer with the same email", async () => {
-    const existing = await createCustomerForStore(db, storeId, {
-      email: EMAIL,
-      first_name: "Existing",
-    });
+    const existing = await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: EMAIL,
+        first_name: "Existing",
+      })
+    );
 
     const res = await storefrontRequest("/store/customer", {
       method: "POST",
@@ -287,10 +300,14 @@ describe("storefront customer account", () => {
   });
 
   test("refuses to take over a customer linked to another auth user", async () => {
-    await createCustomerForStore(db, storeId, {
-      email: EMAIL,
-      auth_user_id: "user_someone_else",
-    });
+    await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: EMAIL,
+        auth_user_id: "user_someone_else",
+      })
+    );
 
     const res = await storefrontRequest("/store/customer", {
       method: "POST",

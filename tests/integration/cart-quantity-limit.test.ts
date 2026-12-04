@@ -6,6 +6,7 @@ import {
   createCartForStore,
   updateCartLineItem,
 } from "../../packages/commerce/src/index.ts";
+import { updateLineItemSchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 beforeEach(async () => {
@@ -15,18 +16,18 @@ beforeEach(async () => {
 test("cart line quantity is capped at the maximum", async () => {
   const { db, storeId, variantId } = await seedPricedVariant();
   const cart = await createCartForStore(db, storeId, [], {
-    currency_code: "usd",
+    currencyCode: "usd",
   });
 
   await expect(
     addLineItemToCart(db, storeId, cart.id, {
-      variant_id: variantId,
+      variantId: variantId,
       quantity: MAX_CART_LINE_QUANTITY + 1,
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
 
   const full = await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity: MAX_CART_LINE_QUANTITY,
   });
   expect(full.items[0].quantity).toBe(MAX_CART_LINE_QUANTITY);
@@ -35,34 +36,25 @@ test("cart line quantity is capped at the maximum", async () => {
   // incoming quantity alone is valid.
   await expect(
     addLineItemToCart(db, storeId, cart.id, {
-      variant_id: variantId,
+      variantId: variantId,
       quantity: 1,
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
 
-  await expect(
-    updateCartLineItem(
-      db,
-      storeId,
-      cart.id,
-      full.items[0].id,
-      { quantity: MAX_CART_LINE_QUANTITY + 1 }
-    )
-  ).rejects.toMatchObject({ type: "invalid_data" });
+  // Updating a line goes through the request schema, which enforces the cap.
+  expect(() =>
+    updateLineItemSchema.parse({ quantity: MAX_CART_LINE_QUANTITY + 1 })
+  ).toThrow();
 
   // The existing minimum validation is unchanged.
-  await expect(
-    updateCartLineItem(db, storeId, cart.id, full.items[0].id, {
-      quantity: 0,
-    })
-  ).rejects.toMatchObject({ type: "invalid_data" });
+  expect(() => updateLineItemSchema.parse({ quantity: 0 })).toThrow();
 
   const unchanged = await updateCartLineItem(
     db,
     storeId,
     cart.id,
     full.items[0].id,
-    { quantity: MAX_CART_LINE_QUANTITY }
+    updateLineItemSchema.parse({ quantity: MAX_CART_LINE_QUANTITY })
   );
   expect(unchanged.items[0].quantity).toBe(MAX_CART_LINE_QUANTITY);
 });

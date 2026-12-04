@@ -14,6 +14,7 @@ import {
   redactWebhookSecret,
   rotateWebhookEndpointSecretForStore,
 } from "../../packages/commerce/src/index.ts";
+import { createWebhookEndpointSchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 const STORE_ID = "store_1";
@@ -72,10 +73,24 @@ test("webhook events require a bounded, valid list", () => {
     "order.created",
     "*",
   ]);
-  expect(parseWebhookEvents(undefined, ["*"])).toEqual(["*"]);
-  expect(() => parseWebhookEvents([])).toThrow();
+  // A missing list defaults to every event at the request boundary.
+  expect(
+    createWebhookEndpointSchema.parse({ url: "https://example.com/hooks" })
+      .events
+  ).toEqual(["*"]);
+  expect(
+    createWebhookEndpointSchema.safeParse({
+      url: "https://example.com/hooks",
+      events: [],
+    }).success
+  ).toBe(false);
   expect(() => parseWebhookEvents(["bad event"])).toThrow();
-  expect(() => parseWebhookEvents("order.created")).toThrow();
+  expect(
+    createWebhookEndpointSchema.safeParse({
+      url: "https://example.com/hooks",
+      events: "order.created",
+    }).success
+  ).toBe(false);
   expect(() => parseWebhookEvents(["ok", "x".repeat(101)])).toThrow();
   // Fan-out matches exact names; a pattern would silently subscribe to
   // nothing, so it is rejected instead.
@@ -85,11 +100,15 @@ test("webhook events require a bounded, valid list", () => {
 
 test("endpoint secrets are returned once, rotated, and redacted on reads", async () => {
   const db = testDb();
-  const created = await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/hooks",
-    events: ["order.created"],
-    description: "Order sync",
-  });
+  const created = await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/hooks",
+      events: ["order.created"],
+      description: "Order sync",
+    })
+  );
 
   expect(created.secret).toMatch(/^whsec_[0-9a-f]{64}$/);
   expect(created.events[0]).toBe("order.created");
@@ -112,18 +131,30 @@ test("endpoint secrets are returned once, rotated, and redacted on reads", async
 
 test("fan-out is idempotent and delivery signs the exact body", async () => {
   const db = testDb();
-  const orderEndpoint = await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/orders",
-    events: ["order.created"],
-  });
-  const allEndpoint = await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/all",
-    events: ["*"],
-  });
-  await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/refunds",
-    events: ["payment.refunded"],
-  });
+  const orderEndpoint = await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/orders",
+      events: ["order.created"],
+    })
+  );
+  const allEndpoint = await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/all",
+      events: ["*"],
+    })
+  );
+  await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/refunds",
+      events: ["payment.refunded"],
+    })
+  );
 
   const outbox = event();
   expect(await fanOutWebhookDeliveriesForEvent(db, outbox)).toBe(2);
@@ -178,10 +209,14 @@ test("fan-out is idempotent and delivery signs the exact body", async () => {
 
 test("purge removes old terminal deliveries but keeps pending rows", async () => {
   const db = testDb();
-  await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/hooks",
-    events: ["order.created"],
-  });
+  await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/hooks",
+      events: ["order.created"],
+    })
+  );
   await fanOutWebhookDeliveriesForEvent(
     db,
     event({ id: "obx_old_delivered" })
@@ -218,10 +253,14 @@ test("purge removes old terminal deliveries but keeps pending rows", async () =>
 
 test("failed delivery backs off, respects the attempt cap, and 410 disables", async () => {
   const db = testDb();
-  await createWebhookEndpointForStore(db, STORE_ID, {
-    url: "https://example.com/hooks",
-    events: ["order.created"],
-  });
+  await createWebhookEndpointForStore(
+    db,
+    STORE_ID,
+    createWebhookEndpointSchema.parse({
+      url: "https://example.com/hooks",
+      events: ["order.created"],
+    })
+  );
   await fanOutWebhookDeliveriesForEvent(db, event());
 
   let status = 500;

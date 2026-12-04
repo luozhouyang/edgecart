@@ -11,8 +11,8 @@ import {
   updatePromotionForStore,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
+import { createPromotionSchema } from "../../packages/api-schemas/src/index.ts";
 import { resetDatabase, testDb } from "./helpers";
-import type { CreatePromotionRequest } from "@edgecart/contract";
 
 let db: CommerceDatabase;
 let storeId = "";
@@ -41,16 +41,20 @@ describe("promotion and campaign outbox events", () => {
     const campaign = await createCampaignForStore(db, storeId, {
       name: "Autumn",
     });
-    const promotion = await createPromotionForStore(db, storeId, {
-      code: "SAVE10",
-      status: "active",
-      campaign_id: campaign.id,
-      application_method: {
-        type: "percentage",
-        target_type: "order",
-        value: 10,
-      },
-    });
+    const promotion = await createPromotionForStore(
+      db,
+      storeId,
+      createPromotionSchema.parse({
+        code: "SAVE10",
+        status: "active",
+        campaign_id: campaign.id,
+        application_method: {
+          type: "percentage",
+          target_type: "order",
+          value: 10,
+        },
+      })
+    );
 
     await updatePromotionForStore(db, storeId, promotion.id, {
       status: "inactive",
@@ -86,14 +90,14 @@ describe("promotion and campaign outbox events", () => {
   });
 
   test("rolls the event back with a duplicate promotion code", async () => {
-    const body: CreatePromotionRequest = {
+    const body = createPromotionSchema.parse({
       code: "DUP",
       application_method: {
         type: "percentage",
         target_type: "order",
         value: 5,
       },
-    };
+    });
     await createPromotionForStore(db, storeId, body);
     await expect(createPromotionForStore(db, storeId, body)).rejects.toMatchObject(
       { type: "duplicate_error" }

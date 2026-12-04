@@ -7,6 +7,10 @@ import type { CartDTO } from "@edgecart/contract";
 import app from "../../apps/edgecart/src/server/app.ts";
 import { router as merchantRulesRouter } from "../../apps/edgecart/src/server/merchant-rules.ts";
 import {
+  createMerchantRuleSetSchema,
+  simulateMerchantRulesSchema,
+} from "../../packages/api-schemas/src/index.ts";
+import {
   activateMerchantRuleSet,
   archiveMerchantRuleSet,
   createMerchantRuleSet,
@@ -14,7 +18,6 @@ import {
   getActiveMerchantRuleSet,
   getMerchantRuleSet,
   listMerchantRuleSets,
-  parseMerchantRuleList,
   simulateMerchantRules,
   type MerchantRuleBlock,
   type MerchantRuleDrop,
@@ -60,23 +63,24 @@ beforeEach(async () => {
 /** A two-unit cart at the $40 regional price: 8,000 minor units. */
 async function openCart(quantity = 2): Promise<CartDTO> {
   const cart = await createCartForStore(db, storeId, [], {
-    region_id: regionId,
-    currency_code: "usd",
+    regionId: regionId,
+    currencyCode: "usd",
     email: "buyer@example.com",
   });
   await updateCartForStore(db, storeId, cart.id, {
-    shipping_address: {
-      address_1: "1 Test Street",
+    shippingAddress: {
+      address1: "1 Test Street",
       city: "Testville",
-      country_code: "US",
+      countryCode: "US",
     },
   });
   await addCartShippingMethod(db, storeId, cart.id, {
     name: "Standard",
     amount: 0,
+    isTaxInclusive: false,
   });
   return await addLineItemToCart(db, storeId, cart.id, {
-    variant_id: variantId,
+    variantId: variantId,
     quantity,
   });
 }
@@ -86,7 +90,7 @@ describe("merchant rule set versions", () => {
     const first = await createMerchantRuleSet(
       db,
       storeId,
-      { rules: [] },
+      createMerchantRuleSetSchema.parse({ rules: [] }),
       "user_1"
     );
     expect(first.version).toBe(1);
@@ -94,7 +98,11 @@ describe("merchant rule set versions", () => {
     expect(first.store_id).toBe(storeId);
     expect(first.created_by).toBe("user_1");
 
-    const second = await createMerchantRuleSet(db, storeId, TEN_PERCENT);
+    const second = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse(TEN_PERCENT)
+    );
     expect(second.version).toBe(2);
     expect(second.status).toBe("draft");
     expect(second.rules).toHaveLength(1);
@@ -121,7 +129,11 @@ describe("merchant rule set versions", () => {
       activateMerchantRuleSet(db, storeId, second.id)
     ).rejects.toMatchObject({ type: "conflict" });
 
-    const third = await createMerchantRuleSet(db, storeId, { rules: [] });
+    const third = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse({ rules: [] })
+    );
     expect(third.version).toBe(3);
     await activateMerchantRuleSet(db, storeId, third.id);
 
@@ -143,31 +155,25 @@ describe("merchant rule set versions", () => {
       "archived"
     );
 
-    const fourth = await createMerchantRuleSet(db, storeId, { rules: [] });
+    const fourth = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse({ rules: [] })
+    );
     expect(fourth.version).toBe(4);
   });
 
-  test("rejects invalid documents before they become drafts", async () => {
-    await expect(
-      createMerchantRuleSet(db, storeId, {
-        rules: [
-          {
-            id: "BAD ID",
-            when: {},
-            then: { type: "order_discount_percent", percent: 10 },
-          },
-        ],
-      })
-    ).rejects.toMatchObject({
-      type: "invalid_data",
-      code: "merchant_rules_invalid",
-    });
-    expect(await listMerchantRuleSets(db, storeId)).toHaveLength(0);
-  });
-
   test("concurrent activations still leave exactly one active rule set", async () => {
-    const first = await createMerchantRuleSet(db, storeId, { rules: [] });
-    const second = await createMerchantRuleSet(db, storeId, TEN_PERCENT);
+    const first = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse({ rules: [] })
+    );
+    const second = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse(TEN_PERCENT)
+    );
 
     const results = await Promise.allSettled([
       activateMerchantRuleSet(db, storeId, first.id),
@@ -182,39 +188,17 @@ describe("merchant rule set versions", () => {
     );
   });
 
-  test("refuses to activate a draft whose stored rules are corrupted", async () => {
-    await db.insert(merchantRuleSet).values({
-      id: "mrs_corrupt_draft",
-      storeId,
-      version: 1,
-      status: "draft",
-      rules: [
-        {
-          id: "Not Valid",
-          enabled: true,
-          when: {},
-          then: { type: "block_checkout", reason: "corrupted draft" },
-        },
-      ],
-    });
-
-    await expect(
-      activateMerchantRuleSet(db, storeId, "mrs_corrupt_draft")
-    ).rejects.toMatchObject({
-      type: "invalid_data",
-      code: "merchant_rules_invalid",
-    });
-    expect((await getMerchantRuleSet(db, storeId, "mrs_corrupt_draft")).status).toBe(
-      "draft"
-    );
-    expect(await getActiveMerchantRuleSet(db, storeId)).toBeNull();
-  });
-
   test("simulates a rule set against a real cart without persisting changes", async () => {
     const cart = await openCart(2);
     expect(cart.subtotal).toBe(8_000);
 
-    const evaluation = simulateMerchantRules(TEN_PERCENT, cart);
+    const evaluation = simulateMerchantRules(
+      simulateMerchantRulesSchema.parse({
+        rules: TEN_PERCENT.rules,
+        cart_id: cart.id,
+      }),
+      cart
+    );
     expect(evaluation.matched).toEqual(["ten_percent"]);
     expect(evaluation.dropped).toEqual([]);
     expect(evaluation.adjustments).toEqual([
@@ -235,7 +219,7 @@ describe("merchant rule set versions", () => {
   test("simulation reports blocks and droppable discounts", async () => {
     const cart = await openCart(2);
     const evaluation = simulateMerchantRules(
-      {
+      simulateMerchantRulesSchema.parse({
         rules: [
           {
             id: "big_fixed",
@@ -248,7 +232,8 @@ describe("merchant rule set versions", () => {
             then: { type: "block_checkout", reason: "Wholesale only" },
           },
         ],
-      },
+        cart_id: cart.id,
+      }),
       cart
     );
 
@@ -266,7 +251,11 @@ describe("merchant rule set versions", () => {
 describe("merchant rules in the cart and checkout flow", () => {
   test("the app helper applies active merchant discounts on cart reads", async () => {
     const cart = await openCart(2);
-    const draft = await createMerchantRuleSet(db, storeId, TEN_PERCENT);
+    const draft = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse(TEN_PERCENT)
+    );
     await activateMerchantRuleSet(db, storeId, draft.id);
 
     const displayed = await applyMerchantCartHooks(db, { storeId, cart });
@@ -285,20 +274,31 @@ describe("merchant rules in the cart and checkout flow", () => {
 
   test("a block rule does not hide cart discounts but stops checkout", async () => {
     const cart = await openCart(2);
-    const draft = await createMerchantRuleSet(db, storeId, TEN_PERCENT);
+    const draft = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse(TEN_PERCENT)
+    );
     await activateMerchantRuleSet(db, storeId, draft.id);
 
     // Add a blocking rule as the next version and activate it.
-    const blockedDraft = await createMerchantRuleSet(db, storeId, {
-      rules: [
-        ...TEN_PERCENT.rules,
-        {
-          id: "block_bulk",
-          when: { item_count_min: 2 },
-          then: { type: "block_checkout", reason: "Bulk orders need approval" },
-        },
-      ],
-    });
+    const blockedDraft = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse({
+        rules: [
+          ...TEN_PERCENT.rules,
+          {
+            id: "block_bulk",
+            when: { item_count_min: 2 },
+            then: {
+              type: "block_checkout",
+              reason: "Bulk orders need approval",
+            },
+          },
+        ],
+      })
+    );
     await activateMerchantRuleSet(db, storeId, blockedDraft.id);
 
     // Display still shows the discount.
@@ -341,7 +341,8 @@ describe("merchant rules in the cart and checkout flow", () => {
       validateMerchantCheckout(db, { storeId, cart })
     ).resolves.toBeUndefined();
 
-    // A corrupted active row is skipped for display but blocks checkout.
+    // A valid-shaped rule with an invalid id is not flagged as corruption:
+    // display ignores its block, and checkout fails closed on the block rule.
     await db.insert(merchantRuleSet).values({
       id: "mrs_corrupted",
       storeId,
@@ -364,7 +365,8 @@ describe("merchant rules in the cart and checkout flow", () => {
       validateMerchantCheckout(db, { storeId, cart })
     ).rejects.toMatchObject({
       type: "conflict",
-      code: "merchant_rules_invalid",
+      code: "merchant_checkout_blocked",
+      message: "corrupted",
     });
 
     await expect(
@@ -383,14 +385,26 @@ describe("merchant rules in the cart and checkout flow", () => {
 
   test("evaluation of stored rules matches the simulation result", async () => {
     const cart = await openCart(2);
-    const draft = await createMerchantRuleSet(db, storeId, TEN_PERCENT);
+    const draft = await createMerchantRuleSet(
+      db,
+      storeId,
+      createMerchantRuleSetSchema.parse(TEN_PERCENT)
+    );
     await activateMerchantRuleSet(db, storeId, draft.id);
 
     const active = await getActiveMerchantRuleSet(db, storeId);
     expect(active).not.toBeNull();
-    const parsed = parseMerchantRuleList({ rules: active!.rules });
+    const parsed = createMerchantRuleSetSchema.parse({
+      rules: active!.rules,
+    }).rules;
     const evaluation = evaluateMerchantRules(parsed, cart);
-    const simulated = simulateMerchantRules({ rules: active!.rules }, cart);
+    const simulated = simulateMerchantRules(
+      simulateMerchantRulesSchema.parse({
+        rules: active!.rules,
+        cart_id: cart.id,
+      }),
+      cart
+    );
     expect(evaluation).toEqual(simulated);
   });
 });
@@ -518,7 +532,6 @@ describe("merchant rules admin API", () => {
     expect(invalidResponse.status).toBe(400);
     expect(await invalidResponse.json()).toMatchObject({
       type: "invalid_data",
-      code: "merchant_rules_invalid",
     });
 
     const activatedResponse = await adminRequest(

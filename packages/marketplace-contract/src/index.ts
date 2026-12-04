@@ -9,6 +9,7 @@
 export * from "./errors";
 export * from "./attestation";
 export * from "./revocations";
+export * from "./transparency";
 export * from "./api";
 
 export {

@@ -8,15 +8,17 @@ primitives from `@edgecart/plugin-sdk`, and adds:
 - the marketplace release **attestation** (strict parser, canonical
   serialization, sign/verify);
 - signed **revocation batches**;
-- the `/api/v1` marketplace wire DTOs;
+- signed **transparency checkpoints** (hash chain head, not a Merkle proof);
+- the `/api/v1` marketplace wire DTOs (catalog, plugin detail, instance preflight, updates, tokens, key set);
 - SemVer range compatibility for `engines.edgecart`.
 
 ## Canonicalization
 
 Attestations and revocation batches are signed over `stableStringify(value)`:
 object keys are sorted recursively, arrays keep their order, `undefined` is
-never emitted, and timestamps are RFC 3339 UTC strings. Both repositories use
-the same fixtures and byte-for-byte canonical form.
+never emitted, and timestamps are RFC 3339 UTC strings. The EdgeCart implementation pins the canonical form in its contract tests.
+When the marketplace repository consumes this package, both sides must run
+the same fixtures and byte-for-byte canonicalization checks.
 
 ## Verification order
 
@@ -32,7 +34,8 @@ the same fixtures and byte-for-byte canonical form.
 
 ## Packaging
 
-The package is workspace-only today. Publishing to npm is Phase 0 of the
-marketplace plan: build with `tsup` using
-`noExternal: ["@edgecart/plugin-sdk"]` so the published artifact contains the
-manifest/signature primitives and consumers pin one version.
+The package is workspace-only today and is the single source of truth for the
+EdgeCart instance. Publishing to npm remains the marketplace-side follow-up:
+build with `tsup` using `noExternal: ["@edgecart/plugin-sdk"]` so the published
+artifact contains the manifest/signature primitives and consumers pin one
+version.

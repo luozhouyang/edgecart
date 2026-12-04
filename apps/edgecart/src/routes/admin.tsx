@@ -26,6 +26,7 @@ import {
   LayoutDashboard,
   Package,
   Palette,
+  Plug,
   Puzzle,
   ReceiptText,
   Settings,
@@ -140,6 +141,14 @@ function AdminLayout() {
           >
             <Puzzle className="h-4 w-4" />
             Plugins
+          </Link>
+          <Link
+            to="/admin/marketplace"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Plug className="h-4 w-4" />
+            Marketplace
           </Link>
           <Link
             to="/admin/plugin-registry"

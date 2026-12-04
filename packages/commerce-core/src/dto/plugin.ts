@@ -45,6 +45,8 @@ export function toPluginReleaseDTO(
     version: row.version,
     manifest: row.manifest,
     trustHash: row.trustHash,
+    manifestHash: row.manifestHash ?? null,
+    source: row.source ?? "local",
     bundleKey: row.bundleKey,
     bundleHash: row.bundleHash,
     signature: row.signature ?? null,
@@ -52,6 +54,27 @@ export function toPluginReleaseDTO(
     reviewStatus: row.reviewStatus,
     publishedAt: row.publishedAt.toISOString(),
     yankedAt: row.yankedAt ? row.yankedAt.toISOString() : null,
+    marketplaceOrigin: row.marketplaceOrigin ?? null,
+    marketplaceReleaseId: row.marketplaceReleaseId ?? null,
+    marketplaceListingId: row.marketplaceListingId ?? null,
+    marketplacePublisherId: row.marketplacePublisherId ?? null,
+    marketplacePublisherNamespace:
+      row.marketplacePublisherNamespace ?? null,
+    marketplaceAttestation: row.marketplaceAttestation
+      ? JSON.stringify(row.marketplaceAttestation)
+      : null,
+    marketplaceAttestationKid: row.marketplaceAttestationKid ?? null,
+    marketplaceAttestationSignature:
+      row.marketplaceAttestationSignature ?? null,
+    marketplacePublishedAt: row.marketplacePublishedAt
+      ? row.marketplacePublishedAt.toISOString()
+      : null,
+    marketplaceRevokedAt: row.marketplaceRevokedAt
+      ? row.marketplaceRevokedAt.toISOString()
+      : null,
+    marketplaceRevocationSeq: row.marketplaceRevocationSeq ?? null,
+    yankSource: row.yankSource ?? null,
+    yankReason: row.yankReason ?? null,
   };
 }
 
@@ -65,6 +88,7 @@ export function toPluginInstallationDTO(
     pluginId: row.pluginId,
     version: row.version,
     status: row.status,
+    channel: row.channel ?? "stable",
     grantedCapabilities: row.grantedCapabilities,
     trustHash: row.trustHash,
     settings: row.settings,

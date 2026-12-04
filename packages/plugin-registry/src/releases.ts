@@ -421,7 +421,11 @@ export async function yankPluginRelease(
   const yankedAt = new Date(Math.max(Date.now(), previous + 1));
   await db
     .update(pluginRelease)
-    .set({ yankedAt })
+    .set({
+      yankedAt,
+      yankSource: row.yankSource === "marketplace" ? "marketplace" : "operator",
+      yankReason: row.yankSource === "marketplace" ? row.yankReason : null,
+    })
     .where(eq(pluginRelease.id, releaseId));
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
@@ -432,6 +436,9 @@ export async function reinstatePluginRelease(
 ): Promise<PluginReleaseDTO> {
   const row = await getPluginReleaseRow(db, releaseId);
   if (!row.yankedAt) return toPluginReleaseDTO(row);
+  // A marketplace revocation is authoritative; local reinstate must not
+  // resurrect a release the marketplace yanked/took down.
+  if (row.yankSource === "marketplace") return toPluginReleaseDTO(row);
   const observedYankedAt = row.yankedAt;
 
   // Reinstating makes every active installation of this release effective
@@ -530,7 +537,7 @@ export async function reinstatePluginRelease(
     // matches no row and the fresh yank survives.
     const result = await db
       .update(pluginRelease)
-      .set({ yankedAt: null })
+      .set({ yankedAt: null, yankSource: null, yankReason: null })
       .where(
         and(
           eq(pluginRelease.id, releaseId),

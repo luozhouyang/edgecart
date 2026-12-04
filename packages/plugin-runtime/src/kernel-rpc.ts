@@ -31,6 +31,59 @@ export interface PluginReleaseRpc extends Omit<PluginReleaseDTO, "manifest"> {
   manifest: PluginManifest;
 }
 
+/** Publisher identity carried in a marketplace release. */
+export interface MarketplacePublisherRpc {
+  id: string;
+  namespace: string;
+  name: string;
+  keyId: string;
+  publicKey: string;
+  keyFingerprint: string;
+}
+
+/**
+ * Input for importing a marketplace release. The manifest and attestation
+ * payload cross the RPC boundary as JSON strings so Cloudflare's generated
+ * service types never recurse through open-ended JSON.
+ */
+export interface ImportMarketplaceReleaseRpcInput {
+  marketplaceOrigin: string;
+  remoteReleaseId: string;
+  listingId: string;
+  manifestJson: string;
+  bundleBase64: string;
+  expectedManifestHash: string;
+  expectedTrustHash: string;
+  expectedBundleHash: string;
+  expectedBundleSize: number;
+  publisher: MarketplacePublisherRpc;
+  publisherSignature: string;
+  attestation: {
+    kid: string;
+    payloadJson: string;
+    signature: string;
+  };
+  actorId?: string;
+}
+
+export interface ApplyMarketplaceRevocationRpcInput {
+  marketplaceOrigin: string;
+  seq: number;
+  remoteReleaseId: string;
+  pluginId: string;
+  version: string;
+  action:
+    | "yank"
+    | "reinstate"
+    | "takedown"
+    | "publisher_suspend"
+    | "publisher_reinstate";
+  reasonCode?: string;
+  reason?: string;
+  effectiveAt?: string;
+  actorId?: string;
+}
+
 export interface PluginHookContextInput {
   requestId: string;
   locale?: string;

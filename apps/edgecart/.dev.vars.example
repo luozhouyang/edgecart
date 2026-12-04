@@ -47,3 +47,11 @@ PLUGIN_ASSETS_ORIGIN=
 # publishers, reviews, yanks and reinstates. Unset fails the registry API
 # closed; store admin membership is not sufficient.
 PLATFORM_ADMIN_EMAILS=owner@example.com
+
+# Marketplace connection. The origin is a fixed server-side value (not user
+# input); trusted keys are a JSON object of kid -> base64 SPKI. The token key
+# encrypts marketplace access/refresh tokens at rest.
+MARKETPLACE_ORIGIN=http://localhost:8787
+MARKETPLACE_TRUSTED_KEYS={}
+MARKETPLACE_TOKEN_KEY=replace-with-openssl-rand-base64-32
+EDGECART_VERSION=0.1.0

@@ -314,6 +314,7 @@ function InstalledPluginCard({
             </CardTitle>
             <CardDescription>
               {installation.pluginId} · v{installation.version}
+              {release?.source === "marketplace" ? " · Marketplace" : ""}
               {manifest?.publisher?.name
                 ? ` · ${manifest.publisher.name}`
                 : release?.publisherId
@@ -366,6 +367,15 @@ function InstalledPluginCard({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {release?.yankSource === "marketplace" && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          >
+            This release was revoked by the marketplace and no longer runs.
+            Uninstall it or wait for a replacement release.
+          </p>
+        )}
         {manifest?.description && (
           <p className="text-sm text-muted-foreground">{manifest.description}</p>
         )}
@@ -953,6 +963,7 @@ function CatalogCard({
             <CardTitle>{name}</CardTitle>
             <CardDescription>
               {release.pluginId} · v{release.version} · {publisher}
+              {release.source === "marketplace" ? " · Marketplace" : ""}
             </CardDescription>
           </div>
           <Button

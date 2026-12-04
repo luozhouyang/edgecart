@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
+import type { MarketplaceAttestationEnvelope } from "@edgecart/marketplace-contract";
 import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, MERCHANT_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type MerchantRuleStatus } from "@edgecart/contract";
 
 /**
@@ -85,12 +86,34 @@ export const pluginRelease = sqliteTable(
       .$type<PluginManifestDocument>()
       .notNull(),
     trustHash: text("trust_hash").notNull(),
+    manifestHash: text("manifest_hash"),
+    source: text("source").$type<"local" | "marketplace">().default("local").notNull(),
     bundleKey: text("bundle_key").notNull(),
     bundleHash: text("bundle_hash").notNull(),
     signature: text("signature"),
     publisherId: text("publisher_id").references(() => pluginPublisher.id, {
       onDelete: "set null",
     }),
+    marketplaceOrigin: text("marketplace_origin"),
+    marketplaceReleaseId: text("marketplace_release_id"),
+    marketplaceListingId: text("marketplace_listing_id"),
+    marketplacePublisherId: text("marketplace_publisher_id"),
+    marketplacePublisherNamespace: text("marketplace_publisher_namespace"),
+    marketplaceAttestation: text("marketplace_attestation", { mode: "json" })
+      .$type<MarketplaceAttestationEnvelope>(),
+    marketplaceAttestationKid: text("marketplace_attestation_kid"),
+    marketplaceAttestationSignature: text("marketplace_attestation_signature"),
+    marketplacePublishedAt: integer("marketplace_published_at", {
+      mode: "timestamp_ms",
+    }),
+    marketplaceRevokedAt: integer("marketplace_revoked_at", {
+      mode: "timestamp_ms",
+    }),
+    marketplaceRevocationSeq: integer("marketplace_revocation_seq"),
+    yankSource: text("yank_source").$type<
+      "operator" | "publisher" | "marketplace"
+    >(),
+    yankReason: text("yank_reason"),
     reviewStatus: text("review_status")
       .$type<PluginReviewStatus>()
       .default("approved")
@@ -109,6 +132,11 @@ export const pluginRelease = sqliteTable(
     index("ix_plugin_release_trust").on(table.trustHash),
     index("ix_plugin_release_review").on(table.reviewStatus),
     index("ix_plugin_release_publisher").on(table.publisherId),
+    uniqueIndex("uq_plugin_release_marketplace_remote").on(
+      table.marketplaceOrigin,
+      table.marketplaceReleaseId
+    ),
+    index("ix_plugin_release_source").on(table.source),
   ]
 );
 
@@ -149,6 +177,7 @@ export const pluginInstallation = sqliteTable(
       .$type<PluginInstallationStatus>()
       .default("pending_consent")
       .notNull(),
+    channel: text("channel").$type<"stable" | "prerelease">().default("stable").notNull(),
     grantedCapabilities: text("granted_capabilities", { mode: "json" })
       .$type<string[]>()
       .notNull(),

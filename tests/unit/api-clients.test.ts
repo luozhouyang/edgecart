@@ -13,6 +13,8 @@ import {
   fetchStorefrontConfig,
 } from "../../packages/storefront-api/src/index.ts";
 import {
+  decryptMarketplaceToken,
+  encryptMarketplaceToken,
   MarketplaceApi,
   MarketplaceApiError,
 } from "../../packages/marketplace-api/src/index.ts";
@@ -477,8 +479,8 @@ describe("marketplace-api", () => {
     const fake = fakeFetch((url) => {
       if (url.endsWith("/.well-known/edgecart-marketplace-keys.json")) {
         return jsonResponse({
-          marketplace: "https://marketplace.test",
-          contract_version: 1,
+          issuer: "https://marketplace.test",
+          contract_version: "1.0.0",
           keys: [],
         });
       }
@@ -490,10 +492,12 @@ describe("marketplace-api", () => {
     const api = new MarketplaceApi({
       origin: "https://marketplace.test",
       accessToken: "bad",
+      trustedKeys: { mp_test: "AAAA" },
       fetch: fake.fetch,
     });
     await expect(api.getKeySet()).resolves.toMatchObject({
-      marketplace: "https://marketplace.test",
+      issuer: "https://marketplace.test",
+      contract_version: "1.0.0",
     });
     expect(fake.calls[0].input).toBe(
       "https://marketplace.test/.well-known/edgecart-marketplace-keys.json"
@@ -536,5 +540,82 @@ describe("marketplace-api", () => {
       "application/x-www-form-urlencoded"
     );
     expect(fake.calls[0].init?.body).toContain("store_id=store_1");
+  });
+
+  test("maps RFC 8628 OAuth errors to stable codes", async () => {
+    const fake = fakeFetch(() =>
+      jsonResponse(
+        {
+          error: "authorization_pending",
+          error_description: "Waiting for approval",
+        },
+        400
+      )
+    );
+    const api = new MarketplaceApi({
+      origin: "https://marketplace.test",
+      fetch: fake.fetch,
+    });
+    await expect(api.pollDeviceToken("dev_1")).rejects.toMatchObject({
+      code: "authorization_pending",
+      message: "Waiting for approval",
+      status: 400,
+    });
+  });
+
+  test("sends the instance update request shape", async () => {
+    const fake = fakeFetch(() =>
+      jsonResponse({
+        contract_version: "1.0.0",
+        checked_at: "2026-12-04T00:00:00.000Z",
+        revocations_seq: 7,
+        results: [],
+      })
+    );
+    const api = new MarketplaceApi({
+      origin: "https://marketplace.test",
+      accessToken: "tok_1",
+      fetch: fake.fetch,
+    });
+    await api.checkUpdates({
+      contract_version: "1.0.0",
+      edgecart_version: "0.1.0",
+      store: { id: "store_1" },
+      plugins: [{ plugin_id: "acme.loyalty", version: "1.2.0" }],
+    });
+    const body = JSON.parse(String(fake.calls[0].init?.body));
+    expect(body).toEqual({
+      contract_version: "1.0.0",
+      edgecart_version: "0.1.0",
+      store: { id: "store_1" },
+      plugins: [{ plugin_id: "acme.loyalty", version: "1.2.0" }],
+    });
+  });
+
+  test("encrypts marketplace tokens with a keyed envelope", async () => {
+    const cipher = await encryptMarketplaceToken("k1", "access-token");
+    expect(cipher).toMatch(/^mptok:v1:/);
+    expect(cipher).not.toContain("access-token");
+    await expect(decryptMarketplaceToken("k1", cipher)).resolves.toBe(
+      "access-token"
+    );
+    await expect(decryptMarketplaceToken("k2", cipher)).rejects.toThrow();
+  });
+
+  test("verification calls fail closed without trusted keys", async () => {
+    const fake = fakeFetch(() =>
+      jsonResponse({ release: {}, installable: true })
+    );
+    const api = new MarketplaceApi({
+      origin: "https://marketplace.test",
+      accessToken: "tok_1",
+      fetch: fake.fetch,
+    });
+    await expect(api.getReleasePreflight("mrel_1")).rejects.toMatchObject({
+      code: "marketplace_trust_not_configured",
+    });
+    await expect(api.getRevocations(0)).rejects.toMatchObject({
+      code: "marketplace_trust_not_configured",
+    });
   });
 });

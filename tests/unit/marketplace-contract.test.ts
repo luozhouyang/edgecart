@@ -192,6 +192,26 @@ describe("marketplace attestation", () => {
     ).toBe(false);
   });
 
+  test("accepts and verifies a warn scan verdict", async () => {
+    const data = await fixture();
+    const warn: MarketplaceReleaseAttestation = {
+      ...data.attestation,
+      scan: { ...data.attestation.scan, verdict: "warn" },
+    };
+    const signature = await signMarketplaceReleaseAttestation(
+      data.marketplaceKeys.privateKey,
+      warn
+    );
+    expect(
+      await verifyMarketplaceReleaseAttestation(
+        data.marketplaceKeys.publicKey,
+        warn,
+        signature
+      )
+    ).toBe(true);
+    expect(parseMarketplaceReleaseAttestation(warn).scan.verdict).toBe("warn");
+  });
+
   test("parses strictly and binds plugin id to the publisher namespace", async () => {
     const data = await fixture();
     expect(() =>

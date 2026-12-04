@@ -4,12 +4,16 @@ import type {
   PluginSettings,
 } from "../common/data";
 
+export type PluginReleaseSource = "local" | "marketplace";
+
 export interface PluginReleaseDTO {
   id: string;
   pluginId: string;
   version: string;
   manifest: PluginManifestDocument;
   trustHash: string;
+  manifestHash: string | null;
+  source: PluginReleaseSource;
   bundleKey: string;
   bundleHash: string;
   signature: string | null;
@@ -17,6 +21,19 @@ export interface PluginReleaseDTO {
   reviewStatus: string;
   publishedAt: string;
   yankedAt: string | null;
+  marketplaceOrigin: string | null;
+  marketplaceReleaseId: string | null;
+  marketplaceListingId: string | null;
+  marketplacePublisherId: string | null;
+  marketplacePublisherNamespace: string | null;
+  marketplaceAttestation: string | null;
+  marketplaceAttestationKid: string | null;
+  marketplaceAttestationSignature: string | null;
+  marketplacePublishedAt: string | null;
+  marketplaceRevokedAt: string | null;
+  marketplaceRevocationSeq: number | null;
+  yankSource: "operator" | "publisher" | "marketplace" | null;
+  yankReason: string | null;
 }
 
 export interface PluginInstallationDTO {
@@ -26,6 +43,7 @@ export interface PluginInstallationDTO {
   pluginId: string;
   version: string;
   status: string;
+  channel: "stable" | "prerelease";
   grantedCapabilities: string[];
   trustHash: string;
   settings: PluginSettings;

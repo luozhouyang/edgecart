@@ -10,6 +10,7 @@ import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { Hono } from "hono";
+import { deleteMarketplaceUpdate } from "./marketplace/installs";
 
 const router = new Hono<HonoRuntimeContext>();
 
@@ -241,6 +242,25 @@ router.delete(
             c.req.param("id"),
             c.get("session")?.user.id
         );
+        try {
+            // The plugin is already uninstalled; a bookkeeping failure must not
+            // turn a successful uninstall into an error response.
+            await deleteMarketplaceUpdate(
+                c.get("db"),
+                c.get("storeId")!,
+                installation.pluginId
+            );
+        } catch (error) {
+            console.error(
+                JSON.stringify({
+                    event: "marketplace.update.cleanup_failed",
+                    store_id: c.get("storeId"),
+                    plugin_id: installation.pluginId,
+                    error:
+                        error instanceof Error ? error.message : String(error),
+                })
+            );
+        }
         return c.json({ pluginInstallation: installation });
     }
 );

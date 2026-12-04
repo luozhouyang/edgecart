@@ -14,6 +14,7 @@ export type CommerceErrorType =
   | "conflict"
   | "duplicate_error"
   | "payment_authorization_error"
+  | "upstream_error"
   | "database_error"
   | "unknown_error"
   | "unexpected_state"
@@ -27,6 +28,7 @@ export const ERROR_STATUS: Record<CommerceErrorType, number> = {
   conflict: 409,
   duplicate_error: 422,
   payment_authorization_error: 422,
+  upstream_error: 502,
   database_error: 500,
   unknown_error: 500,
   unexpected_state: 500,

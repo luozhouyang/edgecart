@@ -20,6 +20,7 @@ import {
   type EmailTransportEnv,
 } from "../../../src/lib/emails/transport";
 import type { EmailTransport } from "../../../src/lib/emails/types";
+import { syncMarketplaceConnections } from "../../../src/server/marketplace/sync";
 
 /**
  * Transactional-outbox delivery worker.
@@ -282,6 +283,30 @@ export default {
           })
         );
       }
+    }
+
+    try {
+      const marketplace = await syncMarketplaceConnections({
+        db,
+        env: env as unknown as Env,
+        limit: 5,
+      });
+      console.log(
+        JSON.stringify({
+          event: "marketplace.sync",
+          stores: marketplace.stores,
+          updated: marketplace.updated,
+          revoked: marketplace.revoked,
+          failed: marketplace.failed,
+        })
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "marketplace.sync.error",
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
     }
 
     try {

@@ -10,6 +10,7 @@ import type { Metadata, PluginInstallationDTO, PluginManifestDocument, PluginRel
 import {
   PLUGIN_HOOK_CAPABILITY,
   PLUGIN_HOOK_DEFINITIONS,
+  assertEdgecartCompatible,
   computePluginTrustHash,
   isPluginCapability,
   parsePluginManifest,
@@ -57,6 +58,8 @@ export interface InstallPluginInput {
   grantedCapabilities: string[];
   trustHash: string;
   actorId?: string;
+  /** Host EdgeCart version; when present, engines.edgecart is enforced. */
+  edgecartVersion?: string;
 }
 
 export interface ActivePluginInstallation {
@@ -448,6 +451,17 @@ export async function installPluginRelease(
       "Only sandboxed releases can be installed through the plugin kernel"
     );
   }
+  if (input.edgecartVersion) {
+    try {
+      assertEdgecartCompatible(manifest, input.edgecartVersion);
+    } catch (error) {
+      throw new CommerceError(
+        "conflict",
+        error instanceof Error ? error.message : "Plugin is incompatible with this EdgeCart version",
+        "plugin_incompatible"
+      );
+    }
+  }
   const capabilities = validateGrantedCapabilities(
     manifest,
     input.grantedCapabilities
@@ -578,6 +592,8 @@ export interface UpgradePluginInstallationInput {
   trustHash: string;
   grantedCapabilities: string[];
   actorId?: string;
+  /** Host EdgeCart version; when present, engines.edgecart is enforced. */
+  edgecartVersion?: string;
   /** Dedicated settings-encryption key supplied by the kernel. */
   secretKey?: string;
   /** Previous encryption keys retained during a key rotation. */
@@ -667,6 +683,17 @@ export async function upgradePluginInstallation(
       "conflict",
       "Only sandboxed releases can be installed through the plugin kernel"
     );
+  }
+  if (input.edgecartVersion) {
+    try {
+      assertEdgecartCompatible(manifest, input.edgecartVersion);
+    } catch (error) {
+      throw new CommerceError(
+        "conflict",
+        error instanceof Error ? error.message : "Plugin is incompatible with this EdgeCart version",
+        "plugin_incompatible"
+      );
+    }
   }
   const capabilities = validateGrantedCapabilities(
     manifest,

@@ -689,6 +689,8 @@ Admin pages:
 - `/admin/plugins/<installId>/<page>` — host-rendered plugin console. Pages,
   tables, forms, stats, charts and actions are declarative data; interactions
   are executed by the plugin in the sandbox via `admin:interaction`.
+- `/admin/marketplace` — connect a store to the signed plugin marketplace,
+  browse/preflight/install, review updates, and disconnect.
 - `/admin/plugin-registry` — publishers and one-time API keys, release review
   (approve/reject), yank/reinstate, usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
@@ -717,6 +719,28 @@ requires `PLATFORM_ADMIN_EMAILS`):
 | `GET`/`POST` | `/api/merchant-rules` | List rule-set versions / create a draft |
 | `POST` | `/api/merchant-rules/:id/activate` | Activate one rule set |
 | `POST` | `/api/merchant-rules/simulate` | Evaluate rules against a cart |
+
+Marketplace:
+
+- `/admin/marketplace` connects a store with OAuth 2.0 Device Authorization
+  Grant. The browser shows the user code and verification URI; the app server
+  polls `/oauth/token`, encrypts the access/refresh tokens with
+  `MARKETPLACE_TOKEN_KEY`, and keeps them scoped to one store.
+- The catalog and release preflight are proxied through
+  `/api/marketplace/*`. Preflight verifies the marketplace attestation,
+  manifest/trust/bundle hashes, publisher key fingerprint and publisher
+  signature before returning data.
+- `POST /api/marketplace/installs` downloads the artifact, imports it through
+  the kernel (`importMarketplaceRelease`), then reuses the normal install
+  (`POST /api/plugins/installs`) with the same trust hash and capabilities.
+- Updates are checked by the outbox cron every 1–60 minutes per store and can
+  be reviewed/applied from the admin page. Revocations are pulled from the
+  signed feed, applied through the kernel, and never auto-uninstall a plugin.
+- Uninstall remains the normal `DELETE /api/plugins/installs/:id`; it also
+  removes any pending marketplace update row.
+- Required config: `MARKETPLACE_ORIGIN`, `MARKETPLACE_TRUSTED_KEYS` (JSON
+  `kid -> base64 SPKI`), `EDGECART_VERSION`, and the
+  `MARKETPLACE_TOKEN_KEY` secret on both the app and outbox workers.
 
 Storefront routes (publishable key required):
 

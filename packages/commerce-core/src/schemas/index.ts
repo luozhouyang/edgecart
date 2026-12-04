@@ -8,6 +8,7 @@ export * from "./customer";
 export * from "./fulfillment";
 export * from "./idempotency";
 export * from "./inventory";
+export * from "./marketplace";
 export * from "./observability";
 export * from "./order";
 export * from "./order-change";

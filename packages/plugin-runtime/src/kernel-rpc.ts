@@ -70,6 +70,8 @@ export interface ImportMarketplaceReleaseRpcInput {
 
 export interface ApplyMarketplaceRevocationRpcInput {
   marketplaceOrigin: string;
+  /** Feed epoch; ordering is lexicographic on (epoch, seq). */
+  epoch: number;
   seq: number;
   remoteReleaseId: string;
   pluginId: string;

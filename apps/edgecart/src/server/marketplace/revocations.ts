@@ -4,7 +4,6 @@ import { newId, ID_PREFIX } from "@edgecart/commerce";
 import {
   pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
-  pluginRelease,
   storeMarketplaceConnection,
 } from "@edgecart/commerce/schema";
 import { marketplaceConnectionClient } from "./connection";
@@ -63,9 +62,20 @@ export async function syncMarketplaceRevocations(input: {
     throw marketplaceError(error);
   }
 
+  if (batch.epoch < connection.revocationEpoch) {
+    // A store replaying an old epoch must never resurrect state superseded by
+    // a newer signed revocation feed.
+    throw new CommerceError(
+      "conflict",
+      "Marketplace revocation batch belongs to an older epoch",
+      "marketplace_revocation_epoch_mismatch"
+    );
+  }
+  const epochAdvanced = batch.epoch > connection.revocationEpoch;
+  const resetFeed = batch.reset || epochAdvanced;
   if (
-    (batch.reset && batch.from_cursor !== 0) ||
-    (!batch.reset &&
+    (resetFeed && batch.from_cursor !== 0) ||
+    (!resetFeed &&
       (batch.from_cursor !== connection.revocationCursor ||
         batch.next_cursor < connection.revocationCursor))
   ) {
@@ -76,12 +86,14 @@ export async function syncMarketplaceRevocations(input: {
     );
   }
 
-  if (batch.reset) {
-    // The feed restarted from seq 0. Receipts and the per-release sequence
-    // guard belong to the old epoch, so clear both and replay the new feed in
-    // order; the cursor advances one bounded batch per tick.
-    // A reset is one epoch transition: receipts, sequence guards, and queued
-    // updates must disappear together or a crash leaves a partial reset.
+  if (resetFeed) {
+    // The feed restarted from seq 0. Receipts from every older epoch are
+    // obsolete, so clear them and replay the new feed in order; the cursor
+    // advances one bounded batch per tick. Release sequence guards are not
+    // nulled: the new epoch supersedes them and a delayed old-epoch event must
+    // remain ordered behind the release's recorded (epoch, seq).
+    // A reset is one epoch transition: receipts and queued updates must
+    // disappear together or a crash leaves a partial reset.
     await input.db.batch([
       input.db
         .delete(pluginMarketplaceRevocation)
@@ -89,15 +101,6 @@ export async function syncMarketplaceRevocations(input: {
           and(
             eq(pluginMarketplaceRevocation.storeId, input.storeId),
             eq(pluginMarketplaceRevocation.marketplaceOrigin, batch.marketplace)
-          )
-        ),
-      input.db
-        .update(pluginRelease)
-        .set({ marketplaceRevocationSeq: null })
-        .where(
-          and(
-            eq(pluginRelease.source, "marketplace"),
-            eq(pluginRelease.marketplaceOrigin, batch.marketplace)
           )
         ),
       input.db
@@ -120,6 +123,7 @@ export async function syncMarketplaceRevocations(input: {
         and(
           eq(pluginMarketplaceRevocation.storeId, input.storeId),
           eq(pluginMarketplaceRevocation.marketplaceOrigin, batch.marketplace),
+          eq(pluginMarketplaceRevocation.epoch, batch.epoch),
           eq(pluginMarketplaceRevocation.seq, event.seq)
         )
       )
@@ -141,6 +145,7 @@ export async function syncMarketplaceRevocations(input: {
           id: receiptId,
           storeId: input.storeId,
           marketplaceOrigin: batch.marketplace,
+          epoch: batch.epoch,
           seq: event.seq,
           remoteReleaseId: event.remote_release_id,
           pluginId: event.plugin_id,
@@ -158,6 +163,7 @@ export async function syncMarketplaceRevocations(input: {
     try {
       release = await kernel(input.env).applyMarketplaceRevocation({
         marketplaceOrigin: batch.marketplace,
+        epoch: batch.epoch,
         seq: event.seq,
         remoteReleaseId: event.remote_release_id,
         pluginId: event.plugin_id,
@@ -191,6 +197,7 @@ export async function syncMarketplaceRevocations(input: {
     .update(storeMarketplaceConnection)
     .set({
       revocationCursor: batch.next_cursor,
+      revocationEpoch: batch.epoch,
       lastSyncAt: new Date(),
       lastError: failed > 0 ? `${failed} revocation event(s) quarantined` : null,
     })
@@ -200,6 +207,10 @@ export async function syncMarketplaceRevocations(input: {
         eq(
           storeMarketplaceConnection.revocationCursor,
           connection.revocationCursor
+        ),
+        eq(
+          storeMarketplaceConnection.revocationEpoch,
+          connection.revocationEpoch
         )
       )
     );

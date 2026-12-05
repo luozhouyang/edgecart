@@ -87,6 +87,7 @@ export const storeMarketplaceConnection = sqliteTable(
     refreshExpiresAt: integer("refresh_expires_at", { mode: "timestamp_ms" }),
     refreshLockUntil: integer("refresh_lock_until", { mode: "timestamp_ms" }),
     revocationCursor: integer("revocation_cursor").default(0).notNull(),
+    revocationEpoch: integer("revocation_epoch").default(0).notNull(),
     telemetryEnabled: integer("telemetry_enabled", { mode: "boolean" })
       .default(false)
       .notNull(),
@@ -211,6 +212,7 @@ export const pluginMarketplaceRevocation = sqliteTable(
       .notNull()
       .references(() => store.id, { onDelete: "cascade" }),
     marketplaceOrigin: text("marketplace_origin").notNull(),
+    epoch: integer("epoch").default(0).notNull(),
     seq: integer("seq").notNull(),
     remoteReleaseId: text("remote_release_id").notNull(),
     pluginId: text("plugin_id").notNull(),
@@ -232,16 +234,18 @@ export const pluginMarketplaceRevocation = sqliteTable(
     uniqueIndex("uq_plugin_marketplace_revocation_seq").on(
       table.storeId,
       table.marketplaceOrigin,
+      table.epoch,
       table.seq
     ),
     index("ix_plugin_marketplace_revocation_status").on(
       table.storeId,
       table.status
     ),
-    // Receipt lookups filter one release and take the latest sequence.
+    // Receipt lookups filter one release/epoch and take the latest sequence.
     index("ix_plugin_marketplace_revocation_lookup").on(
       table.storeId,
       table.marketplaceOrigin,
+      table.epoch,
       table.pluginId,
       table.version,
       table.seq

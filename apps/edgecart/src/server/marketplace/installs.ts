@@ -215,6 +215,20 @@ async function assertReleaseNotRevoked(input: {
   pluginId: string;
   version: string;
 }): Promise<void> {
+  const connections = await input.db
+    .select({ revocationEpoch: storeMarketplaceConnection.revocationEpoch })
+    .from(storeMarketplaceConnection)
+    .where(
+      and(
+        eq(storeMarketplaceConnection.storeId, input.storeId),
+        eq(
+          storeMarketplaceConnection.marketplaceOrigin,
+          input.marketplaceOrigin
+        )
+      )
+    )
+    .limit(1);
+  const epoch = connections[0]?.revocationEpoch ?? 0;
   const rows = await input.db
     .select({ action: pluginMarketplaceRevocation.action })
     .from(pluginMarketplaceRevocation)
@@ -225,6 +239,7 @@ async function assertReleaseNotRevoked(input: {
           pluginMarketplaceRevocation.marketplaceOrigin,
           input.marketplaceOrigin
         ),
+        eq(pluginMarketplaceRevocation.epoch, epoch),
         eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
         eq(pluginMarketplaceRevocation.version, input.version)
       )

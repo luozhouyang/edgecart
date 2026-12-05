@@ -27,6 +27,7 @@ import {
   pluginMarketplaceRevocation,
   pluginRelease,
   pluginReview,
+  storeMarketplaceConnection,
 } from "@edgecart/commerce-core/schema";
 import type {
   ApplyMarketplaceRevocationRpcInput,
@@ -111,10 +112,12 @@ async function latestRevocationReceipt(input: {
   db: CommerceDatabase;
   storeId: string;
   marketplaceOrigin: string;
+  epoch: number;
   pluginId: string;
   version: string;
 }): Promise<{
   action: string;
+  epoch: number;
   seq: number;
   effectiveAt: Date | null;
   reasonCode: string | null;
@@ -123,6 +126,7 @@ async function latestRevocationReceipt(input: {
   const rows = await input.db
     .select({
       action: pluginMarketplaceRevocation.action,
+      epoch: pluginMarketplaceRevocation.epoch,
       seq: pluginMarketplaceRevocation.seq,
       effectiveAt: pluginMarketplaceRevocation.effectiveAt,
       reasonCode: pluginMarketplaceRevocation.reasonCode,
@@ -136,6 +140,7 @@ async function latestRevocationReceipt(input: {
           pluginMarketplaceRevocation.marketplaceOrigin,
           input.marketplaceOrigin
         ),
+        eq(pluginMarketplaceRevocation.epoch, input.epoch),
         eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
         eq(pluginMarketplaceRevocation.version, input.version)
       )
@@ -197,10 +202,27 @@ async function applyConsumedReceipt(input: {
   release: PluginReleaseRow;
 }): Promise<PluginReleaseRow> {
   if (!input.storeId) return input.release;
+  // Receipts belong to the epoch the connection is currently replaying. An
+  // older epoch's receipts are stale and must not be applied to a new import.
+  const connectionRows = await input.db
+    .select({ revocationEpoch: storeMarketplaceConnection.revocationEpoch })
+    .from(storeMarketplaceConnection)
+    .where(
+      and(
+        eq(storeMarketplaceConnection.storeId, input.storeId),
+        eq(
+          storeMarketplaceConnection.marketplaceOrigin,
+          input.marketplaceOrigin
+        )
+      )
+    )
+    .limit(1);
+  const epoch = connectionRows[0]?.revocationEpoch ?? 0;
   const receipt = await latestRevocationReceipt({
     db: input.db,
     storeId: input.storeId,
     marketplaceOrigin: input.marketplaceOrigin,
+    epoch,
     pluginId: input.pluginId,
     version: input.version,
   });
@@ -209,6 +231,7 @@ async function applyConsumedReceipt(input: {
     db: input.db,
     data: {
       marketplaceOrigin: input.marketplaceOrigin,
+      epoch: receipt.epoch,
       seq: receipt.seq,
       remoteReleaseId: input.remoteReleaseId,
       pluginId: input.pluginId,
@@ -692,11 +715,15 @@ export async function applyMarketplaceRevocation(input: {
       "marketplace_revocation_mismatch"
     );
   }
+  // Ordering is lexicographic on (epoch, seq): a higher epoch always wins, a
+  // lower epoch is ignored, and within one epoch only a greater sequence
+  // applies. A delayed event from a reset epoch must not undo newer state.
   if (
-    release.marketplaceRevocationSeq !== null &&
-    data.seq < release.marketplaceRevocationSeq
+    data.epoch < release.marketplaceRevocationEpoch ||
+    (data.epoch === release.marketplaceRevocationEpoch &&
+      release.marketplaceRevocationSeq !== null &&
+      data.seq <= release.marketplaceRevocationSeq)
   ) {
-    // A redelivered older event must not undo a newer signed decision.
     return release;
   }
 
@@ -706,8 +733,14 @@ export async function applyMarketplaceRevocation(input: {
     data.action === "takedown" ||
     data.action === "publisher_suspend";
   const inOrder = or(
-    isNull(pluginRelease.marketplaceRevocationSeq),
-    lt(pluginRelease.marketplaceRevocationSeq, data.seq)
+    lt(pluginRelease.marketplaceRevocationEpoch, data.epoch),
+    and(
+      eq(pluginRelease.marketplaceRevocationEpoch, data.epoch),
+      or(
+        isNull(pluginRelease.marketplaceRevocationSeq),
+        lt(pluginRelease.marketplaceRevocationSeq, data.seq)
+      )
+    )
   );
   const reason = data.reasonCode ?? data.reason ?? data.action;
   if (revoke) {
@@ -718,6 +751,7 @@ export async function applyMarketplaceRevocation(input: {
       .update(pluginRelease)
       .set({
         marketplaceRevokedAt: effectiveAt,
+        marketplaceRevocationEpoch: data.epoch,
         marketplaceRevocationSeq: data.seq,
         yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else ${now.getTime()} end`,
         yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else 'marketplace' end`,
@@ -732,6 +766,7 @@ export async function applyMarketplaceRevocation(input: {
     .update(pluginRelease)
     .set({
       marketplaceRevokedAt: null,
+      marketplaceRevocationEpoch: data.epoch,
       marketplaceRevocationSeq: data.seq,
       yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else null end`,
       yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else null end`,

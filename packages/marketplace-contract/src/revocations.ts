@@ -35,6 +35,8 @@ export type MarketplaceRevocationBatch = {
   v: 1;
   kind: "edgecart.marketplace.revocations";
   marketplace: string;
+  /** Feed epoch. A higher epoch supersedes every sequence in older epochs. */
+  epoch: number;
   from_cursor: number;
   next_cursor: number;
   reset: boolean;
@@ -191,6 +193,7 @@ export function parseMarketplaceRevocationBatch(
     "v",
     "kind",
     "marketplace",
+    "epoch",
     "from_cursor",
     "next_cursor",
     "reset",
@@ -212,6 +215,7 @@ export function parseMarketplaceRevocationBatch(
       `batch.kind must be ${MARKETPLACE_REVOCATIONS_KIND}`
     );
   }
+  const epoch = nonNegativeInteger(input, "epoch");
   const fromCursor = nonNegativeInteger(input, "from_cursor");
   const nextCursor = nonNegativeInteger(input, "next_cursor");
   if (nextCursor < fromCursor) {
@@ -255,6 +259,7 @@ export function parseMarketplaceRevocationBatch(
     v: MARKETPLACE_REVOCATIONS_VERSION,
     kind: MARKETPLACE_REVOCATIONS_KIND,
     marketplace: requiredString(input, "marketplace", 500),
+    epoch,
     from_cursor: fromCursor,
     next_cursor: nextCursor,
     reset: input.reset,

@@ -316,6 +316,7 @@ describe("marketplace revocation batches", () => {
       v: 1,
       kind: "edgecart.marketplace.revocations",
       marketplace: "https://marketplace.edgecart.dev",
+      epoch: 0,
       from_cursor: 0,
       next_cursor: 1,
       reset: false,
@@ -354,6 +355,40 @@ describe("marketplace revocation batches", () => {
         signature
       )
     ).toBe(false);
+  });
+
+  test("requires a non-negative integer epoch", async () => {
+    const value = await batch();
+    const { epoch: _epoch, ...withoutEpoch } = value;
+    expect(() =>
+      parseMarketplaceRevocationBatch(withoutEpoch)
+    ).toThrow(/epoch/);
+    expect(() =>
+      parseMarketplaceRevocationBatch({ ...value, epoch: -1 })
+    ).toThrow(/epoch/);
+    expect(() =>
+      parseMarketplaceRevocationBatch({ ...value, epoch: 1.5 })
+    ).toThrow(/epoch/);
+    expect(parseMarketplaceRevocationBatch({ ...value, epoch: 2 }).epoch).toBe(2);
+  });
+
+  test("signs the epoch as part of the canonical batch", async () => {
+    const keys = await generateReleaseSigningKeyPair();
+    const value = { ...(await batch()), epoch: 2 };
+    const signature = await signMarketplaceRevocationBatch(
+      keys.privateKey,
+      value
+    );
+    expect(
+      await verifyMarketplaceRevocationBatch(
+        keys.publicKey,
+        { ...value, epoch: 1 },
+        signature
+      )
+    ).toBe(false);
+    expect(
+      await verifyMarketplaceRevocationBatch(keys.publicKey, value, signature)
+    ).toBe(true);
   });
 
   test("rejects unordered events and unknown fields", async () => {

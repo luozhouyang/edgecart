@@ -456,7 +456,7 @@ export async function pollMarketplaceConnection(input: {
     marketplaceOrigin: config.origin,
     remoteConnectionId: tokens.connection.id,
     status: "active" as const,
-    ...(originChanged ? { revocationCursor: 0 } : {}),
+    ...(originChanged ? { revocationCursor: 0, revocationEpoch: 0 } : {}),
     scopes,
     accessTokenCipher: await encryptMarketplaceToken(
       config.tokenKey,

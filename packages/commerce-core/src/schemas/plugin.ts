@@ -120,6 +120,9 @@ export const pluginRelease = sqliteTable(
     marketplaceRevokedAt: integer("marketplace_revoked_at", {
       mode: "timestamp_ms",
     }),
+    marketplaceRevocationEpoch: integer("marketplace_revocation_epoch")
+      .default(0)
+      .notNull(),
     marketplaceRevocationSeq: integer("marketplace_revocation_seq"),
     yankSource: text("yank_source").$type<
       "operator" | "publisher" | "marketplace"

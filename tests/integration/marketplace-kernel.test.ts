@@ -274,6 +274,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 1,
         remoteReleaseId: "mrel_1",
         pluginId: "acme.loyalty",
@@ -289,6 +290,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 2,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -324,6 +326,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 1,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -338,6 +341,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 2,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -357,6 +361,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 3,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -390,6 +395,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 1,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -407,6 +413,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 2,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -480,6 +487,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 5,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -493,6 +501,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 4,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -507,6 +516,7 @@ describe("marketplace kernel import", () => {
       db,
       data: {
         marketplaceOrigin: ORIGIN,
+        epoch: 0,
         seq: 6,
         remoteReleaseId: release.marketplaceReleaseId!,
         pluginId: "acme.loyalty",
@@ -516,5 +526,73 @@ describe("marketplace kernel import", () => {
     });
     expect(currentReinstate?.yankSource).toBeNull();
     expect(currentReinstate?.yankedAt).toBeNull();
+  });
+
+  test("orders revocations by epoch before sequence", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: input(data),
+    });
+
+    const firstEpoch = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 1,
+        seq: 5,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+        reasonCode: "malware",
+      },
+    });
+    expect(firstEpoch?.marketplaceRevocationEpoch).toBe(1);
+    expect(firstEpoch?.marketplaceRevocationSeq).toBe(5);
+
+    // A newer epoch supersedes any sequence in the old epoch.
+    const secondEpoch = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 2,
+        seq: 1,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(secondEpoch?.marketplaceRevocationEpoch).toBe(2);
+    expect(secondEpoch?.marketplaceRevocationSeq).toBe(1);
+    expect(secondEpoch?.yankedAt).toBeNull();
+
+    // A delayed event from the old epoch must not undo the newer epoch.
+    const staleEpoch = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 1,
+        seq: 6,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+      },
+    });
+    expect(staleEpoch?.marketplaceRevocationEpoch).toBe(2);
+    expect(staleEpoch?.marketplaceRevocationSeq).toBe(1);
+    expect(staleEpoch?.yankedAt).toBeNull();
   });
 });

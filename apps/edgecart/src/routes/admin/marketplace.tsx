@@ -184,6 +184,18 @@ function MarketplacePage() {
             </p>
           )}
 
+          {connection?.revocationStale && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              Marketplace revocation updates are stale. Installed marketplace
+              plugins may remain active until the revocation feed resumes.
+              Reconnect or check the sync error before relying on this store
+              being up to date.
+            </p>
+          )}
+
           {connected && connection ? (
             <>
               <dl className="grid gap-2 text-sm sm:grid-cols-2">

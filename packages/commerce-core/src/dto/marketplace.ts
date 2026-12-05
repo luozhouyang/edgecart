@@ -24,8 +24,20 @@ export type MarketplaceRevocationRow = InferSelectModel<
 
 export function toMarketplaceConnectionDTO(
   row: MarketplaceConnectionRow,
-  options: { resetRequired?: boolean } = {}
+  options: { resetRequired?: boolean; now?: Date } = {}
 ): MarketplaceConnectionDTO {
+  const now = options.now ?? new Date();
+  // Revocations are the marketplace kill switch. If the feed is not being
+  // polled (inactive connection or three missed intervals), the UI must warn
+  // that installed marketplace plugins may still be running. We deliberately
+  // do not auto-disable them: that would turn a transient network failure into
+  // a storefront outage, and the operator needs the audit trail.
+  const revocationStale =
+    row.status !== "active" ||
+    row.lastSyncAt === null ||
+    row.lastSyncAt.getTime() +
+      row.syncIntervalMinutes * 3 * 60_000 <
+      now.getTime();
   return {
     id: row.id,
     storeId: row.storeId,
@@ -39,6 +51,7 @@ export function toMarketplaceConnectionDTO(
     nextSyncAt: row.nextSyncAt ? row.nextSyncAt.toISOString() : null,
     lastError: row.lastError ?? null,
     resetRequired: options.resetRequired ?? false,
+    revocationStale,
     connectedBy: row.connectedBy ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

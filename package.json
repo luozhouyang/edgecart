@@ -17,7 +17,8 @@
     "test:boundaries": "node scripts/check-package-boundaries.mjs",
     "test:storefront-ssr": "node scripts/check-storefront-ssr.mjs",
     "test:ssr-routes": "pnpm --filter edgecart build && vitest run --config vitest.ssr.config.mts && vitest run --config vitest.ssr-off.config.mts",
-    "test:all": "pnpm test && pnpm test:cli && pnpm test:integration && pnpm test:boundaries && pnpm test:storefront-ssr && pnpm test:ssr-routes",
+    "test:browser": "pnpm --filter edgecart build && node scripts/test-storefront-browser.mjs",
+    "test:all": "pnpm test && pnpm test:cli && pnpm test:integration && pnpm test:boundaries && pnpm test:storefront-ssr && pnpm test:ssr-routes && pnpm test:browser",
     "ba:generate": "pnpm --filter edgecart ba:generate",
     "stripe:listen": "stripe listen --events payment_intent.amount_capturable_updated,payment_intent.succeeded,payment_intent.payment_failed,payment_intent.canceled,refund.created,refund.updated,refund.failed --forward-to http://localhost:3000/api/payments/webhooks/stripe",
     "db:generate": "pnpm --filter edgecart db:generate",
@@ -40,8 +41,9 @@
     "@types/react": "^19.2.0",
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.2",
+    "playwright-core": "^1.65.2",
     "react": "^19.2.0",
-    "vitest": "^4.1.12",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.12"
   }
 }

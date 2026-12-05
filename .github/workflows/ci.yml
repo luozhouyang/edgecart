@@ -57,3 +57,11 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Storefront hardening gates
+        run: |
+          pnpm test:cli
+          pnpm test:boundaries
+          pnpm test:storefront-ssr
+          pnpm test:ssr-routes
+          pnpm test:browser

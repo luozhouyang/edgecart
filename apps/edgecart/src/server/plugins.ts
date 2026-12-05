@@ -118,10 +118,17 @@ router.get(
     requireStore("header", "admin"),
     async (c) => {
         const storeId = c.get("storeId")!;
-        const [releases, installations] = await Promise.all([
+        const [allReleases, installations] = await Promise.all([
             kernel(c).listReleases(),
             kernel(c).listInstalls(storeId),
         ]);
+        // Marketplace releases are installed through the marketplace consent
+        // flow, not the generic catalog. Installed marketplace releases still
+        // appear below through the explicit installation fallback so their
+        // settings and uninstall controls remain reachable.
+        const releases = allReleases.filter(
+            (release) => release.source !== "marketplace"
+        );
         // The catalog is a bounded, recent-releases list. An installation can
         // point at an older release that is not in that window; fetch those
         // explicitly so the console and settings forms never lose their
@@ -159,9 +166,18 @@ router.post(
     async (c) => {
         const body = await readJsonLimited<InstallPluginRequest>(c);
         const storeId = c.get("storeId")!;
+        const releaseId = requiredString(body.releaseId, "releaseId");
+        const release = await kernel(c).getRelease(releaseId);
+        if (release.source === "marketplace") {
+            throw new CommerceError(
+                "conflict",
+                "Install marketplace releases through the marketplace flow",
+                "marketplace_install_requires_marketplace"
+            );
+        }
         const installation = await kernel(c).install({
             storeId,
-            releaseId: requiredString(body.releaseId, "releaseId"),
+            releaseId,
             trustHash: requiredString(body.trustHash, "trustHash"),
             grantedCapabilities: requiredStringArray(
                 body.grantedCapabilities,

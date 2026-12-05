@@ -20,6 +20,7 @@ import type {
 } from "@/lib/storefront/page-data";
 import { themePreviewSecret } from "@/server/bindings";
 import { verifyStorefrontReadToken } from "@/server/storefront-read-token";
+import { loadStorefrontPageDataCoherently } from "@/server/storefront-snapshot.server";
 
 interface StorefrontReadContext {
   db: CommerceDatabase;
@@ -121,44 +122,51 @@ export async function loadIndexPageData(
     input.readContext,
     input.host
   );
-  const [products, categories, collections] = await Promise.all([
-    listStorefrontProducts(
-      read.db,
-      read.storeId,
-      { limit: input.limit, offset: 0 },
-      {},
-      read.context,
-      read.locale ?? undefined
-    ),
-    listStorefrontCategories(
-      read.db,
-      read.storeId,
-      { limit: 100, offset: 0 },
-      read.salesChannelIds,
-      read.locale ?? undefined
-    ),
-    listStorefrontCollections(
-      read.db,
-      read.storeId,
-      { limit: 100, offset: 0 },
-      read.salesChannelIds,
-      read.locale ?? undefined
-    ),
-  ]);
+  const data = await loadStorefrontPageDataCoherently(
+    read.db,
+    read.storeId,
+    async () => {
+      const [products, categories, collections] = await Promise.all([
+        listStorefrontProducts(
+          read.db,
+          read.storeId,
+          { limit: input.limit, offset: 0 },
+          {},
+          read.context,
+          read.locale ?? undefined
+        ),
+        listStorefrontCategories(
+          read.db,
+          read.storeId,
+          { limit: 100, offset: 0 },
+          read.salesChannelIds,
+          read.locale ?? undefined
+        ),
+        listStorefrontCollections(
+          read.db,
+          read.storeId,
+          { limit: 100, offset: 0 },
+          read.salesChannelIds,
+          read.locale ?? undefined
+        ),
+      ]);
+      return {
+        pageType: "index" as const,
+        title: read.storeName,
+        description: read.storeDescription,
+        products: products.products,
+        productCount: products.count,
+        categories: categories.categories,
+        collections: collections.collections,
+        pageSize: input.limit,
+      };
+    }
+  );
   logStorefrontTiming("storefront.page_data", startedAt, {
     storeId: read.storeId,
     pageType: "index",
   });
-  return {
-    pageType: "index",
-    title: read.storeName,
-    description: read.storeDescription,
-    products: products.products,
-    productCount: products.count,
-    categories: categories.categories,
-    collections: collections.collections,
-    pageSize: input.limit,
-  };
+  return data;
 }
 
 export async function loadProductPageData(
@@ -177,29 +185,30 @@ export async function loadProductPageData(
     input.readContext,
     input.host
   );
-  const result = await listStorefrontProducts(
+  const data = await loadStorefrontPageDataCoherently(
     read.db,
     read.storeId,
-    { limit: 1, offset: 0 },
-    { handle: input.handle },
-    read.context,
-    read.locale ?? undefined
+    async () => {
+      const result = await listStorefrontProducts(
+        read.db,
+        read.storeId,
+        { limit: 1, offset: 0 },
+        { handle: input.handle },
+        read.context,
+        read.locale ?? undefined
+      );
+      const product = result.products[0];
+      return product
+        ? { pageType: "product" as const, title: product.title, product }
+        : null;
+    }
   );
-  const product = result.products[0];
-  if (!product) {
-    logStorefrontTiming("storefront.page_data", startedAt, {
-      storeId: read.storeId,
-      pageType: "product",
-      handle: input.handle,
-    });
-    return null;
-  }
   logStorefrontTiming("storefront.page_data", startedAt, {
     storeId: read.storeId,
     pageType: "product",
     handle: input.handle,
   });
-  return { pageType: "product", title: product.title, product };
+  return data;
 }
 
 export async function loadTaxonomyPageData(
@@ -219,60 +228,75 @@ export async function loadTaxonomyPageData(
     input.readContext,
     input.host
   );
-  let taxonomy:
-    | { id: string; handle: string; title: string; description: string | null }
-    | null = null;
-
-  if (input.kind === "collection") {
-    const found = await getStorefrontCollectionByHandle(
-      read.db,
-      read.storeId,
-      input.handle,
-      read.locale ?? undefined
-    );
-    if (found) {
-      taxonomy = {
-        id: found.id,
-        handle: found.handle,
-        title: found.title,
-        description: null,
-      };
-    }
-  } else {
-    const found = await getStorefrontCategoryByHandle(
-      read.db,
-      read.storeId,
-      input.handle,
-      read.locale ?? undefined
-    );
-    if (found) {
-      taxonomy = {
-        id: found.id,
-        handle: found.handle,
-        title: found.name,
-        description: found.description,
-      };
-    }
-  }
-
-  if (!taxonomy) {
-    logStorefrontTiming("storefront.page_data", startedAt, {
-      storeId: read.storeId,
-      pageType: input.kind,
-      handle: input.handle,
-    });
-    return null;
-  }
-
-  const products = await listStorefrontProducts(
+  const data = await loadStorefrontPageDataCoherently(
     read.db,
     read.storeId,
-    { limit: 24, offset: 0 },
-    input.kind === "collection"
-      ? { collectionId: taxonomy.id }
-      : { categoryId: taxonomy.id },
-    read.context,
-    read.locale ?? undefined
+    async () => {
+      let taxonomy:
+        | {
+            id: string;
+            handle: string;
+            title: string;
+            description: string | null;
+          }
+        | null = null;
+
+      if (input.kind === "collection") {
+        const found = await getStorefrontCollectionByHandle(
+          read.db,
+          read.storeId,
+          input.handle,
+          read.locale ?? undefined
+        );
+        if (found) {
+          taxonomy = {
+            id: found.id,
+            handle: found.handle,
+            title: found.title,
+            description: null,
+          };
+        }
+      } else {
+        const found = await getStorefrontCategoryByHandle(
+          read.db,
+          read.storeId,
+          input.handle,
+          read.locale ?? undefined
+        );
+        if (found) {
+          taxonomy = {
+            id: found.id,
+            handle: found.handle,
+            title: found.name,
+            description: found.description,
+          };
+        }
+      }
+
+      if (!taxonomy) return null;
+
+      const products = await listStorefrontProducts(
+        read.db,
+        read.storeId,
+        { limit: 24, offset: 0 },
+        input.kind === "collection"
+          ? { collectionId: taxonomy.id }
+          : { categoryId: taxonomy.id },
+        read.context,
+        read.locale ?? undefined
+      );
+
+      return {
+        pageType: input.kind,
+        title: taxonomy.title,
+        description: taxonomy.description,
+        handle: taxonomy.handle,
+        taxonomyId: taxonomy.id,
+        products: products.products,
+        productCount: products.count,
+        pageSize: 24,
+      };
+    }
   );
 
   logStorefrontTiming("storefront.page_data", startedAt, {
@@ -281,14 +305,5 @@ export async function loadTaxonomyPageData(
     handle: input.handle,
   });
 
-  return {
-    pageType: input.kind,
-    title: taxonomy.title,
-    description: taxonomy.description,
-    handle: taxonomy.handle,
-    taxonomyId: taxonomy.id,
-    products: products.products,
-    productCount: products.count,
-    pageSize: 24,
-  };
+  return data;
 }

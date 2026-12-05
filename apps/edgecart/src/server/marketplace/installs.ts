@@ -7,6 +7,7 @@ import {
   toMarketplaceUpdateDTO,
 } from "@edgecart/commerce";
 import {
+  compareSemver,
   MARKETPLACE_CONTRACT_VERSION,
   type MarketplaceReleasePreflight,
   type MarketplaceUpdateResult,
@@ -440,7 +441,39 @@ export async function checkMarketplaceUpdates(input: {
   for (const result of response.results) {
     const current = installedByPlugin.get(result.plugin_id);
     if (!current) continue;
+    if (result.release) {
+      // Never derive trust/permission changes from transport data: verify the
+      // signed attestation and recompute the manifest hashes first. A bad
+      // candidate is dropped along with any stale row for that plugin.
+      try {
+        await client.verifyReleaseMetadata(result.release, {
+          edgecartVersion: config.edgecartVersion,
+        });
+      } catch {
+        await deleteMarketplaceUpdate(
+          input.db,
+          input.storeId,
+          result.plugin_id
+        );
+        continue;
+      }
+    }
     if (result.status === "update_available" && result.release) {
+      if (
+        compareSemver(
+          result.release.version,
+          current.installation.version
+        ) <= 0
+      ) {
+        // Equal or older versions are never an update. Discard any row left
+        // from an earlier check so the UI cannot apply a downgrade.
+        await deleteMarketplaceUpdate(
+          input.db,
+          input.storeId,
+          result.plugin_id
+        );
+        continue;
+      }
       await upsertUpdate({
         db: input.db,
         storeId: input.storeId,
@@ -568,6 +601,13 @@ export async function applyMarketplaceUpdate(input: {
       "marketplace_release_revoked"
     );
   }
+  if (update.updateKind === "incompatible") {
+    throw new CommerceError(
+      "conflict",
+      "This update is not compatible with this EdgeCart instance",
+      "marketplace_update_incompatible"
+    );
+  }
   if (update.status !== "available") {
     throw new CommerceError(
       "conflict",
@@ -581,6 +621,9 @@ export async function applyMarketplaceUpdate(input: {
     storeId: input.storeId,
     remoteReleaseId: update.availableReleaseId,
   });
+  // fetchPreflight verifies the attestation, hashes and publisher signature
+  // before returning; repeat the compatibility direction check here because
+  // the marketplace response is untrusted and the update row could be stale.
   if (preflight.release.trust_hash !== input.trustHash) {
     throw new CommerceError(
       "conflict",
@@ -640,7 +683,10 @@ export async function applyMarketplaceUpdate(input: {
     (update.currentReleaseId !== null &&
       current.release.id !== update.currentReleaseId) ||
     preflight.release.plugin_id !== input.pluginId ||
-    preflight.release.version === current.installation.version
+    compareSemver(
+      preflight.release.version,
+      current.installation.version
+    ) <= 0
   ) {
     throw new CommerceError(
       "conflict",

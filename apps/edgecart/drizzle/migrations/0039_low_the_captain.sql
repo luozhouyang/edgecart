@@ -1,0 +1,2 @@
+ALTER TABLE `store_marketplace_connection` ADD `last_revocation_sync_at` integer;--> statement-breakpoint
+UPDATE `store_marketplace_connection` SET `last_revocation_sync_at` = `last_sync_at` WHERE `last_sync_at` IS NOT NULL;

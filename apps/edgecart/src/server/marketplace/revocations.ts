@@ -57,7 +57,9 @@ export async function syncMarketplaceRevocations(input: {
   const { client, connection } = await marketplaceConnectionClient(input);
   let batch;
   try {
-    batch = await client.getRevocations(connection.revocationCursor);
+    batch = await client.getRevocations(connection.revocationCursor, 100, {
+      epoch: connection.revocationEpoch,
+    });
   } catch (error) {
     throw marketplaceError(error);
   }
@@ -199,6 +201,7 @@ export async function syncMarketplaceRevocations(input: {
       revocationCursor: batch.next_cursor,
       revocationEpoch: batch.epoch,
       lastSyncAt: new Date(),
+      lastRevocationSyncAt: new Date(),
       lastError: failed > 0 ? `${failed} revocation event(s) quarantined` : null,
     })
     .where(

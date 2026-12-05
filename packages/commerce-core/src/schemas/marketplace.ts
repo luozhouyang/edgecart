@@ -93,6 +93,11 @@ export const storeMarketplaceConnection = sqliteTable(
       .notNull(),
     syncIntervalMinutes: integer("sync_interval_minutes").default(15).notNull(),
     lastSyncAt: integer("last_sync_at", { mode: "timestamp_ms" }),
+    // Revocation freshness is tracked separately: an update-check sync must
+    // not mask a failing revocation feed (the kill switch).
+    lastRevocationSyncAt: integer("last_revocation_sync_at", {
+      mode: "timestamp_ms",
+    }),
     nextSyncAt: integer("next_sync_at", { mode: "timestamp_ms" }),
     lastError: text("last_error"),
     connectedBy: text("connected_by"),

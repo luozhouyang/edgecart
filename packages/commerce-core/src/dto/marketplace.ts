@@ -32,11 +32,14 @@ export function toMarketplaceConnectionDTO(
   // that installed marketplace plugins may still be running. We deliberately
   // do not auto-disable them: that would turn a transient network failure into
   // a storefront outage, and the operator needs the audit trail.
+  //
+  // `lastSyncAt` is shared with update checks, so it cannot answer whether
+  // revocations are fresh. A brand-new connection gets one sync interval of
+  // grace from creation instead of warning immediately.
+  const lastRevocationContact = row.lastRevocationSyncAt ?? row.createdAt;
   const revocationStale =
     row.status !== "active" ||
-    row.lastSyncAt === null ||
-    row.lastSyncAt.getTime() +
-      row.syncIntervalMinutes * 3 * 60_000 <
+    lastRevocationContact.getTime() + row.syncIntervalMinutes * 3 * 60_000 <
       now.getTime();
   return {
     id: row.id,

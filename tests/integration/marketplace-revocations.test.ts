@@ -162,12 +162,16 @@ describe("marketplace revocation sync epochs", () => {
       next
     );
     const calls: Array<{ epoch: number; seq: number }> = [];
+    const requestedUrls: string[] = [];
 
     await withFetch(
-      (url) =>
-        url.includes("/instance/revocations")
-          ? json({ batch: next, signature })
-          : json({ error: { code: "not_found", message: "not found" } }, 404),
+      (url) => {
+        if (url.includes("/instance/revocations")) {
+          requestedUrls.push(url);
+          return json({ batch: next, signature });
+        }
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
       async () => {
         const result = await syncMarketplaceRevocations({
           db,
@@ -190,12 +194,17 @@ describe("marketplace revocation sync epochs", () => {
     );
 
     expect(calls).toEqual([{ epoch: 2, seq: 1 }]);
+    // The instance must report its current epoch so a restored server feed
+    // can force a replay instead of continuing from an incomparable cursor.
+    expect(requestedUrls).toHaveLength(1);
+    expect(new URL(requestedUrls[0]!).searchParams.get("epoch")).toBe("1");
     const connection = await db
       .select()
       .from(storeMarketplaceConnection)
       .where(eq(storeMarketplaceConnection.id, "mpconn_revocations"));
     expect(connection[0]?.revocationEpoch).toBe(2);
     expect(connection[0]?.revocationCursor).toBe(1);
+    expect(connection[0]?.lastRevocationSyncAt).not.toBeNull();
     const receipts = await db
       .select()
       .from(pluginMarketplaceRevocation)

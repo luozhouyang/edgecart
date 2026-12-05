@@ -500,13 +500,22 @@ export class MarketplaceApi {
   async getRevocations(
     since: number,
     limit = 100,
-    options: { verify?: boolean } = {}
+    options: { verify?: boolean; epoch?: number } = {}
   ): Promise<MarketplaceRevocationBatch> {
     if (options.verify !== false) {
       this.assertTrustedKeysConfigured("revocations");
     }
+    const params = new URLSearchParams({
+      since: String(since),
+      limit: String(limit),
+    });
+    if (options.epoch !== undefined) {
+      // The server compares this with its feed lineage and replays from zero
+      // when a restore or epoch bump made the cursor incomparable.
+      params.set("epoch", String(options.epoch));
+    }
     const response = await this.json<MarketplaceRevocationsResponse>(
-      `/instance/revocations?since=${encodeURIComponent(String(since))}&limit=${encodeURIComponent(String(limit))}`,
+      `/instance/revocations?${params.toString()}`,
       { auth: true }
     );
     if (options.verify === false) return response.batch;

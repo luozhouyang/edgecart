@@ -45,6 +45,21 @@ const ACCESS_REFRESH_WINDOW_MS = 60_000;
 // rotated the single-use refresh token.
 const REFRESH_LOCK_MS = 90_000;
 const EXCHANGE_STALE_MS = 60_000;
+// When another isolate owns the refresh lock, wait briefly for its rotated
+// token instead of failing every request that raced with it.
+const REFRESH_WAIT_MS = 5_000;
+const REFRESH_POLL_MS = 100;
+
+/**
+ * In-isolate single-flight map. Requests to the same connection inside one
+ * isolate share one refresh; across isolates the D1 lock plus the bounded
+ * read poll below coordinate.
+ */
+const refreshInFlight = new Map<string, Promise<string>>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * The verification URI is rendered as a link in the admin UI. Only allow the
@@ -636,7 +651,38 @@ async function releaseRefreshLock(
     );
 }
 
-async function refreshAccessToken(input: {
+async function waitForRefreshedAccessToken(input: {
+  db: CommerceDatabase;
+  storeId: string;
+  config: ReturnType<typeof marketplaceConfig>;
+}): Promise<string | null> {
+  const deadline = Date.now() + REFRESH_WAIT_MS;
+  for (;;) {
+    const current = await getMarketplaceConnection(input.db, input.storeId);
+    if (current && current.status !== "active") {
+      throw new CommerceError(
+        "conflict",
+        "Marketplace connection must be reauthorized",
+        "marketplace_auth_failed"
+      );
+    }
+    if (
+      current?.accessTokenCipher &&
+      current.accessExpiresAt &&
+      current.accessExpiresAt.getTime() > Date.now()
+    ) {
+      return await decryptMarketplaceToken(
+        input.config.tokenKey,
+        current.accessTokenCipher,
+        input.config.previousTokenKeys
+      );
+    }
+    if (Date.now() >= deadline) return null;
+    await sleep(REFRESH_POLL_MS);
+  }
+}
+
+async function performAccessTokenRefresh(input: {
   db: CommerceDatabase;
   env: Env;
   storeId: string;
@@ -657,6 +703,8 @@ async function refreshAccessToken(input: {
     .returning();
   const fresh = claimed[0];
   if (!fresh) {
+    const refreshed = await waitForRefreshedAccessToken(input);
+    if (refreshed) return refreshed;
     throw new CommerceError(
       "conflict",
       "Marketplace token refresh is already in progress",
@@ -832,6 +880,27 @@ async function refreshAccessToken(input: {
     }
     await releaseRefreshLock(input.db, fresh.id, lockUntil);
     throw marketplaceError(error);
+  }
+}
+
+async function refreshAccessToken(input: {
+  db: CommerceDatabase;
+  env: Env;
+  storeId: string;
+  connection: MarketplaceConnectionRow;
+  config: ReturnType<typeof marketplaceConfig>;
+}): Promise<string> {
+  const connectionId = input.connection.id;
+  const inFlight = refreshInFlight.get(connectionId);
+  if (inFlight) return await inFlight;
+  const pending = performAccessTokenRefresh(input);
+  refreshInFlight.set(connectionId, pending);
+  try {
+    return await pending;
+  } finally {
+    if (refreshInFlight.get(connectionId) === pending) {
+      refreshInFlight.delete(connectionId);
+    }
   }
 }
 

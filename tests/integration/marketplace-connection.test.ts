@@ -290,6 +290,118 @@ describe("marketplace device flow", () => {
     );
   });
 
+  test("single-flights concurrent refreshes for one connection", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const key = "test-marketplace-token-key";
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_singleflight",
+      storeId: STORE_ID,
+      marketplaceOrigin: ORIGIN,
+      remoteConnectionId: "mpconn_remote",
+      status: "active",
+      scopes: ["catalog:read", "artifact:read"],
+      accessTokenCipher: await encryptMarketplaceToken(key, "old_access"),
+      refreshTokenCipher: await encryptMarketplaceToken(key, "old_refresh"),
+      accessExpiresAt: new Date(Date.now() - 60_000),
+      refreshExpiresAt: new Date(Date.now() + 86_400_000),
+    });
+    let tokenCalls = 0;
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/token")) {
+          tokenCalls += 1;
+          return json({
+            access_token: "new_access",
+            token_type: "Bearer",
+            expires_in: 2700,
+            refresh_token: "new_refresh",
+            refresh_expires_in: 5_184_000,
+            scope: "catalog:read artifact:read",
+            connection: {
+              id: "mpconn_remote",
+              marketplace_origin: ORIGIN,
+              instance_origin: "https://shop.test",
+              store_id: STORE_ID,
+              store_label: "Marketplace store",
+              status: "active",
+              scopes: ["catalog:read", "artifact:read"],
+            },
+            marketplace: {
+              name: "EdgeCart Marketplace",
+              origin: ORIGIN,
+              contract_version: "1.0.0",
+            },
+          });
+        }
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        const [first, second] = await Promise.all([
+          marketplaceConnectionClient({
+            db,
+            env: testEnv(),
+            storeId: STORE_ID,
+          }),
+          marketplaceConnectionClient({
+            db,
+            env: testEnv(),
+            storeId: STORE_ID,
+          }),
+        ]);
+        expect(first.client).toBeDefined();
+        expect(second.client).toBeDefined();
+      }
+    );
+
+    expect(tokenCalls).toBe(1);
+    const rows = await db
+      .select()
+      .from(storeMarketplaceConnection)
+      .where(eq(storeMarketplaceConnection.id, "mpconn_singleflight"));
+    expect(
+      await decryptMarketplaceToken(key, rows[0]!.refreshTokenCipher!)
+    ).toBe("new_refresh");
+    expect(
+      await decryptMarketplaceToken(key, rows[0]!.accessTokenCipher!)
+    ).toBe("new_access");
+    expect(rows[0]?.refreshLockUntil).toBeNull();
+  });
+
+  test("returns a newer unexpired token while another isolate holds the lock", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const key = "test-marketplace-token-key";
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_lock_poll",
+      storeId: STORE_ID,
+      marketplaceOrigin: ORIGIN,
+      remoteConnectionId: "mpconn_remote",
+      status: "active",
+      scopes: ["catalog:read"],
+      accessTokenCipher: await encryptMarketplaceToken(key, "newer_access"),
+      refreshTokenCipher: await encryptMarketplaceToken(key, "refresh"),
+      accessExpiresAt: new Date(Date.now() + 30_000),
+      refreshExpiresAt: new Date(Date.now() + 86_400_000),
+      refreshLockUntil: new Date(Date.now() + 60_000),
+    });
+    let tokenCalls = 0;
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/token")) tokenCalls += 1;
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        const { client } = await marketplaceConnectionClient({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        expect(client).toBeDefined();
+      }
+    );
+
+    expect(tokenCalls).toBe(0);
+  });
+
   test("marks the connection reauth_required on invalid_grant", async () => {
     const db = createCommerceDatabase(env.DB);
     const key = "test-marketplace-token-key";

@@ -53,11 +53,24 @@ function randomToken(kind: "pk" | "sk"): string {
   return `${kind}_${encoded}`;
 }
 
+export interface CreateApiKeyOptions {
+  /** Stable id used by internal idempotent provisioning. */
+  id?: string;
+}
+
+const STOREFRONT_KEY_ID_PREFIX = "apk_storefront_";
+
+/** Stable key id for a deployment's auto-provisioned storefront key. */
+export function storefrontApiKeyId(storeId: string): string {
+  return `${STOREFRONT_KEY_ID_PREFIX}${storeId}`;
+}
+
 export async function createApiKeyForStore(
   db: CommerceDatabase,
   storeId: string,
   userId: string,
-  input: CreateApiKeyInput
+  input: CreateApiKeyInput,
+  options: CreateApiKeyOptions = {}
 ): Promise<ApiKeyCreatedDTO> {
   let salesChannelIds: string[];
   if (input.salesChannelIds.length > 0) {
@@ -76,7 +89,7 @@ export async function createApiKeyForStore(
   const rawToken = randomToken(kind);
   const token = await hashToken(rawToken);
   const salt = randomHex(16);
-  const keyId = newId(ID_PREFIX.apiKey);
+  const keyId = options.id ?? newId(ID_PREFIX.apiKey);
 
   try {
     const statements: BatchItem<"sqlite">[] = [
@@ -109,6 +122,40 @@ export async function createApiKeyForStore(
       await db.batch([firstStatement, ...restStatements]);
     }
   } catch (error) {
+    if (isUniqueViolation(error) && options.id) {
+      // Idempotent provisioning: a concurrent request may have inserted the
+      // stable key between our preflight read and this insert.
+      const [existing] = await db
+        .select()
+        .from(apiKey)
+        .where(
+          and(
+            eq(apiKey.id, options.id),
+            eq(apiKey.storeId, storeId),
+            isNull(apiKey.deletedAt),
+            isNull(apiKey.revokedAt)
+          )
+        )
+        .limit(1);
+      if (existing?.publicToken) {
+        const channels = await db
+          .select({
+            salesChannelId:
+              publishableApiKeySalesChannel.salesChannelId,
+          })
+          .from(publishableApiKeySalesChannel)
+          .where(
+            eq(publishableApiKeySalesChannel.apiKeyId, existing.id)
+          );
+        return {
+          ...toApiKeyDTO(
+            existing,
+            channels.map((channel) => channel.salesChannelId)
+          ),
+          token: existing.publicToken,
+        };
+      }
+    }
     if (isUniqueViolation(error)) {
       throw new CommerceError(
         "database_error",
@@ -135,6 +182,44 @@ export async function createApiKeyForStore(
     ...toApiKeyDTO(row!, salesChannelIds),
     token: rawToken,
   };
+}
+
+/**
+ * Idempotently provisions (or returns) the designated storefront key. The
+ * stable id makes concurrent first requests converge on one key instead of
+ * minting several publishable credentials.
+ */
+export async function ensureStorefrontPublishableKey(
+  db: CommerceDatabase,
+  storeId: string,
+  userId: string
+): Promise<string> {
+  const keyId = storefrontApiKeyId(storeId);
+  const [existing] = await db
+    .select({ publicToken: apiKey.publicToken })
+    .from(apiKey)
+    .where(
+      and(
+        eq(apiKey.id, keyId),
+        eq(apiKey.storeId, storeId),
+        eq(apiKey.type, "publishable"),
+        isNull(apiKey.deletedAt),
+        isNull(apiKey.revokedAt)
+      )
+    )
+    .limit(1);
+  if (existing?.publicToken) {
+    return existing.publicToken;
+  }
+
+  const created = await createApiKeyForStore(
+    db,
+    storeId,
+    userId,
+    { title: "Storefront", type: "publishable", salesChannelIds: [] },
+    { id: keyId }
+  );
+  return created.token;
 }
 
 export async function listApiKeysForStore(

@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 const locale = z.string().min(1).max(35).nullable();
+const readContext = z.string().min(1).max(8192).optional();
 
 /**
  * Page data is per-request storefront content and may reflect a preview
@@ -13,7 +14,13 @@ async function applyNoStore(): Promise<void> {
 }
 
 export const getIndexPageData = createServerFn({ method: "GET" })
-  .validator(z.object({ limit: z.number().int().min(1).max(48), locale }))
+  .validator(
+    z.object({
+      limit: z.number().int().min(1).max(48),
+      locale,
+      readContext,
+    })
+  )
   .handler(async ({ data }) => {
     await applyNoStore();
     const [{ loadIndexPageData }, { getDb }] = await Promise.all([
@@ -24,7 +31,13 @@ export const getIndexPageData = createServerFn({ method: "GET" })
   });
 
 export const getProductPageData = createServerFn({ method: "GET" })
-  .validator(z.object({ handle: z.string().min(1).max(200), locale }))
+  .validator(
+    z.object({
+      handle: z.string().min(1).max(200),
+      locale,
+      readContext,
+    })
+  )
   .handler(async ({ data }) => {
     await applyNoStore();
     const [{ loadProductPageData }, { getDb }] = await Promise.all([
@@ -40,6 +53,7 @@ export const getTaxonomyPageData = createServerFn({ method: "GET" })
       kind: z.enum(["collection", "category"]),
       handle: z.string().min(1).max(200),
       locale,
+      readContext,
     })
   )
   .handler(async ({ data }) => {

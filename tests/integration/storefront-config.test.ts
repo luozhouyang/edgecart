@@ -99,6 +99,48 @@ describe("resolveStorefrontConfig", () => {
     expect(config.defaultCurrencyCode).toBe("usd");
   });
 
+  test("provisions one deterministic storefront key under concurrent first requests", async () => {
+    const { db, storeId } = await seedStorefront();
+
+    const configs = await Promise.all([
+      resolveStorefrontConfig(db),
+      resolveStorefrontConfig(db),
+      resolveStorefrontConfig(db),
+    ]);
+    const tokens = new Set(configs.map((config) => config.publishableKey));
+    expect(tokens.size).toBe(1);
+    expect([...tokens][0]).toMatch(/^pk_/);
+
+    const keys = await db
+      .select({ id: apiKey.id })
+      .from(apiKey)
+      .where(eq(apiKey.type, "publishable"));
+    expect(keys).toHaveLength(1);
+    expect(keys[0]?.id).toContain(storeId);
+  });
+
+  test("keeps using the designated storefront key when a newer key exists", async () => {
+    const { db, storeId } = await seedStorefront();
+    const initial = await resolveStorefrontConfig(db);
+
+    const newer = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({
+        title: "Another channel",
+        type: "publishable",
+      })
+    );
+    await db
+      .update(apiKey)
+      .set({ createdAt: new Date(Date.now() + 60_000) })
+      .where(eq(apiKey.id, newer.id));
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.publishableKey).toBe(initial.publishableKey);
+  });
+
   test("returns the newest live publishable key and ignores revoked keys", async () => {
     const { db, storeId } = await seedStorefront();
 

@@ -16,9 +16,15 @@ import {
   StorefrontPreviewError,
 } from "@/lib/storefront/bootstrap-types";
 import { getStorefrontBootstrap } from "@/lib/storefront/bootstrap";
+import { storefrontResponseHeaders } from "@/lib/storefront/headers";
+import { storefrontPageType } from "@/lib/storefront/page-type";
 import { stripThemePreviewParam } from "@/lib/theme/preview-url";
 import { ThemeDocument } from "@edgecart/theme-renderer";
-import { createFileRoute, Outlet } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Outlet,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useEffect } from "react";
 
 export const Route = createFileRoute("/_storefront")({
@@ -35,10 +41,8 @@ export const Route = createFileRoute("/_storefront")({
     }),
   }),
   errorComponent: StorefrontRouteError,
-  headers: () => ({
-    "Cache-Control": "no-store",
-    "Referrer-Policy": "no-referrer",
-  }),
+  headers: ({ match }) =>
+    storefrontResponseHeaders(Boolean(match.search?.themePreview)),
   head: () => ({ meta: [{ title: "Shop" }] }),
   component: StorefrontLayout,
 });
@@ -86,6 +90,14 @@ function ThemeAwareShell({
 }) {
   const { theme, registry, preview } = useTheme();
   const storefront = useStorefront();
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+  const routeParams = useRouterState({
+    select: (state) =>
+      state.matches[state.matches.length - 1]?.params ?? {},
+  });
+  const pageType = storefrontPageType(pathname);
 
   if (!engineEnabled) {
     return (
@@ -125,7 +137,12 @@ function ThemeAwareShell({
         settings={theme.settings}
         layout={layout}
         registry={registry}
-        context={buildThemeContext(theme, storefront, "index")}
+        context={buildThemeContext(
+          theme,
+          storefront,
+          pageType,
+          routeParams as Record<string, string>
+        )}
         renderSlot={createSlotRenderer()}
         assetUrl={(path) => `${theme.assetBaseUrl}/${path}`}
         themeCssHref={themeCssHref}

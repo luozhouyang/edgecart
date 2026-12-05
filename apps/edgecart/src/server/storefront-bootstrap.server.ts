@@ -1,5 +1,6 @@
 import {
   CommerceError,
+  authenticatePublishableKey,
   resolveStorefrontConfig,
   type CommerceDatabase,
 } from "@edgecart/commerce";
@@ -24,7 +25,10 @@ import { resolveStorefrontLocale } from "@/lib/storefront/locale";
 import { logStorefrontTiming } from "@/lib/storefront/timing";
 import { getDb } from "@/server/db";
 import { themeCache, themePreviewSecret } from "@/server/bindings";
+import { createStorefrontReadToken } from "@/server/storefront-read-token";
 import { themeEngineEnabled } from "@/server/theme-flags";
+
+const READ_CONTEXT_TTL_MS = 5 * 60 * 1000;
 
 export { StorefrontNotConfiguredError, StorefrontPreviewError };
 
@@ -47,6 +51,19 @@ function storefrontErrorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
 
+function logPreviewTokenFailure(
+  error: unknown,
+  source: "url" | "cookie" | "none",
+  storeId: string
+): void {
+  if (!(error instanceof ThemePreviewError)) return;
+  console.warn("[storefront] preview token rejected", {
+    storeId,
+    source,
+    code: error.code,
+  });
+}
+
 async function findStorefrontConfig(db: CommerceDatabase) {
   try {
     return await resolveStorefrontConfig(db);
@@ -55,6 +72,51 @@ async function findStorefrontConfig(db: CommerceDatabase) {
       throw new StorefrontNotConfiguredError();
     }
     throw error;
+  }
+}
+
+/**
+ * Builds the signed read context consumed by page-data server functions. It
+ * carries only public storefront scope from the bootstrap's config/auth, so
+ * content loaders do not resolve the same store, key, and region again.
+ */
+async function buildStorefrontReadContext(
+  db: CommerceDatabase,
+  config: Awaited<ReturnType<typeof resolveStorefrontConfig>>,
+  locale: string | null,
+  secretOverride?: string
+): Promise<string | null> {
+  if (!config.publishableKey) return null;
+  let secret: string;
+  try {
+    secret = secretOverride ?? themePreviewSecret(undefined);
+  } catch {
+    return null;
+  }
+  try {
+    const auth = await authenticatePublishableKey(db, config.publishableKey);
+    const token = await createStorefrontReadToken(secret, {
+      v: 1,
+      kind: "storefront-read",
+      storeId: auth.storeId,
+      salesChannelIds: auth.salesChannelIds,
+      regionId: config.defaultRegion?.id ?? null,
+      currencyCode:
+        config.defaultRegion?.currencyCode ??
+        config.defaultCurrencyCode ??
+        "usd",
+      locale,
+      storeName: config.store.name,
+      storeDescription: config.store.description,
+      exp: Date.now() + READ_CONTEXT_TTL_MS,
+    });
+    return token.length <= 8000 ? token : null;
+  } catch (error) {
+    console.warn("[storefront] could not build read context", {
+      storeId: config.store.id,
+      error: storefrontErrorName(error),
+    });
+    return null;
   }
 }
 
@@ -107,6 +169,7 @@ async function resolvePreviewTheme(
       previewCookie: source === "url" ? "set" : null,
     };
   } catch (error) {
+    logPreviewTokenFailure(error, source, storeId);
     if (source === "url") {
       throw new StorefrontPreviewError(
         error instanceof ThemePreviewError
@@ -162,6 +225,7 @@ async function resolveEngineOffPreview(
       previewCookie: source === "url" ? "set" : null,
     };
   } catch (error) {
+    logPreviewTokenFailure(error, source, storeId);
     if (source === "url") {
       throw new StorefrontPreviewError(
         error instanceof ThemePreviewError
@@ -194,6 +258,14 @@ export async function loadStorefrontBootstrap(
   const locale = resolveStorefrontLocale(config.supportedLocales, input.locale ?? null);
   const token = input.previewToken ?? null;
   const source = input.previewTokenSource ?? (token ? "url" : "none");
+  const readContext = engineEnabled
+    ? await buildStorefrontReadContext(
+        db,
+        config,
+        locale,
+        input.previewSecret
+      )
+    : null;
 
   if (!engineEnabled) {
     let preview: StorefrontPreview | null = null;
@@ -227,11 +299,13 @@ export async function loadStorefrontBootstrap(
         locale,
         preview,
         themeFallback: false,
+        readContext,
       },
       previewCookie,
     };
   }
 
+  const resolutionStartedAt = performance.now();
   let theme: ActiveTheme | null = null;
   let preview: StorefrontPreview | null = null;
   let previewCookie: "set" | "clear" | null = null;
@@ -267,6 +341,14 @@ export async function loadStorefrontBootstrap(
     theme = theme ? withBaselineTemplates(theme) : baselineActiveTheme;
   }
 
+  logStorefrontTiming("theme.resolve", resolutionStartedAt, {
+    storeId: config.store.id,
+    themeId: theme.themeId,
+    source: theme.source,
+    themeFallback,
+    preview: preview?.status ?? "none",
+  });
+
   logStorefrontTiming("theme.bootstrap", startedAt, {
     storeId: config.store.id,
     themeId: theme.themeId,
@@ -283,6 +365,7 @@ export async function loadStorefrontBootstrap(
       locale,
       preview,
       themeFallback,
+      readContext,
     },
     previewCookie,
   };

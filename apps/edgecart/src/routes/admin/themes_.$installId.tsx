@@ -25,8 +25,10 @@ import {
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import {
+  openPreviewPopup,
   parseTemplateDraft,
   themeCompatibilityWarnings,
+  themeEditorKey,
   themeTemplateDraft,
   themeTemplateSaveKeys,
   themeTemplateSummaries,
@@ -167,7 +169,6 @@ function ThemeDetailPage() {
         </div>
         {manifest ? (
           <ThemeSettingsForm
-            key={`${installation.id}:${String(installation.updatedAt)}`}
             installation={installation}
             manifest={manifest}
           />
@@ -190,7 +191,7 @@ function ThemeDetailPage() {
           </p>
         </div>
         <ThemeTemplatesSection
-          key={`${installation.id}:${String(installation.updatedAt)}`}
+          key={themeEditorKey(installation)}
           installation={installation}
           release={release}
         />
@@ -247,13 +248,19 @@ function PreviewButton({ installation }: { installation: ThemeInstallation }) {
   async function open(mode: "published" | "draft") {
     if (isPreviewing) return;
     setError(null);
+    const popup = openPreviewPopup();
+    if (!popup) {
+      setError("The preview window was blocked by the browser.");
+      return;
+    }
     try {
       const result = await previewTheme({
         installationId: installation.id,
         mode,
       });
-      window.open(result.url, "_blank", "noopener,noreferrer");
+      popup.location.href = result.url;
     } catch (previewError) {
+      popup.close();
       setError(adminErrorMessage(previewError));
     }
   }
@@ -479,6 +486,7 @@ function ThemeSettingsForm({
 }) {
   const fields = manifest.settings;
   const stored = installation.draftSettings ?? installation.settings;
+  const storedSignature = JSON.stringify(stored);
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     initialSettingsValues(fields, stored)
   );
@@ -486,6 +494,12 @@ function ThemeSettingsForm({
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const { saveThemeSettings, isSaving } = useSaveThemeSettings();
   const baseId = useId();
+
+  // Reset from server state only when settings themselves change. A template
+  // save revalidates the installation but must not discard unsaved settings.
+  useEffect(() => {
+    setValues(initialSettingsValues(fields, stored));
+  }, [storedSignature, installation.releaseId]);
 
   function setValue(name: string, value: string | boolean) {
     setSavedMessage(null);
@@ -757,8 +771,8 @@ function ThemeTemplatesSection({
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
     initialTemplateDrafts(summaries)
   );
-  const [initialDrafts] = useState<Record<string, string>>(() =>
-    initialTemplateDrafts(summaries)
+  const [initialDrafts, setInitialDrafts] = useState<Record<string, string>>(
+    () => initialTemplateDrafts(summaries)
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -814,6 +828,13 @@ function ThemeTemplatesSection({
         templates,
         mode,
       });
+      setInitialDrafts((current) => {
+        const next = { ...current };
+        for (const key of Object.keys(templates)) {
+          next[key] = drafts[key] ?? "";
+        }
+        return next;
+      });
       setSavedMessage(
         mode === "draft"
           ? "Template draft saved. It is not visible on the storefront."
@@ -835,6 +856,14 @@ function ThemeTemplatesSection({
     setSavedMessage(null);
     try {
       await discardThemeDraft(installation.id);
+      const publishedSummaries = themeTemplateSummaries(
+        release?.templates ?? null,
+        installation.templateOverrides,
+        null
+      );
+      const nextDrafts = initialTemplateDrafts(publishedSummaries);
+      setDrafts(nextDrafts);
+      setInitialDrafts(nextDrafts);
       setSavedMessage("Draft discarded.");
     } catch (error) {
       setFormError(adminErrorMessage(error));

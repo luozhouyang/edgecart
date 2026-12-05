@@ -2,12 +2,14 @@ import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { useThemePageData } from "@/lib/storefront/page-data";
 import {
-  selectInitialTaxonomyData,
+  selectInitialTaxonomyPage,
   selectedProducts,
 } from "@/lib/storefront/page-data-select";
+import { DEFAULT_SECTION_PAGE_SIZE } from "@/lib/theme/page-size";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 export function CollectionProducts({ context }: ThemeSectionProps) {
@@ -15,20 +17,31 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
   const isCategory = context.pageType === "category";
   const { config, api, locale } = useStorefront();
   const regionId = config.defaultRegion?.id;
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    setPage(0);
+  }, [handle, isCategory]);
   const initialPage = useThemePageData();
-  const initial = selectInitialTaxonomyData(
+  const taxonomyData = selectInitialTaxonomyPage(
     initialPage,
+    0,
+    isCategory ? "category" : "collection",
+    handle
+  );
+  const initial = selectInitialTaxonomyPage(
+    initialPage,
+    page,
     isCategory ? "category" : "collection",
     handle
   );
 
   const { data: collectionData } = useSWR(
-    initial || isCategory ? null : ["storefront-collections", locale],
+    taxonomyData || isCategory ? null : ["storefront-collections", locale],
     () => api.collections.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
   const { data: categoryData } = useSWR(
-    initial || !isCategory ? null : ["storefront-categories", locale],
+    taxonomyData || !isCategory ? null : ["storefront-categories", locale],
     () => api.categories.list({ limit: 100 }),
     { revalidateOnFocus: false }
   );
@@ -40,9 +53,12 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
   const category = isCategory
     ? categoryData?.categories.find((entry) => entry.handle === handle) ?? null
     : null;
-  const taxonomyId = initial?.taxonomyId ?? category?.id ?? collection?.id ?? null;
-  const title = initial?.title ?? category?.name ?? collection?.title ?? handle;
-  const description = initial?.description ?? category?.description;
+  const taxonomyId =
+    taxonomyData?.taxonomyId ?? category?.id ?? collection?.id ?? null;
+  const title =
+    taxonomyData?.title ?? category?.name ?? collection?.title ?? handle;
+  const description =
+    taxonomyData?.description ?? category?.description ?? null;
 
   const {
     data,
@@ -59,12 +75,13 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
             taxonomyId,
             regionId,
             locale,
+            page,
           ]
         : null,
     () =>
       api.products.list({
-        limit: 48,
-        offset: 0,
+        limit: DEFAULT_SECTION_PAGE_SIZE,
+        offset: page * DEFAULT_SECTION_PAGE_SIZE,
         regionId: regionId,
         ...(isCategory
           ? { categoryId: taxonomyId! }
@@ -74,6 +91,8 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
   );
 
   const products = selectedProducts(initial, data);
+  const count = initial?.productCount ?? data?.count ?? 0;
+  const totalPages = Math.ceil(count / DEFAULT_SECTION_PAGE_SIZE);
   const isLoading = !initial && isLoadingProducts;
   const taxonomyLabel = isCategory ? "category" : "collection";
 
@@ -114,6 +133,34 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
           {products.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
+        </div>
+      )}
+
+      {!isLoading && !error && totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <button
+            type="button"
+            onClick={() => setPage((current) => Math.max(0, current - 1))}
+            disabled={page === 0}
+            className="rounded-md border px-3 py-1.5 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-muted-foreground">
+            Page {page + 1} of {totalPages}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setPage((current) =>
+                current + 1 < totalPages ? current + 1 : current
+              )
+            }
+            disabled={page + 1 >= totalPages}
+            className="rounded-md border px-3 py-1.5 disabled:opacity-40"
+          >
+            Next
+          </button>
         </div>
       )}
     </div>

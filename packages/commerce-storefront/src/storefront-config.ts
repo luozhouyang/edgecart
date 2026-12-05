@@ -18,7 +18,10 @@ import {
 import type { CommerceDatabase } from "@edgecart/commerce-core";
 import type { StorefrontConfig } from "@edgecart/contract";
 
-import { createApiKeyForStore } from "@edgecart/commerce-sales";
+import {
+  ensureStorefrontPublishableKey,
+  storefrontApiKeyId,
+} from "@edgecart/commerce-sales";
 import { listStorefrontRegions } from "./storefront";
 
 export type { StorefrontConfig };
@@ -80,7 +83,9 @@ export async function resolveStorefrontConfig(
     throw new CommerceError("not_found", "Store not found");
   }
 
-  let publicToken = await findPublicToken(db, row.id);
+  let publicToken =
+    (await findDesignatedPublicToken(db, row.id)) ??
+    (await findPublicToken(db, row.id));
   if (!publicToken && !(await hasAnyPublishableKey(db, row.id))) {
     // A brand-new store has no storefront scope to respect, so a first
     // publishable key is provisioned to make a single-store deployment work
@@ -99,13 +104,11 @@ export async function resolveStorefrontConfig(
       .orderBy(asc(storeMember.createdAt), asc(storeMember.id))
       .limit(1);
     if (owner) {
-      const created = await createApiKeyForStore(
+      publicToken = await ensureStorefrontPublishableKey(
         db,
         row.id,
-        owner.userId,
-        { title: "Storefront", type: "publishable", salesChannelIds: [] }
+        owner.userId
       );
-      publicToken = created.token;
     }
   }
 
@@ -164,9 +167,32 @@ async function findDefaultCurrencyCode(
   return fallback?.currencyCode ?? null;
 }
 
+/** The stable auto-provisioned storefront key, when it is still live. */
+async function findDesignatedPublicToken(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<string | null> {
+  const [key] = await db
+    .select({ publicToken: apiKey.publicToken })
+    .from(apiKey)
+    .where(
+      and(
+        eq(apiKey.id, storefrontApiKeyId(storeId)),
+        eq(apiKey.storeId, storeId),
+        eq(apiKey.type, "publishable"),
+        isNull(apiKey.deletedAt),
+        isNull(apiKey.revokedAt),
+        isNotNull(apiKey.publicToken)
+      )
+    )
+    .limit(1);
+  return key?.publicToken ?? null;
+}
+
 /**
  * Newest live publishable key that has a readable token. `created_at` is
- * second-resolution, so the id breaks ties.
+ * second-resolution, so the id breaks ties. Used as a compatibility fallback
+ * for stores provisioned before the designated key existed.
  */
 async function findPublicToken(
   db: CommerceDatabase,
@@ -190,9 +216,10 @@ async function findPublicToken(
 }
 
 /**
- * Any non-deleted publishable key, readable or not, including revoked keys.
- * A store whose keys were all revoked must not silently receive a fresh key
- * with the default sales-channel scope on the next storefront request.
+ * Whether the store has ever had a publishable key (including revoked or
+ * deleted rows). Auto-provisioning is only for a never-configured store: a
+ * store whose keys were revoked or removed must not silently receive a fresh
+ * key with the default sales-channel scope on the next request.
  */
 async function hasAnyPublishableKey(
   db: CommerceDatabase,
@@ -204,8 +231,7 @@ async function hasAnyPublishableKey(
     .where(
       and(
         eq(apiKey.storeId, storeId),
-        eq(apiKey.type, "publishable"),
-        isNull(apiKey.deletedAt)
+        eq(apiKey.type, "publishable")
       )
     )
     .limit(1);

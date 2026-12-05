@@ -20,6 +20,7 @@ export const Route = createFileRoute("/_storefront/categories/$handle")({
         kind: "category",
         handle: params.handle,
         locale: context.storefront.locale,
+        readContext: context.storefront.readContext ?? undefined,
       },
     });
     if (!data) throw notFound();

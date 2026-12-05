@@ -13,6 +13,12 @@ export interface StorefrontBootstrap {
   locale: string | null;
   preview: StorefrontPreview | null;
   themeFallback: boolean;
+  /**
+   * Short-lived signed context so page-data server functions can reuse the
+   * config/auth work already done by bootstrap. Null when signing is
+   * unavailable; page data then falls back to its own database reads.
+   */
+  readContext: string | null;
 }
 
 export class StorefrontPreviewError extends Error {

@@ -17,6 +17,8 @@ import {
   loadProductPageData,
   loadTaxonomyPageData,
 } from "../../apps/edgecart/src/server/storefront-page-data.server.ts";
+import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
+import { createStorefrontReadToken } from "../../apps/edgecart/src/server/storefront-read-token.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
 async function seedStorefront() {
@@ -83,6 +85,48 @@ describe("storefront page data", () => {
     expect(data.productCount).toBe(1);
     expect(data.pageSize).toBe(24);
     expect(data.description).toBe("A test storefront");
+  });
+
+  it("reuses a signed read context instead of resolving store config again", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    const channel = await ensureDefaultSalesChannel(db, seeded.storeId);
+    const token = await createStorefrontReadToken(
+      themePreviewSecret(undefined),
+      {
+        v: 1,
+        kind: "storefront-read",
+        storeId: seeded.storeId,
+        salesChannelIds: [channel.id],
+        regionId: seeded.regionId,
+        currencyCode: "usd",
+        locale: "de-DE",
+        storeName: "Token Store",
+        storeDescription: "Read context only",
+        exp: Date.now() + 60_000,
+      }
+    );
+
+    const data = await loadIndexPageData(db, {
+      locale: null,
+      limit: 24,
+      readContext: token,
+    });
+    expect(data.title).toBe("Token Store");
+    expect(data.description).toBe("Read context only");
+    expect(data.products.map((entry) => entry.id)).toContain(
+      seeded.productId
+    );
+  });
+
+  it("falls back to database resolution for an invalid read context", async () => {
+    await seedStorefront();
+    const data = await loadIndexPageData(testDb(), {
+      locale: null,
+      limit: 24,
+      readContext: "not-a-token",
+    });
+    expect(data.title).toBe("Test store");
   });
 
   it("loads a product by handle and returns null for missing products", async () => {

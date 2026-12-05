@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import {
   store,
+  storeMember,
   themeInstallation,
   themeRelease,
   type CommerceDatabase,
@@ -27,6 +28,7 @@ import {
   loadStorefrontBootstrap,
   StorefrontPreviewError,
 } from "../../apps/edgecart/src/server/storefront-bootstrap.server.ts";
+import { verifyStorefrontReadToken } from "../../apps/edgecart/src/server/storefront-read-token.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 
 const encoder = new TextEncoder();
@@ -39,6 +41,12 @@ async function seedActiveTheme(): Promise<{
   releaseId: string;
 }> {
   const db = testDb();
+  await db.insert(storeMember).values({
+    id: "stmem_bootstrap",
+    storeId: STORE_ID,
+    userId: "user_owner",
+    role: "owner",
+  });
   const manifest: ThemeManifest = {
     schemaVersion: 1,
     kind: "theme",
@@ -111,6 +119,13 @@ describe("loadStorefrontBootstrap", () => {
     expect(result.bootstrap.preview).toBeNull();
     expect(result.bootstrap.themeFallback).toBe(false);
     expect(result.previewCookie).toBeNull();
+    expect(result.bootstrap.readContext).toEqual(expect.any(String));
+    const claims = await verifyStorefrontReadToken(
+      SECRET,
+      result.bootstrap.readContext!
+    );
+    expect(claims.storeId).toBe(STORE_ID);
+    expect(claims.storeName).toBe("Test store");
   });
 
   it("fills templates the installed theme does not declare from the baseline", async () => {
@@ -450,5 +465,6 @@ describe("loadStorefrontBootstrap", () => {
     expect(result.bootstrap.theme.source).toBe("builtin");
     expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
     expect(result.bootstrap.engineEnabled).toBe(false);
+    expect(result.bootstrap.readContext).toBeNull();
   });
 });

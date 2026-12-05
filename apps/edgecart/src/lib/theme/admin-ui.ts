@@ -2,6 +2,30 @@ import { THEME_PAGE_TYPES, type ThemeManifest } from "@edgecart/theme-sdk";
 import type { ThemeValidationIssue } from "@edgecart/theme-package";
 
 /**
+ * Opens the preview tab synchronously inside the click handler so popup
+ * blockers allow it, then detaches the opener for reverse-tabnabbing safety.
+ * The caller navigates the returned window after the token request resolves.
+ */
+export function openPreviewPopup(): Window | null {
+  if (typeof window === "undefined") return null;
+  const popup = window.open("", "_blank");
+  if (!popup) return null;
+  popup.opener = null;
+  return popup;
+}
+
+/**
+ * Remount editors only when the underlying release changes. Saves bump
+ * `updatedAt`, so keying on it would discard unsaved work in the other panel.
+ */
+export function themeEditorKey(installation: {
+  id: string;
+  releaseId: string;
+}): string {
+  return `${installation.id}:${installation.releaseId}`;
+}
+
+/**
  * Returns human-readable warnings about manifest features the current runtime
  * ignores, so the admin can explain why a theme behaves unexpectedly.
  */

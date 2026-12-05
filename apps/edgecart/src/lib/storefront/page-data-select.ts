@@ -110,6 +110,16 @@ export function selectInitialProductData(
   return data.product.handle === handle ? data : null;
 }
 
+export function selectInitialTaxonomyPage(
+  data: ThemePageData | null,
+  page: number,
+  kind: "collection" | "category",
+  handle: string
+): ThemeTaxonomyPageData | null {
+  if (page !== 0) return null;
+  return selectInitialTaxonomyData(data, kind, handle);
+}
+
 export function selectInitialTaxonomyData(
   data: ThemePageData | null,
   kind: "collection" | "category",

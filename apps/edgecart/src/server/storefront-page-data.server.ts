@@ -9,7 +9,6 @@ import {
   resolveStorefrontConfig,
   resolveStorefrontContext,
   type CommerceDatabase,
-  type StorefrontConfig,
   type StorefrontContext,
 } from "@edgecart/commerce";
 import { resolveStorefrontLocale } from "@/lib/storefront/locale";
@@ -19,20 +18,57 @@ import type {
   ThemeProductPageData,
   ThemeTaxonomyPageData,
 } from "@/lib/storefront/page-data";
+import { themePreviewSecret } from "@/server/bindings";
+import { verifyStorefrontReadToken } from "@/server/storefront-read-token";
 
 interface StorefrontReadContext {
   db: CommerceDatabase;
-  config: StorefrontConfig;
   storeId: string;
+  storeName: string;
+  storeDescription: string | null;
   salesChannelIds: string[];
   context: StorefrontContext;
   locale: string | null;
 }
 
+async function readContextFromToken(
+  db: CommerceDatabase,
+  token: string
+): Promise<StorefrontReadContext | null> {
+  try {
+    const secret = themePreviewSecret(undefined);
+    const claims = await verifyStorefrontReadToken(secret, token);
+    return {
+      db,
+      storeId: claims.storeId,
+      storeName: claims.storeName,
+      storeDescription: claims.storeDescription,
+      salesChannelIds: claims.salesChannelIds,
+      context: {
+        regionId: claims.regionId,
+        currencyCode: claims.currencyCode,
+        quantity: 1,
+        customerId: null,
+        customerGroupIds: [],
+        salesChannelIds: claims.salesChannelIds,
+      },
+      locale: claims.locale,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveStorefrontReadContext(
   db: CommerceDatabase,
-  requestedLocale: string | null
+  requestedLocale: string | null,
+  readContext?: string | null
 ): Promise<StorefrontReadContext> {
+  if (readContext) {
+    const fromToken = await readContextFromToken(db, readContext);
+    if (fromToken) return fromToken;
+  }
+
   const config = await resolveStorefrontConfig(db);
   if (!config.publishableKey) {
     throw new CommerceError(
@@ -54,8 +90,9 @@ export async function resolveStorefrontReadContext(
   });
   return {
     db,
-    config,
     storeId: auth.storeId,
+    storeName: config.store.name,
+    storeDescription: config.store.description,
     salesChannelIds: auth.salesChannelIds,
     context,
     locale: resolveStorefrontLocale(config.supportedLocales, requestedLocale),
@@ -64,10 +101,14 @@ export async function resolveStorefrontReadContext(
 
 export async function loadIndexPageData(
   db: CommerceDatabase,
-  input: { locale: string | null; limit: number }
+  input: { locale: string | null; limit: number; readContext?: string }
 ): Promise<ThemeIndexPageData> {
   const startedAt = performance.now();
-  const read = await resolveStorefrontReadContext(db, input.locale);
+  const read = await resolveStorefrontReadContext(
+    db,
+    input.locale,
+    input.readContext
+  );
   const [products, categories, collections] = await Promise.all([
     listStorefrontProducts(
       read.db,
@@ -98,8 +139,8 @@ export async function loadIndexPageData(
   });
   return {
     pageType: "index",
-    title: read.config.store.name,
-    description: read.config.store.description,
+    title: read.storeName,
+    description: read.storeDescription,
     products: products.products,
     productCount: products.count,
     categories: categories.categories,
@@ -110,10 +151,14 @@ export async function loadIndexPageData(
 
 export async function loadProductPageData(
   db: CommerceDatabase,
-  input: { locale: string | null; handle: string }
+  input: { locale: string | null; handle: string; readContext?: string }
 ): Promise<ThemeProductPageData | null> {
   const startedAt = performance.now();
-  const read = await resolveStorefrontReadContext(db, input.locale);
+  const read = await resolveStorefrontReadContext(
+    db,
+    input.locale,
+    input.readContext
+  );
   const result = await listStorefrontProducts(
     read.db,
     read.storeId,
@@ -145,10 +190,15 @@ export async function loadTaxonomyPageData(
     locale: string | null;
     kind: "collection" | "category";
     handle: string;
+    readContext?: string;
   }
 ): Promise<ThemeTaxonomyPageData | null> {
   const startedAt = performance.now();
-  const read = await resolveStorefrontReadContext(db, input.locale);
+  const read = await resolveStorefrontReadContext(
+    db,
+    input.locale,
+    input.readContext
+  );
   let taxonomy:
     | { id: string; handle: string; title: string; description: string | null }
     | null = null;

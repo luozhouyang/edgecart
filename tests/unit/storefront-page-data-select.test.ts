@@ -8,6 +8,7 @@ import {
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
+  selectInitialTaxonomyPage,
   selectedTaxonomyLists,
   shouldLoadStorefrontPageData,
   taxonomyPageTitle,
@@ -144,6 +145,25 @@ describe("index page data guards", () => {
       description: null,
     } as ThemeIndexPageData);
     expect(meta).toEqual([{ title: "Store — Shop" }]);
+  });
+});
+
+describe("taxonomy pagination", () => {
+  it("uses the SSR payload only for the first page", () => {
+    const data = {
+      pageType: "collection",
+      title: "Summer",
+      description: null,
+      taxonomyId: "col_1",
+      products: [],
+      productCount: 60,
+      pageSize: 24,
+      handle: "summer",
+    } as unknown as ThemePageData;
+    expect(selectInitialTaxonomyPage(data, 0, "collection", "summer")).toBe(
+      data
+    );
+    expect(selectInitialTaxonomyPage(data, 1, "collection", "summer")).toBeNull();
   });
 });
 

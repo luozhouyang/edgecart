@@ -2,6 +2,7 @@ import {
   HeadContent,
   Scripts,
   createRootRoute,
+  useRouterState,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
@@ -44,8 +45,17 @@ function RootNotFound() {
 }
 
 function RootDocument({ children }: { children: ReactNode }) {
+  const locale = useRouterState({
+    select: (state) => {
+      const context = state.matches[state.matches.length - 1]?.context as
+        | { storefront?: { locale?: string | null } }
+        | undefined;
+      return context?.storefront?.locale ?? "en";
+    },
+  });
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={locale} suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

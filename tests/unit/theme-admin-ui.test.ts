@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   groupThemeIssues,
+  openPreviewPopup,
   parseTemplateDraft,
   summarizeThemeSections,
   themeCompatibilityWarnings,
+  themeEditorKey,
   themeTemplateDraft,
   themeTemplateSaveKeys,
   themeTemplateSummaries,
@@ -217,4 +219,50 @@ it("warns when a manifest declares extends", () => {
   expect(warnings).toEqual([
     'This theme declares "extends"; inheritance is not supported and is ignored.',
   ]);
+});
+
+describe("openPreviewPopup", () => {
+  it("opens synchronously and detaches the opener", () => {
+    const popup = {
+      opener: {} as Window | null,
+      location: { href: "" },
+      close: vi.fn(),
+    };
+    const open = vi.fn(() => popup);
+    vi.stubGlobal("window", { open });
+    try {
+      expect(openPreviewPopup()).toBe(popup);
+      expect(open).toHaveBeenCalledWith("", "_blank");
+      expect(popup.opener).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("returns null when the browser blocks the popup", () => {
+    vi.stubGlobal("window", { open: vi.fn(() => null) });
+    try {
+      expect(openPreviewPopup()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("themeEditorKey", () => {
+  it("ignores save timestamps and changes when the release changes", () => {
+    const beforeSave = {
+      id: "inst_1",
+      releaseId: "rel_1",
+      updatedAt: new Date("2026-01-01T00:00:00Z"),
+    };
+    const afterSave = {
+      ...beforeSave,
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+    };
+    expect(themeEditorKey(beforeSave)).toBe(themeEditorKey(afterSave));
+    expect(themeEditorKey(beforeSave)).not.toBe(
+      themeEditorKey({ ...beforeSave, releaseId: "rel_2" })
+    );
+  });
 });

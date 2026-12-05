@@ -16,7 +16,11 @@ export const Route = createFileRoute("/_storefront/products/$handle")({
   loader: async ({ params, context }) => {
     if (!context.storefront.config.publishableKey) return null;
     const data = await getProductPageData({
-      data: { handle: params.handle, locale: context.storefront.locale },
+      data: {
+        handle: params.handle,
+        locale: context.storefront.locale,
+        readContext: context.storefront.readContext ?? undefined,
+      },
     });
     if (!data) throw notFound();
     return data;

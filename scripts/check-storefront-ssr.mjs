@@ -60,10 +60,24 @@ const layout = readFileSync(
   join(root, "apps/edgecart/src/routes/_storefront.tsx"),
   "utf8"
 );
-for (const required of ["getStorefrontBootstrap", "beforeLoad", "no-store"]) {
+for (const required of [
+  "getStorefrontBootstrap",
+  "beforeLoad",
+  "storefrontResponseHeaders",
+]) {
   if (!layout.includes(required)) {
     errors.push(`_storefront.tsx is missing ${required}`);
   }
+}
+
+const storefrontHeaders = readFileSync(
+  join(root, "apps/edgecart/src/lib/storefront/headers.ts"),
+  "utf8"
+);
+if (!storefrontHeaders.includes('"Cache-Control": "no-store"')) {
+  errors.push(
+    "storefront headers must set Cache-Control: no-store"
+  );
 }
 
 const bootstrap = readFileSync(

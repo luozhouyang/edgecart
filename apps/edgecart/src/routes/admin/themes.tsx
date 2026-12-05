@@ -25,7 +25,10 @@ import {
 } from "@/hooks/use-themes";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import { groupThemeIssues } from "@/lib/theme/admin-ui";
+import {
+  groupThemeIssues,
+  openPreviewPopup,
+} from "@/lib/theme/admin-ui";
 import type { ThemeValidationReport } from "@edgecart/theme-package";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -285,13 +288,19 @@ function InstalledThemeCard({
       return;
     }
     setActionError(null);
+    const popup = openPreviewPopup();
+    if (!popup) {
+      setActionError("The preview window was blocked by the browser.");
+      return;
+    }
     try {
       const result = await previewTheme({
         installationId: installation.id,
         mode: "published",
       });
-      window.open(result.url, "_blank", "noopener,noreferrer");
+      popup.location.href = result.url;
     } catch (error) {
+      popup.close();
       setActionError(adminErrorMessage(error));
     }
   }

@@ -26,6 +26,7 @@ export const Route = createFileRoute("/_storefront/")({
           "product-catalog"
         ),
         locale: context.storefront.locale,
+        readContext: context.storefront.readContext ?? undefined,
       },
     });
   },

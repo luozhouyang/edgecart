@@ -67,7 +67,8 @@ function themeZip(
       type: "plugin-slot",
       settings: { slot: "theme.home.after" },
     },
-  ]
+  ],
+  extraFiles: Record<string, Uint8Array> = {}
 ): Uint8Array {
   return zipSync({
     "theme.json": encoder.encode(
@@ -77,6 +78,7 @@ function themeZip(
       JSON.stringify({ key: "index", sections })
     ),
     "assets/theme.css": encoder.encode("body{color:#111}"),
+    ...extraFiles,
   });
 }
 
@@ -439,6 +441,49 @@ describe("admin theme HTTP API", () => {
     expect(body.type).toBe("conflict");
     expect(body.code).toBe("theme_release_conflict");
     expect(release.id).not.toBe(second.id);
+  });
+
+  test("serves assets only for releases referenced by an installation", async () => {
+    const uploaded = await upload(themeZip());
+    expect(uploaded.status).toBe(201);
+    const { release } = (await uploaded.json()) as {
+      release: UploadedRelease;
+    };
+    const assetUrl = `http://localhost/api/storefront/themes/${release.id}/assets/assets/theme.css`;
+
+    const beforeInstall = await app.request(assetUrl);
+    expect(beforeInstall.status).toBe(404);
+
+    const installed = await request(`/themes/${release.id}/install`, {
+      method: "POST",
+    });
+    expect(installed.status).toBe(201);
+
+    const afterInstall = await app.request(assetUrl);
+    expect(afterInstall.status).toBe(200);
+  });
+
+  test("serves preview images for uploaded releases but not styles", async () => {
+    const uploaded = await upload(
+      themeZip({ preview: "assets/preview.png" }, undefined, {
+        "assets/preview.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      })
+    );
+    expect(uploaded.status).toBe(201);
+    const { release } = (await uploaded.json()) as {
+      release: UploadedRelease;
+    };
+
+    const image = await app.request(
+      `http://localhost/api/storefront/themes/${release.id}/assets/assets/preview.png`
+    );
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/png");
+
+    const style = await app.request(
+      `http://localhost/api/storefront/themes/${release.id}/assets/assets/theme.css`
+    );
+    expect(style.status).toBe(404);
   });
 
   test("serves versioned theme assets with immutable caching", async () => {

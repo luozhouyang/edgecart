@@ -432,28 +432,21 @@ export async function yankPluginRelease(
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
 
-export async function reinstatePluginRelease(
+/**
+ * Takes every affected store's control lock and checks the final per-hook
+ * fan-out before a release becomes effective again.
+ *
+ * Reinstate (operator or marketplace) makes existing active installations
+ * effective, so a store that filled the freed slots in the meantime must not
+ * be allowed to exceed the synchronous hook budget. The optional callback runs
+ * while all locks are still held, which lets the operator path perform its
+ * compare-and-swap without acquiring a second set of locks.
+ */
+export async function assertPluginReinstateCapacity<T = void>(
   db: CommerceDatabase,
-  releaseId: string
-): Promise<PluginReleaseDTO> {
-  const row = await getPluginReleaseRow(db, releaseId);
-  if (!row.yankedAt) return toPluginReleaseDTO(row);
-  // A marketplace revocation is authoritative; local reinstate must not
-  // resurrect a release the marketplace yanked/took down, even if the
-  // operator also yanked it locally.
-  if (row.marketplaceRevokedAt || row.yankSource === "marketplace") {
-    throw new CommerceError(
-      "conflict",
-      "Plugin release is revoked by the marketplace and cannot be reinstated locally",
-      "marketplace_release_revoked"
-    );
-  }
-  const observedYankedAt = row.yankedAt;
-
-  // Reinstating makes every active installation of this release effective
-  // again. Take each affected store's control lock, then check the final
-  // per-hook fan-out before flipping the kill switch; otherwise a store that
-  // filled the freed slots in the meantime would start failing closed.
+  releaseId: string,
+  runWhileLocked?: () => Promise<T>
+): Promise<T | undefined> {
   const storeRows = await db
     .select({ storeId: pluginInstallation.storeId })
     .from(pluginInstallation)
@@ -525,20 +518,40 @@ export async function reinstatePluginRelease(
     }
   };
 
-  const reinstateUnderLocks = async (index: number): Promise<void> => {
+  const underLocks = async (index: number): Promise<T | undefined> => {
     if (index < stores.length) {
-      await withPluginStoreLock(db, stores[index], () =>
-        reinstateUnderLocks(index + 1)
+      return await withPluginStoreLock(db, stores[index], () =>
+        underLocks(index + 1)
       );
-      return;
     }
-    await checkStoreAll();
-  };
-
-  const checkStoreAll = async (): Promise<void> => {
     for (const storeId of stores) {
       await checkStore(storeId);
     }
+    return runWhileLocked ? await runWhileLocked() : undefined;
+  };
+
+  return await underLocks(0);
+}
+
+export async function reinstatePluginRelease(
+  db: CommerceDatabase,
+  releaseId: string
+): Promise<PluginReleaseDTO> {
+  const row = await getPluginReleaseRow(db, releaseId);
+  if (!row.yankedAt) return toPluginReleaseDTO(row);
+  // A marketplace revocation is authoritative; local reinstate must not
+  // resurrect a release the marketplace yanked/took down, even if the
+  // operator also yanked it locally.
+  if (row.marketplaceRevokedAt || row.yankSource === "marketplace") {
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is revoked by the marketplace and cannot be reinstated locally",
+      "marketplace_release_revoked"
+    );
+  }
+  const observedYankedAt = row.yankedAt;
+
+  await assertPluginReinstateCapacity(db, releaseId, async () => {
     const current = await getPluginReleaseRow(db, releaseId);
     if (!current.yankedAt) return;
     if (current.marketplaceRevokedAt || current.yankSource === "marketplace") {
@@ -571,9 +584,8 @@ export async function reinstatePluginRelease(
         "plugin_release_yanked_concurrently"
       );
     }
-  };
+  });
 
-  await reinstateUnderLocks(0);
   return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
 

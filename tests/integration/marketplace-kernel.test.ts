@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 
 import {
   applyMarketplaceRevocation,
@@ -25,7 +26,9 @@ import {
   store,
 } from "../../packages/commerce-core/src/index.ts";
 import {
+  pluginInstallation,
   pluginMarketplaceRevocation,
+  pluginRelease,
 } from "../../packages/commerce-core/src/schemas/index.ts";
 import {
   reinstatePluginRelease,
@@ -594,5 +597,213 @@ describe("marketplace kernel import", () => {
     expect(staleEpoch?.marketplaceRevocationEpoch).toBe(2);
     expect(staleEpoch?.marketplaceRevocationSeq).toBe(1);
     expect(staleEpoch?.yankedAt).toBeNull();
+  });
+
+  test("marketplace reinstate respects per-hook capacity", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const storeId = "str_reinstate_capacity";
+    await db.insert(store).values({
+      id: storeId,
+      name: "Capacity store",
+      handle: "capacity-store",
+    });
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: { ...input(data), storeId },
+    });
+
+    const seedHookInstall = async (index: number) => {
+      const pluginId = `acme.capacity${index}`;
+      const manifest = parsePluginManifest({
+        schemaVersion: 1,
+        id: pluginId,
+        name: `Capacity ${index}`,
+        version: "1.0.0",
+        runtime: "sandboxed",
+        capabilities: [],
+        hooks: ["cart:calculate"],
+      });
+      const releaseId = `plrel_capacity_${index}`;
+      await db.insert(pluginRelease).values({
+        id: releaseId,
+        pluginId,
+        version: "1.0.0",
+        manifest,
+        trustHash: `${index}`.repeat(64),
+        source: "local",
+        bundleKey: `bundles/${pluginId}.js`,
+        bundleHash: "c".repeat(64),
+        publishedAt: new Date(),
+      });
+      await db.insert(pluginInstallation).values({
+        id: `plinst_capacity_${index}`,
+        storeId,
+        releaseId,
+        pluginId,
+        version: "1.0.0",
+        status: "active",
+        grantedCapabilities: [],
+        trustHash: `${index}`.repeat(64),
+        settings: {},
+      });
+    };
+    for (let index = 0; index < 3; index += 1) {
+      await seedHookInstall(index);
+    }
+    await db.insert(pluginInstallation).values({
+      id: "plinst_capacity_target",
+      storeId,
+      releaseId: release.id,
+      pluginId: release.pluginId,
+      version: release.version,
+      status: "active",
+      grantedCapabilities: release.manifest.capabilities,
+      trustHash: release.trustHash,
+      settings: {},
+    });
+
+    await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 0,
+        seq: 1,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+        reasonCode: "malware",
+      },
+    });
+
+    await expect(
+      applyMarketplaceRevocation({
+        db,
+        data: {
+          marketplaceOrigin: ORIGIN,
+          epoch: 0,
+          seq: 2,
+          remoteReleaseId: release.marketplaceReleaseId!,
+          pluginId: "acme.loyalty",
+          version: "1.2.0",
+          action: "reinstate",
+        },
+      })
+    ).rejects.toMatchObject({ code: "plugin_capacity_exceeded" });
+
+    const revoked = await db
+      .select()
+      .from(pluginRelease)
+      .where(eq(pluginRelease.id, release.id));
+    expect(revoked[0]?.marketplaceRevokedAt).not.toBeNull();
+  });
+
+  test("marketplace reinstate succeeds under capacity", async () => {
+    const data = await fixture();
+    const db = createCommerceDatabase(env.DB);
+    const bucket = fakeBucket();
+    const storeId = "str_reinstate_under_capacity";
+    await db.insert(store).values({
+      id: storeId,
+      name: "Capacity store",
+      handle: "capacity-store-under",
+    });
+    const release = await importMarketplaceRelease({
+      db,
+      env: {
+        DB: env.DB,
+        PLUGIN_BUNDLES: bucket.bucket,
+        MARKETPLACE_TRUSTED_KEYS: JSON.stringify({
+          [KID]: data.marketplaceKeys.publicKey,
+        }),
+        EDGECART_VERSION: "0.1.0",
+      },
+      data: { ...input(data), storeId },
+    });
+
+    for (let index = 0; index < 2; index += 1) {
+      const pluginId = `acme.capacity${index}`;
+      const manifest = parsePluginManifest({
+        schemaVersion: 1,
+        id: pluginId,
+        name: `Capacity ${index}`,
+        version: "1.0.0",
+        runtime: "sandboxed",
+        capabilities: [],
+        hooks: ["cart:calculate"],
+      });
+      const releaseId = `plrel_capacity_${index}`;
+      await db.insert(pluginRelease).values({
+        id: releaseId,
+        pluginId,
+        version: "1.0.0",
+        manifest,
+        trustHash: `${index}`.repeat(64),
+        source: "local",
+        bundleKey: `bundles/${pluginId}.js`,
+        bundleHash: "c".repeat(64),
+        publishedAt: new Date(),
+      });
+      await db.insert(pluginInstallation).values({
+        id: `plinst_capacity_${index}`,
+        storeId,
+        releaseId,
+        pluginId,
+        version: "1.0.0",
+        status: "active",
+        grantedCapabilities: [],
+        trustHash: `${index}`.repeat(64),
+        settings: {},
+      });
+    }
+    await db.insert(pluginInstallation).values({
+      id: "plinst_capacity_target",
+      storeId,
+      releaseId: release.id,
+      pluginId: release.pluginId,
+      version: release.version,
+      status: "active",
+      grantedCapabilities: release.manifest.capabilities,
+      trustHash: release.trustHash,
+      settings: {},
+    });
+
+    await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 0,
+        seq: 1,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "yank",
+      },
+    });
+
+    const reinstated = await applyMarketplaceRevocation({
+      db,
+      data: {
+        marketplaceOrigin: ORIGIN,
+        epoch: 0,
+        seq: 2,
+        remoteReleaseId: release.marketplaceReleaseId!,
+        pluginId: "acme.loyalty",
+        version: "1.2.0",
+        action: "reinstate",
+      },
+    });
+    expect(reinstated?.marketplaceRevokedAt).toBeNull();
+    expect(reinstated?.yankedAt).toBeNull();
   });
 });

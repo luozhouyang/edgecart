@@ -23,6 +23,7 @@ import {
   type MarketplaceAttestationEnvelope,
   type MarketplaceReleaseAttestation,
 } from "@edgecart/marketplace-contract";
+import { assertPluginReinstateCapacity } from "@edgecart/plugin-registry";
 import {
   pluginMarketplaceRevocation,
   pluginRelease,
@@ -762,17 +763,33 @@ export async function applyMarketplaceRevocation(input: {
     return rows[0] ?? (await getById(input.db, release.id)) ?? release;
   }
 
-  const rows = await input.db
-    .update(pluginRelease)
-    .set({
-      marketplaceRevokedAt: null,
-      marketplaceRevocationEpoch: data.epoch,
-      marketplaceRevocationSeq: data.seq,
-      yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else null end`,
-      yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else null end`,
-      yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else null end`,
-    })
-    .where(and(eq(pluginRelease.id, release.id), inOrder))
-    .returning();
-  return rows[0] ?? (await getById(input.db, release.id)) ?? release;
+  const reinstate = async (): Promise<PluginReleaseRow> => {
+    const rows = await input.db
+      .update(pluginRelease)
+      .set({
+        marketplaceRevokedAt: null,
+        marketplaceRevocationEpoch: data.epoch,
+        marketplaceRevocationSeq: data.seq,
+        yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else null end`,
+        yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else null end`,
+        yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else null end`,
+      })
+      .where(and(eq(pluginRelease.id, release.id), inOrder))
+      .returning();
+    return rows[0] ?? (await getById(input.db, release.id)) ?? release;
+  };
+
+  if (release.marketplaceRevokedAt || release.yankSource === "marketplace") {
+    // Clearing the marketplace revocation makes every active installation of
+    // this release effective again; enforce the same per-hook capacity check
+    // as the operator reinstate path while holding each store's control lock.
+    return (
+      (await assertPluginReinstateCapacity(
+        input.db,
+        release.id,
+        reinstate
+      )) ?? release
+    );
+  }
+  return await reinstate();
 }

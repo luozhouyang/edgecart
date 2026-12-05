@@ -1,4 +1,5 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { StorefrontPageError } from "@/components/storefront/theme/page-error";
 import { createSlotRenderer } from "@/components/storefront/theme/plugin-slot-adapter";
 import {
   buildThemeContext,
@@ -45,6 +46,7 @@ export const Route = createFileRoute("/_storefront/products/$handle")({
       : [{ title: productPageTitle(loaderData) }],
   }),
   notFoundComponent: ThemeNotFound,
+  errorComponent: StorefrontPageError,
   component: ProductDetailPage,
 });
 

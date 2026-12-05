@@ -4,19 +4,19 @@ import { useThemePageData } from "@/lib/storefront/page-data";
 import {
   selectInitialIndexData,
   selectedProducts,
+  selectedTaxonomyLists,
 } from "@/lib/storefront/page-data-select";
+import { normalizeSectionPageSize } from "@/lib/theme/page-size";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
 import { PackageSearch, Search } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 
-const DEFAULT_PAGE_SIZE = 24;
-
 export function ProductCatalog({
   settings,
 }: ThemeSectionProps<{ pageSize?: number }>) {
-  const pageSize = settings.pageSize ?? DEFAULT_PAGE_SIZE;
+  const pageSize = normalizeSectionPageSize(settings.pageSize);
   const { config, api, locale } = useStorefront();
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState("");
@@ -81,6 +81,11 @@ export function ProductCatalog({
     }
   );
 
+  const taxonomyLists = selectedTaxonomyLists(
+    initial,
+    categoryData,
+    collectionData
+  );
   const products = selectedProducts(initial, data);
   const count = initial?.productCount ?? data?.count ?? 0;
   const totalPages = Math.ceil(count / pageSize);
@@ -122,10 +127,10 @@ export function ProductCatalog({
         </form>
       </section>
 
-      {((categoryData?.categories.length ?? 0) > 0 ||
-        (collectionData?.collections.length ?? 0) > 0) && (
+      {((taxonomyLists.categories.length ?? 0) > 0 ||
+        (taxonomyLists.collections.length ?? 0) > 0) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {(categoryData?.categories ?? []).map((category) => (
+          {taxonomyLists.categories.map((category) => (
             <Link
               key={category.id}
               to="/categories/$handle"
@@ -135,7 +140,7 @@ export function ProductCatalog({
               {category.name}
             </Link>
           ))}
-          {(collectionData?.collections ?? []).map((collection) => (
+          {taxonomyLists.collections.map((collection) => (
             <Link
               key={collection.id}
               to="/collections/$handle"

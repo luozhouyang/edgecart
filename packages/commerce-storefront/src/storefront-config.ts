@@ -189,7 +189,11 @@ async function findPublicToken(
   return key?.publicToken ?? null;
 }
 
-/** Any live publishable key, readable or not. */
+/**
+ * Any non-deleted publishable key, readable or not, including revoked keys.
+ * A store whose keys were all revoked must not silently receive a fresh key
+ * with the default sales-channel scope on the next storefront request.
+ */
 async function hasAnyPublishableKey(
   db: CommerceDatabase,
   storeId: string
@@ -201,8 +205,7 @@ async function hasAnyPublishableKey(
       and(
         eq(apiKey.storeId, storeId),
         eq(apiKey.type, "publishable"),
-        isNull(apiKey.deletedAt),
-        isNull(apiKey.revokedAt)
+        isNull(apiKey.deletedAt)
       )
     )
     .limit(1);

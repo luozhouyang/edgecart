@@ -27,8 +27,8 @@ router.get("/storefront/theme-preview/exit", (c) => {
  * secrets.
  */
 router.get("/storefront/theme", async (c) => {
-  const queryToken = c.req.query("themePreview");
-  const cookieToken = getCookie(c, THEME_PREVIEW_COOKIE);
+  const queryToken = c.req.query("themePreview")?.trim() || undefined;
+  const cookieToken = getCookie(c, THEME_PREVIEW_COOKIE)?.trim() || undefined;
   const previewToken = queryToken ?? cookieToken;
   try {
     const { bootstrap, previewCookie } = await loadStorefrontBootstrap({

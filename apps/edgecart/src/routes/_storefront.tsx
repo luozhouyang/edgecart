@@ -11,29 +11,53 @@ import {
   useTheme,
 } from "@/components/storefront/theme/theme-provider";
 import { PreviewBanner } from "@/components/storefront/theme/preview-banner";
-import { StorefrontPreviewError } from "@/lib/storefront/bootstrap-types";
+import {
+  StorefrontNotConfiguredError,
+  StorefrontPreviewError,
+} from "@/lib/storefront/bootstrap-types";
 import { getStorefrontBootstrap } from "@/lib/storefront/bootstrap";
+import { stripThemePreviewParam } from "@/lib/theme/preview-url";
 import { ThemeDocument } from "@edgecart/theme-renderer";
 import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { useEffect } from "react";
 
 export const Route = createFileRoute("/_storefront")({
-  validateSearch: (search: Record<string, unknown>): { themePreview?: string } => ({
-    themePreview:
-      typeof search.themePreview === "string" ? search.themePreview : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): { themePreview?: string } => {
+    const value =
+      typeof search.themePreview === "string"
+        ? search.themePreview.trim()
+        : "";
+    return { themePreview: value || undefined };
+  },
   beforeLoad: async ({ search }) => ({
     storefront: await getStorefrontBootstrap({
       data: { previewToken: search.themePreview },
     }),
   }),
   errorComponent: StorefrontRouteError,
-  headers: () => ({ "Cache-Control": "no-store" }),
+  headers: () => ({
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+  }),
   head: () => ({ meta: [{ title: "Shop" }] }),
   component: StorefrontLayout,
 });
 
 function StorefrontLayout() {
   const { storefront } = Route.useRouteContext();
+  const { themePreview } = Route.useSearch();
+
+  // The token is a short-lived bearer grant. Once bootstrap has validated it
+  // and set the HttpOnly cookie, remove it from the visible URL and history.
+  useEffect(() => {
+    if (!themePreview) return;
+    const href = window.location.href;
+    const stripped = stripThemePreviewParam(href);
+    if (stripped !== href) {
+      window.history.replaceState(window.history.state, "", stripped);
+    }
+  }, [themePreview]);
+
   return (
     <StorefrontProvider
       initialConfig={storefront.config}
@@ -67,7 +91,11 @@ function ThemeAwareShell({
     return (
       <>
         <PreviewBanner preview={preview} />
-        <StorefrontShell />
+        {storefront.config.publishableKey ? (
+          <StorefrontShell />
+        ) : (
+          <StorefrontSetupNotice />
+        )}
         <PluginSlot
           slot="storefront.footer"
           className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6"
@@ -103,32 +131,83 @@ function ThemeAwareShell({
         themeCssHref={themeCssHref}
       >
         <div className="mx-auto w-full max-w-6xl px-4 py-8">
-          <Outlet />
+          {storefront.config.publishableKey ? (
+            <Outlet />
+          ) : (
+            <StorefrontSetupNotice />
+          )}
         </div>
       </ThemeDocument>
     </>
   );
 }
 
+function StorefrontSetupNotice() {
+  return (
+    <div className="mx-auto max-w-md rounded-xl border bg-card p-8 text-center">
+      <h1 className="text-lg font-semibold">Storefront setup required</h1>
+      <p className="mt-2 text-sm text-muted-foreground">
+        No publishable key is available for this store yet. Create one in the
+        admin to start selling.
+      </p>
+      <a
+        href="/admin"
+        className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
+      >
+        Open admin
+      </a>
+    </div>
+  );
+}
+
 function StorefrontRouteError({ error }: { error: unknown }) {
-  const preview = error instanceof StorefrontPreviewError;
+  const errorName =
+    typeof error === "object" && error !== null && "name" in error
+      ? String(error.name)
+      : "";
+  const errorMessage =
+    typeof error === "object" && error !== null && "message" in error
+      ? String(error.message)
+      : "";
+  const preview =
+    error instanceof StorefrontPreviewError ||
+    errorName === "StorefrontPreviewError";
+  const notConfigured =
+    error instanceof StorefrontNotConfiguredError ||
+    errorName === "StorefrontNotConfiguredError" ||
+    errorMessage.includes("does not have an active store");
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
       <div className="max-w-md rounded-xl border bg-card p-8 text-center">
         <h1 className="text-lg font-semibold">
-          {preview ? "Preview unavailable" : "Storefront unavailable"}
+          {notConfigured
+            ? "Storefront not configured"
+            : preview
+              ? "Preview unavailable"
+              : "Storefront unavailable"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {preview
-            ? error.message
-            : "The storefront could not be loaded. Please try again."}
+          {notConfigured
+            ? "This deployment does not have an active store yet. Finish setup in the admin to open the storefront."
+            : preview
+              ? errorMessage || "Preview link is invalid or expired"
+              : "The storefront could not be loaded. Please try again."}
         </p>
-        <a
-          href="/api/storefront/theme-preview/exit"
-          className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
-        >
-          Exit preview
-        </a>
+        {notConfigured ? (
+          <a
+            href="/admin"
+            className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
+          >
+            Open admin
+          </a>
+        ) : preview ? (
+          <a
+            href="/api/storefront/theme-preview/exit"
+            className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
+          >
+            Exit preview
+          </a>
+        ) : null}
       </div>
     </div>
   );

@@ -294,6 +294,71 @@ export async function listStorefrontCategories(
 }
 
 /**
+ * Resolves a category by its exact handle without requiring a visible product.
+ * Product visibility is applied when its products are listed, so an existing
+ * but empty category can render its empty state instead of a 404.
+ */
+export async function getStorefrontCategoryByHandle(
+  db: CommerceDatabase,
+  storeId: string,
+  handle: string,
+  locale?: string
+): Promise<ProductCategoryDTO | null> {
+  const [row] = await db
+    .select()
+    .from(productCategory)
+    .where(
+      and(
+        eq(productCategory.storeId, storeId),
+        eq(productCategory.handle, handle),
+        isNull(productCategory.deletedAt),
+        eq(productCategory.isActive, true),
+        eq(productCategory.isInternal, false)
+      )
+    )
+    .limit(1);
+  if (!row) return null;
+  const [translated] = await applyCategoryTranslationsForStore(
+    db,
+    storeId,
+    locale,
+    [toProductCategoryDTO(row)]
+  );
+  return translated ?? null;
+}
+
+/**
+ * Resolves a collection by its exact handle without requiring a visible
+ * product, so an existing but empty collection can render its empty state.
+ */
+export async function getStorefrontCollectionByHandle(
+  db: CommerceDatabase,
+  storeId: string,
+  handle: string,
+  locale?: string
+): Promise<ProductCollectionDTO | null> {
+  const [row] = await db
+    .select()
+    .from(productCollection)
+    .where(
+      and(
+        eq(productCollection.storeId, storeId),
+        eq(productCollection.handle, handle),
+        isNull(productCollection.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!row) return null;
+  const [translated] = await applyCollectionTranslationsForStore(
+    db,
+    storeId,
+    locale,
+    [toProductCollectionDTO(row)]
+  );
+  return translated ?? null;
+}
+
+/**
  * Lists collections that contain at least one published product in one of the
  * caller's sales channels.
  */

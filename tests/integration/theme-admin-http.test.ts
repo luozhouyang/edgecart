@@ -1,12 +1,18 @@
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import { zipSync } from "fflate";
 import { beforeEach, describe, expect, test } from "vitest";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
+import { auditLog } from "../../packages/commerce/src/index.ts";
 import { verifyThemePreviewToken } from "../../packages/theme-runtime/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
-import { resetDatabase, seedPaymentCollection } from "./helpers";
+import {
+  resetDatabase,
+  seedPaymentCollection,
+  testDb,
+} from "./helpers";
 
 const OWNER_EMAIL = "theme-admin-http@example.com";
 const encoder = new TextEncoder();
@@ -151,6 +157,14 @@ describe("admin theme HTTP API", () => {
     expect(activated.status).toBe(200);
     expect(await activated.json()).toEqual({ ok: true });
 
+    const [activationAudit] = await testDb()
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.path, `/api/themes/${installation.id}/activate`))
+      .limit(1);
+    expect(activationAudit?.resource).toBe("themes");
+    expect(activationAudit?.resourceId).toBe(installation.id);
+
     const list = await request("/themes");
     expect(list.status).toBe(200);
     const body = (await list.json()) as {
@@ -279,6 +293,33 @@ describe("admin theme HTTP API", () => {
       installation: { draftTemplateOverrides: Record<string, unknown> | null };
     };
     expect(discardedBody.installation.draftTemplateOverrides).toBeNull();
+  });
+
+  test("rejects plugin slots the storefront contract does not expose", async () => {
+    const { installation } = await uploadInstallAndConsent();
+
+    const response = await request(
+      `/themes/${installation.id}/templates`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          templates: {
+            index: {
+              key: "index",
+              sections: [
+                {
+                  id: "slot",
+                  type: "plugin-slot",
+                  settings: { slot: "theme.collection.after" },
+                },
+              ],
+            },
+          },
+        }),
+      }
+    );
+    expect(response.status).toBe(400);
   });
 
   test("rejects an invalid zip with a 422 report", async () => {

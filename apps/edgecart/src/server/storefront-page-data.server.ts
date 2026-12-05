@@ -1,6 +1,8 @@
 import {
   CommerceError,
   authenticatePublishableKey,
+  getStorefrontCategoryByHandle,
+  getStorefrontCollectionByHandle,
   listStorefrontCategories,
   listStorefrontCollections,
   listStorefrontProducts,
@@ -97,6 +99,7 @@ export async function loadIndexPageData(
   return {
     pageType: "index",
     title: read.config.store.name,
+    description: read.config.store.description,
     products: products.products,
     productCount: products.count,
     categories: categories.categories,
@@ -151,15 +154,11 @@ export async function loadTaxonomyPageData(
     | null = null;
 
   if (input.kind === "collection") {
-    const result = await listStorefrontCollections(
+    const found = await getStorefrontCollectionByHandle(
       read.db,
       read.storeId,
-      { limit: 100, offset: 0, q: input.handle },
-      read.salesChannelIds,
+      input.handle,
       read.locale ?? undefined
-    );
-    const found = result.collections.find(
-      (collection) => collection.handle === input.handle
     );
     if (found) {
       taxonomy = {
@@ -170,15 +169,11 @@ export async function loadTaxonomyPageData(
       };
     }
   } else {
-    const result = await listStorefrontCategories(
+    const found = await getStorefrontCategoryByHandle(
       read.db,
       read.storeId,
-      { limit: 100, offset: 0, q: input.handle },
-      read.salesChannelIds,
+      input.handle,
       read.locale ?? undefined
-    );
-    const found = result.categories.find(
-      (category) => category.handle === input.handle
     );
     if (found) {
       taxonomy = {
@@ -202,7 +197,7 @@ export async function loadTaxonomyPageData(
   const products = await listStorefrontProducts(
     read.db,
     read.storeId,
-    { limit: 48, offset: 0 },
+    { limit: 24, offset: 0 },
     input.kind === "collection"
       ? { collectionId: taxonomy.id }
       : { categoryId: taxonomy.id },
@@ -224,6 +219,6 @@ export async function loadTaxonomyPageData(
     taxonomyId: taxonomy.id,
     products: products.products,
     productCount: products.count,
-    pageSize: 48,
+    pageSize: 24,
   };
 }

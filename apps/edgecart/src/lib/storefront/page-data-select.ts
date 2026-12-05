@@ -5,6 +5,13 @@ import type {
   ThemeTaxonomyPageData,
 } from "./page-data";
 
+export interface HomeMetaTag {
+  title?: string;
+  name?: string;
+  property?: string;
+  content?: string;
+}
+
 export function selectedProducts<T>(
   initial: { products: T[] } | null | undefined,
   loaded: { products: T[] } | null | undefined
@@ -31,6 +38,21 @@ export function indexPageTitle(
   return data ? `${data.title} — Shop` : "Storefront not configured — Shop";
 }
 
+export function indexHeadMeta(
+  data: ThemeIndexPageData | null | undefined
+): HomeMetaTag[] {
+  const title = indexPageTitle(data);
+  const meta: HomeMetaTag[] = [{ title }];
+  if (data?.description) {
+    meta.push(
+      { name: "description", content: data.description },
+      { property: "og:title", content: title },
+      { property: "og:description", content: data.description }
+    );
+  }
+  return meta;
+}
+
 export function productPageTitle(
   data: ThemeProductPageData | null | undefined
 ): string {
@@ -46,6 +68,25 @@ export function taxonomyPageTitle(
 ): string {
   if (data) return `${data.title} — Shop`;
   return data === null ? "Storefront not configured — Shop" : notFoundTitle;
+}
+
+export function selectedTaxonomyLists<
+  Category,
+  Collection,
+>(
+  initial:
+    | { categories: Category[]; collections: Collection[] }
+    | null
+    | undefined,
+  loadedCategories: { categories: Category[] } | null | undefined,
+  loadedCollections: { collections: Collection[] } | null | undefined
+): { categories: Category[]; collections: Collection[] } {
+  return {
+    categories: initial ? initial.categories : (loadedCategories?.categories ?? []),
+    collections: initial
+      ? initial.collections
+      : (loadedCollections?.collections ?? []),
+  };
 }
 
 export function selectInitialIndexData(

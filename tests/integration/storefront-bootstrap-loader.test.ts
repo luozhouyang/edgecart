@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 
 import {
   store,
+  themeInstallation,
+  themeRelease,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import {
@@ -111,6 +113,122 @@ describe("loadStorefrontBootstrap", () => {
     expect(result.previewCookie).toBeNull();
   });
 
+  it("fills templates the installed theme does not declare from the baseline", async () => {
+    const { db } = await seedActiveTheme();
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.templates.index?.sections[0]?.id).toBe(
+      "hero"
+    );
+    expect(result.bootstrap.theme.templates.product?.sections[0]?.type).toBe(
+      "product-detail"
+    );
+    expect(result.bootstrap.theme.templates.collection?.sections[0]?.type).toBe(
+      "collection-products"
+    );
+  });
+
+  it("ignores a malformed published template override", async () => {
+    const { db, installationId } = await seedActiveTheme();
+    await db
+      .update(themeInstallation)
+      .set({
+        templateOverrides: {
+          index: { key: "index", sections: "not-an-array" },
+        },
+      })
+      .where(eq(themeInstallation.id, installationId));
+
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.templates.index?.sections[0]?.id).toBe(
+      "hero"
+    );
+  });
+
+  it("falls back to the baseline for a malformed release template", async () => {
+    const { db, releaseId } = await seedActiveTheme();
+    await db
+      .update(themeRelease)
+      .set({
+        templates: {
+          index: { key: "index", sections: "not-an-array" },
+        },
+      })
+      .where(eq(themeRelease.id, releaseId));
+
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.templates.index?.sections[0]?.type).toBe(
+      "hero"
+    );
+  });
+
+  it("reports preview unavailable when preview theme resolution fails", async () => {
+    const { db, releaseId, installationId } = await seedActiveTheme();
+    await db
+      .update(themeRelease)
+      .set({ manifest: { invalid: true } })
+      .where(eq(themeRelease.id, releaseId));
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() + 60_000,
+    });
+
+    await expect(
+      loadStorefrontBootstrap({
+        db,
+        cache: memoryThemeCache(),
+        previewToken: token,
+        previewTokenSource: "url",
+        previewSecret: SECRET,
+        engineEnabled: true,
+      })
+    ).rejects.toBeInstanceOf(StorefrontPreviewError);
+  });
+
+  it("falls back to the active theme when a cookie preview cannot be resolved", async () => {
+    const { db, releaseId, installationId } = await seedActiveTheme();
+    await db
+      .update(themeRelease)
+      .set({ manifest: { invalid: true } })
+      .where(eq(themeRelease.id, releaseId));
+    const token = await createThemePreviewToken(SECRET, {
+      v: 1,
+      storeId: STORE_ID,
+      installationId,
+      releaseId,
+      exp: Date.now() + 60_000,
+    });
+
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewToken: token,
+      previewTokenSource: "cookie",
+      previewSecret: SECRET,
+      engineEnabled: true,
+    });
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+    expect(result.bootstrap.preview).toEqual({ status: "expired" });
+    expect(result.previewCookie).toBe("clear");
+  });
+
   it("returns a draft theme and asks the wrapper to set the cookie", async () => {
     const { db, installationId, releaseId } = await seedActiveTheme();
     await updateThemeSettings(db, memoryThemeCache(), {
@@ -193,7 +311,7 @@ describe("loadStorefrontBootstrap", () => {
     ).rejects.toBeInstanceOf(StorefrontPreviewError);
   });
 
-  it("clears a valid URL preview token when the engine is off", async () => {
+  it("keeps a valid URL preview token but reports preview unavailable when the engine is off", async () => {
     const { db, installationId, releaseId } = await seedActiveTheme();
     const token = await createThemePreviewToken(SECRET, {
       v: 1,
@@ -213,11 +331,8 @@ describe("loadStorefrontBootstrap", () => {
 
     expect(result.bootstrap.theme.source).toBe("builtin");
     expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
-    expect(result.bootstrap.preview).toEqual({
-      status: "published",
-      installationId,
-    });
-    expect(result.previewCookie).toBe("clear");
+    expect(result.bootstrap.preview).toEqual({ status: "unavailable" });
+    expect(result.previewCookie).toBe("set");
   });
 
   it("clears an expired cookie preview token when the engine is off", async () => {

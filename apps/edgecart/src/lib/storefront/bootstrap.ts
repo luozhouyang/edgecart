@@ -58,9 +58,11 @@ export async function buildStorefrontBootstrapResponse(
 ): Promise<Serializable<StorefrontBootstrap>> {
   deps.server.setResponseHeader("Cache-Control", "no-store");
 
-  const cookieToken = deps.server.getCookie(THEME_PREVIEW_COOKIE) ?? undefined;
-  const previewToken = data.previewToken ?? cookieToken;
-  const previewTokenSource = data.previewToken
+  const urlToken = data.previewToken?.trim() || undefined;
+  const cookieToken =
+    deps.server.getCookie(THEME_PREVIEW_COOKIE)?.trim() || undefined;
+  const previewToken = urlToken ?? cookieToken;
+  const previewTokenSource = urlToken
     ? "url"
     : cookieToken
       ? "cookie"

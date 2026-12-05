@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  indexHeadMeta,
   indexPageTitle,
   productPageTitle,
   selectedProduct,
@@ -7,10 +8,12 @@ import {
   selectInitialIndexData,
   selectInitialProductData,
   selectInitialTaxonomyData,
+  selectedTaxonomyLists,
   shouldLoadStorefrontPageData,
   taxonomyPageTitle,
 } from "@/lib/storefront/page-data-select";
 import type {
+  ThemeIndexPageData,
   ThemePageData,
   ThemeProductPageData,
   ThemeTaxonomyPageData,
@@ -19,6 +22,7 @@ import type {
 const indexData = {
   pageType: "index",
   title: "Store",
+  description: "A shop",
   products: [],
   productCount: 0,
   categories: [],
@@ -110,6 +114,62 @@ describe("index page data guards", () => {
     expect(indexPageTitle(null)).toBe("Storefront not configured — Shop");
     expect(indexPageTitle(undefined)).toBe("Storefront not configured — Shop");
     expect(indexPageTitle({ title: "Store" })).toBe("Store — Shop");
+  });
+
+  it("emits store description and Open Graph metadata for the home page", () => {
+    const meta = indexHeadMeta({
+      pageType: "index",
+      title: "Store",
+      description: "A shop",
+      products: [],
+      productCount: 0,
+      categories: [],
+      collections: [],
+      pageSize: 24,
+    });
+    expect(meta).toContainEqual({ name: "description", content: "A shop" });
+    expect(meta).toContainEqual({
+      property: "og:title",
+      content: "Store — Shop",
+    });
+    expect(meta).toContainEqual({
+      property: "og:description",
+      content: "A shop",
+    });
+  });
+
+  it("preserves the home title when no description is configured", () => {
+    const meta = indexHeadMeta({
+      ...indexData,
+      description: null,
+    } as ThemeIndexPageData);
+    expect(meta).toEqual([{ title: "Store — Shop" }]);
+  });
+});
+
+describe("taxonomy list selection", () => {
+  it("prefers fresh initial lists over stale SWR data", () => {
+    const initial = {
+      categories: [{ id: "cat_fresh" }],
+      collections: [{ id: "col_fresh" }],
+    };
+    const selected = selectedTaxonomyLists(
+      initial as never,
+      { categories: [{ id: "cat_stale" }] } as never,
+      { collections: [{ id: "col_stale" }] } as never
+    );
+    expect(selected.categories).toEqual([{ id: "cat_fresh" }]);
+    expect(selected.collections).toEqual([{ id: "col_fresh" }]);
+  });
+
+  it("falls back to loaded lists when there is no initial data", () => {
+    const selected = selectedTaxonomyLists(
+      null,
+      { categories: [{ id: "cat_loaded" }] } as never,
+      { collections: [{ id: "col_loaded" }] } as never
+    );
+    expect(selected.categories).toEqual([{ id: "cat_loaded" }]);
+    expect(selected.collections).toEqual([{ id: "col_loaded" }]);
   });
 });
 

@@ -111,4 +111,18 @@ describe("theme preview secret resolution", () => {
       themePreviewSecret({} as Env, { allowDev: true })
     ).toContain("theme-preview");
   });
+
+  it("allows the development fallback outside production", () => {
+    const previous = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = "development";
+      expect(themePreviewSecret({} as Env)).toContain("theme-preview");
+      process.env.NODE_ENV = "production";
+      expect(() => themePreviewSecret({} as Env)).toThrow(
+        /THEME_PREVIEW_SECRET is required/
+      );
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+  });
 });

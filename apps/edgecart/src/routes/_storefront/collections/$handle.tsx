@@ -1,4 +1,5 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { StorefrontPageError } from "@/components/storefront/theme/page-error";
 import { createSlotRenderer } from "@/components/storefront/theme/plugin-slot-adapter";
 import {
   buildThemeContext,
@@ -51,6 +52,7 @@ export const Route = createFileRoute("/_storefront/collections/$handle")({
       : [{ title: taxonomyPageTitle(loaderData, "Collection not found — Shop") }],
   }),
   notFoundComponent: ThemeNotFound,
+  errorComponent: StorefrontPageError,
   component: CollectionPage,
 });
 

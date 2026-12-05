@@ -8,6 +8,7 @@ import { createContext, useContext, type ReactNode } from "react";
 export interface ThemeIndexPageData {
   pageType: "index";
   title: string;
+  description: string | null;
   products: ProductDTO[];
   productCount: number;
   categories: ProductCategoryDTO[];

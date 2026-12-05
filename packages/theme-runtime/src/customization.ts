@@ -72,14 +72,17 @@ export async function updateThemeSettings(
     .where(
       and(
         eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId)
+        eq(themeInstallation.storeId, input.storeId),
+        eq(themeInstallation.releaseId, installation.releaseId),
+        eq(themeInstallation.updatedAt, installation.updatedAt)
       )
     )
     .returning();
   if (!updated) {
+    await requireInstallation(db, input.storeId, input.installationId);
     throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
+      "theme_conflict",
+      "Theme changed while settings were being saved; reload and retry"
     );
   }
   if (published) {
@@ -117,105 +120,119 @@ function removeKeys(
   return next;
 }
 
+const MAX_WRITE_ATTEMPTS = 3;
+
 export async function publishThemeTemplates(
   db: CommerceDatabase,
   cache: ThemeCache,
   input: PublishThemeTemplatesInput
 ): Promise<ThemeInstallationRow> {
-  const installation = await requireInstallation(
-    db,
-    input.storeId,
-    input.installationId
-  );
-  const release = await requireRelease(
-    db,
-    input.storeId,
-    installation.releaseId
-  );
-  const releaseTemplates = release.templates as Record<string, unknown>;
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const installation = await requireInstallation(
+      db,
+      input.storeId,
+      input.installationId
+    );
+    const release = await requireRelease(
+      db,
+      input.storeId,
+      installation.releaseId
+    );
+    const releaseTemplates = release.templates as Record<string, unknown>;
 
-  const overrides: Record<string, unknown> = {};
-  for (const [rawKey, value] of Object.entries(input.templates)) {
-    if (!TEMPLATE_KEYS.has(rawKey)) {
-      throw new ThemeError(
-        "theme_invalid_template",
-        `Unknown template ${rawKey}`
-      );
-    }
-    const key = rawKey as ThemeTemplateKey;
-    const override = parseThemeTemplate(key, value, {
-      knownSectionTypes: input.knownSectionTypes,
-    });
+    const overrides: Record<string, unknown> = {};
+    for (const [rawKey, value] of Object.entries(input.templates)) {
+      if (!TEMPLATE_KEYS.has(rawKey)) {
+        throw new ThemeError(
+          "theme_invalid_template",
+          `Unknown template ${rawKey}`
+        );
+      }
+      const key = rawKey as ThemeTemplateKey;
+      const override = parseThemeTemplate(key, value, {
+        knownSectionTypes: input.knownSectionTypes,
+      });
 
-    if (input.knownSlots !== undefined) {
-      for (const section of override.sections) {
-        if (section.type !== "plugin-slot") continue;
-        const slot = section.settings?.slot;
-        if (
-          typeof slot !== "string" ||
-          !input.knownSlots.includes(slot)
-        ) {
-          throw new ThemeError(
-            "theme_invalid_template",
-            `Unknown plugin slot ${String(slot)}`
-          );
+      if (input.knownSlots !== undefined) {
+        for (const section of override.sections) {
+          if (section.type !== "plugin-slot") continue;
+          const slot = section.settings?.slot;
+          if (
+            typeof slot !== "string" ||
+            !input.knownSlots.includes(slot)
+          ) {
+            throw new ThemeError(
+              "theme_invalid_template",
+              `Unknown plugin slot ${String(slot)}`
+            );
+          }
         }
       }
+
+      let base: ThemeTemplate | undefined;
+      const baseValue = releaseTemplates[key];
+      if (baseValue !== undefined) {
+        try {
+          base = parseThemeTemplate(key, baseValue);
+        } catch {
+          base = undefined;
+        }
+      }
+      overrides[key] = mergeThemeTemplates(base, override);
     }
 
-    let base: ThemeTemplate | undefined;
-    const baseValue = releaseTemplates[key];
-    if (baseValue !== undefined) {
-      base = parseThemeTemplate(key, baseValue);
-    }
-    overrides[key] = mergeThemeTemplates(base, override);
-  }
+    const mode = input.mode ?? "publish";
+    const publishedOverrides = recordOf(installation.templateOverrides);
+    const draftOverrides = recordOf(installation.draftTemplateOverrides);
+    const changedKeys = Object.keys(overrides);
 
-  const mode = input.mode ?? "publish";
-  const publishedOverrides = recordOf(installation.templateOverrides);
-  const draftOverrides = recordOf(installation.draftTemplateOverrides);
-  const changedKeys = Object.keys(overrides);
-
-  const [updated] = await db
-    .update(themeInstallation)
-    .set(
-      mode === "draft"
-        ? {
-            draftTemplateOverrides: {
-              ...draftOverrides,
-              ...overrides,
-            },
-            updatedAt: new Date(),
-          }
-        : {
-            templateOverrides: {
-              ...publishedOverrides,
-              ...overrides,
-            },
-            draftTemplateOverrides: (() => {
-              const remaining = removeKeys(draftOverrides, changedKeys);
-              return Object.keys(remaining).length > 0 ? remaining : null;
-            })(),
-            updatedAt: new Date(),
-          }
-    )
-    .where(
-      and(
-        eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId)
+    const [updated] = await db
+      .update(themeInstallation)
+      .set(
+        mode === "draft"
+          ? {
+              draftTemplateOverrides: {
+                ...draftOverrides,
+                ...overrides,
+              },
+              updatedAt: new Date(),
+            }
+          : {
+              templateOverrides: {
+                ...publishedOverrides,
+                ...overrides,
+              },
+              draftTemplateOverrides: (() => {
+                const remaining = removeKeys(draftOverrides, changedKeys);
+                return Object.keys(remaining).length > 0 ? remaining : null;
+              })(),
+              updatedAt: new Date(),
+            }
       )
-    )
-    .returning();
-  if (!updated) {
-    throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
-    );
+      .where(
+        and(
+          eq(themeInstallation.id, installation.id),
+          eq(themeInstallation.storeId, input.storeId),
+          eq(themeInstallation.releaseId, installation.releaseId),
+          eq(themeInstallation.updatedAt, installation.updatedAt)
+        )
+      )
+      .returning();
+    if (updated) {
+      if (mode === "publish") {
+        await cache.delete(ACTIVE_CACHE_KEY(input.storeId));
+      }
+      return updated;
+    }
   }
-  if (mode === "publish") {
-    await cache.delete(ACTIVE_CACHE_KEY(input.storeId));
-  }
-  return updated;
+
+  // Re-read once so a concurrent uninstall is reported as missing rather than
+  // as a spurious write conflict.
+  await requireInstallation(db, input.storeId, input.installationId);
+  throw new ThemeError(
+    "theme_conflict",
+    "Theme changed while templates were being saved; reload and retry"
+  );
 }
 
 export interface DiscardThemeDraftInput {
@@ -226,10 +243,13 @@ export interface DiscardThemeDraftInput {
 
 export async function discardThemeDraft(
   db: CommerceDatabase,
-  _cache: ThemeCache,
   input: DiscardThemeDraftInput
 ): Promise<ThemeInstallationRow> {
-  await requireInstallation(db, input.storeId, input.installationId);
+  const installation = await requireInstallation(
+    db,
+    input.storeId,
+    input.installationId
+  );
   const [updated] = await db
     .update(themeInstallation)
     .set({
@@ -239,15 +259,17 @@ export async function discardThemeDraft(
     })
     .where(
       and(
-        eq(themeInstallation.id, input.installationId),
-        eq(themeInstallation.storeId, input.storeId)
+        eq(themeInstallation.id, installation.id),
+        eq(themeInstallation.storeId, input.storeId),
+        eq(themeInstallation.updatedAt, installation.updatedAt)
       )
     )
     .returning();
   if (!updated) {
+    await requireInstallation(db, input.storeId, input.installationId);
     throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
+      "theme_conflict",
+      "Theme changed while drafts were being discarded; reload and retry"
     );
   }
   return updated;
@@ -281,14 +303,16 @@ export async function rollbackThemeCustomization(
     .where(
       and(
         eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId)
+        eq(themeInstallation.storeId, input.storeId),
+        eq(themeInstallation.updatedAt, installation.updatedAt)
       )
     )
     .returning();
   if (!updated) {
+    await requireInstallation(db, input.storeId, input.installationId);
     throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
+      "theme_conflict",
+      "Theme changed while customization was being rolled back; reload and retry"
     );
   }
   await cache.delete(ACTIVE_CACHE_KEY(input.storeId));

@@ -19,8 +19,10 @@ import {
   memoryThemeCache,
   publishThemeTemplates,
   resolveThemeInstallation,
+  rollbackTheme,
   rollbackThemeCustomization,
   updateThemeSettings,
+  upgradeTheme,
 } from "../../packages/theme-runtime/src/index.ts";
 import type {
   ThemeManifest,
@@ -55,13 +57,17 @@ function themeBucket(): R2Bucket {
   return (env as unknown as { THEMES: R2Bucket }).THEMES;
 }
 
-async function seedRelease(db: CommerceDatabase, r2: R2Bucket) {
+async function seedRelease(
+  db: CommerceDatabase,
+  r2: R2Bucket,
+  version = "1.0.0"
+) {
   const manifest: ThemeManifest = {
     schemaVersion: 1,
     kind: "theme",
     id: "acme.custom",
     name: "Acme Custom",
-    version: "1.0.0",
+    version,
     engines: { edgecart: "^0.1.0" },
     runtime: "declarative",
     capabilities: [],
@@ -100,7 +106,7 @@ async function seedRelease(db: CommerceDatabase, r2: R2Bucket) {
   return await createThemeRelease(db, r2, {
     storeId: STORE_ID,
     files,
-    bundle: encoder.encode("custom-bundle"),
+    bundle: encoder.encode(`custom-bundle:${version}`),
     report,
   });
 }
@@ -408,6 +414,128 @@ describe("theme customization", () => {
     );
   });
 
+  it("keeps concurrent draft saves for different template keys", async () => {
+    const db = testDb();
+    const installation = await installed(db, themeBucket());
+    const cache = memoryThemeCache();
+    const common = {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      mode: "draft" as const,
+      knownSectionTypes: ["hero"],
+    };
+
+    await Promise.all([
+      publishThemeTemplates(db, cache, {
+        ...common,
+        templates: {
+          index: {
+            key: "index",
+            sections: [{ id: "concurrent-index", type: "hero" }],
+          },
+        },
+      }),
+      publishThemeTemplates(db, cache, {
+        ...common,
+        templates: {
+          product: {
+            key: "product",
+            sections: [{ id: "concurrent-product", type: "hero" }],
+          },
+        },
+      }),
+    ]);
+
+    const [row] = await db
+      .select()
+      .from(themeInstallation)
+      .where(eq(themeInstallation.id, installation.id));
+    const drafts = row?.draftTemplateOverrides as Record<
+      string,
+      { sections: Array<{ id: string }> }
+    >;
+    expect(drafts.index?.sections.map((section) => section.id)).toEqual([
+      "concurrent-index",
+    ]);
+    expect(drafts.product?.sections.map((section) => section.id)).toEqual([
+      "concurrent-product",
+    ]);
+  });
+
+  it("clears template overrides and drafts on upgrade and rollback", async () => {
+    const db = testDb();
+    const installation = await installed(db, themeBucket());
+    const cache = memoryThemeCache();
+
+    await updateThemeSettings(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      settings: { "brand.color": "#abcdef" },
+      mode: "draft",
+    });
+    await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "stale-override", type: "hero" }],
+        },
+      },
+      mode: "draft",
+      knownSectionTypes: ["hero"],
+    });
+    await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "stale-published", type: "hero" }],
+        },
+      },
+      knownSectionTypes: ["hero"],
+    });
+
+    const second = await seedRelease(db, themeBucket(), "2.0.0");
+    const upgraded = await upgradeTheme(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      releaseId: second.id,
+      actorId: "user_1",
+    });
+    expect(upgraded.templateOverrides).toBeNull();
+    expect(upgraded.draftTemplateOverrides).toBeNull();
+    expect(upgraded.draftSettings).toBeNull();
+
+    await updateThemeSettings(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      settings: { "brand.color": "#123456" },
+      mode: "draft",
+    });
+    await publishThemeTemplates(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      templates: {
+        index: {
+          key: "index",
+          sections: [{ id: "newer-override", type: "hero" }],
+        },
+      },
+      knownSectionTypes: ["hero"],
+    });
+
+    const rolledBack = await rollbackTheme(db, cache, {
+      storeId: STORE_ID,
+      installationId: installation.id,
+      actorId: "user_1",
+    });
+    expect(rolledBack.templateOverrides).toBeNull();
+    expect(rolledBack.draftTemplateOverrides).toBeNull();
+    expect(rolledBack.draftSettings).toBeNull();
+  });
+
   it("discards drafts without touching published values", async () => {
     const db = testDb();
     const installation = await installed(db, themeBucket());
@@ -424,7 +552,7 @@ describe("theme customization", () => {
       knownSectionTypes: ["hero"],
     });
 
-    const row = await discardThemeDraft(db, cache, {
+    const row = await discardThemeDraft(db, {
       storeId: STORE_ID,
       installationId,
     });

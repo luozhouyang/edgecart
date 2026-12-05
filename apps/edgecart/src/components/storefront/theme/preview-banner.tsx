@@ -15,9 +15,11 @@ export function PreviewBanner({
       <span>
         {preview.status === "expired"
           ? "Preview expired. Showing the published theme."
-          : draft
-            ? "Previewing draft changes."
-            : "Previewing the published theme."}
+          : preview.status === "unavailable"
+            ? "Theme preview is unavailable while the theme engine is off."
+            : draft
+              ? "Previewing draft changes."
+              : "Previewing the published theme."}
       </span>
       <a
         href="/api/storefront/theme-preview/exit"

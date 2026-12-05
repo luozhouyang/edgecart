@@ -7,6 +7,7 @@ import {
   storeTheme,
   themeConsent,
   themeInstallation,
+  themeRelease,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import {
@@ -54,6 +55,7 @@ interface SeededRelease {
   release: Awaited<ReturnType<typeof createThemeRelease>>;
   manifest: ThemeManifest;
   files: ThemePackageFile[];
+  report: Awaited<ReturnType<typeof validateThemePackage>>;
 }
 
 async function seedRelease(
@@ -116,7 +118,7 @@ async function seedRelease(
     bundle: encoder.encode(`bundle:${themeId}@${version}`),
     report,
   });
-  return { release, manifest, files };
+  return { release, manifest, files, report };
 }
 
 async function installAndActivate(
@@ -395,6 +397,39 @@ describe("theme runtime lifecycle", () => {
     ).rejects.toMatchObject({ code: "theme_release_conflict" });
   });
 
+  it("records one consent row for concurrent acceptances", async () => {
+    const db = testDb();
+    const { release } = await seedRelease(db, themeBucket());
+    const installation = await installTheme(db, {
+      storeId: STORE_ID,
+      releaseId: release.id,
+    });
+
+    await Promise.all([
+      acceptThemeConsent(db, {
+        storeId: STORE_ID,
+        installationId: installation.id,
+        actorId: "user_1",
+      }),
+      acceptThemeConsent(db, {
+        storeId: STORE_ID,
+        installationId: installation.id,
+        actorId: "user_2",
+      }),
+    ]);
+
+    const consents = await db
+      .select()
+      .from(themeConsent)
+      .where(eq(themeConsent.installationId, installation.id));
+    expect(consents).toHaveLength(1);
+    const [row] = await db
+      .select()
+      .from(themeInstallation)
+      .where(eq(themeInstallation.id, installation.id));
+    expect(row?.status).toBe("installed");
+  });
+
   it("does not demote an active installation on repeated consent", async () => {
     const db = testDb();
     const cache = memoryThemeCache();
@@ -462,6 +497,49 @@ describe("theme runtime lifecycle", () => {
     );
     expect(latest?.trustHash).toBe(second.release.trustHash);
     expect(latest?.acceptedBy).toBe("user_2");
+  });
+
+  it("does not persist a release when its asset rows fail", async () => {
+    const db = testDb();
+    const bucket = themeBucket();
+    const seeded = await seedRelease(db, bucket);
+    const manifest = { ...seeded.manifest, version: "2.0.0" };
+    const files = [
+      {
+        path: "theme.json",
+        bytes: encoder.encode(JSON.stringify(manifest)),
+      },
+      seeded.files[1]!,
+      seeded.files[2]!,
+    ];
+    const report = await validateThemePackage(files, {
+      knownSectionTypes: ["hero", "plugin-slot"],
+      knownSlots: ["product.reviews"],
+    });
+    expect(report.ok).toBe(true);
+    const assetsBefore = await bucket.list({
+      prefix: `theme-assets/${STORE_ID}/`,
+    });
+
+    await expect(
+      createThemeRelease(db, bucket, {
+        storeId: STORE_ID,
+        files: [files[0]!, files[1]!, files[1]!],
+        bundle: encoder.encode("duplicate-assets"),
+        report,
+      })
+    ).rejects.toThrow();
+
+    const rows = await db
+      .select()
+      .from(themeRelease)
+      .where(eq(themeRelease.version, "2.0.0"));
+    expect(rows).toHaveLength(0);
+
+    const assetsAfter = await bucket.list({
+      prefix: `theme-assets/${STORE_ID}/`,
+    });
+    expect(assetsAfter.objects).toHaveLength(assetsBefore.objects.length);
   });
 
   it("refuses rollback when there is no previous release", async () => {

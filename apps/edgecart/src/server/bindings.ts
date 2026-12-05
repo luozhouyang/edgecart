@@ -55,7 +55,8 @@ export function themePreviewSecret(
       process?: { env?: Record<string, string | undefined> };
     }
   ).process?.env?.NODE_ENV;
-  const allowDev = options.allowDev ?? nodeEnv === "test";
+  const allowDev =
+    options.allowDev ?? (nodeEnv === "test" || nodeEnv === "development");
   if (allowDev) {
     return DEV_THEME_PREVIEW_SECRET;
   }

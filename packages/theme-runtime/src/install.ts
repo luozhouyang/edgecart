@@ -1,6 +1,7 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, notExists, sql } from "drizzle-orm";
 import {
   ID_PREFIX,
+  isUniqueViolation,
   newId,
   themeConsent,
   themeInstallation,
@@ -90,28 +91,102 @@ export async function installTheme(
     return existing;
   }
 
-  const [installation] = await db
-    .insert(themeInstallation)
-    .values({
-      id: newId(ID_PREFIX.themeInstallation),
-      storeId: input.storeId,
-      releaseId: release.id,
-      themeId: release.themeId,
-      version: release.version,
-      status: "pending_consent",
-      grantedCapabilities: manifest.capabilities,
-      trustHash: release.trustHash,
-      settings: {},
-      installedBy: input.actorId ?? null,
-    })
-    .returning();
-  if (!installation) {
+  try {
+    const [installation] = await db
+      .insert(themeInstallation)
+      .values({
+        id: newId(ID_PREFIX.themeInstallation),
+        storeId: input.storeId,
+        releaseId: release.id,
+        themeId: release.themeId,
+        version: release.version,
+        status: "pending_consent",
+        grantedCapabilities: manifest.capabilities,
+        trustHash: release.trustHash,
+        settings: {},
+        installedBy: input.actorId ?? null,
+      })
+      .returning();
+    if (!installation) {
+      throw new ThemeError(
+        "theme_not_installed",
+        "Failed to create theme installation"
+      );
+    }
+    return installation;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    // A concurrent install won the partial unique index. Return its row when
+    // it matches this release; otherwise the caller must upgrade instead.
+    const [winner] = await db
+      .select()
+      .from(themeInstallation)
+      .where(
+        and(
+          eq(themeInstallation.storeId, input.storeId),
+          eq(themeInstallation.themeId, release.themeId),
+          isNull(themeInstallation.deletedAt)
+        )
+      )
+      .limit(1);
+    if (winner?.releaseId === release.id) return winner;
     throw new ThemeError(
-      "theme_not_installed",
-      "Failed to create theme installation"
+      "theme_release_conflict",
+      "Theme is already installed at a different release; use upgrade"
     );
   }
-  return installation;
+}
+
+export interface ThemeConsentValues {
+  id: string;
+  installationId: string;
+  releaseId: string;
+  capabilities: string[];
+  trustHash: string;
+  acceptedBy: string;
+}
+
+/**
+ * Conditional insert for consent rows. There is no unique index on the
+ * (installation, release, trust hash) tuple in this schema, so a concurrent
+ * second acceptance must not create a duplicate row. The `WHERE NOT EXISTS`
+ * form is also batch-compatible, letting callers couple consent with the
+ * guarded installation update in one D1 transaction.
+ */
+export function insertThemeConsentIfMissing(
+  db: CommerceDatabase,
+  values: ThemeConsentValues
+) {
+  const query = db
+    .select({
+      id: sql<string>`${values.id}`.as("id"),
+      installationId: sql<string>`${values.installationId}`.as(
+        "installation_id"
+      ),
+      releaseId: sql<string>`${values.releaseId}`.as("release_id"),
+      capabilities: sql<string>`${JSON.stringify(values.capabilities)}`.as(
+        "capabilities"
+      ),
+      trustHash: sql<string>`${values.trustHash}`.as("trust_hash"),
+      acceptedBy: sql<string>`${values.acceptedBy}`.as("accepted_by"),
+      acceptedAt: sql<Date>`(unixepoch() * 1000)`.as("accepted_at"),
+    })
+    .from(sql`(select 1)`)
+    .where(
+      notExists(
+        db
+          .select({ id: themeConsent.id })
+          .from(themeConsent)
+          .where(
+            and(
+              eq(themeConsent.installationId, values.installationId),
+              eq(themeConsent.releaseId, values.releaseId),
+              eq(themeConsent.trustHash, values.trustHash)
+            )
+          )
+      )
+    );
+  return db.insert(themeConsent).select(query);
 }
 
 export interface AcceptThemeConsentInput {
@@ -129,17 +204,6 @@ export async function acceptThemeConsent(
     input.storeId,
     input.installationId
   );
-  const [existingConsent] = await db
-    .select()
-    .from(themeConsent)
-    .where(
-      and(
-        eq(themeConsent.installationId, installation.id),
-        eq(themeConsent.releaseId, installation.releaseId),
-        eq(themeConsent.trustHash, installation.trustHash)
-      )
-    )
-    .limit(1);
 
   // Consent transitions only happen while waiting for consent. Repeated calls
   // reuse the recorded consent, and an already active install is never
@@ -148,27 +212,27 @@ export async function acceptThemeConsent(
     return installation;
   }
 
-  if (!existingConsent) {
-    await db.insert(themeConsent).values({
+  const results = await db.batch([
+    insertThemeConsentIfMissing(db, {
       id: newId(ID_PREFIX.themeConsent),
       installationId: installation.id,
       releaseId: installation.releaseId,
       capabilities: installation.grantedCapabilities,
       trustHash: installation.trustHash,
       acceptedBy: input.actorId,
-    });
-  }
-
-  const [updated] = await db
-    .update(themeInstallation)
-    .set({ status: "installed", updatedAt: new Date() })
-    .where(
-      and(
-        eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId),
-        eq(themeInstallation.status, "pending_consent")
+    }),
+    db
+      .update(themeInstallation)
+      .set({ status: "installed", updatedAt: new Date() })
+      .where(
+        and(
+          eq(themeInstallation.id, installation.id),
+          eq(themeInstallation.storeId, input.storeId),
+          eq(themeInstallation.status, "pending_consent")
+        )
       )
-    )
-    .returning();
+      .returning(),
+  ]);
+  const [updated] = (results[1] as ThemeInstallationRow[] | undefined) ?? [];
   return updated ?? installation;
 }

@@ -70,13 +70,15 @@ function deriveAuditResource(
     const resource = resourceSegment?.startsWith(":")
         ? resourceSegment.slice(1)
         : resourceSegment ?? "store";
-    const hasIdParam = segments
+    const idSegment = segments
         .slice(resourceIndex + 1)
-        .some((segment) => segment === ":id");
+        .find((segment) => segment.startsWith(":") && segment.length > 1);
 
     return {
         resource,
-        resourceId: hasIdParam ? c.req.param("id") ?? null : null,
+        resourceId: idSegment
+            ? c.req.param(idSegment.slice(1)) ?? null
+            : null,
     };
 }
 

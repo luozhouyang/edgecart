@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   ensureDefaultSalesChannel,
   product,
+  productCategory,
+  productCategoryProduct,
   productCollection,
   productSalesChannel,
   salesChannel,
@@ -20,7 +22,9 @@ import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
 async function seedStorefront() {
   const seeded = await seedPricedVariant();
   const { db, storeId, regionId } = seeded;
-  await db.update(store).set({ defaultRegionId: regionId });
+  await db
+    .update(store)
+    .set({ defaultRegionId: regionId, description: "A test storefront" });
   await db.insert(storeCurrency).values({
     id: "scur_page",
     storeId,
@@ -78,6 +82,7 @@ describe("storefront page data", () => {
     expect(Array.isArray(data.collections)).toBe(true);
     expect(data.productCount).toBe(1);
     expect(data.pageSize).toBe(24);
+    expect(data.description).toBe("A test storefront");
   });
 
   it("loads a product by handle and returns null for missing products", async () => {
@@ -129,6 +134,88 @@ describe("storefront page data", () => {
         handle: "missing",
       })
     ).toBeNull();
+  });
+
+  it("loads an empty collection instead of treating it as missing", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    await db.insert(productCollection).values({
+      id: "col_empty",
+      storeId: seeded.storeId,
+      title: "Empty",
+      handle: "empty",
+    });
+
+    const data = await loadTaxonomyPageData(db, {
+      locale: null,
+      kind: "collection",
+      handle: "empty",
+    });
+    expect(data?.title).toBe("Empty");
+    expect(data?.products).toEqual([]);
+    expect(data?.productCount).toBe(0);
+    expect(data?.pageSize).toBe(24);
+  });
+
+  it("loads a category page by handle with its products", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    await db.insert(productCategory).values({
+      id: "cat_tops",
+      storeId: seeded.storeId,
+      name: "Tops",
+      handle: "tops",
+      description: "Everything for the top half",
+    });
+    await db.insert(productCategoryProduct).values({
+      productId: seeded.productId,
+      categoryId: "cat_tops",
+    });
+
+    const data = await loadTaxonomyPageData(db, {
+      locale: null,
+      kind: "category",
+      handle: "tops",
+    });
+    expect(data?.title).toBe("Tops");
+    expect(data?.description).toBe("Everything for the top half");
+    expect(data?.products.map((entry) => entry.id)).toContain(
+      seeded.productId
+    );
+    expect(data?.pageSize).toBe(24);
+  });
+
+  it("finds an exact taxonomy handle beyond the fuzzy-search cap", async () => {
+    const seeded = await seedStorefront();
+    const db = testDb();
+    const categories = Array.from({ length: 101 }, (_, index) => ({
+      id: index === 0 ? "cat_target" : `cat_match_${index}`,
+      storeId: seeded.storeId,
+      name: index === 0 ? "Target" : `Target ${index}`,
+      handle: index === 0 ? "target" : `target-${index}`,
+      createdAt: new Date(index * 1000),
+    }));
+    for (let index = 0; index < categories.length; index += 5) {
+      await db
+        .insert(productCategory)
+        .values(categories.slice(index, index + 5));
+      await db.insert(productCategoryProduct).values(
+        categories.slice(index, index + 5).map((category) => ({
+          productId: seeded.productId,
+          categoryId: category.id,
+        }))
+      );
+    }
+
+    const data = await loadTaxonomyPageData(db, {
+      locale: null,
+      kind: "category",
+      handle: "target",
+    });
+    expect(data?.taxonomyId).toBe("cat_target");
+    expect(data?.products.map((entry) => entry.id)).toContain(
+      seeded.productId
+    );
   });
 
   it("loads a product page by handle and hides unpublished products", async () => {

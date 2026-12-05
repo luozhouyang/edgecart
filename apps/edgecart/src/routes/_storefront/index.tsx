@@ -1,4 +1,5 @@
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { StorefrontPageError } from "@/components/storefront/theme/page-error";
 import { createSlotRenderer } from "@/components/storefront/theme/plugin-slot-adapter";
 import {
   buildThemeContext,
@@ -6,7 +7,7 @@ import {
 } from "@/components/storefront/theme/theme-provider";
 import { getIndexPageData } from "@/lib/storefront/page-data-functions";
 import {
-  indexPageTitle,
+  indexHeadMeta,
   shouldLoadStorefrontPageData,
 } from "@/lib/storefront/page-data-select";
 import { readSectionPageSize } from "@/lib/theme/page-size";
@@ -29,8 +30,9 @@ export const Route = createFileRoute("/_storefront/")({
     });
   },
   head: ({ loaderData }) => ({
-    meta: [{ title: indexPageTitle(loaderData ?? null) }],
+    meta: indexHeadMeta(loaderData ?? null),
   }),
+  errorComponent: StorefrontPageError,
   component: ProductListPage,
 });
 

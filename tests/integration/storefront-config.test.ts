@@ -129,6 +129,27 @@ describe("resolveStorefrontConfig", () => {
     expect(config.publishableKey).toBe(older.token);
   });
 
+  test("does not mint a replacement when every publishable key is revoked", async () => {
+    const { db, storeId } = await seedStorefront();
+    const key = await createApiKeyForStore(
+      db,
+      storeId,
+      "user_owner",
+      createApiKeySchema.parse({ title: "Storefront", type: "publishable" })
+    );
+    await db
+      .update(apiKey)
+      .set({ revokedAt: new Date() })
+      .where(eq(apiKey.id, key.id));
+    const before = await db.select({ id: apiKey.id }).from(apiKey);
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.publishableKey).toBeNull();
+
+    const after = await db.select({ id: apiKey.id }).from(apiKey);
+    expect(after).toHaveLength(before.length);
+  });
+
   test("does not mint a replacement when the only key is a legacy key without a public token", async () => {
     const { db, storeId } = await seedStorefront();
     await createApiKeyForStore(

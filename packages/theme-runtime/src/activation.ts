@@ -1,9 +1,8 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, exists, isNull, ne, sql } from "drizzle-orm";
 import {
   ID_PREFIX,
   newId,
   storeTheme,
-  themeConsent,
   themeInstallation,
   type CommerceDatabase,
   type ThemeInstallationRow,
@@ -14,7 +13,7 @@ import {
   parseThemeManifest,
 } from "@edgecart/theme-sdk";
 import { ThemeError } from "./errors";
-import { requireInstallation } from "./install";
+import { insertThemeConsentIfMissing, requireInstallation } from "./install";
 import { requireRelease } from "./release";
 import type { ThemeCache } from "./types";
 
@@ -85,16 +84,41 @@ export async function activateTheme(
       .where(
         and(
           eq(themeInstallation.id, installation.id),
-          eq(themeInstallation.storeId, input.storeId)
+          eq(themeInstallation.storeId, input.storeId),
+          isNull(themeInstallation.deletedAt)
         )
       ),
     db
       .insert(storeTheme)
-      .values({
-        storeId: input.storeId,
-        installationId: installation.id,
-        previousInstallationId,
-      })
+      .select(
+        db
+          .select({
+            storeId: sql<string>`${input.storeId}`.as("store_id"),
+            installationId: sql<string>`${installation.id}`.as(
+              "installation_id"
+            ),
+            previousInstallationId: sql<string | null>`${previousInstallationId}`.as(
+              "previous_installation_id"
+            ),
+            activatedAt: sql<Date>`(unixepoch() * 1000)`.as("activated_at"),
+            updatedAt: sql<Date>`(unixepoch() * 1000)`.as("updated_at"),
+          })
+          .from(sql`(select 1)`)
+          .where(
+            exists(
+              db
+                .select({ id: themeInstallation.id })
+                .from(themeInstallation)
+                .where(
+                  and(
+                    eq(themeInstallation.id, installation.id),
+                    eq(themeInstallation.storeId, input.storeId),
+                    isNull(themeInstallation.deletedAt)
+                  )
+                )
+            )
+          )
+      )
       .onConflictDoUpdate({
         target: storeTheme.storeId,
         set: {
@@ -253,55 +277,58 @@ export async function upgradeTheme(
     installation.releaseId
   );
 
-  // A changed trust contract (for example new slots or settings defaults)
-  // needs its own consent record for the release being installed, even when
-  // the capability set did not expand.
-  if (release.trustHash !== installation.trustHash) {
-    const [existingConsent] = await db
-      .select({ id: themeConsent.id })
-      .from(themeConsent)
+  const updateInstallation = () =>
+    db
+      .update(themeInstallation)
+      .set({
+        releaseId: release.id,
+        version: release.version,
+        previousReleaseId: previous.id,
+        previousVersion: previous.version,
+        trustHash: release.trustHash,
+        grantedCapabilities: manifest.capabilities,
+        // Overrides are fully merged against the previous release, so they
+        // must not shadow the new release's templates.
+        templateOverrides: null,
+        draftTemplateOverrides: null,
+        draftSettings: null,
+        updatedAt: new Date(),
+      })
       .where(
         and(
-          eq(themeConsent.installationId, installation.id),
-          eq(themeConsent.releaseId, release.id),
-          eq(themeConsent.trustHash, release.trustHash)
+          eq(themeInstallation.id, installation.id),
+          eq(themeInstallation.storeId, input.storeId),
+          eq(themeInstallation.releaseId, installation.releaseId)
         )
       )
-      .limit(1);
-    if (!existingConsent) {
-      await db.insert(themeConsent).values({
+      .returning();
+
+  // A changed trust contract (for example new slots or settings defaults)
+  // needs its own consent record for the release being installed, even when
+  // the capability set did not expand. Couple it to the guarded installation
+  // update so a stale upgrade cannot leave a consent row behind.
+  let updated: ThemeInstallationRow | undefined;
+  if (release.trustHash !== installation.trustHash) {
+    const results = await db.batch([
+      insertThemeConsentIfMissing(db, {
         id: newId(ID_PREFIX.themeConsent),
         installationId: installation.id,
         releaseId: release.id,
         capabilities: manifest.capabilities,
         trustHash: release.trustHash,
         acceptedBy: input.actorId,
-      });
-    }
+      }),
+      updateInstallation(),
+    ]);
+    [updated] = (results[1] as ThemeInstallationRow[] | undefined) ?? [];
+  } else {
+    [updated] = await updateInstallation();
   }
-
-  const [updated] = await db
-    .update(themeInstallation)
-    .set({
-      releaseId: release.id,
-      version: release.version,
-      previousReleaseId: previous.id,
-      previousVersion: previous.version,
-      trustHash: release.trustHash,
-      grantedCapabilities: manifest.capabilities,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId)
-      )
-    )
-    .returning();
   if (!updated) {
+    await requireInstallation(db, input.storeId, input.installationId);
     throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
+      "theme_conflict",
+      "Theme changed while the upgrade was being applied; reload and retry"
     );
   }
   await cache.delete(ACTIVE_CACHE_KEY(input.storeId));
@@ -355,19 +382,26 @@ export async function rollbackTheme(
       previousVersion: current.version,
       trustHash: previous.trustHash,
       grantedCapabilities: manifest.capabilities,
+      // Overrides were merged against the newer release and cannot be applied
+      // to the rolled-back templates.
+      templateOverrides: null,
+      draftTemplateOverrides: null,
+      draftSettings: null,
       updatedAt: new Date(),
     })
     .where(
       and(
         eq(themeInstallation.id, installation.id),
-        eq(themeInstallation.storeId, input.storeId)
+        eq(themeInstallation.storeId, input.storeId),
+        eq(themeInstallation.releaseId, installation.releaseId)
       )
     )
     .returning();
   if (!updated) {
+    await requireInstallation(db, input.storeId, input.installationId);
     throw new ThemeError(
-      "theme_not_installed",
-      "Theme installation not found"
+      "theme_conflict",
+      "Theme changed while the rollback was being applied; reload and retry"
     );
   }
   await cache.delete(ACTIVE_CACHE_KEY(input.storeId));

@@ -826,6 +826,11 @@ function ThemeTemplatesSection({
 
   async function discard() {
     if (isSavingTemplates || isDiscardingDraft) return;
+    const hasSettingsDraft = Boolean(installation.draftSettings);
+    const message = hasSettingsDraft
+      ? "Discard all template drafts and settings drafts? This cannot be undone."
+      : "Discard all template drafts? This cannot be undone.";
+    if (!window.confirm(message)) return;
     setFormError(null);
     setSavedMessage(null);
     try {

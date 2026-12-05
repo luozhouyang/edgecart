@@ -76,6 +76,20 @@ if (!bootstrap.includes('setResponseHeader("Cache-Control", "no-store")')) {
   );
 }
 
+const pageDataFunctions = readFileSync(
+  join(root, "apps/edgecart/src/lib/storefront/page-data-functions.ts"),
+  "utf8"
+);
+if (
+  !pageDataFunctions.includes(
+    'setResponseHeader("Cache-Control", "no-store")'
+  )
+) {
+  errors.push(
+    "page-data-functions.ts must set Cache-Control: no-store on page-data responses"
+  );
+}
+
 for (const rel of [
   "apps/edgecart/wrangler.jsonc",
   "apps/edgecart/.dev.vars.example",

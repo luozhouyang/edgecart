@@ -132,6 +132,31 @@ describe("buildStorefrontBootstrapResponse", () => {
     expect(server.setCookie).not.toHaveBeenCalled();
   });
 
+  it("ignores an empty URL token and uses the preview cookie", async () => {
+    const server = serverDeps((name) =>
+      name === THEME_PREVIEW_COOKIE ? "tok_cookie" : undefined
+    );
+    const loadStorefrontBootstrap = vi.fn(async () => ({
+      bootstrap,
+      previewCookie: null,
+    }));
+
+    await buildStorefrontBootstrapResponse(
+      { previewToken: "" },
+      {
+        loadStorefrontBootstrap,
+        server: server.deps,
+        isProduction: false,
+      }
+    );
+
+    expect(loadStorefrontBootstrap).toHaveBeenCalledWith({
+      previewToken: "tok_cookie",
+      previewTokenSource: "cookie",
+      locale: null,
+    });
+  });
+
   it("marks the preview cookie Secure in production", async () => {
     const server = serverDeps(() => undefined);
     const loadStorefrontBootstrap = vi.fn(async () => ({

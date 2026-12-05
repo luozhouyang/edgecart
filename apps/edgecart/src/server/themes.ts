@@ -11,6 +11,7 @@ import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { CommerceError, errorBody } from "@edgecart/commerce";
+import { PLUGIN_STOREFRONT_SLOTS } from "@edgecart/plugin-blocks";
 import {
   readThemeZip,
   validateThemePackage,
@@ -43,18 +44,8 @@ const MAX_THEME_PACKAGE_BYTES = 10 * 1024 * 1024;
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
 
 const KNOWN_SECTION_TYPES = Object.keys(baselineRegistry);
-const KNOWN_SLOTS = [
-    "product.detail.below",
-    "product.detail.sidebar",
-    "cart.footer",
-    "cart.empty",
-    "checkout.beforeSubmit",
-    "storefront.footer",
-    "storefront.chat",
-    "theme.home.after",
-    "theme.collection.after",
-    "theme.cart.after",
-];
+/** The theme slot contract must match the plugin storefront contract. */
+const KNOWN_SLOTS = [...PLUGIN_STOREFRONT_SLOTS];
 
 interface ThemeErrorLike {
     code: string;
@@ -91,6 +82,7 @@ function themeCommerceError(error: ThemeErrorLike): CommerceError {
         case "release_not_found":
             return new CommerceError("not_found", error.message, error.code);
         case "theme_not_installed":
+        case "theme_conflict":
         case "theme_release_conflict":
         case "theme_consent_required":
         case "release_yanked":
@@ -415,15 +407,11 @@ router.delete(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const installation = await discardThemeDraft(
-            c.get("db"),
-            themeCache(c.env),
-            {
-                storeId: c.get("storeId")!,
-                installationId: c.req.param("installationId"),
-                actorId: c.get("session")!.user.id,
-            }
-        );
+        const installation = await discardThemeDraft(c.get("db"), {
+            storeId: c.get("storeId")!,
+            installationId: c.req.param("installationId"),
+            actorId: c.get("session")!.user.id,
+        });
         return c.json({ installation });
     }
 );
@@ -446,6 +434,7 @@ router.post(
     "/themes/:installationId/preview",
     requireSession,
     requireStore("header", "admin"),
+    rateLimit("basic"),
     async (c) => {
         const storeId = c.get("storeId")!;
         const mode = c.req.query("mode") === "draft" ? "draft" : "published";

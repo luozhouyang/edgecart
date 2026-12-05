@@ -4,6 +4,7 @@ export type ThemeErrorCode =
   | "release_yanked"
   | "theme_incompatible"
   | "theme_not_installed"
+  | "theme_conflict"
   | "theme_release_conflict"
   | "theme_runtime_unsupported"
   | "theme_consent_required"

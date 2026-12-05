@@ -26,11 +26,15 @@ const TEMPLATE_KEYS = new Set<string>([
   THEME_LAYOUT_TEMPLATE,
 ]);
 
+const warnedUnsupportedExtends = new Set<string>();
+
 export function warnOnUnsupportedExtends(
   manifest: { extends?: string },
   label: string
 ): void {
-  if (!manifest.extends) return;
+  if (!manifest.extends || warnedUnsupportedExtends.has(label)) return;
+  if (warnedUnsupportedExtends.size >= 500) warnedUnsupportedExtends.clear();
+  warnedUnsupportedExtends.add(label);
   console.warn(
     `[theme-runtime] ${label} declares extends=${manifest.extends}; inheritance is not supported and is ignored`
   );
@@ -40,14 +44,40 @@ interface BuildActiveThemeOptions {
   useDraft?: boolean;
 }
 
+/**
+ * Stored templates are validated on write, but the database can still contain
+ * stale or corrupted JSON. Parse each known key independently and drop bad
+ * entries; the baseline merge in the storefront keeps those routes renderable.
+ */
 function templatesOf(
   value: unknown,
+  label: string,
   fallback: Partial<Record<ThemeTemplateKey, ThemeTemplate>> = {}
 ): Partial<Record<ThemeTemplateKey, ThemeTemplate>> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return fallback;
   }
-  return value as Partial<Record<ThemeTemplateKey, ThemeTemplate>>;
+  const templates: Partial<Record<ThemeTemplateKey, ThemeTemplate>> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!TEMPLATE_KEYS.has(key)) {
+      console.warn(
+        `[theme-runtime] ignoring unknown stored template ${key} for ${label}`
+      );
+      continue;
+    }
+    try {
+      templates[key as ThemeTemplateKey] = parseThemeTemplate(
+        key as ThemeTemplateKey,
+        raw
+      );
+    } catch (error) {
+      console.warn(
+        `[theme-runtime] invalid stored template ${key} for ${label}; ignoring it`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+  return templates;
 }
 
 /**
@@ -117,7 +147,14 @@ function buildActiveTheme(
     manifest,
     `${release.themeId}@${release.version}`
   );
-  const publishedTemplates = templatesOf(installation.templateOverrides);
+  const releaseTemplates = templatesOf(
+    release.templates,
+    `${release.themeId}@${release.version}`
+  );
+  const publishedTemplates = templatesOf(
+    installation.templateOverrides,
+    `installation ${installation.id}`
+  );
   const draftTemplates = options.useDraft
     ? draftTemplatesOf(installation.draftTemplateOverrides, installation.id)
     : {};
@@ -130,7 +167,7 @@ function buildActiveTheme(
     manifest,
     settings: resolveSettings(installation, manifest, options.useDraft === true),
     templates: {
-      ...templatesOf(release.templates),
+      ...releaseTemplates,
       ...publishedTemplates,
       ...draftTemplates,
     },

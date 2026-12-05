@@ -114,7 +114,7 @@ describe("marketplace install flow", () => {
     await withFetch(
       (url) => {
         if (url.includes("/instance/releases/mrel_1/artifact")) {
-          return new Response(fixture.bundle, {
+          return new Response(fixture.bundle.buffer as ArrayBuffer, {
             status: 200,
             headers: { "content-type": "application/javascript" },
           });

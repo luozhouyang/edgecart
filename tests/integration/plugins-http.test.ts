@@ -5,7 +5,7 @@ import app from "../../apps/edgecart/src/server/app.ts";
 import type {
   PluginInstallationRpc,
   PluginReleaseRpc,
-} from "@edgecart/plugin-runtime";
+} from "../../packages/plugin-runtime/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 const PASSWORD = "{{SECRET_pluginhttp}}";

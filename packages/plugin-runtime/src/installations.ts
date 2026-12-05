@@ -430,7 +430,7 @@ export async function installPluginRelease(
   input: InstallPluginInput
 ): Promise<PluginInstallationDTO> {
   const release = await getPluginReleaseRow(input.db, input.releaseId);
-  if (release.yankedAt) {
+  if (release.yankedAt || release.marketplaceRevokedAt) {
     throw new CommerceError("conflict", "Plugin release was yanked");
   }
   if (release.reviewStatus !== "approved") {
@@ -475,6 +475,7 @@ export async function installPluginRelease(
   const lockedRelease = await getPluginReleaseRow(input.db, input.releaseId);
   if (
     lockedRelease.yankedAt ||
+    lockedRelease.marketplaceRevokedAt ||
     lockedRelease.reviewStatus !== "approved" ||
     lockedRelease.trustHash !== input.trustHash
   ) {
@@ -658,7 +659,7 @@ export async function upgradePluginInstallation(
       "Release belongs to a different plugin"
     );
   }
-  if (release.yankedAt) {
+  if (release.yankedAt || release.marketplaceRevokedAt) {
     throw new CommerceError("conflict", "Plugin release was yanked");
   }
   if (release.reviewStatus !== "approved") {
@@ -937,7 +938,7 @@ export async function setPluginInstallationEnabled(
     // Re-check capacity before re-enabling; otherwise the hook fan-out would
     // exceed MAX_SYNC_PLUGINS_PER_HOOK and fail closed for every request.
     const release = await getPluginReleaseRow(db, row.releaseId);
-    if (release.yankedAt || release.reviewStatus !== "approved") {
+    if (release.yankedAt || release.marketplaceRevokedAt || release.reviewStatus !== "approved") {
       throw new CommerceError(
         "conflict",
         "The plugin release is no longer approved and cannot be enabled"
@@ -1161,9 +1162,10 @@ export async function getActivePluginInstallationsForHook(
         eq(pluginInstallation.storeId, storeId),
         eq(pluginInstallation.status, "active"),
         isNull(pluginInstallation.deletedAt),
-        // The kill switch: a yanked release stops running immediately, even
-        // for stores that installed it before the yank.
-        isNull(pluginRelease.yankedAt)
+        // The kill switch: a yanked or marketplace-revoked release stops
+        // running immediately, even for stores that installed it before.
+        isNull(pluginRelease.yankedAt),
+        isNull(pluginRelease.marketplaceRevokedAt)
       )
     );
 
@@ -1224,7 +1226,8 @@ export async function getActivePluginInstallationsForStore(
         eq(pluginInstallation.storeId, storeId),
         eq(pluginInstallation.status, "active"),
         isNull(pluginInstallation.deletedAt),
-        isNull(pluginRelease.yankedAt)
+        isNull(pluginRelease.yankedAt),
+        isNull(pluginRelease.marketplaceRevokedAt)
       )
     );
 

@@ -417,7 +417,11 @@ export class PluginHost extends WorkerEntrypoint<
     if (!row || row.installation.status !== "active") {
       throw new Error("INSTALL_INACTIVE");
     }
-    if (row.release.yankedAt || row.release.reviewStatus !== "approved") {
+    if (
+      row.release.yankedAt ||
+      row.release.marketplaceRevokedAt ||
+      row.release.reviewStatus !== "approved"
+    ) {
       // The kill switch also invalidates tokens that were signed before the
       // release was yanked, so an in-flight invocation cannot keep mutating
       // storage or calling the network.

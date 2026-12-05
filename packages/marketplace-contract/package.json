@@ -20,7 +20,7 @@
     "vite-plus": "0.2.4"
   },
   "scripts": {
-    "build": "node scripts/build-dts-input.mjs && vp pack && PACK_TARGET=dts vp pack && node scripts/finalize-release.mjs",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit"
   }
 }

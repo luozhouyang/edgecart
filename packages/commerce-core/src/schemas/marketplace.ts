@@ -7,8 +7,13 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { PluginManifestDocument } from "@edgecart/contract";
-import type { MarketplaceChannel } from "@edgecart/marketplace-contract";
 import { store } from "./store";
+
+// Stored channel value. The marketplace contract owns the wire definition;
+// this local union keeps the commerce DAG independent of the marketplace
+// package while preserving the same accepted values.
+export const MARKETPLACE_CHANNELS = ["stable", "prerelease"] as const;
+export type MarketplaceChannel = (typeof MARKETPLACE_CHANNELS)[number];
 import { pluginInstallation } from "./plugin";
 
 export const MARKETPLACE_CONNECTION_STATUSES = [
@@ -232,6 +237,14 @@ export const pluginMarketplaceRevocation = sqliteTable(
     index("ix_plugin_marketplace_revocation_status").on(
       table.storeId,
       table.status
+    ),
+    // Receipt lookups filter one release and take the latest sequence.
+    index("ix_plugin_marketplace_revocation_lookup").on(
+      table.storeId,
+      table.marketplaceOrigin,
+      table.pluginId,
+      table.version,
+      table.seq
     ),
   ]
 );

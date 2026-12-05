@@ -94,7 +94,8 @@ export async function syncMarketplaceConnections(input: {
       if (isMarketplaceAuthError(firstError)) {
         await markMarketplaceReauthRequired(
           input.db,
-          connection.storeId,
+          connection.id,
+          connection.refreshTokenCipher,
           firstError
         );
       } else {

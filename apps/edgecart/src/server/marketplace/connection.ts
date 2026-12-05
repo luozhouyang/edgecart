@@ -40,8 +40,38 @@ const DEFAULT_SCOPES = [
   "telemetry:write",
 ] as const;
 const ACCESS_REFRESH_WINDOW_MS = 60_000;
-const REFRESH_LOCK_MS = 30_000;
+// Keep the lock well above the marketplace request timeout (30s). Otherwise a
+// timed-out refresh can release the lock while the marketplace has already
+// rotated the single-use refresh token.
+const REFRESH_LOCK_MS = 90_000;
 const EXCHANGE_STALE_MS = 60_000;
+
+/**
+ * The verification URI is rendered as a link in the admin UI. Only allow the
+ * configured marketplace origin so a compromised response cannot inject a
+ * javascript:/data: URL or redirect the operator to a different host.
+ */
+function assertVerificationUri(value: string | undefined, origin: string, field: string): string {
+  if (!value) {
+    throw new CommerceError("invalid_data", `Marketplace response is missing ${field}`);
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new CommerceError("invalid_data", `Marketplace response has an invalid ${field}`);
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new CommerceError("invalid_data", `Marketplace response has an invalid ${field}`);
+  }
+  if (url.origin !== new URL(origin).origin) {
+    throw new CommerceError(
+      "invalid_data",
+      `Marketplace response ${field} points at a different origin`
+    );
+  }
+  return url.toString();
+}
 
 export async function getMarketplaceConnection(
   db: CommerceDatabase,
@@ -147,6 +177,19 @@ export async function startMarketplaceConnection(input: {
     throw marketplaceError(error);
   }
 
+  const verificationUri = assertVerificationUri(
+    response.verification_uri,
+    config.origin,
+    "verification_uri"
+  );
+  const verificationUriComplete = response.verification_uri_complete
+    ? assertVerificationUri(
+        response.verification_uri_complete,
+        config.origin,
+        "verification_uri_complete"
+      )
+    : null;
+
   const expiresAt = new Date(now.getTime() + response.expires_in * 1000);
   const attemptId = newId(ID_PREFIX.marketplaceConnectAttempt);
   await input.db.insert(storeMarketplaceConnectAttempt).values({
@@ -158,7 +201,7 @@ export async function startMarketplaceConnection(input: {
       response.device_code
     ),
     userCode: response.user_code,
-    verificationUri: response.verification_uri,
+    verificationUri,
     intervalSeconds: response.interval,
     expiresAt,
     status: "pending",
@@ -168,8 +211,8 @@ export async function startMarketplaceConnection(input: {
   return toMarketplaceConnectStartDTO({
     attemptId,
     userCode: response.user_code,
-    verificationUri: response.verification_uri,
-    verificationUriComplete: response.verification_uri_complete ?? null,
+    verificationUri,
+    verificationUriComplete,
     expiresAt,
     intervalSeconds: response.interval,
   });
@@ -538,11 +581,14 @@ export async function disconnectMarketplaceConnection(input: {
 
 export async function markMarketplaceReauthRequired(
   db: CommerceDatabase,
-  storeId: string,
+  connectionId: string,
+  observedRefreshTokenCipher: string | null,
   error: unknown
 ): Promise<void> {
   const message =
     error instanceof Error ? error.message : "Marketplace authorization expired";
+  // CAS on the token observed by the failed sync. A reconnect may have
+  // replaced the row while the request was in flight; never wipe newer tokens.
   await db
     .update(storeMarketplaceConnection)
     .set({
@@ -554,7 +600,17 @@ export async function markMarketplaceReauthRequired(
       refreshExpiresAt: null,
       refreshLockUntil: null,
     })
-    .where(eq(storeMarketplaceConnection.storeId, storeId));
+    .where(
+      and(
+        eq(storeMarketplaceConnection.id, connectionId),
+        observedRefreshTokenCipher === null
+          ? isNull(storeMarketplaceConnection.refreshTokenCipher)
+          : eq(
+              storeMarketplaceConnection.refreshTokenCipher,
+              observedRefreshTokenCipher
+            )
+      )
+    );
 }
 
 const PERMANENT_REFRESH_ERROR_CODES = new Set([

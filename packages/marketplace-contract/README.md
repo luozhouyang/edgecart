@@ -34,8 +34,15 @@ the same fixtures and byte-for-byte canonicalization checks.
 
 ## Packaging
 
-The package is workspace-only today and is the single source of truth for the
-EdgeCart instance. Publishing to npm remains the marketplace-side follow-up:
-build with `tsup` using `noExternal: ["@edgecart/plugin-sdk"]` so the published
-artifact contains the manifest/signature primitives and consumers pin one
-version.
+The workspace consumes `src/index.ts` directly and the package remains the
+single source of truth for the EdgeCart instance. `pnpm --filter
+@edgecart/marketplace-contract build` produces a standalone `dist/` containing
+`index.js`, `index.d.ts`, a generated `package.json`, and the README.
+
+The runtime is bundled with Vite+ `vp pack`; a second declaration-only `vp
+pack` pass bundles the declarations emitted by `tsc`. Workspace SDK/contract
+packages are inlined, so the marketplace can vendor the artifact without a
+sibling checkout. `scripts/check-dist.mjs` rejects workspace imports,
+declaration bodies, and broken string/semver helpers before the build succeeds.
+Publishing to npm remains the marketplace-side follow-up; replace the vendored
+`file:` dependency with the published package at that point.

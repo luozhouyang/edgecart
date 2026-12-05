@@ -349,10 +349,9 @@ describe("marketplace kernel import", () => {
     expect(marketplaceYank?.yankSource).toBe("operator");
     expect(marketplaceYank?.marketplaceRevokedAt).not.toBeNull();
 
-    const afterOperatorReinstate = await reinstatePluginRelease(db, release.id);
-    expect(afterOperatorReinstate.yankSource).toBe("operator");
-    expect(afterOperatorReinstate.yankedAt).not.toBeNull();
-    expect(afterOperatorReinstate.marketplaceRevokedAt).not.toBeNull();
+    await expect(reinstatePluginRelease(db, release.id)).rejects.toMatchObject({
+      code: "marketplace_release_revoked",
+    });
 
     const afterFinalMarketplaceReinstate = await applyMarketplaceRevocation({
       db,

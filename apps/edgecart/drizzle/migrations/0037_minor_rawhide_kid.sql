@@ -1,0 +1,1 @@
+CREATE INDEX `ix_plugin_marketplace_revocation_lookup` ON `plugin_marketplace_revocation` (`store_id`,`marketplace_origin`,`plugin_id`,`version`,`seq`);

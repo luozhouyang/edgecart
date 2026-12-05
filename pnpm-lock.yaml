@@ -61,7 +61,7 @@ importers:
         version: link:../../packages/marketplace-api
       '@edgecart/marketplace-contract':
         specifier: workspace:*
-        version: link:../../packages/marketplace-contract
+        version: link:../../packages/marketplace-contract/dist
       '@edgecart/merchant-rules':
         specifier: workspace:*
         version: link:../../packages/merchant-rules
@@ -224,7 +224,7 @@ importers:
         version: link:../../packages/contract
       '@edgecart/marketplace-contract':
         specifier: workspace:*
-        version: link:../../packages/marketplace-contract
+        version: link:../../packages/marketplace-contract/dist
       '@edgecart/plugin-blocks':
         specifier: workspace:*
         version: link:../../packages/plugin-blocks
@@ -372,9 +372,6 @@ importers:
       '@edgecart/contract':
         specifier: workspace:*
         version: link:../contract
-      '@edgecart/marketplace-contract':
-        specifier: workspace:*
-        version: link:../marketplace-contract
       decimal.js:
         specifier: ^10.4.3
         version: 10.6.0
@@ -576,7 +573,7 @@ importers:
         version: link:../contract
       '@edgecart/marketplace-contract':
         specifier: workspace:*
-        version: link:../marketplace-contract
+        version: link:../marketplace-contract/dist
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261123.1
@@ -603,6 +600,8 @@ importers:
       vite-plus:
         specifier: 0.2.4
         version: 0.2.4(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(typescript@5.9.3)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.16.9)(yaml@2.8.1))(yaml@2.8.1)
+
+  packages/marketplace-contract/dist: {}
 
   packages/merchant-rules:
     dependencies:

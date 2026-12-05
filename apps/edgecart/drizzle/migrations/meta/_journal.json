@@ -260,6 +260,13 @@
       "when": 1796407968720,
       "tag": "0036_perfect_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796434155315,
+      "tag": "0037_minor_rawhide_kid",
+      "breakpoints": true
     }
   ]
 }

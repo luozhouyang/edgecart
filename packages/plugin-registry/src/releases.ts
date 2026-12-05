@@ -442,7 +442,11 @@ export async function reinstatePluginRelease(
   // resurrect a release the marketplace yanked/took down, even if the
   // operator also yanked it locally.
   if (row.marketplaceRevokedAt || row.yankSource === "marketplace") {
-    return toPluginReleaseDTO(row);
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is revoked by the marketplace and cannot be reinstated locally",
+      "marketplace_release_revoked"
+    );
   }
   const observedYankedAt = row.yankedAt;
 
@@ -537,16 +541,26 @@ export async function reinstatePluginRelease(
     }
     const current = await getPluginReleaseRow(db, releaseId);
     if (!current.yankedAt) return;
+    if (current.marketplaceRevokedAt || current.yankSource === "marketplace") {
+      throw new CommerceError(
+        "conflict",
+        "Plugin release is revoked by the marketplace and cannot be reinstated locally",
+        "marketplace_release_revoked"
+      );
+    }
     // CAS on the yank observed before the affected stores were locked. A yank
     // that lands during the checks advances the timestamp, so this update
-    // matches no row and the fresh yank survives.
+    // matches no row and the fresh yank survives. The marketplace check is
+    // repeated in the predicate because a marketplace revoke can land after
+    // the re-read and preserves the operator yank timestamp.
     const result = await db
       .update(pluginRelease)
       .set({ yankedAt: null, yankSource: null, yankReason: null })
       .where(
         and(
           eq(pluginRelease.id, releaseId),
-          eq(pluginRelease.yankedAt, observedYankedAt)
+          eq(pluginRelease.yankedAt, observedYankedAt),
+          isNull(pluginRelease.marketplaceRevokedAt)
         )
       )
       .run();

@@ -36,6 +36,13 @@ import type {
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const REVOKE_ACTIONS = new Set(["yank", "takedown", "publisher_suspend"]);
+const KNOWN_REVOCATION_ACTIONS = new Set([
+  "yank",
+  "reinstate",
+  "takedown",
+  "publisher_suspend",
+  "publisher_reinstate",
+]);
 
 export interface MarketplaceKernelEnv {
   DB: D1Database;
@@ -645,6 +652,13 @@ export async function applyMarketplaceRevocation(input: {
   data: ApplyMarketplaceRevocationRpcInput;
 }): Promise<PluginReleaseRow | null> {
   const data = input.data;
+  if (!KNOWN_REVOCATION_ACTIONS.has(data.action)) {
+    throw new CommerceError(
+      "invalid_data",
+      `Unknown marketplace revocation action: ${String(data.action)}`,
+      "marketplace_revocation_unknown_action"
+    );
+  }
   let release = await getByRemote(
     input.db,
     data.marketplaceOrigin,

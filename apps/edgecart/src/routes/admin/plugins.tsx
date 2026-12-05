@@ -367,7 +367,7 @@ function InstalledPluginCard({
       </CardHeader>
 
       <CardContent className="space-y-4">
-        {release?.yankSource === "marketplace" && (
+        {(release?.marketplaceRevokedAt || release?.yankSource === "marketplace") && (
           <p
             role="alert"
             className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"

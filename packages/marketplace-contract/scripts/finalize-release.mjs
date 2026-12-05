@@ -1,9 +1,12 @@
-import { rmSync } from "node:fs";
+import { copyFileSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 
+const source = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+);
 const pkg = {
-  name: "@edgecart/marketplace-contract",
-  version: "1.0.0",
+  name: source.name,
+  version: source.version,
   description:
     "Shared wire and cryptographic contract between EdgeCart and the plugin marketplace.",
   type: "module",
@@ -20,7 +23,14 @@ const pkg = {
   license: "UNLICENSED",
 };
 
-await writeFile(new URL("../dist/package.json", import.meta.url), `${JSON.stringify(pkg, null, 2)}\n`);
+await writeFile(
+  new URL("../dist/package.json", import.meta.url),
+  `${JSON.stringify(pkg, null, 2)}\n`,
+);
+copyFileSync(
+  new URL("../README.md", import.meta.url),
+  new URL("../dist/README.md", import.meta.url),
+);
 
 // The tsc-emitted declaration inputs are build intermediates only.
 rmSync(new URL("../.types", import.meta.url), { recursive: true, force: true });

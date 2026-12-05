@@ -28,7 +28,21 @@ function kernel(env: Env): MarketplaceKernel {
 export interface MarketplaceRevocationSyncResult {
   applied: number;
   ignored: number;
+  failed: number;
   cursor: number;
+}
+
+/**
+ * A semantically invalid event (for example a release re-published under a new
+ * remote id) is quarantined so it cannot block every later revocation. Missing
+ * bindings, configuration, and transient database errors are not poison and
+ * must abort the batch so the cursor stays put.
+ */
+function isPoisonRevocationError(error: unknown): boolean {
+  return (
+    error instanceof CommerceError &&
+    (error.type === "conflict" || error.type === "invalid_data")
+  );
 }
 
 /**
@@ -66,30 +80,35 @@ export async function syncMarketplaceRevocations(input: {
     // The feed restarted from seq 0. Receipts and the per-release sequence
     // guard belong to the old epoch, so clear both and replay the new feed in
     // order; the cursor advances one bounded batch per tick.
-    await input.db
-      .delete(pluginMarketplaceRevocation)
-      .where(
-        and(
-          eq(pluginMarketplaceRevocation.storeId, input.storeId),
-          eq(pluginMarketplaceRevocation.marketplaceOrigin, batch.marketplace)
-        )
-      );
-    await input.db
-      .update(pluginRelease)
-      .set({ marketplaceRevocationSeq: null })
-      .where(
-        and(
-          eq(pluginRelease.source, "marketplace"),
-          eq(pluginRelease.marketplaceOrigin, batch.marketplace)
-        )
-      );
-    await input.db
-      .delete(pluginMarketplaceUpdate)
-      .where(eq(pluginMarketplaceUpdate.storeId, input.storeId));
+    // A reset is one epoch transition: receipts, sequence guards, and queued
+    // updates must disappear together or a crash leaves a partial reset.
+    await input.db.batch([
+      input.db
+        .delete(pluginMarketplaceRevocation)
+        .where(
+          and(
+            eq(pluginMarketplaceRevocation.storeId, input.storeId),
+            eq(pluginMarketplaceRevocation.marketplaceOrigin, batch.marketplace)
+          )
+        ),
+      input.db
+        .update(pluginRelease)
+        .set({ marketplaceRevocationSeq: null })
+        .where(
+          and(
+            eq(pluginRelease.source, "marketplace"),
+            eq(pluginRelease.marketplaceOrigin, batch.marketplace)
+          )
+        ),
+      input.db
+        .delete(pluginMarketplaceUpdate)
+        .where(eq(pluginMarketplaceUpdate.storeId, input.storeId)),
+    ] as const);
   }
 
   let applied = 0;
   let ignored = 0;
+  let failed = 0;
   for (const event of batch.events) {
     const existing = await input.db
       .select({
@@ -135,17 +154,28 @@ export async function syncMarketplaceRevocations(input: {
         .onConflictDoNothing();
     }
 
-    const release = await kernel(input.env).applyMarketplaceRevocation({
-      marketplaceOrigin: batch.marketplace,
-      seq: event.seq,
-      remoteReleaseId: event.remote_release_id,
-      pluginId: event.plugin_id,
-      version: event.version,
-      action: event.action,
-      reasonCode: event.reason_code,
-      reason: event.reason,
-      effectiveAt: event.effective_at,
-    });
+    let release: unknown = null;
+    try {
+      release = await kernel(input.env).applyMarketplaceRevocation({
+        marketplaceOrigin: batch.marketplace,
+        seq: event.seq,
+        remoteReleaseId: event.remote_release_id,
+        pluginId: event.plugin_id,
+        version: event.version,
+        action: event.action,
+        reasonCode: event.reason_code,
+        reason: event.reason,
+        effectiveAt: event.effective_at,
+      });
+    } catch (error) {
+      if (!isPoisonRevocationError(error)) throw error;
+      failed += 1;
+      await input.db
+        .update(pluginMarketplaceRevocation)
+        .set({ status: "failed", appliedAt: new Date() })
+        .where(eq(pluginMarketplaceRevocation.id, receiptId));
+      continue;
+    }
     if (release) applied += 1;
     else ignored += 1;
     await input.db
@@ -162,7 +192,7 @@ export async function syncMarketplaceRevocations(input: {
     .set({
       revocationCursor: batch.next_cursor,
       lastSyncAt: new Date(),
-      lastError: null,
+      lastError: failed > 0 ? `${failed} revocation event(s) quarantined` : null,
     })
     .where(
       and(
@@ -174,5 +204,5 @@ export async function syncMarketplaceRevocations(input: {
       )
     );
 
-  return { applied, ignored, cursor: batch.next_cursor };
+  return { applied, ignored, failed, cursor: batch.next_cursor };
 }

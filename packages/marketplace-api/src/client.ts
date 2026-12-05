@@ -7,6 +7,7 @@ import {
   computePluginTrustHash,
   isEdgecartCompatible,
   parseMarketplaceCheckpointEnvelope,
+  parsePluginManifest,
   publisherKeyFingerprint,
   releaseSignaturePayload,
   sha256Hex,
@@ -706,7 +707,26 @@ export class MarketplaceApi {
         "Attestation fields do not match the release"
       );
     }
-    if (release.manifest.id !== release.plugin_id) {
+    let manifest: ReturnType<typeof parsePluginManifest>;
+    try {
+      // Parse before hashing: stableStringify recurses, so an untrusted deep
+      // manifest must hit the depth/node guard first.
+      manifest = parsePluginManifest(release.manifest);
+    } catch (error) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_manifest_invalid",
+        error instanceof Error ? error.message : "Release manifest is invalid"
+      );
+    }
+    if (manifest.version !== release.version) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_manifest_mismatch",
+        "Manifest version does not match the release version"
+      );
+    }
+    if (manifest.id !== release.plugin_id) {
       throw new MarketplaceApiError(
         0,
         "marketplace_manifest_mismatch",
@@ -714,7 +734,7 @@ export class MarketplaceApi {
       );
     }
     if (
-      !release.manifest.id.startsWith(`${release.publisher.namespace}.`)
+      !manifest.id.startsWith(`${release.publisher.namespace}.`)
     ) {
       throw new MarketplaceApiError(
         0,
@@ -723,8 +743,8 @@ export class MarketplaceApi {
       );
     }
     if (
-      release.manifest.publisher?.id !== undefined &&
-      release.manifest.publisher.id !== release.publisher.namespace
+      manifest.publisher?.id !== undefined &&
+      manifest.publisher.id !== release.publisher.namespace
     ) {
       throw new MarketplaceApiError(
         0,
@@ -733,8 +753,8 @@ export class MarketplaceApi {
       );
     }
     if (
-      release.manifest.publisher?.name !== undefined &&
-      release.manifest.publisher.name !== release.publisher.name
+      manifest.publisher?.name !== undefined &&
+      manifest.publisher.name !== release.publisher.name
     ) {
       throw new MarketplaceApiError(
         0,
@@ -744,7 +764,7 @@ export class MarketplaceApi {
     }
     if (
       options.edgecartVersion !== undefined &&
-      !isEdgecartCompatible(release.manifest, options.edgecartVersion)
+      !isEdgecartCompatible(manifest, options.edgecartVersion)
     ) {
       throw new MarketplaceApiError(
         0,
@@ -752,8 +772,8 @@ export class MarketplaceApi {
         `Release does not accept EdgeCart ${options.edgecartVersion}`
       );
     }
-    const manifestHash = await computePluginManifestHash(release.manifest);
-    const trustHash = await computePluginTrustHash(release.manifest);
+    const manifestHash = await computePluginManifestHash(manifest);
+    const trustHash = await computePluginTrustHash(manifest);
     if (
       manifestHash !== payload.manifest_hash ||
       trustHash !== payload.trust_hash

@@ -9,7 +9,18 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
-import type { MarketplaceAttestationEnvelope } from "@edgecart/marketplace-contract";
+
+// Storage shape for the marketplace attestation. The marketplace kernel parses
+// and verifies it before use; keeping the structural type here avoids a
+// commerce-core -> marketplace-contract dependency edge.
+export interface MarketplaceAttestationEnvelope {
+  kid: string;
+  payload: {
+    scan: { verdict: string };
+    [key: string]: unknown;
+  };
+  signature: string;
+}
 import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, MERCHANT_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type MerchantRuleStatus } from "@edgecart/contract";
 
 /**

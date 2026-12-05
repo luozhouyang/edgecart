@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import {
   disconnectMarketplaceConnection,
+  getMarketplaceConnectionDTO,
   marketplaceConnectionClient,
   pollMarketplaceConnection,
   startMarketplaceConnection,
@@ -365,6 +366,26 @@ describe("marketplace device flow", () => {
       await decryptMarketplaceToken(key, rows[0]!.accessTokenCipher!)
     ).toBe("new_access");
     expect(rows[0]?.refreshLockUntil).toBeNull();
+  });
+
+  test("flags a connection whose origin differs from the configured origin", async () => {
+    const db = createCommerceDatabase(env.DB);
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_origin_flag",
+      storeId: STORE_ID,
+      marketplaceOrigin: "https://old-marketplace.test",
+      status: "disconnected",
+      scopes: [],
+    });
+
+    const current = await getMarketplaceConnectionDTO(db, STORE_ID, ORIGIN);
+    expect(current?.resetRequired).toBe(true);
+    const same = await getMarketplaceConnectionDTO(
+      db,
+      STORE_ID,
+      "https://old-marketplace.test"
+    );
+    expect(same?.resetRequired).toBe(false);
   });
 
   test("returns a newer unexpired token while another isolate holds the lock", async () => {

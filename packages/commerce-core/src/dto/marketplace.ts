@@ -23,7 +23,8 @@ export type MarketplaceRevocationRow = InferSelectModel<
 >;
 
 export function toMarketplaceConnectionDTO(
-  row: MarketplaceConnectionRow
+  row: MarketplaceConnectionRow,
+  options: { resetRequired?: boolean } = {}
 ): MarketplaceConnectionDTO {
   return {
     id: row.id,
@@ -37,6 +38,7 @@ export function toMarketplaceConnectionDTO(
     lastSyncAt: row.lastSyncAt ? row.lastSyncAt.toISOString() : null,
     nextSyncAt: row.nextSyncAt ? row.nextSyncAt.toISOString() : null,
     lastError: row.lastError ?? null,
+    resetRequired: options.resetRequired ?? false,
     connectedBy: row.connectedBy ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -16,6 +16,8 @@ export interface MarketplaceConnectionDTO {
   lastSyncAt: string | null;
   nextSyncAt: string | null;
   lastError: string | null;
+  /** The configured origin differs from this connection's origin. */
+  resetRequired: boolean;
   connectedBy: string | null;
   createdAt: string;
   updatedAt: string;

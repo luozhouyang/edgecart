@@ -102,10 +102,17 @@ export async function getMarketplaceConnection(
 
 export async function getMarketplaceConnectionDTO(
   db: CommerceDatabase,
-  storeId: string
+  storeId: string,
+  configuredOrigin?: string
 ): Promise<MarketplaceConnectionDTO | null> {
   const row = await getMarketplaceConnection(db, storeId);
-  return row ? toMarketplaceConnectionDTO(row) : null;
+  return row
+    ? toMarketplaceConnectionDTO(row, {
+        resetRequired:
+          configuredOrigin !== undefined &&
+          row.marketplaceOrigin !== configuredOrigin,
+      })
+    : null;
 }
 
 async function hasMarketplaceReleases(

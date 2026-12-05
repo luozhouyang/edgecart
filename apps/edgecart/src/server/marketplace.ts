@@ -28,6 +28,7 @@ import { syncMarketplaceRevocations } from "./marketplace/revocations";
 import { marketplaceConnectionClient } from "./marketplace/connection";
 import { marketplaceConfig } from "./marketplace/config";
 import { marketplaceError } from "./marketplace/errors";
+import { resetMarketplaceOrigin } from "./marketplace/reset";
 
 const router = new Hono<HonoRuntimeContext>();
 
@@ -50,6 +51,10 @@ interface ConnectionPatchRequest {
   syncIntervalMinutes?: number;
 }
 
+interface ResetRequest {
+  confirm?: string;
+}
+
 function requiredString(value: string | undefined, field: string): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new CommerceError("invalid_data", `${field} is required`);
@@ -67,9 +72,21 @@ function stringArray(value: string[] | undefined, field: string): string[] {
 router.get("/marketplace/connection", async (c) => {
   const connection = await getMarketplaceConnectionDTO(
     c.get("db"),
-    c.get("storeId")!
+    c.get("storeId")!,
+    marketplaceConfig(c.env).origin
   );
   return c.json({ marketplaceConnection: connection });
+});
+
+router.post("/marketplace/reset", async (c) => {
+  const body = await readJsonLimited<ResetRequest>(c);
+  const result = await resetMarketplaceOrigin({
+    db: c.get("db"),
+    env: c.env,
+    storeId: c.get("storeId")!,
+    confirm: typeof body.confirm === "string" ? body.confirm : "",
+  });
+  return c.json({ marketplaceReset: result });
 });
 
 router.post("/marketplace/connect/start", async (c) => {

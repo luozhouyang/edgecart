@@ -322,3 +322,144 @@ describe("resolveStorefrontConfig", () => {
     ).rejects.toMatchObject({ type: "not_found" });
   });
 });
+
+describe("storefront host resolution", () => {
+  async function seedHostedStores(): Promise<{
+    db: ReturnType<typeof testDb>;
+    storeId: string;
+  }> {
+    const { db, storeId } = await seedStorefront();
+    await db
+      .update(store)
+      .set({ domain: "shop.example.com" })
+      .where(eq(store.id, storeId));
+    await db.insert(store).values({
+      id: "str_second",
+      name: "Second store",
+      handle: "second-store",
+      domain: "other.example.com",
+      status: "active",
+    });
+    return { db, storeId };
+  }
+
+  test("resolves the store whose domain matches the request host", async () => {
+    const { db, storeId } = await seedHostedStores();
+
+    const first = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "shop.example.com"
+    );
+    expect(first.store.id).toBe(storeId);
+
+    const second = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "other.example.com"
+    );
+    expect(second.store.id).toBe("str_second");
+  });
+
+  test("treats www hosts and bare domains as equivalent", async () => {
+    const { db, storeId } = await seedHostedStores();
+
+    const www = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "www.shop.example.com"
+    );
+    expect(www.store.id).toBe(storeId);
+
+    await db
+      .update(store)
+      .set({ domain: "www.example.org" })
+      .where(eq(store.id, storeId));
+    const bare = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "example.org"
+    );
+    expect(bare.store.id).toBe(storeId);
+  });
+
+  test("prefers an exact domain over its www variant", async () => {
+    const { db, storeId } = await seedStorefront();
+    await db
+      .update(store)
+      .set({ domain: "shop.example.com" })
+      .where(eq(store.id, storeId));
+    await db.insert(store).values({
+      id: "str_www",
+      name: "WWW store",
+      handle: "www-store",
+      domain: "www.shop.example.com",
+      status: "active",
+    });
+
+    const bare = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "shop.example.com"
+    );
+    expect(bare.store.id).toBe(storeId);
+
+    const www = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "www.shop.example.com"
+    );
+    expect(www.store.id).toBe("str_www");
+  });
+
+  test("normalizes case, ports and trailing dots in the host", async () => {
+    const { db, storeId } = await seedHostedStores();
+
+    const config = await resolveStorefrontConfig(
+      db,
+      undefined,
+      " SHOP.Example.COM.:8443 "
+    );
+    expect(config.store.id).toBe(storeId);
+  });
+
+  test("falls back to the only active store for an unmatched host", async () => {
+    const { db, storeId } = await seedStorefront();
+    await db
+      .update(store)
+      .set({ domain: "shop.example.com" })
+      .where(eq(store.id, storeId));
+
+    const config = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "unknown.example.net"
+    );
+    expect(config.store.id).toBe(storeId);
+  });
+
+  test("rejects an unmatched host when several stores are active", async () => {
+    const { db } = await seedHostedStores();
+
+    await expect(
+      resolveStorefrontConfig(db, undefined, "unknown.example.net")
+    ).rejects.toMatchObject({ type: "not_found" });
+  });
+
+  test("ignores inactive stores when resolving a host", async () => {
+    const { db, storeId } = await seedHostedStores();
+    await db
+      .update(store)
+      .set({ status: "inactive" })
+      .where(eq(store.id, "str_second"));
+
+    // Only one active store remains, so the unmatched host falls back to it
+    // even though an inactive store owns a different domain.
+    const config = await resolveStorefrontConfig(
+      db,
+      undefined,
+      "other.example.com"
+    );
+    expect(config.store.id).toBe(storeId);
+  });
+});

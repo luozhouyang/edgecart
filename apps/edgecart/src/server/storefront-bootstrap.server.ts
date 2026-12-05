@@ -38,6 +38,7 @@ export interface LoadStorefrontBootstrapInput {
   previewToken?: string | null;
   previewTokenSource?: "url" | "cookie" | "none";
   locale?: string | null;
+  host?: string | null;
   engineEnabled?: boolean;
   previewSecret?: string;
 }
@@ -64,9 +65,12 @@ function logPreviewTokenFailure(
   });
 }
 
-async function findStorefrontConfig(db: CommerceDatabase) {
+async function findStorefrontConfig(
+  db: CommerceDatabase,
+  host?: string | null
+) {
   try {
-    return await resolveStorefrontConfig(db);
+    return await resolveStorefrontConfig(db, undefined, host ?? undefined);
   } catch (error) {
     if (error instanceof CommerceError && error.type === "not_found") {
       throw new StorefrontNotConfiguredError();
@@ -254,7 +258,7 @@ export async function loadStorefrontBootstrap(
   const db = input.db ?? getDb();
   const cache = input.cache ?? themeCache(undefined);
   const engineEnabled = input.engineEnabled ?? themeEngineEnabled();
-  const config = await findStorefrontConfig(db);
+  const config = await findStorefrontConfig(db, input.host);
   const locale = resolveStorefrontLocale(config.supportedLocales, input.locale ?? null);
   const token = input.previewToken ?? null;
   const source = input.previewTokenSource ?? (token ? "url" : "none");

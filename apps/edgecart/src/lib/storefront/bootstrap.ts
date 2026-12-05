@@ -37,13 +37,18 @@ export interface StorefrontBootstrapResponseDeps {
     previewToken?: string;
     previewTokenSource: "url" | "cookie" | "none";
     locale: string | null;
+    host: string | null;
   }) => Promise<{
     bootstrap: StorefrontBootstrap;
     previewCookie: "set" | "clear" | null;
   }>;
   server: Pick<
     StartServerModule,
-    "getCookie" | "setCookie" | "deleteCookie" | "setResponseHeader"
+    | "getCookie"
+    | "setCookie"
+    | "deleteCookie"
+    | "getRequestHost"
+    | "setResponseHeader"
   >;
   isProduction: boolean;
 }
@@ -68,11 +73,13 @@ export async function buildStorefrontBootstrapResponse(
       ? "cookie"
       : "none";
   const locale = deps.server.getCookie(STOREFRONT_LOCALE_COOKIE) ?? null;
+  const host = deps.server.getRequestHost() ?? null;
 
   const result = await deps.loadStorefrontBootstrap({
     previewToken,
     previewTokenSource,
     locale,
+    host,
   });
 
   if (result.previewCookie === "set" && previewToken) {

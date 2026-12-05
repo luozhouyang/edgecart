@@ -62,14 +62,20 @@ async function readContextFromToken(
 export async function resolveStorefrontReadContext(
   db: CommerceDatabase,
   requestedLocale: string | null,
-  readContext?: string | null
+  readContext?: string | null,
+  host?: string | null
 ): Promise<StorefrontReadContext> {
   if (readContext) {
     const fromToken = await readContextFromToken(db, readContext);
     if (fromToken) return fromToken;
   }
 
-  const config = await resolveStorefrontConfig(db);
+  // Multi-store deployments resolve content for the same host as bootstrap.
+  const config = await resolveStorefrontConfig(
+    db,
+    undefined,
+    host ?? undefined
+  );
   if (!config.publishableKey) {
     throw new CommerceError(
       "not_found",
@@ -101,13 +107,19 @@ export async function resolveStorefrontReadContext(
 
 export async function loadIndexPageData(
   db: CommerceDatabase,
-  input: { locale: string | null; limit: number; readContext?: string }
+  input: {
+    locale: string | null;
+    limit: number;
+    readContext?: string;
+    host?: string | null;
+  }
 ): Promise<ThemeIndexPageData> {
   const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(
     db,
     input.locale,
-    input.readContext
+    input.readContext,
+    input.host
   );
   const [products, categories, collections] = await Promise.all([
     listStorefrontProducts(
@@ -151,13 +163,19 @@ export async function loadIndexPageData(
 
 export async function loadProductPageData(
   db: CommerceDatabase,
-  input: { locale: string | null; handle: string; readContext?: string }
+  input: {
+    locale: string | null;
+    handle: string;
+    readContext?: string;
+    host?: string | null;
+  }
 ): Promise<ThemeProductPageData | null> {
   const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(
     db,
     input.locale,
-    input.readContext
+    input.readContext,
+    input.host
   );
   const result = await listStorefrontProducts(
     read.db,
@@ -191,13 +209,15 @@ export async function loadTaxonomyPageData(
     kind: "collection" | "category";
     handle: string;
     readContext?: string;
+    host?: string | null;
   }
 ): Promise<ThemeTaxonomyPageData | null> {
   const startedAt = performance.now();
   const read = await resolveStorefrontReadContext(
     db,
     input.locale,
-    input.readContext
+    input.readContext,
+    input.host
   );
   let taxonomy:
     | { id: string; handle: string; title: string; description: string | null }

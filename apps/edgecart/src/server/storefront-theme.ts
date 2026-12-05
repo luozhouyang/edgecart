@@ -6,7 +6,7 @@ import { loadStorefrontBootstrap } from "@/server/storefront-bootstrap.server";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
   CommerceError,
-  findDeploymentStore,
+  findStoreByHost,
 } from "@edgecart/commerce";
 import { serveThemeAsset } from "@edgecart/theme-runtime";
 import { Hono } from "hono";
@@ -38,6 +38,7 @@ router.get("/storefront/theme", async (c) => {
         : cookieToken
           ? "cookie"
           : "none",
+      host: c.req.header("host") ?? null,
     });
     if (previewCookie === "clear") {
       deleteCookie(c, THEME_PREVIEW_COOKIE, { path: "/" });
@@ -55,7 +56,7 @@ router.get("/storefront/theme", async (c) => {
 /** Versioned assets are immutable, so they can be cached for a year. */
 router.get("/storefront/themes/:releaseId/assets/:*{.*}", async (c) => {
   const db = getDb();
-  const store = await findDeploymentStore(db, { activeOnly: true });
+  const store = await findStoreByHost(db, c.req.header("host"));
   if (!store) {
     throw new CommerceError("not_found", "Store not found");
   }

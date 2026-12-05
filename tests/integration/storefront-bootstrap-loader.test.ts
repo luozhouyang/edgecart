@@ -26,6 +26,7 @@ import {
 import type { ThemeManifest } from "../../packages/theme-sdk/src/index.ts";
 import {
   loadStorefrontBootstrap,
+  StorefrontNotConfiguredError,
   StorefrontPreviewError,
 } from "../../apps/edgecart/src/server/storefront-bootstrap.server.ts";
 import { verifyStorefrontReadToken } from "../../apps/edgecart/src/server/storefront-read-token.ts";
@@ -126,6 +127,56 @@ describe("loadStorefrontBootstrap", () => {
     );
     expect(claims.storeId).toBe(STORE_ID);
     expect(claims.storeName).toBe("Test store");
+  });
+
+  it("selects the storefront store by request host", async () => {
+    const { db } = await seedActiveTheme();
+    await db
+      .update(store)
+      .set({ domain: "shop.example.com" })
+      .where(eq(store.id, STORE_ID));
+    await db.insert(store).values({
+      id: "str_second",
+      name: "Second store",
+      handle: "second-store",
+      domain: "other.example.com",
+      status: "active",
+    });
+
+    const result = await loadStorefrontBootstrap({
+      db,
+      cache: memoryThemeCache(),
+      previewSecret: SECRET,
+      engineEnabled: true,
+      host: "other.example.com",
+    });
+    expect(result.bootstrap.config.store.id).toBe("str_second");
+    expect(result.bootstrap.theme.themeId).toBe("edgecart.baseline");
+  });
+
+  it("rejects an unknown host when several stores are active", async () => {
+    const { db } = await seedActiveTheme();
+    await db
+      .update(store)
+      .set({ domain: "shop.example.com" })
+      .where(eq(store.id, STORE_ID));
+    await db.insert(store).values({
+      id: "str_second",
+      name: "Second store",
+      handle: "second-store",
+      domain: "other.example.com",
+      status: "active",
+    });
+
+    await expect(
+      loadStorefrontBootstrap({
+        db,
+        cache: memoryThemeCache(),
+        previewSecret: SECRET,
+        engineEnabled: true,
+        host: "unknown.example.net",
+      })
+    ).rejects.toBeInstanceOf(StorefrontNotConfiguredError);
   });
 
   it("fills templates the installed theme does not declare from the baseline", async () => {

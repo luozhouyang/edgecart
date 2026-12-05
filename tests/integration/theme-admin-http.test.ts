@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import { themePreviewSecret } from "../../apps/edgecart/src/server/bindings.ts";
-import { auditLog } from "../../packages/commerce/src/index.ts";
+import { auditLog, store } from "../../packages/commerce/src/index.ts";
 import { verifyThemePreviewToken } from "../../packages/theme-runtime/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import {
@@ -394,6 +394,58 @@ describe("admin theme HTTP API", () => {
       `http://localhost/api/storefront/theme?themePreview=not-a-token`
     );
     expect(tampered.status).toBe(404);
+  });
+
+  test("builds an absolute preview URL from the store domain", async () => {
+    const { installation } = await uploadInstallAndConsent();
+    await testDb()
+      .update(store)
+      .set({ domain: "preview.example.com" })
+      .where(eq(store.id, storeId));
+
+    const preview = await request(
+      `/themes/${installation.id}/preview`,
+      { method: "POST" }
+    );
+    expect(preview.status).toBe(200);
+    const body = (await preview.json()) as { token: string; url: string };
+    expect(body.url).toBe(
+      `https://preview.example.com/?themePreview=${encodeURIComponent(
+        body.token
+      )}`
+    );
+  });
+
+  test("serves admin previews through an authenticated store-scoped route", async () => {
+    const uploaded = await upload(
+      themeZip({ preview: "assets/preview.png" }, undefined, {
+        "assets/preview.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      })
+    );
+    expect(uploaded.status).toBe(201);
+    const { release } = (await uploaded.json()) as {
+      release: UploadedRelease;
+    };
+    const base = `http://localhost/api/themes/${release.id}/assets/assets/preview.png`;
+
+    const anonymous = await app.request(`${base}?storeId=${storeId}`);
+    expect(anonymous.status).toBe(401);
+
+    const missingStore = await app.request(base, { headers: { cookie } });
+    expect(missingStore.status).toBe(400);
+
+    const member = await app.request(`${base}?storeId=${storeId}`, {
+      headers: { cookie },
+    });
+    expect(member.status).toBe(200);
+    expect(member.headers.get("content-type")).toBe("image/png");
+    expect(member.headers.get("cache-control")).toBe("private, max-age=300");
+
+    // A member of another store must not read this store's release assets.
+    const foreign = await app.request(`${base}?storeId=str_other`, {
+      headers: { cookie },
+    });
+    expect(foreign.status).toBe(404);
   });
 
   test("preview with mode=draft carries the draft flag", async () => {

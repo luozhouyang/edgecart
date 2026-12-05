@@ -10,7 +10,12 @@ import { rateLimit } from "@/server/middlewares/ratelimit";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, errorBody } from "@edgecart/commerce";
+import {
+    assertStoreMembership,
+    CommerceError,
+    errorBody,
+    getStoreById,
+} from "@edgecart/commerce";
 import { PLUGIN_STOREFRONT_SLOTS } from "@edgecart/plugin-blocks";
 import {
   readThemeZip,
@@ -32,6 +37,7 @@ import {
   publishThemeTemplates,
   requireInstallation,
   rollbackTheme,
+  serveThemeAsset,
   uninstallTheme,
   updateThemeSettings,
   upgradeTheme,
@@ -42,6 +48,19 @@ const router = new Hono<HonoRuntimeContext>();
 
 const MAX_THEME_PACKAGE_BYTES = 10 * 1024 * 1024;
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
+
+function storefrontBaseUrl(
+    env: Env | undefined,
+    domain: string | null | undefined
+): string {
+    const configured = env?.STOREFRONT_URL?.trim();
+    if (configured) return configured.replace(/\/+$/, "");
+    const normalized = domain
+        ?.trim()
+        .replace(/^https?:\/\//i, "")
+        .replace(/\/+$/, "");
+    return normalized ? `https://${normalized}` : "";
+}
 
 const KNOWN_SECTION_TYPES = Object.keys(baselineRegistry);
 /** The theme slot contract must match the plugin storefront contract. */
@@ -172,6 +191,60 @@ router.get(
             releases,
             installations,
             activeInstallationId: active?.installationId ?? null,
+        });
+    }
+);
+
+/**
+ * Serves release assets to signed-in store members, including releases that
+ * are uploaded but not yet installed (the admin shows their preview image).
+ * `<img>` requests cannot set `x-store-id`, so the store travels in `storeId`;
+ * membership is verified before any bytes are read.
+ */
+router.get(
+    "/themes/:releaseId/assets/:*{.*}",
+    requireSession,
+    async (c) => {
+        const queryStoreId = c.req.query("storeId")?.trim();
+        const storeId = queryStoreId || c.req.header("x-store-id")?.trim();
+        if (!storeId) {
+            throw new CommerceError(
+                "invalid_data",
+                "storeId is required"
+            );
+        }
+        const db = c.get("db");
+        const session = c.get("session")!;
+        await assertStoreMembership(db, session.user.id, storeId, "viewer");
+
+        const bucket = themeBucket(c.env);
+        if (!bucket) {
+            throw new CommerceError(
+                "not_allowed",
+                "Theme storage is not configured",
+                "themes_unavailable"
+            );
+        }
+
+        const asset = await serveThemeAsset(db, bucket, {
+            storeId,
+            releaseId: c.req.param("releaseId"),
+            path: c.req.param("*") ?? "",
+        });
+        if (!asset) {
+            throw new CommerceError("not_found", "Asset not found");
+        }
+
+        const body = new ArrayBuffer(asset.bytes.byteLength);
+        new Uint8Array(body).set(asset.bytes);
+
+        return new Response(body, {
+            headers: {
+                "Content-Type": asset.contentType,
+                "Cache-Control": "private, max-age=300",
+                ETag: asset.etag,
+                "X-Content-Type-Options": "nosniff",
+            },
         });
     }
 );
@@ -454,9 +527,11 @@ router.post(
                 exp: Date.now() + PREVIEW_TTL_MS,
             }
         );
+        const store = await getStoreById(c.get("db"), storeId);
+        const baseUrl = storefrontBaseUrl(c.env, store.domain);
         return c.json({
             token,
-            url: `/?themePreview=${encodeURIComponent(token)}`,
+            url: `${baseUrl}/?themePreview=${encodeURIComponent(token)}`,
         });
     }
 );

@@ -129,6 +129,33 @@ describe("storefront page data", () => {
     expect(data.title).toBe("Test store");
   });
 
+  it("resolves the request host when the read context is missing", async () => {
+    await seedStorefront();
+    const db = testDb();
+    await db.insert(store).values({
+      id: "str_second",
+      name: "Second store",
+      handle: "second-store",
+      domain: "other.example.com",
+      status: "active",
+    });
+    await db.insert(storeMember).values({
+      id: "stmem_second",
+      storeId: "str_second",
+      userId: "user_owner_second",
+      role: "owner",
+    });
+
+    const data = await loadIndexPageData(db, {
+      locale: null,
+      limit: 24,
+      readContext: "not-a-token",
+      host: "other.example.com",
+    });
+    expect(data.title).toBe("Second store");
+    expect(data.products).toEqual([]);
+  });
+
   it("loads a product by handle and returns null for missing products", async () => {
     const seeded = await seedStorefront();
     const data = await loadProductPageData(testDb(), {

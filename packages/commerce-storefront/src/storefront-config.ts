@@ -1,8 +1,10 @@
 import {
   and,
   asc,
+  count,
   desc,
   eq,
+  inArray,
   isNull,
   isNotNull,
   type SQL,
@@ -35,9 +37,27 @@ export type DeploymentStoreRow = typeof store.$inferSelect;
  *
  * `handle` remains supported for API clients that address a store directly.
  */
+export function normalizeStoreDomain(
+  host: string | null | undefined
+): string | null {
+  const value = host?.trim().toLowerCase();
+  if (!value) return null;
+  return (
+    value
+      .replace(/^[a-z][a-z\d+.-]*:\/\//, "")
+      .split("/")[0]
+      ?.replace(/:\d+$/, "")
+      .replace(/\.$/, "") || null
+  );
+}
+
 export async function findDeploymentStore(
   db: CommerceDatabase,
-  options: { activeOnly?: boolean; handle?: string } = {}
+  options: {
+    activeOnly?: boolean;
+    handle?: string;
+    domains?: readonly string[];
+  } = {}
 ): Promise<DeploymentStoreRow | null> {
   const conditions: SQL[] = [isNull(store.deletedAt)];
   if (options.activeOnly) {
@@ -47,6 +67,9 @@ export async function findDeploymentStore(
   const handle = options.handle?.trim().toLowerCase();
   if (handle) {
     conditions.push(eq(store.handle, handle));
+  }
+  if (options.domains && options.domains.length > 0) {
+    conditions.push(inArray(store.domain, [...options.domains]));
   }
 
   const [row] = await db
@@ -62,8 +85,44 @@ export async function findDeploymentStore(
 }
 
 /**
- * Bootstrap data for a storefront deployment. Resolves the store by handle
- * when one is given; otherwise it uses the deployment's oldest active store,
+ * Resolves the store for a storefront host. Custom domains win; a host that
+ * matches no domain falls back to the oldest active store only when the
+ * deployment has exactly one active store. Multi-store deployments must map
+ * each storefront host to `store.domain` instead of leaking an arbitrary
+ * store.
+ */
+export async function findStoreByHost(
+  db: CommerceDatabase,
+  host: string | null | undefined
+): Promise<DeploymentStoreRow | null> {
+  const domain = normalizeStoreDomain(host);
+  if (domain) {
+    // `www.example.com` and `example.com` address the same storefront. Try the
+    // exact domain first, then the other variant, so two stores that claim
+    // both literals cannot shadow each other by creation order.
+    const candidates = domain.startsWith("www.")
+      ? [domain, domain.slice(4)]
+      : [domain, `www.${domain}`];
+    for (const candidate of candidates) {
+      const byDomain = await findDeploymentStore(db, {
+        activeOnly: true,
+        domains: [candidate],
+      });
+      if (byDomain) return byDomain;
+    }
+  }
+
+  const [active] = await db
+    .select({ value: count() })
+    .from(store)
+    .where(and(isNull(store.deletedAt), eq(store.status, "active")));
+  if (Number(active?.value ?? 0) !== 1) return null;
+  return await findDeploymentStore(db, { activeOnly: true });
+}
+
+/**
+ * Bootstrap data for a storefront deployment. Resolves the store by handle or
+ * host when given; otherwise it uses the deployment's oldest active store,
  * which makes single-store installs work with no configuration.
  *
  * A store without a storefront-scoped publishable key yields
@@ -75,9 +134,14 @@ export async function findDeploymentStore(
  */
 export async function resolveStorefrontConfig(
   db: CommerceDatabase,
-  handle?: string
+  handle?: string,
+  host?: string
 ): Promise<StorefrontConfig> {
-  const row = await findDeploymentStore(db, { activeOnly: true, handle });
+  const row = handle
+    ? await findDeploymentStore(db, { activeOnly: true, handle })
+    : host
+      ? await findStoreByHost(db, host)
+      : await findDeploymentStore(db, { activeOnly: true });
 
   if (!row) {
     throw new CommerceError("not_found", "Store not found");

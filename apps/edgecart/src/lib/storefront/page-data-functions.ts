@@ -13,6 +13,20 @@ async function applyNoStore(): Promise<void> {
   setResponseHeader("Cache-Control", "no-store");
 }
 
+/**
+ * The signed read context normally carries the store, but a missing or
+ * invalid token must still resolve the storefront host rather than the
+ * deployment's oldest store.
+ */
+async function currentRequestHost(): Promise<string | null> {
+  try {
+    const { getRequestHost } = await import("@tanstack/react-start/server");
+    return getRequestHost() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const getIndexPageData = createServerFn({ method: "GET" })
   .validator(
     z.object({
@@ -27,7 +41,10 @@ export const getIndexPageData = createServerFn({ method: "GET" })
       import("@/server/storefront-page-data.server"),
       import("@/server/db"),
     ]);
-    return await loadIndexPageData(getDb(), data);
+    return await loadIndexPageData(getDb(), {
+      ...data,
+      host: await currentRequestHost(),
+    });
   });
 
 export const getProductPageData = createServerFn({ method: "GET" })
@@ -44,7 +61,10 @@ export const getProductPageData = createServerFn({ method: "GET" })
       import("@/server/storefront-page-data.server"),
       import("@/server/db"),
     ]);
-    return await loadProductPageData(getDb(), data);
+    return await loadProductPageData(getDb(), {
+      ...data,
+      host: await currentRequestHost(),
+    });
   });
 
 export const getTaxonomyPageData = createServerFn({ method: "GET" })
@@ -62,5 +82,8 @@ export const getTaxonomyPageData = createServerFn({ method: "GET" })
       import("@/server/storefront-page-data.server"),
       import("@/server/db"),
     ]);
-    return await loadTaxonomyPageData(getDb(), data);
+    return await loadTaxonomyPageData(getDb(), {
+      ...data,
+      host: await currentRequestHost(),
+    });
   });

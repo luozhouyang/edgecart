@@ -16,7 +16,11 @@ router.get("/storefront-config", async (c) => {
     const handle = c.req.query("handle") || undefined;
 
     try {
-        const config = await resolveStorefrontConfig(db, handle);
+        const config = await resolveStorefrontConfig(
+            db,
+            handle,
+            c.req.header("host") ?? undefined
+        );
         return c.json(config);
     } catch (error) {
         if (error instanceof CommerceError && error.type === "not_found") {

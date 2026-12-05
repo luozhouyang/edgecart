@@ -47,6 +47,7 @@ function serverDeps(
       getCookie,
       setCookie,
       deleteCookie,
+      getRequestHost: () => "shop.test",
       setResponseHeader,
     } as unknown as StorefrontBootstrapResponseDeps["server"],
     setCookie,
@@ -81,6 +82,7 @@ describe("buildStorefrontBootstrapResponse", () => {
       previewToken: "tok_url",
       previewTokenSource: "url",
       locale: null,
+      host: "shop.test",
     });
     expect(server.setCookie).toHaveBeenCalledWith(
       THEME_PREVIEW_COOKIE,
@@ -125,6 +127,7 @@ describe("buildStorefrontBootstrapResponse", () => {
       previewToken: "tok_cookie",
       previewTokenSource: "cookie",
       locale: "fr",
+      host: "shop.test",
     });
     expect(server.deleteCookie).toHaveBeenCalledWith(THEME_PREVIEW_COOKIE, {
       path: "/",
@@ -154,6 +157,7 @@ describe("buildStorefrontBootstrapResponse", () => {
       previewToken: "tok_cookie",
       previewTokenSource: "cookie",
       locale: null,
+      host: "shop.test",
     });
   });
 

@@ -123,6 +123,7 @@ function ThemesPage() {
                 {installations.map((installation) => (
                   <InstalledThemeCard
                     key={installation.id}
+                    storeId={currentStore.id}
                     installation={installation}
                     release={releasesById.get(installation.releaseId) ?? null}
                     active={activeInstallationId === installation.id}
@@ -165,13 +166,19 @@ function ThemesPage() {
   );
 }
 
-function themeAssetUrl(releaseId: string, assetPath: string): string {
+function themeAssetUrl(
+  storeId: string,
+  releaseId: string,
+  assetPath: string
+): string {
   const clean = assetPath.replace(/^\/+/, "");
   const encoded = clean
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  return `/api/storefront/themes/${encodeURIComponent(releaseId)}/assets/${encoded}`;
+  return `/api/themes/${encodeURIComponent(
+    releaseId
+  )}/assets/${encoded}?storeId=${encodeURIComponent(storeId)}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -255,10 +262,12 @@ function CapabilityList({
 }
 
 function InstalledThemeCard({
+  storeId,
   installation,
   release,
   active,
 }: {
+  storeId: string;
   installation: ThemeInstallation;
   release: ThemeRelease | null;
   active: boolean;
@@ -268,7 +277,7 @@ function InstalledThemeCard({
   const publisher = manifest?.publisher?.name ?? "Installed package";
   const previewUrl =
     release && manifest?.preview
-      ? themeAssetUrl(release.id, manifest.preview)
+      ? themeAssetUrl(storeId, release.id, manifest.preview)
       : null;
   const pending = installation.status === "pending_consent";
   const { previewTheme, isPreviewing } = usePreviewTheme();

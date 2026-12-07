@@ -45,7 +45,6 @@ function MarketplacePage() {
     update: MarketplaceUpdateDTO;
     preflight: MarketplaceReleasePreflight;
   } | null>(null);
-  const [resetConfirmation, setResetConfirmation] = useState("");
 
   if (!currentStore) {
     return (
@@ -134,49 +133,6 @@ function MarketplacePage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {connection?.resetRequired && (
-            <div className="space-y-3 rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-3 text-sm text-amber-900 dark:text-amber-200">
-              <p>
-                This store is connected to a different marketplace origin (
-                <span className="font-mono text-xs">
-                  {connection.marketplaceOrigin}
-                </span>
-                ). Resetting removes every marketplace release, installation,
-                receipt and update imported from that origin for the whole
-                instance. Plugins from the old marketplace will stop running.
-              </p>
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="marketplace-reset-confirm">
-                    Type reset-marketplace to confirm
-                  </Label>
-                  <Input
-                    id="marketplace-reset-confirm"
-                    value={resetConfirmation}
-                    onChange={(event) =>
-                      setResetConfirmation(event.target.value)
-                    }
-                    autoComplete="off"
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={
-                    marketplace.busy ||
-                    resetConfirmation !== "reset-marketplace"
-                  }
-                  onClick={async () => {
-                    const reset = await marketplace.reset(resetConfirmation);
-                    if (reset) setResetConfirmation("");
-                  }}
-                >
-                  Reset marketplace origin
-                </Button>
-              </div>
-            </div>
-          )}
-
           {needsReauth && (
             <p className="rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
               The marketplace authorization expired. Connect again to resume

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { toMarketplaceConnectionDTO } from "../../packages/commerce-core/src/dto/marketplace.ts";
 import type { MarketplaceConnectionRow } from "../../packages/commerce-core/src/dto/marketplace.ts";
 
-const NOW = new Date("2026-12-05T12:00:00.000Z");
+const NOW = new Date();
 
 function connection(
   overrides: Partial<MarketplaceConnectionRow> = {}
@@ -37,9 +37,7 @@ function connection(
 
 describe("marketplace connection staleness", () => {
   test("a recently revocation-synced active connection is not stale", () => {
-    expect(
-      toMarketplaceConnectionDTO(connection(), { now: NOW }).revocationStale
-    ).toBe(false);
+    expect(toMarketplaceConnectionDTO(connection()).revocationStale).toBe(false);
   });
 
   test("a recent update sync does not hide a stale revocation feed", () => {
@@ -47,16 +45,13 @@ describe("marketplace connection staleness", () => {
       lastSyncAt: new Date(NOW.getTime() - 60_000),
       lastRevocationSyncAt: new Date(NOW.getTime() - 46 * 60_000),
     });
-    expect(
-      toMarketplaceConnectionDTO(stale, { now: NOW }).revocationStale
-    ).toBe(true);
+    expect(toMarketplaceConnectionDTO(stale).revocationStale).toBe(true);
   });
 
   test("a new connection gets a grace period before it is stale", () => {
     expect(
       toMarketplaceConnectionDTO(
-        connection({ lastRevocationSyncAt: null, createdAt: NOW }),
-        { now: NOW }
+        connection({ lastRevocationSyncAt: null, createdAt: NOW })
       ).revocationStale
     ).toBe(false);
     expect(
@@ -64,8 +59,7 @@ describe("marketplace connection staleness", () => {
         connection({
           lastRevocationSyncAt: null,
           createdAt: new Date(NOW.getTime() - 60 * 60_000),
-        }),
-        { now: NOW }
+        })
       ).revocationStale
     ).toBe(true);
   });
@@ -76,8 +70,7 @@ describe("marketplace connection staleness", () => {
         connection({
           status: "reauth_required",
           lastRevocationSyncAt: new Date(NOW.getTime() - 60_000),
-        }),
-        { now: NOW }
+        })
       ).revocationStale
     ).toBe(true);
   });

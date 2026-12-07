@@ -22,7 +22,6 @@ import {
   type MarketplaceConnectionRow,
 } from "@edgecart/commerce";
 import {
-  pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
   pluginRelease,
   store,
@@ -101,17 +100,10 @@ export async function getMarketplaceConnection(
 
 export async function getMarketplaceConnectionDTO(
   db: CommerceDatabase,
-  storeId: string,
-  configuredOrigin?: string
+  storeId: string
 ): Promise<MarketplaceConnectionDTO | null> {
   const row = await getMarketplaceConnection(db, storeId);
-  return row
-    ? toMarketplaceConnectionDTO(row, {
-        resetRequired:
-          configuredOrigin !== undefined &&
-          row.marketplaceOrigin !== configuredOrigin,
-      })
-    : null;
+  return row ? toMarketplaceConnectionDTO(row) : null;
 }
 
 async function hasMarketplaceReleases(
@@ -165,7 +157,7 @@ export async function startMarketplaceConnection(input: {
   ) {
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reset this store's marketplace connection",
+      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reconnect this store's marketplace connection",
       "marketplace_origin_changed"
     );
   }
@@ -451,24 +443,13 @@ export async function pollMarketplaceConnection(input: {
     await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reset this store's marketplace connection",
+      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reconnect this store's marketplace connection",
       "marketplace_origin_changed"
     );
   }
   if (existing && originChanged) {
-    // Nothing was imported from the old origin, so its receipts and update
-    // rows are safe to discard and the new feed starts at cursor 0.
-    await input.db
-      .delete(pluginMarketplaceRevocation)
-      .where(
-        and(
-          eq(pluginMarketplaceRevocation.storeId, input.storeId),
-          eq(
-            pluginMarketplaceRevocation.marketplaceOrigin,
-            existing.marketplaceOrigin
-          )
-        )
-      );
+    // Nothing was imported from the old origin, so its update rows are safe to
+    // discard. Revocation receipts and cursors are historical data and stay.
     await input.db
       .delete(pluginMarketplaceUpdate)
       .where(eq(pluginMarketplaceUpdate.storeId, input.storeId));
@@ -477,7 +458,6 @@ export async function pollMarketplaceConnection(input: {
     marketplaceOrigin: config.origin,
     remoteConnectionId: tokens.connection.id,
     status: "active" as const,
-    ...(originChanged ? { revocationCursor: 0, revocationEpoch: 0 } : {}),
     scopes,
     accessTokenCipher: await encryptMarketplaceToken(
       config.tokenKey,

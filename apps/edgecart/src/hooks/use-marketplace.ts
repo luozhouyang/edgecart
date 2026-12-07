@@ -218,31 +218,6 @@ export function useMarketplace() {
     }
   }, [call]);
 
-  const reset = useCallback(
-    async (confirm: string) => {
-      setBusy(true);
-      setError(null);
-      try {
-        await call("/marketplace/reset", {
-          method: "POST",
-          body: { confirm },
-        });
-        setConnection(null);
-        setAttempt(null);
-        setCatalog([]);
-        setUpdates([]);
-        await loadConnection();
-        return true;
-      } catch (requestError) {
-        setError(adminErrorMessage(asAdminApiError(requestError)));
-        return false;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [call, loadConnection]
-  );
-
   const updateSettings = useCallback(
     async (input: { telemetryEnabled?: boolean; syncIntervalMinutes?: number }) => {
       const result = await call<{
@@ -367,7 +342,6 @@ export function useMarketplace() {
     pollConnect,
     cancelConnect,
     disconnect,
-    reset,
     updateSettings,
     preflight,
     install,

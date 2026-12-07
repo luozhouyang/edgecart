@@ -16,8 +16,6 @@ export interface MarketplaceConnectionDTO {
   lastSyncAt: string | null;
   nextSyncAt: string | null;
   lastError: string | null;
-  /** The configured origin differs from this connection's origin. */
-  resetRequired: boolean;
   /**
    * Revocation sync has not run recently enough to trust that installed
    * marketplace plugins are still allowed to run.

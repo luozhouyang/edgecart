@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  MARKETPLACE_SCOPES,
   compareSemver,
   computePluginManifestHash,
   computePluginTrustHash,
@@ -13,16 +14,12 @@ import {
   satisfiesSemverRange,
   sha256Hex,
   signMarketplaceReleaseAttestation,
-  signMarketplaceRevocationBatch,
   signReleasePayload,
   verifyMarketplaceReleaseAttestation,
-  verifyMarketplaceRevocationBatch,
   verifyReleaseSignature,
   type MarketplaceReleaseAttestation,
-  type MarketplaceRevocationBatch,
   parseMarketplaceReleaseAttestation,
   parseMarketplaceAttestationEnvelope,
-  parseMarketplaceRevocationBatch,
   verifyMarketplaceAttestationEnvelope,
 } from "../../packages/marketplace-contract/src/index.ts";
 import type { PluginManifestInput } from "../../packages/plugin-sdk/src/index.ts";
@@ -109,6 +106,17 @@ async function fixture() {
     publisherSignature,
   };
 }
+
+test("revocation helpers are removed but compatibility fields remain", async () => {
+  const contract = await import(
+    "../../packages/marketplace-contract/src/index.ts"
+  );
+  expect("parseMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("signMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("verifyMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("MARKETPLACE_REVOCATIONS_KIND" in contract).toBe(false);
+  expect(MARKETPLACE_SCOPES).toContain("revocations:read");
+});
 
 describe("marketplace SemVer compatibility", () => {
   test("supports the ranges publishers use for engines.edgecart", () => {
@@ -307,116 +315,5 @@ describe("marketplace attestation", () => {
     expect(
       await publisherKeyFingerprint(data.publisherKeys.publicKey)
     ).toBe(data.attestation.publisher.key_fingerprint);
-  });
-});
-
-describe("marketplace revocation batches", () => {
-  async function batch(): Promise<MarketplaceRevocationBatch> {
-    return {
-      v: 1,
-      kind: "edgecart.marketplace.revocations",
-      marketplace: "https://marketplace.edgecart.dev",
-      epoch: 0,
-      from_cursor: 0,
-      next_cursor: 1,
-      reset: false,
-      events: [
-        {
-          seq: 1,
-          event_id: "evt_1",
-          action: "yank",
-          plugin_id: "acme.loyalty",
-          version: "1.2.0",
-          remote_release_id: "mrel_1",
-          reason_code: "malware",
-          reason: "Removed by moderation",
-          effective_at: "2026-12-03T10:00:00.000Z",
-        },
-      ],
-      issued_at: "2026-12-03T10:00:01.000Z",
-      key_id: "mp_2026_12",
-    };
-  }
-
-  test("signs and verifies a batch", async () => {
-    const keys = await generateReleaseSigningKeyPair();
-    const value = await batch();
-    const signature = await signMarketplaceRevocationBatch(
-      keys.privateKey,
-      value
-    );
-    expect(
-      await verifyMarketplaceRevocationBatch(keys.publicKey, value, signature)
-    ).toBe(true);
-    expect(
-      await verifyMarketplaceRevocationBatch(
-        keys.publicKey,
-        { ...value, next_cursor: 2 },
-        signature
-      )
-    ).toBe(false);
-  });
-
-  test("requires a non-negative integer epoch", async () => {
-    const value = await batch();
-    const { epoch: _epoch, ...withoutEpoch } = value;
-    expect(() =>
-      parseMarketplaceRevocationBatch(withoutEpoch)
-    ).toThrow(/epoch/);
-    expect(() =>
-      parseMarketplaceRevocationBatch({ ...value, epoch: -1 })
-    ).toThrow(/epoch/);
-    expect(() =>
-      parseMarketplaceRevocationBatch({ ...value, epoch: 1.5 })
-    ).toThrow(/epoch/);
-    expect(parseMarketplaceRevocationBatch({ ...value, epoch: 2 }).epoch).toBe(2);
-  });
-
-  test("signs the epoch as part of the canonical batch", async () => {
-    const keys = await generateReleaseSigningKeyPair();
-    const value = { ...(await batch()), epoch: 2 };
-    const signature = await signMarketplaceRevocationBatch(
-      keys.privateKey,
-      value
-    );
-    expect(
-      await verifyMarketplaceRevocationBatch(
-        keys.publicKey,
-        { ...value, epoch: 1 },
-        signature
-      )
-    ).toBe(false);
-    expect(
-      await verifyMarketplaceRevocationBatch(keys.publicKey, value, signature)
-    ).toBe(true);
-  });
-
-  test("rejects unordered events and unknown fields", async () => {
-    const value = await batch();
-    const keys = await generateReleaseSigningKeyPair();
-    const signature = await signMarketplaceRevocationBatch(
-      keys.privateKey,
-      value
-    );
-    expect(
-      await verifyMarketplaceRevocationBatch(
-        keys.publicKey,
-        {
-          ...value,
-          events: [
-            { ...value.events[0], seq: 2 },
-            { ...value.events[0], seq: 1, event_id: "evt_2" },
-          ],
-          next_cursor: 2,
-        },
-        signature
-      )
-    ).toBe(false);
-    expect(() =>
-      parseMarketplaceRevocationBatch({
-        ...value,
-        extra: true,
-      })
-    ).toThrow();
   });
 });

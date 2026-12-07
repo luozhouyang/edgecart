@@ -7,14 +7,13 @@ primitives from `@edgecart/plugin-sdk`, and adds:
 
 - the marketplace release **attestation** (strict parser, canonical
   serialization, sign/verify);
-- signed **revocation batches**;
 - signed **transparency checkpoints** (hash chain head, not a Merkle proof);
 - the `/api/v1` marketplace wire DTOs (catalog, plugin detail, instance preflight, updates, tokens, key set);
 - SemVer range compatibility for `engines.edgecart`.
 
 ## Canonicalization
 
-Attestations and revocation batches are signed over `stableStringify(value)`:
+Attestations and transparency checkpoints are signed over `stableStringify(value)`:
 object keys are sorted recursively, arrays keep their order, `undefined` is
 never emitted, and timestamps are RFC 3339 UTC strings. The EdgeCart implementation pins the canonical form in its contract tests.
 When the marketplace repository consumes this package, both sides must run

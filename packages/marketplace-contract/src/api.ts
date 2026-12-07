@@ -4,7 +4,6 @@ import type {
   MarketplaceAttestationEnvelope,
   MarketplaceChannel,
 } from "./attestation";
-import type { MarketplaceRevocationBatch } from "./revocations";
 
 export const MARKETPLACE_API_VERSION = 1 as const;
 export const MARKETPLACE_CONTRACT_VERSION = "1.0.0" as const;
@@ -15,6 +14,7 @@ export const MARKETPLACE_SCOPES = [
   "catalog:read",
   "artifact:read",
   "updates:read",
+  // Deprecated: kept so old instances can still present their stored scope set.
   "revocations:read",
   "telemetry:write",
 ] as const;
@@ -275,6 +275,7 @@ export interface MarketplaceUpdatesRequest {
 export interface MarketplaceUpdatesResponse {
   contract_version: string;
   checked_at: string;
+  /** Deprecated compatibility field; always 0 after the revocation feed removal. */
   revocations_seq: number;
   results: MarketplaceUpdateResult[];
 }
@@ -343,10 +344,4 @@ export interface MarketplaceKeySet {
     not_before: string | null;
     not_after: string | null;
   }>;
-}
-
-/** Wire payload for `/api/v1/instance/revocations`. */
-export interface MarketplaceRevocationsResponse {
-  batch: MarketplaceRevocationBatch;
-  signature: string;
 }

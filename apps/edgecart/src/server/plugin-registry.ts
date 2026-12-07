@@ -6,11 +6,9 @@ import {
     createPluginPublisherKey,
     listPluginPublishers,
     listRegistryReleases,
-    reinstatePluginRelease,
     rejectPluginRelease,
     revokePluginPublisherKey,
     suspendPluginPublisher,
-    yankPluginRelease,
 } from "@edgecart/plugin-registry";
 import type { PluginInstallationRpc } from "@edgecart/plugin-runtime";
 import { requireSession } from "@/server/middlewares/session";
@@ -24,10 +22,10 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 
 /**
- * Registry administration (publishers, review, yank/reinstate) is
- * platform-level and gated by `PLATFORM_ADMIN_EMAILS`. Store-scoped actions
- * (install, upgrade, settings, usage) stay with the store's own admin, matching
- * the `/plugins` routes; the platform allow-list is not a second store role.
+ * Registry administration (publishers, review) is a separate platform-admin
+ * surface gated by `PLATFORM_ADMIN_EMAILS`. Store-scoped actions (install,
+ * upgrade, settings, usage) stay with the store's own admin, matching the
+ * `/plugins` routes; the platform allow-list is not a second store role.
  */
 
 const router = new Hono<HonoRuntimeContext>();
@@ -395,32 +393,6 @@ router.post(
             }
         );
         return c.json(decision);
-    }
-);
-
-router.post(
-    "/plugin-registry/releases/:id/yank",
-    requireSession,
-    requirePlatformAdmin,
-    async (c) => {
-        const release = await yankPluginRelease(
-            c.get("db"),
-            c.req.param("id")
-        );
-        return c.json({ release });
-    }
-);
-
-router.post(
-    "/plugin-registry/releases/:id/reinstate",
-    requireSession,
-    requirePlatformAdmin,
-    async (c) => {
-        const release = await reinstatePluginRelease(
-            c.get("db"),
-            c.req.param("id")
-        );
-        return c.json({ release });
     }
 );
 

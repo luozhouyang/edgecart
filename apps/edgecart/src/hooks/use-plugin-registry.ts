@@ -167,18 +167,6 @@ export function usePluginRegistryActions() {
           { method: "POST", body: note ? { note } : {} }
         );
       },
-      yankRelease(releaseId: string) {
-        return requireRequest()<{ release: PluginReleaseDTO }>(
-          `/plugin-registry/releases/${releaseId}/yank`,
-          { method: "POST", body: {} }
-        );
-      },
-      reinstateRelease(releaseId: string) {
-        return requireRequest()<{ release: PluginReleaseDTO }>(
-          `/plugin-registry/releases/${releaseId}/reinstate`,
-          { method: "POST", body: {} }
-        );
-      },
       upgradeInstall(installId: string, input: UpgradeInstallInput) {
         return requireRequest()<{ pluginInstallation: PluginInstallationDTO }>(
           `/plugin-registry/installs/${installId}/upgrade`,

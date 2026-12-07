@@ -89,3 +89,10 @@ describe("release signatures", () => {
     ).resolves.toBe(false);
   });
 });
+
+test("plugin registry no longer exports local yank or reinstate", async () => {
+  const registry = await import("../../packages/plugin-registry/src/index.ts");
+  expect("yankPluginRelease" in registry).toBe(false);
+  expect("reinstatePluginRelease" in registry).toBe(false);
+  expect("assertPluginReinstateCapacity" in registry).toBe(false);
+});

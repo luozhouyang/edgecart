@@ -69,8 +69,8 @@ function PluginRegistryPage() {
       <div>
         <h1 className="text-2xl font-bold">Plugin registry</h1>
         <p className="text-sm text-muted-foreground">
-          Publishers, release review, the yank kill switch, and monthly
-          invocation usage for {currentStore.name}.
+          Publishers, release review, and monthly invocation usage for{" "}
+          {currentStore.name}.
         </p>
         <a
           href="/admin/plugins"
@@ -488,31 +488,6 @@ function ReleaseRow({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        {release.yankedAt ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              run(() => actions.reinstateRelease(release.id))
-            }
-          >
-            Reinstate
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={busy}
-            onClick={() => run(() => actions.yankRelease(release.id))}
-          >
-            Yank release
-          </Button>
-        )}
-      </div>
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {adminErrorMessage(error)}
@@ -542,8 +517,7 @@ function ReleaseSection() {
         <CardTitle>Release review</CardTitle>
         <CardDescription>
           Publisher releases enter as pending. Only approved, non-yanked
-          releases are installable; yanking stops existing installations
-          immediately.
+          releases are installable. Historical yanked releases remain blocked.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

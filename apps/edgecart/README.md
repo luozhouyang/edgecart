@@ -744,6 +744,89 @@ Marketplace:
   `kid -> base64 SPKI`), `EDGECART_VERSION`, and the
   `MARKETPLACE_TOKEN_KEY` secret on both the app and outbox workers.
 
+#### Manual marketplace-origin cleanup
+
+Changing `MARKETPLACE_ORIGIN` after a store imported releases from the previous
+marketplace is refused with `marketplace_origin_changed`; there is no in-app
+reset. Uninstalling a plugin only deletes its `plugin_installation` row, so old
+`plugin_release` rows keep the origin change blocked. Recover with the manual
+cleanup below.
+
+> **Back up D1 first.** These statements permanently delete marketplace
+> installation state and history, and plugins imported from the old marketplace
+> stop running once their release rows are removed.
+
+Use the previous configured origin as the stored value; find it with:
+
+```sql
+SELECT DISTINCT marketplace_origin
+FROM plugin_release
+WHERE source = 'marketplace';
+```
+
+Replace `https://old-marketplace.example` below with that value and
+`<store-id>` with the affected store id. The release, installation and receipt
+deletes cover the whole instance; repeat the update and connection steps for
+each store connected to the old origin.
+
+1. Delete old-origin installations (their plugin state and consents cascade):
+
+   ```sql
+   DELETE FROM plugin_installation
+   WHERE release_id IN (
+     SELECT id FROM plugin_release
+     WHERE source = 'marketplace'
+       AND marketplace_origin = 'https://old-marketplace.example'
+   );
+   ```
+
+2. Delete leftover consents for the old-origin releases. `plugin_consent.release_id`
+   is `ON DELETE RESTRICT`, and an upgraded installation can still reference a
+   consent for its previous release even though the installation now points at
+   a new one:
+
+   ```sql
+   DELETE FROM plugin_consent
+   WHERE release_id IN (
+     SELECT id FROM plugin_release
+     WHERE source = 'marketplace'
+       AND marketplace_origin = 'https://old-marketplace.example'
+   );
+   ```
+
+3. Delete the old-origin release rows:
+
+   ```sql
+   DELETE FROM plugin_release
+   WHERE source = 'marketplace'
+     AND marketplace_origin = 'https://old-marketplace.example';
+   ```
+
+4. Delete the old-origin revocation receipts:
+
+   ```sql
+   DELETE FROM plugin_marketplace_revocation
+   WHERE marketplace_origin = 'https://old-marketplace.example';
+   ```
+
+5. Delete this store's pending marketplace update rows:
+
+   ```sql
+   DELETE FROM plugin_marketplace_update
+   WHERE store_id = '<store-id>';
+   ```
+
+6. Delete the old connection row, or disconnect it and reconnect from
+   `/admin/marketplace` so the connection records the new origin:
+
+   ```sql
+   DELETE FROM store_marketplace_connection
+   WHERE store_id = '<store-id>';
+   ```
+
+Bundle objects for the deleted releases remain in R2 as immutable orphans and
+can be garbage-collected separately.
+
 Storefront routes (publishable key required):
 
 - `GET /api/store/plugins/ui?slot=…` returns manifest-declared blocks for

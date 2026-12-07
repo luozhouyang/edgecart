@@ -37,6 +37,8 @@ const DEFAULT_SCOPES = [
   "updates:read",
   "telemetry:write",
 ] as const;
+const MARKETPLACE_ORIGIN_CHANGED_MESSAGE =
+  "MARKETPLACE_ORIGIN changed after releases were imported; follow the manual marketplace-origin cleanup in apps/edgecart/README.md, then reconnect this store";
 const ACCESS_REFRESH_WINDOW_MS = 60_000;
 // Keep the lock well above the marketplace request timeout (30s). Otherwise a
 // timed-out refresh can release the lock while the marketplace has already
@@ -157,7 +159,7 @@ export async function startMarketplaceConnection(input: {
   ) {
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reconnect this store's marketplace connection",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
       "marketplace_origin_changed"
     );
   }
@@ -443,7 +445,7 @@ export async function pollMarketplaceConnection(input: {
     await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed after releases were imported; uninstall and reconnect this store's marketplace connection",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
       "marketplace_origin_changed"
     );
   }

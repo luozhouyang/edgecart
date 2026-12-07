@@ -18,6 +18,8 @@ import {
   store,
 } from "../../packages/commerce-core/src/index.ts";
 import {
+  pluginMarketplaceRevocation,
+  pluginMarketplaceUpdate,
   pluginRelease,
   storeMarketplaceConnection,
 } from "../../packages/commerce-core/src/schemas/index.ts";
@@ -460,6 +462,113 @@ describe("marketplace device flow", () => {
         expect(rows[0]?.refreshTokenCipher).toBeNull();
       }
     );
+  });
+
+  test("keeps revocation history when switching an origin with no imported releases", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const oldOrigin = "https://old-marketplace.test";
+    await db.insert(storeMarketplaceConnection).values({
+      id: "mpconn_old_origin",
+      storeId: STORE_ID,
+      marketplaceOrigin: oldOrigin,
+      status: "disconnected",
+      scopes: [],
+      revocationCursor: 7,
+      revocationEpoch: 3,
+    });
+    await db.insert(pluginMarketplaceUpdate).values({
+      id: "mpupd_old",
+      storeId: STORE_ID,
+      pluginId: "old.plugin",
+      currentVersion: "0.9.0",
+    });
+    await db.insert(pluginMarketplaceRevocation).values({
+      id: "mprev_old",
+      storeId: STORE_ID,
+      marketplaceOrigin: oldOrigin,
+      seq: 1,
+      remoteReleaseId: "mrel_old",
+      pluginId: "old.plugin",
+      version: "0.9.0",
+      action: "revoke",
+    });
+
+    await withFetch(
+      (url) => {
+        if (url.endsWith("/oauth/device_authorization")) {
+          return json({
+            device_code: "dev_code_origin",
+            user_code: "IJKL-9012",
+            verification_uri: `${ORIGIN}/activate`,
+            expires_in: 900,
+            interval: 5,
+          });
+        }
+        if (url.endsWith("/oauth/token")) {
+          return json({
+            access_token: "new_access",
+            token_type: "Bearer",
+            expires_in: 2700,
+            refresh_token: "new_refresh",
+            refresh_expires_in: 5_184_000,
+            scope: "catalog:read",
+            connection: {
+              id: "mpconn_remote",
+              marketplace_origin: ORIGIN,
+              instance_origin: "https://shop.test",
+              store_id: STORE_ID,
+              store_label: "Marketplace store",
+              status: "active",
+              scopes: ["catalog:read"],
+            },
+            marketplace: {
+              name: "EdgeCart Marketplace",
+              origin: ORIGIN,
+              contract_version: "1.0.0",
+            },
+          });
+        }
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        const started = await startMarketplaceConnection({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        expect(started.userCode).toBe("IJKL-9012");
+        const polled = await pollMarketplaceConnection({
+          db,
+          env: testEnv(),
+          storeId: STORE_ID,
+        });
+        expect(polled.status).toBe("connected");
+      }
+    );
+
+    const updates = await db
+      .select()
+      .from(pluginMarketplaceUpdate)
+      .where(eq(pluginMarketplaceUpdate.storeId, STORE_ID));
+    expect(updates).toHaveLength(0);
+
+    const receipts = await db
+      .select()
+      .from(pluginMarketplaceRevocation)
+      .where(eq(pluginMarketplaceRevocation.storeId, STORE_ID));
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.marketplaceOrigin).toBe(oldOrigin);
+
+    const connections = await db
+      .select()
+      .from(storeMarketplaceConnection)
+      .where(eq(storeMarketplaceConnection.storeId, STORE_ID));
+    expect(connections[0]).toMatchObject({
+      marketplaceOrigin: ORIGIN,
+      status: "active",
+      revocationCursor: 7,
+      revocationEpoch: 3,
+    });
   });
 
   test("refuses to move an existing connection to a new origin", async () => {

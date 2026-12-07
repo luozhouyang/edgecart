@@ -473,7 +473,6 @@ export async function importMarketplaceRelease(input: {
           publisherId: null,
           reviewStatus: "approved",
           publishedAt,
-          yankedAt: null,
           marketplaceOrigin: data.marketplaceOrigin,
           marketplaceReleaseId: data.remoteReleaseId,
           marketplaceListingId: data.listingId,
@@ -483,10 +482,6 @@ export async function importMarketplaceRelease(input: {
           marketplaceAttestationKid: data.attestation.kid,
           marketplaceAttestationSignature: data.attestation.signature,
           marketplacePublishedAt: publishedAt,
-          marketplaceRevokedAt: null,
-          marketplaceRevocationSeq: null,
-          yankSource: null,
-          yankReason: null,
         })
         .returning(),
       input.db.insert(pluginReview).values({

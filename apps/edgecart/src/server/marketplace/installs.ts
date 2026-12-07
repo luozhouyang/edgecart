@@ -28,7 +28,6 @@ import { marketplaceConnectionClient } from "./connection";
 import { marketplaceConfig } from "./config";
 import { marketplaceError } from "./errors";
 
-
 type MarketplaceKernel = NonNullable<Env["PLUGIN_KERNEL"]>;
 
 function kernel(env: Env): MarketplaceKernel {
@@ -205,8 +204,11 @@ const REVOKE_ACTIONS = new Set([
 
 /**
  * A historical receipt may predate the local release import. Re-check the
- * latest receipt before importing/upgrading so a revoked release cannot be
- * installed later.
+ * latest receipt across every revocation epoch before importing/upgrading so a
+ * revoked release cannot be installed later. The connection row is
+ * deliberately not consulted: its epoch belongs to the old origin lineage and
+ * can be reset, recreated, or deleted after an origin change while the receipt
+ * still applies.
  */
 async function assertReleaseNotRevoked(input: {
   db: CommerceDatabase;
@@ -215,20 +217,6 @@ async function assertReleaseNotRevoked(input: {
   pluginId: string;
   version: string;
 }): Promise<void> {
-  const connections = await input.db
-    .select({ revocationEpoch: storeMarketplaceConnection.revocationEpoch })
-    .from(storeMarketplaceConnection)
-    .where(
-      and(
-        eq(storeMarketplaceConnection.storeId, input.storeId),
-        eq(
-          storeMarketplaceConnection.marketplaceOrigin,
-          input.marketplaceOrigin
-        )
-      )
-    )
-    .limit(1);
-  const epoch = connections[0]?.revocationEpoch ?? 0;
   const rows = await input.db
     .select({ action: pluginMarketplaceRevocation.action })
     .from(pluginMarketplaceRevocation)
@@ -239,12 +227,14 @@ async function assertReleaseNotRevoked(input: {
           pluginMarketplaceRevocation.marketplaceOrigin,
           input.marketplaceOrigin
         ),
-        eq(pluginMarketplaceRevocation.epoch, epoch),
         eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
         eq(pluginMarketplaceRevocation.version, input.version)
       )
     )
-    .orderBy(desc(pluginMarketplaceRevocation.seq))
+    .orderBy(
+      desc(pluginMarketplaceRevocation.epoch),
+      desc(pluginMarketplaceRevocation.seq)
+    )
     .limit(1);
   if (rows[0] && REVOKE_ACTIONS.has(rows[0].action)) {
     throw new CommerceError(

@@ -89,7 +89,7 @@ export const storeMarketplaceConnection = sqliteTable(
     refreshLockUntil: integer("refresh_lock_until", { mode: "timestamp_ms" }),
     /** @deprecated Historical revocation cursor; no longer written. */
     revocationCursor: integer("revocation_cursor").default(0).notNull(),
-    /** @deprecated Historical revocation cursor; no longer written. */
+    /** @deprecated Historical revocation epoch; no longer written. */
     revocationEpoch: integer("revocation_epoch").default(0).notNull(),
     telemetryEnabled: integer("telemetry_enabled", { mode: "boolean" })
       .default(false)
@@ -252,7 +252,7 @@ export const pluginMarketplaceRevocation = sqliteTable(
       table.storeId,
       table.status
     ),
-    // Receipt lookups filter one release/epoch and take the latest sequence.
+    // Receipt fences take the latest epoch/sequence for one release.
     index("ix_plugin_marketplace_revocation_lookup").on(
       table.storeId,
       table.marketplaceOrigin,

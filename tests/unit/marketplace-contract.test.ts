@@ -21,6 +21,8 @@ import {
   parseMarketplaceReleaseAttestation,
   parseMarketplaceAttestationEnvelope,
   verifyMarketplaceAttestationEnvelope,
+  type MarketplaceReleaseStatus,
+  type MarketplaceUpdatesResponse,
 } from "../../packages/marketplace-contract/src/index.ts";
 import type { PluginManifestInput } from "../../packages/plugin-sdk/src/index.ts";
 
@@ -116,6 +118,21 @@ test("revocation helpers are removed but compatibility fields remain", async () 
   expect("verifyMarketplaceRevocationBatch" in contract).toBe(false);
   expect("MARKETPLACE_REVOCATIONS_KIND" in contract).toBe(false);
   expect(MARKETPLACE_SCOPES).toContain("revocations:read");
+
+  // The update response keeps the deprecated sequence field for wire
+  // compatibility; old instances still send and read it.
+  const updates: MarketplaceUpdatesResponse = {
+    contract_version: "1.0.0",
+    checked_at: "2026-12-05T00:00:00.000Z",
+    revocations_seq: 0,
+    results: [],
+  };
+  expect(updates.revocations_seq).toBe(0);
+
+  // Historical release statuses stay in the wire union even though the
+  // revocation feed and local yank controls are gone.
+  const historical: MarketplaceReleaseStatus[] = ["yanked", "taken_down"];
+  expect(historical).toEqual(["yanked", "taken_down"]);
 });
 
 describe("marketplace SemVer compatibility", () => {

@@ -98,6 +98,7 @@ async function seedRevocationReceipt(input: {
   id: string;
   pluginId: string;
   version: string;
+  epoch?: number;
   seq: number;
   action: string;
 }): Promise<void> {
@@ -105,13 +106,106 @@ async function seedRevocationReceipt(input: {
     id: input.id,
     storeId: STORE_ID,
     marketplaceOrigin: ORIGIN,
-    epoch: 0,
+    epoch: input.epoch ?? 0,
     seq: input.seq,
     remoteReleaseId: "mrel_1",
     pluginId: input.pluginId,
     version: input.version,
     action: input.action,
     status: "applied",
+  });
+}
+
+/** A kernel that records the marketplace import/install/upgrade sequence. */
+function successfulKernel(fixture: MarketplaceReleaseFixture) {
+  const calls: string[] = [];
+  const installation = (releaseId: string) => ({
+    id: "plinst_marketplace",
+    storeId: STORE_ID,
+    releaseId,
+    pluginId: fixture.metadata.plugin_id,
+    version: fixture.metadata.version,
+    status: "active",
+    channel: "stable",
+    grantedCapabilities: fixture.metadata.manifest.capabilities,
+    trustHash: fixture.metadata.trust_hash,
+    settings: {},
+    installedBy: null,
+    lastError: null,
+    disabledAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  return {
+    calls,
+    async importMarketplaceRelease() {
+      calls.push("import");
+      return {
+        id: "plrel_imported",
+        source: "marketplace",
+        pluginId: fixture.metadata.plugin_id,
+        version: fixture.metadata.version,
+      };
+    },
+    async install() {
+      calls.push("install");
+      return installation("plrel_imported");
+    },
+    async upgradeInstall() {
+      calls.push("upgrade");
+      return installation("plrel_imported");
+    },
+  };
+}
+
+/** Seeds a 0.9.0 installation and a 1.0.0 marketplace update target. */
+async function seedUpdateScenario(input: {
+  db: ReturnType<typeof createCommerceDatabase>;
+  fixture: MarketplaceReleaseFixture;
+}): Promise<void> {
+  const currentFixture = await buildMarketplaceRelease({
+    origin: ORIGIN,
+    kid: KID,
+    version: "0.9.0",
+    remoteReleaseId: "mrel_current",
+  });
+  await input.db.insert(pluginRelease).values({
+    id: "plrel_current",
+    pluginId: input.fixture.metadata.plugin_id,
+    version: "0.9.0",
+    manifest: currentFixture.metadata.manifest,
+    trustHash: currentFixture.metadata.trust_hash,
+    manifestHash: currentFixture.metadata.manifest_hash,
+    source: "marketplace",
+    bundleKey: "marketplace/0.9.0/bundle.js",
+    bundleHash: currentFixture.metadata.bundle_hash,
+    marketplaceOrigin: ORIGIN,
+    marketplaceReleaseId: "mrel_current",
+    marketplacePublisherId: input.fixture.metadata.publisher.id,
+    marketplacePublisherNamespace:
+      input.fixture.metadata.publisher.namespace,
+    publishedAt: new Date(currentFixture.metadata.published_at),
+  });
+  await input.db.insert(pluginInstallation).values({
+    id: "plinst_current",
+    storeId: STORE_ID,
+    releaseId: "plrel_current",
+    pluginId: input.fixture.metadata.plugin_id,
+    version: "0.9.0",
+    status: "active",
+    grantedCapabilities: currentFixture.metadata.manifest.capabilities,
+    trustHash: currentFixture.metadata.trust_hash,
+    settings: {},
+  });
+  await input.db.insert(pluginMarketplaceUpdate).values({
+    id: "mpupd_revoked_target",
+    storeId: STORE_ID,
+    pluginId: input.fixture.metadata.plugin_id,
+    installationId: "plinst_current",
+    currentReleaseId: "plrel_current",
+    currentVersion: "0.9.0",
+    availableReleaseId: "mrel_1",
+    availableVersion: input.fixture.metadata.version,
   });
 }
 
@@ -235,49 +329,7 @@ describe("marketplace install flow", () => {
       kid: KID,
       version: "1.0.0",
     });
-    const currentFixture = await buildMarketplaceRelease({
-      origin: ORIGIN,
-      kid: KID,
-      version: "0.9.0",
-      remoteReleaseId: "mrel_current",
-    });
-    await db.insert(pluginRelease).values({
-      id: "plrel_current",
-      pluginId: fixture.metadata.plugin_id,
-      version: "0.9.0",
-      manifest: currentFixture.metadata.manifest,
-      trustHash: currentFixture.metadata.trust_hash,
-      manifestHash: currentFixture.metadata.manifest_hash,
-      source: "marketplace",
-      bundleKey: "marketplace/0.9.0/bundle.js",
-      bundleHash: currentFixture.metadata.bundle_hash,
-      marketplaceOrigin: ORIGIN,
-      marketplaceReleaseId: "mrel_current",
-      marketplacePublisherId: fixture.metadata.publisher.id,
-      marketplacePublisherNamespace: fixture.metadata.publisher.namespace,
-      publishedAt: new Date(currentFixture.metadata.published_at),
-    });
-    await db.insert(pluginInstallation).values({
-      id: "plinst_current",
-      storeId: STORE_ID,
-      releaseId: "plrel_current",
-      pluginId: fixture.metadata.plugin_id,
-      version: "0.9.0",
-      status: "active",
-      grantedCapabilities: currentFixture.metadata.manifest.capabilities,
-      trustHash: currentFixture.metadata.trust_hash,
-      settings: {},
-    });
-    await db.insert(pluginMarketplaceUpdate).values({
-      id: "mpupd_revoked_target",
-      storeId: STORE_ID,
-      pluginId: fixture.metadata.plugin_id,
-      installationId: "plinst_current",
-      currentReleaseId: "plrel_current",
-      currentVersion: "0.9.0",
-      availableReleaseId: "mrel_1",
-      availableVersion: fixture.metadata.version,
-    });
+    await seedUpdateScenario({ db, fixture });
     await seedRevocationReceipt({
       db,
       id: "mprev_upgrade_fence",
@@ -285,6 +337,180 @@ describe("marketplace install flow", () => {
       version: fixture.metadata.version,
       seq: 2,
       action: "takedown",
+    });
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      await expect(
+        applyMarketplaceUpdate({
+          db,
+          env: testEnv(forbiddenKernel(), fixture.marketplaceKeys.publicKey),
+          storeId: STORE_ID,
+          pluginId: fixture.metadata.plugin_id,
+          trustHash: fixture.metadata.trust_hash,
+          grantedCapabilities: fixture.metadata.manifest.capabilities,
+        })
+      ).rejects.toMatchObject({
+        type: "conflict",
+        code: "marketplace_release_revoked",
+      });
+    });
+  });
+
+  test("allows an install when a newer epoch reinstates the release", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    // The connection still reports epoch 0; the receipts live in later epochs
+    // that a reset or recreated connection would no longer point at.
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_install_old_yank",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 2,
+      seq: 4,
+      action: "yank",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_install_new_reinstate",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 3,
+      seq: 1,
+      action: "reinstate",
+    });
+    const kernel = successfulKernel(fixture);
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      const result = await installMarketplaceRelease({
+        db,
+        env: testEnv(kernel, fixture.marketplaceKeys.publicKey),
+        storeId: STORE_ID,
+        remoteReleaseId: "mrel_1",
+        trustHash: fixture.metadata.trust_hash,
+        grantedCapabilities: fixture.metadata.manifest.capabilities,
+      });
+      expect(result.pluginInstallation.id).toBe("plinst_marketplace");
+    });
+
+    expect(kernel.calls).toEqual(["import", "install"]);
+  });
+
+  test("rejects an install when a newer epoch yanks the release", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_install_old_reinstate",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 2,
+      seq: 1,
+      action: "reinstate",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_install_new_yank",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 3,
+      seq: 2,
+      action: "yank",
+    });
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      await expect(
+        installMarketplaceRelease({
+          db,
+          env: testEnv(forbiddenKernel(), fixture.marketplaceKeys.publicKey),
+          storeId: STORE_ID,
+          remoteReleaseId: "mrel_1",
+          trustHash: fixture.metadata.trust_hash,
+          grantedCapabilities: fixture.metadata.manifest.capabilities,
+        })
+      ).rejects.toMatchObject({
+        type: "conflict",
+        code: "marketplace_release_revoked",
+      });
+    });
+  });
+
+  test("allows an upgrade when a newer epoch reinstates the target", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    await seedUpdateScenario({ db, fixture });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_upgrade_old_yank",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 2,
+      seq: 3,
+      action: "takedown",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_upgrade_new_reinstate",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 3,
+      seq: 1,
+      action: "reinstate",
+    });
+    const kernel = successfulKernel(fixture);
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      const installation = await applyMarketplaceUpdate({
+        db,
+        env: testEnv(kernel, fixture.marketplaceKeys.publicKey),
+        storeId: STORE_ID,
+        pluginId: fixture.metadata.plugin_id,
+        trustHash: fixture.metadata.trust_hash,
+        grantedCapabilities: fixture.metadata.manifest.capabilities,
+      });
+      expect(installation.id).toBe("plinst_marketplace");
+    });
+
+    expect(kernel.calls).toEqual(["import", "upgrade"]);
+  });
+
+  test("rejects an upgrade when a newer epoch yanks the target", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    await seedUpdateScenario({ db, fixture });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_upgrade_old_reinstate",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 2,
+      seq: 1,
+      action: "reinstate",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_upgrade_new_yank",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      epoch: 3,
+      seq: 2,
+      action: "yank",
     });
 
     await withFetch(releaseEndpoints(fixture), async () => {

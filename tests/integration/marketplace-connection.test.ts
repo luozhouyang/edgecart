@@ -21,6 +21,7 @@ import {
   pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
   pluginRelease,
+  storeMarketplaceConnectAttempt,
   storeMarketplaceConnection,
 } from "../../packages/commerce-core/src/schemas/index.ts";
 import { resetDatabase } from "./helpers";
@@ -491,7 +492,7 @@ describe("marketplace device flow", () => {
       remoteReleaseId: "mrel_old",
       pluginId: "old.plugin",
       version: "0.9.0",
-      action: "revoke",
+      action: "yank",
     });
 
     await withFetch(
@@ -602,5 +603,117 @@ describe("marketplace device flow", () => {
         storeId: STORE_ID,
       })
     ).rejects.toMatchObject({ code: "marketplace_origin_changed" });
+  });
+
+  test("refuses to connect with old-origin releases and no connection row", async () => {
+    const db = createCommerceDatabase(env.DB);
+    // The connection row is gone, but an old-origin release still exists.
+    // The guard must inspect the instance, not the missing row.
+    await db.insert(pluginRelease).values({
+      id: "plrel_old_no_connection",
+      pluginId: "old.plugin",
+      version: "1.0.0",
+      manifest: {} as never,
+      trustHash: "a".repeat(64),
+      source: "marketplace",
+      bundleKey: "old/no-connection-bundle.js",
+      bundleHash: "b".repeat(64),
+      publisherId: null,
+      reviewStatus: "approved",
+      publishedAt: new Date(),
+      marketplaceOrigin: "https://old-marketplace.test",
+      marketplaceReleaseId: "mrel_old_no_connection",
+    });
+    let fetchCalls = 0;
+
+    await withFetch(
+      () => {
+        fetchCalls += 1;
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        await expect(
+          startMarketplaceConnection({
+            db,
+            env: testEnv(),
+            storeId: STORE_ID,
+          })
+        ).rejects.toMatchObject({
+          code: "marketplace_origin_changed",
+          message: expect.stringContaining("apps/edgecart/README.md"),
+        });
+      }
+    );
+
+    expect(fetchCalls).toBe(0);
+    const connections = await db
+      .select()
+      .from(storeMarketplaceConnection)
+      .where(eq(storeMarketplaceConnection.storeId, STORE_ID));
+    expect(connections).toHaveLength(0);
+  });
+
+  test("cancels a pending poll with old-origin releases and no connection row", async () => {
+    const db = createCommerceDatabase(env.DB);
+    await db.insert(pluginRelease).values({
+      id: "plrel_old_poll",
+      pluginId: "old.plugin",
+      version: "1.0.0",
+      manifest: {} as never,
+      trustHash: "a".repeat(64),
+      source: "marketplace",
+      bundleKey: "old/poll-bundle.js",
+      bundleHash: "b".repeat(64),
+      publisherId: null,
+      reviewStatus: "approved",
+      publishedAt: new Date(),
+      marketplaceOrigin: "https://old-marketplace.test",
+      marketplaceReleaseId: "mrel_old_poll",
+    });
+    // A pending attempt can outlive its connection row (for example when an
+    // operator deleted the row mid-flow).
+    await db.insert(storeMarketplaceConnectAttempt).values({
+      id: "mpatt_old_origin",
+      storeId: STORE_ID,
+      marketplaceOrigin: ORIGIN,
+      deviceCodeCipher: await encryptMarketplaceToken(
+        "test-marketplace-token-key",
+        "dev_code_old_origin"
+      ),
+      userCode: "OLD1-CLEAN",
+      verificationUri: `${ORIGIN}/activate`,
+      intervalSeconds: 5,
+      expiresAt: new Date(Date.now() + 600_000),
+      status: "pending",
+    });
+    let fetchCalls = 0;
+
+    await withFetch(
+      () => {
+        fetchCalls += 1;
+        return json({ error: { code: "not_found", message: "not found" } }, 404);
+      },
+      async () => {
+        await expect(
+          pollMarketplaceConnection({
+            db,
+            env: testEnv(),
+            storeId: STORE_ID,
+          })
+        ).rejects.toMatchObject({ code: "marketplace_origin_changed" });
+      }
+    );
+
+    expect(fetchCalls).toBe(0);
+    const attempts = await db
+      .select()
+      .from(storeMarketplaceConnectAttempt)
+      .where(eq(storeMarketplaceConnectAttempt.id, "mpatt_old_origin"));
+    expect(attempts[0]?.status).toBe("cancelled");
+    const connections = await db
+      .select()
+      .from(storeMarketplaceConnection)
+      .where(eq(storeMarketplaceConnection.storeId, STORE_ID));
+    expect(connections).toHaveLength(0);
   });
 });

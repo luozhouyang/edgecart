@@ -744,13 +744,34 @@ Marketplace:
   `kid -> base64 SPKI`), `EDGECART_VERSION`, and the
   `MARKETPLACE_TOKEN_KEY` secret on both the app and outbox workers.
 
+#### Marketplace rollout order
+
+The historical receipt fence runs in the EdgeCart app, not in the plugin
+kernel. Deploy in this order so an old app can never call a new kernel without
+the fence:
+
+1. Deploy the EdgeCart app and the outbox worker first. The app carries the
+   app-level receipt fence used by install and upgrade.
+2. Deploy the plugin kernel (`edgecart-plugins`).
+3. Deploy the marketplace server.
+
+Or use a maintenance window that blocks installs and update applications while
+the kernel rolls out.
+
 #### Manual marketplace-origin cleanup
 
 Changing `MARKETPLACE_ORIGIN` after a store imported releases from the previous
 marketplace is refused with `marketplace_origin_changed`; there is no in-app
-reset. Uninstalling a plugin only deletes its `plugin_installation` row, so old
+reset. The check covers the whole instance, not only a store's connection row:
+a deleted or recreated connection does not clear old-origin releases.
+Uninstalling a plugin only deletes its `plugin_installation` row, so old
 `plugin_release` rows keep the origin change blocked. Recover with the manual
 cleanup below.
+
+Before starting, pause the outbox worker (or disable its cron) and confirm no
+plugin install or marketplace update is in flight in `/admin/plugins` and
+`/admin/marketplace`. The cleanup rewrites instance-wide marketplace state, so
+a concurrent update check or install must not race it.
 
 > **Back up D1 first.** These statements permanently delete marketplace
 > installation state and history, and plugins imported from the old marketplace
@@ -816,8 +837,11 @@ each store connected to the old origin.
    WHERE store_id = '<store-id>';
    ```
 
-6. Delete the old connection row, or disconnect it and reconnect from
-   `/admin/marketplace` so the connection records the new origin:
+6. Delete the old connection row for each affected store. Deleting the row is
+   preferred over disconnecting and reconnecting: a reconnect runs the normal
+   device flow and can race the old origin state. After every old-origin
+   release and receipt is gone, connect the store again from
+   `/admin/marketplace` so it records the new origin:
 
    ```sql
    DELETE FROM store_marketplace_connection
@@ -826,6 +850,26 @@ each store connected to the old origin.
 
 Bundle objects for the deleted releases remain in R2 as immutable orphans and
 can be garbage-collected separately.
+
+#### Deprecated marketplace revocation data
+
+The revocation feed and local yank controls are gone, but their historical data
+is kept for wire compatibility and read fences:
+
+- `plugin_marketplace_revocation` rows are still read: the latest receipt for
+  `(store, marketplace origin, plugin, version)` across all epochs blocks
+  installs and upgrades. A newer `reinstate` receipt unblocks the release; a
+  newer `yank`/`takedown`/`publisher_suspend` receipt keeps it blocked.
+- `plugin_release.marketplace_revoked_at` still disables hooks, storefront
+  output, console calls and installs/upgrades. `yanked_at`, `yank_source`,
+  `yank_reason`, `marketplace_revocation_epoch` and
+  `marketplace_revocation_seq` are historical.
+- `store_marketplace_connection.revocation_cursor`, `revocation_epoch` and
+  `last_revocation_sync_at` are historical and no longer read or written.
+
+Do not drop these columns or tables before the future cleanup migration. Old
+rows still gate plugins; removing them early would re-enable releases that were
+revoked or yanked.
 
 Storefront routes (publishable key required):
 

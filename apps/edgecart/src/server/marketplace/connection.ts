@@ -108,9 +108,16 @@ export async function getMarketplaceConnectionDTO(
   return row ? toMarketplaceConnectionDTO(row) : null;
 }
 
-async function hasMarketplaceReleases(
+/**
+ * The configured marketplace origin is instance-wide, so stale releases from
+ * any previous origin block every store. Checking only the current store's
+ * connection row would let a deleted or recreated connection reconnect to a
+ * new origin while the old-origin releases (and their revocation receipts)
+ * still exist.
+ */
+async function hasForeignMarketplaceReleases(
   db: CommerceDatabase,
-  origin: string
+  configuredOrigin: string
 ): Promise<boolean> {
   const rows = await db
     .select({ id: pluginRelease.id })
@@ -118,11 +125,24 @@ async function hasMarketplaceReleases(
     .where(
       and(
         eq(pluginRelease.source, "marketplace"),
-        eq(pluginRelease.marketplaceOrigin, origin)
+        ne(pluginRelease.marketplaceOrigin, configuredOrigin)
       )
     )
     .limit(1);
   return rows.length > 0;
+}
+
+async function assertMarketplaceOriginUnchanged(
+  db: CommerceDatabase,
+  configuredOrigin: string
+): Promise<void> {
+  if (await hasForeignMarketplaceReleases(db, configuredOrigin)) {
+    throw new CommerceError(
+      "conflict",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
+      "marketplace_origin_changed"
+    );
+  }
 }
 
 async function storeLabel(
@@ -152,17 +172,9 @@ export async function startMarketplaceConnection(input: {
       "marketplace_already_connected"
     );
   }
-  if (
-    existing &&
-    existing.marketplaceOrigin !== config.origin &&
-    (await hasMarketplaceReleases(input.db, existing.marketplaceOrigin))
-  ) {
-    throw new CommerceError(
-      "conflict",
-      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
-      "marketplace_origin_changed"
-    );
-  }
+  // Check the instance even when this store has no connection row: the old
+  // releases are what make an origin change unsafe, not the row itself.
+  await assertMarketplaceOriginUnchanged(input.db, config.origin);
 
   const now = new Date();
   await input.db
@@ -292,7 +304,7 @@ export async function pollMarketplaceConnection(input: {
     await finishAttempt(input.db, attempt.id, "cancelled");
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed; start a new marketplace connection",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
       "marketplace_origin_changed"
     );
   }
@@ -303,6 +315,12 @@ export async function pollMarketplaceConnection(input: {
       intervalSeconds: 0,
       connection: null,
     });
+  }
+  try {
+    await assertMarketplaceOriginUnchanged(input.db, config.origin);
+  } catch (error) {
+    await finishAttempt(input.db, attempt.id, "cancelled");
+    throw error;
   }
   if (attempt.status === "exchanging") {
     // A previous invocation died between claiming the device code and
@@ -437,21 +455,10 @@ export async function pollMarketplaceConnection(input: {
   const existing = await getMarketplaceConnection(input.db, input.storeId);
   const originChanged =
     existing !== null && existing.marketplaceOrigin !== config.origin;
-  if (
-    existing &&
-    originChanged &&
-    (await hasMarketplaceReleases(input.db, existing.marketplaceOrigin))
-  ) {
-    await finishAttempt(input.db, attempt.id, "cancelled", ["exchanging"]);
-    throw new CommerceError(
-      "conflict",
-      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
-      "marketplace_origin_changed"
-    );
-  }
   if (existing && originChanged) {
-    // Nothing was imported from the old origin, so its update rows are safe to
-    // discard. Revocation receipts and cursors are historical data and stay.
+    // The instance-wide guard above already rejected any old-origin release,
+    // so this store imported nothing from the old origin and its update rows
+    // are safe to discard. Revocation receipts are historical data and stay.
     await input.db
       .delete(pluginMarketplaceUpdate)
       .where(eq(pluginMarketplaceUpdate.storeId, input.storeId));
@@ -713,7 +720,7 @@ async function performAccessTokenRefresh(input: {
     await releaseRefreshLock(input.db, fresh.id, lockUntil);
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed; reconnect this store",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
       "marketplace_origin_changed"
     );
   }
@@ -923,7 +930,7 @@ export async function marketplaceConnectionClient(input: {
   if (connection.marketplaceOrigin !== config.origin) {
     throw new CommerceError(
       "conflict",
-      "MARKETPLACE_ORIGIN changed; reconnect this store",
+      MARKETPLACE_ORIGIN_CHANGED_MESSAGE,
       "marketplace_origin_changed"
     );
   }

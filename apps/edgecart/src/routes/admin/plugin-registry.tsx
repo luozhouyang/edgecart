@@ -442,6 +442,11 @@ function ReleaseRow({
               yanked
             </span>
           ) : null}
+          {release.marketplaceRevokedAt ? (
+            <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
+              marketplace revoked
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -516,8 +521,9 @@ function ReleaseSection() {
       <CardHeader>
         <CardTitle>Release review</CardTitle>
         <CardDescription>
-          Publisher releases enter as pending. Only approved, non-yanked
-          releases are installable. Historical yanked releases remain blocked.
+          Publisher releases enter as pending. Only approved releases that are
+          neither yanked nor marketplace-revoked are installable; historical
+          yanked and marketplace-revoked releases remain blocked.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

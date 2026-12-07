@@ -431,7 +431,11 @@ export async function installPluginRelease(
 ): Promise<PluginInstallationDTO> {
   const release = await getPluginReleaseRow(input.db, input.releaseId);
   if (release.yankedAt || release.marketplaceRevokedAt) {
-    throw new CommerceError("conflict", "Plugin release was yanked");
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is not installable",
+      "plugin_release_not_installable"
+    );
   }
   if (release.reviewStatus !== "approved") {
     throw new CommerceError("conflict", "Plugin release is not approved");
@@ -660,7 +664,11 @@ export async function upgradePluginInstallation(
     );
   }
   if (release.yankedAt || release.marketplaceRevokedAt) {
-    throw new CommerceError("conflict", "Plugin release was yanked");
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is not installable",
+      "plugin_release_not_installable"
+    );
   }
   if (release.reviewStatus !== "approved") {
     throw new CommerceError("conflict", "Plugin release is not approved");
@@ -1198,9 +1206,10 @@ export async function getActivePluginInstallationsForHook(
 }
 
 /**
- * Active installations whose release has not been yanked. Used by the
- * storefront UI endpoint, which renders manifest-declared blocks for any
- * plugin, regardless of which hooks it subscribes to.
+ * Active installations whose release has not been yanked or
+ * marketplace-revoked. Used by the storefront UI endpoint, which renders
+ * manifest-declared blocks for any plugin, regardless of which hooks it
+ * subscribes to.
  *
  * A release with an unparseable manifest is skipped instead of failing the
  * caller: one broken installation must not take the whole storefront down.

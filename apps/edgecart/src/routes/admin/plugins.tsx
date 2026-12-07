@@ -261,7 +261,8 @@ function InstalledPluginCard({
   const releaseUsable =
     release !== null &&
     release.reviewStatus === "approved" &&
-    !release.yankedAt;
+    !release.yankedAt &&
+    !release.marketplaceRevokedAt;
   const showConsole =
     active && showAdminUi && releaseUsable && consolePages.length > 0;
   const settingsSchema = admin.config?.settings ?? [];

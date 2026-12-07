@@ -458,7 +458,7 @@ describe("historical release fences", () => {
       .where(eq(pluginRelease.id, yanked.id));
     await expect(install(yanked, yankedManifest)).rejects.toMatchObject({
       type: "conflict",
-      message: "Plugin release was yanked",
+      code: "plugin_release_not_installable",
     });
 
     const revokedManifest = manifest({ version: "1.0.1" });
@@ -469,7 +469,7 @@ describe("historical release fences", () => {
       .where(eq(pluginRelease.id, revoked.id));
     await expect(install(revoked, revokedManifest)).rejects.toMatchObject({
       type: "conflict",
-      message: "Plugin release was yanked",
+      code: "plugin_release_not_installable",
     });
   });
 

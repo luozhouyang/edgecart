@@ -881,9 +881,9 @@ Registry publishing:
 - Historically yanked or marketplace-revoked releases stay blocked: new
   installs/upgrades are rejected, active installations stop receiving hooks,
   and host calls made with a token signed before the yank or revocation are
-  rejected too. Only approved, non-yanked releases can be installed or
-  upgraded, and the kernel re-checks that the R2 bundle exists before
-  install/upgrade. There is no in-app yank or reinstate control.
+  rejected too. Only approved, non-yanked, non-revoked releases can be
+  installed or upgraded, and the kernel re-checks that the R2 bundle exists
+  before install/upgrade. There is no in-app yank or reinstate control.
 - Registry operations (publishers and review) are platform-level:
   set `PLATFORM_ADMIN_EMAILS` on the app to a comma-separated allow-list of
   operator emails. Store admin membership alone is not enough, an unset

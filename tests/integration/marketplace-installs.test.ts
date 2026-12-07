@@ -11,8 +11,10 @@ import {
   store,
 } from "../../packages/commerce-core/src/index.ts";
 import {
+  pluginInstallation,
   pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
+  pluginRelease,
   storeMarketplaceConnection,
 } from "../../packages/commerce-core/src/schemas/index.ts";
 import {
@@ -233,10 +235,45 @@ describe("marketplace install flow", () => {
       kid: KID,
       version: "1.0.0",
     });
+    const currentFixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "0.9.0",
+      remoteReleaseId: "mrel_current",
+    });
+    await db.insert(pluginRelease).values({
+      id: "plrel_current",
+      pluginId: fixture.metadata.plugin_id,
+      version: "0.9.0",
+      manifest: currentFixture.metadata.manifest,
+      trustHash: currentFixture.metadata.trust_hash,
+      manifestHash: currentFixture.metadata.manifest_hash,
+      source: "marketplace",
+      bundleKey: "marketplace/0.9.0/bundle.js",
+      bundleHash: currentFixture.metadata.bundle_hash,
+      marketplaceOrigin: ORIGIN,
+      marketplaceReleaseId: "mrel_current",
+      marketplacePublisherId: fixture.metadata.publisher.id,
+      marketplacePublisherNamespace: fixture.metadata.publisher.namespace,
+      publishedAt: new Date(currentFixture.metadata.published_at),
+    });
+    await db.insert(pluginInstallation).values({
+      id: "plinst_current",
+      storeId: STORE_ID,
+      releaseId: "plrel_current",
+      pluginId: fixture.metadata.plugin_id,
+      version: "0.9.0",
+      status: "active",
+      grantedCapabilities: currentFixture.metadata.manifest.capabilities,
+      trustHash: currentFixture.metadata.trust_hash,
+      settings: {},
+    });
     await db.insert(pluginMarketplaceUpdate).values({
       id: "mpupd_revoked_target",
       storeId: STORE_ID,
       pluginId: fixture.metadata.plugin_id,
+      installationId: "plinst_current",
+      currentReleaseId: "plrel_current",
       currentVersion: "0.9.0",
       availableReleaseId: "mrel_1",
       availableVersion: fixture.metadata.version,

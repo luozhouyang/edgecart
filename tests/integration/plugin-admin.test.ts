@@ -301,6 +301,38 @@ describe("admin console interactions", () => {
     });
   });
 
+  test("blocks the console when the marketplace revoked the release", async () => {
+    const pluginManifest = manifest();
+    const { release, installation } = await install(pluginManifest);
+    await db
+      .update(pluginRelease)
+      .set({ marketplaceRevokedAt: new Date() })
+      .where(eq(pluginRelease.id, release.id));
+
+    const runner: PluginRunner = {
+      async run() {
+        throw new Error("must not run");
+      },
+    };
+
+    await expect(
+      invokeAdminInteraction({
+        db,
+        storeId,
+        installId: installation.id,
+        actorId: "user_1",
+        requestId: "req_marketplace_revoked",
+        interaction: { type: "page_load", page: "overview" },
+        runner,
+        tokenSecret: TOKEN_SECRET,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_admin_unavailable",
+      message: "The plugin console is not available for this release",
+    });
+  });
+
   test("turns plugin failures and invalid responses into safe errors", async () => {
     const pluginManifest = manifest();
     const { installation } = await install(pluginManifest);

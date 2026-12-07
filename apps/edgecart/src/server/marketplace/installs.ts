@@ -204,9 +204,9 @@ const REVOKE_ACTIONS = new Set([
 ]);
 
 /**
- * A revocation can be consumed before the release is imported (the sync loop
- * marks it ignored). Re-check the latest receipt before importing/upgrading so
- * a tombstoned release cannot be installed later.
+ * A historical receipt may predate the local release import. Re-check the
+ * latest receipt before importing/upgrading so a revoked release cannot be
+ * installed later.
  */
 async function assertReleaseNotRevoked(input: {
   db: CommerceDatabase;

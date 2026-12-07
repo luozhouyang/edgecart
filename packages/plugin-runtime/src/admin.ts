@@ -37,8 +37,8 @@ function adminUnavailable(message: string, code: string): CommerceError {
  * returned Block Kit response.
  *
  * The installation, release, capability and page are checked on every call:
- * disabling a plugin, yanking a release, or changing the manifest must stop
- * the console immediately, not only at install time.
+ * disabling a plugin, yanking or marketplace-revoking a release, or changing
+ * the manifest must stop the console immediately, not only at install time.
  */
 export async function invokeAdminInteraction(
   input: InvokeAdminInteractionInput
@@ -62,7 +62,11 @@ export async function invokeAdminInteraction(
   }
 
   const release = await getPluginReleaseRow(input.db, installation.releaseId);
-  if (release.yankedAt || release.reviewStatus !== "approved") {
+  if (
+    release.yankedAt ||
+    release.marketplaceRevokedAt ||
+    release.reviewStatus !== "approved"
+  ) {
     throw adminUnavailable(
       "The plugin console is not available for this release",
       "plugin_admin_unavailable"

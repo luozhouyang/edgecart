@@ -25,7 +25,7 @@ const bytes = await marketplace.downloadArtifact(
 
 ## Trust
 
-`getReleasePreflight`, `getRevocations`, and `getCheckpoint` fail closed when
+`getReleasePreflight` and `getCheckpoint` fail closed when
 `trustedKeys` is empty. They verify the marketplace attestation/key signature,
 recompute the manifest/trust hashes, bind the publisher key fingerprint and
 publisher signature, and check `engines.edgecart` when `edgecartVersion` is
@@ -38,7 +38,7 @@ the client is not a trust root.
   `refreshToken`, `revokeToken`
 - Public catalog/detail/versions and instance catalog/detail/preflight/changelog
 - Artifact download with size cap and bundle hash check
-- Update checks and signed revocations
+- Update checks
 - Instance heartbeat/disconnect
 - Transparency checkpoint and log entries
 - Connection token encryption helpers (`encryptMarketplaceToken` /

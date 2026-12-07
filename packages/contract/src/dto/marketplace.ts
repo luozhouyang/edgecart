@@ -16,11 +16,6 @@ export interface MarketplaceConnectionDTO {
   lastSyncAt: string | null;
   nextSyncAt: string | null;
   lastError: string | null;
-  /**
-   * Revocation sync has not run recently enough to trust that installed
-   * marketplace plugins are still allowed to run.
-   */
-  revocationStale: boolean;
   connectedBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -71,27 +66,4 @@ export interface MarketplaceUpdateDTO {
   discoveredAt: string;
   checkedAt: string;
   dismissedAt: string | null;
-}
-
-export type MarketplaceRevocationStatus =
-  | "pending"
-  | "applied"
-  | "ignored"
-  | "failed";
-
-export interface MarketplaceRevocationDTO {
-  id: string;
-  storeId: string;
-  marketplaceOrigin: string;
-  seq: number;
-  remoteReleaseId: string;
-  pluginId: string;
-  version: string;
-  action: string;
-  reasonCode: string | null;
-  reason: string | null;
-  effectiveAt: string | null;
-  receivedAt: string;
-  appliedAt: string | null;
-  status: MarketplaceRevocationStatus;
 }

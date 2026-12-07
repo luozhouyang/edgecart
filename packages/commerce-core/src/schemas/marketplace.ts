@@ -54,6 +54,7 @@ export const MARKETPLACE_UPDATE_KINDS = [
 export type MarketplaceUpdateKind =
   (typeof MARKETPLACE_UPDATE_KINDS)[number];
 
+/** @deprecated Historical revocation data; no longer written. */
 export const MARKETPLACE_REVOCATION_STATUSES = [
   "pending",
   "applied",
@@ -86,15 +87,16 @@ export const storeMarketplaceConnection = sqliteTable(
     accessExpiresAt: integer("access_expires_at", { mode: "timestamp_ms" }),
     refreshExpiresAt: integer("refresh_expires_at", { mode: "timestamp_ms" }),
     refreshLockUntil: integer("refresh_lock_until", { mode: "timestamp_ms" }),
+    /** @deprecated Historical revocation cursor; no longer written. */
     revocationCursor: integer("revocation_cursor").default(0).notNull(),
+    /** @deprecated Historical revocation cursor; no longer written. */
     revocationEpoch: integer("revocation_epoch").default(0).notNull(),
     telemetryEnabled: integer("telemetry_enabled", { mode: "boolean" })
       .default(false)
       .notNull(),
     syncIntervalMinutes: integer("sync_interval_minutes").default(15).notNull(),
     lastSyncAt: integer("last_sync_at", { mode: "timestamp_ms" }),
-    // Revocation freshness is tracked separately: an update-check sync must
-    // not mask a failing revocation feed (the kill switch).
+    /** @deprecated Historical revocation freshness; no longer written. */
     lastRevocationSyncAt: integer("last_revocation_sync_at", {
       mode: "timestamp_ms",
     }),
@@ -208,7 +210,11 @@ export const pluginMarketplaceUpdate = sqliteTable(
   ]
 );
 
-/** Per-store receipt for the signed revocation feed. */
+/**
+ * Per-store receipt for the signed revocation feed.
+ *
+ * @deprecated Historical revocation receipts; no longer written.
+ */
 export const pluginMarketplaceRevocation = sqliteTable(
   "plugin_marketplace_revocation",
   {

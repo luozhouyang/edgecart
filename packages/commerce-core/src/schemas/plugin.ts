@@ -117,16 +117,21 @@ export const pluginRelease = sqliteTable(
     marketplacePublishedAt: integer("marketplace_published_at", {
       mode: "timestamp_ms",
     }),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     marketplaceRevokedAt: integer("marketplace_revoked_at", {
       mode: "timestamp_ms",
     }),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     marketplaceRevocationEpoch: integer("marketplace_revocation_epoch")
       .default(0)
       .notNull(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     marketplaceRevocationSeq: integer("marketplace_revocation_seq"),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     yankSource: text("yank_source").$type<
       "operator" | "publisher" | "marketplace"
     >(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     yankReason: text("yank_reason"),
     reviewStatus: text("review_status")
       .$type<PluginReviewStatus>()
@@ -135,6 +140,7 @@ export const pluginRelease = sqliteTable(
     publishedAt: integer("published_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
       .notNull(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     yankedAt: integer("yanked_at", { mode: "timestamp_ms" }),
   },
   (table) => [

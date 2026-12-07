@@ -3,11 +3,9 @@ import type {
   MarketplaceConnectPollDTO,
   MarketplaceConnectStartDTO,
   MarketplaceConnectionDTO,
-  MarketplaceRevocationDTO,
   MarketplaceUpdateDTO,
 } from "@edgecart/contract";
 import type {
-  pluginMarketplaceRevocation,
   pluginMarketplaceUpdate,
   storeMarketplaceConnection,
 } from "../schemas/marketplace";
@@ -18,28 +16,10 @@ export type MarketplaceConnectionRow = InferSelectModel<
 export type MarketplaceUpdateRow = InferSelectModel<
   typeof pluginMarketplaceUpdate
 >;
-export type MarketplaceRevocationRow = InferSelectModel<
-  typeof pluginMarketplaceRevocation
->;
 
 export function toMarketplaceConnectionDTO(
   row: MarketplaceConnectionRow
 ): MarketplaceConnectionDTO {
-  const now = new Date();
-  // Revocations are the marketplace kill switch. If the feed is not being
-  // polled (inactive connection or three missed intervals), the UI must warn
-  // that installed marketplace plugins may still be running. We deliberately
-  // do not auto-disable them: that would turn a transient network failure into
-  // a storefront outage, and the operator needs the audit trail.
-  //
-  // `lastSyncAt` is shared with update checks, so it cannot answer whether
-  // revocations are fresh. A brand-new connection gets one sync interval of
-  // grace from creation instead of warning immediately.
-  const lastRevocationContact = row.lastRevocationSyncAt ?? row.createdAt;
-  const revocationStale =
-    row.status !== "active" ||
-    lastRevocationContact.getTime() + row.syncIntervalMinutes * 3 * 60_000 <
-      now.getTime();
   return {
     id: row.id,
     storeId: row.storeId,
@@ -52,7 +32,6 @@ export function toMarketplaceConnectionDTO(
     lastSyncAt: row.lastSyncAt ? row.lastSyncAt.toISOString() : null,
     nextSyncAt: row.nextSyncAt ? row.nextSyncAt.toISOString() : null,
     lastError: row.lastError ?? null,
-    revocationStale,
     connectedBy: row.connectedBy ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -112,26 +91,5 @@ export function toMarketplaceUpdateDTO(
     discoveredAt: row.discoveredAt.toISOString(),
     checkedAt: row.checkedAt.toISOString(),
     dismissedAt: row.dismissedAt ? row.dismissedAt.toISOString() : null,
-  };
-}
-
-export function toMarketplaceRevocationDTO(
-  row: MarketplaceRevocationRow
-): MarketplaceRevocationDTO {
-  return {
-    id: row.id,
-    storeId: row.storeId,
-    marketplaceOrigin: row.marketplaceOrigin,
-    seq: row.seq,
-    remoteReleaseId: row.remoteReleaseId,
-    pluginId: row.pluginId,
-    version: row.version,
-    action: row.action,
-    reasonCode: row.reasonCode ?? null,
-    reason: row.reason ?? null,
-    effectiveAt: row.effectiveAt ? row.effectiveAt.toISOString() : null,
-    receivedAt: row.receivedAt.toISOString(),
-    appliedAt: row.appliedAt ? row.appliedAt.toISOString() : null,
-    status: row.status,
   };
 }

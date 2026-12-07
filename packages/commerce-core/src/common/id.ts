@@ -121,7 +121,6 @@ export const ID_PREFIX = {
   marketplaceConnectAttempt: "mpatt",
   marketplaceRelease: "mprel",
   marketplaceUpdate: "mpupd",
-  marketplaceRevocation: "mprev",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

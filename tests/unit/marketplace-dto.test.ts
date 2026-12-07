@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { toMarketplaceConnectionDTO } from "../../packages/commerce-core/src/dto/marketplace.ts";
 import type { MarketplaceConnectionRow } from "../../packages/commerce-core/src/dto/marketplace.ts";
 
-const NOW = new Date();
+const NOW = new Date("2026-12-05T12:00:00.000Z");
 
 function connection(
   overrides: Partial<MarketplaceConnectionRow> = {}
@@ -35,43 +35,18 @@ function connection(
   };
 }
 
-describe("marketplace connection staleness", () => {
-  test("a recently revocation-synced active connection is not stale", () => {
-    expect(toMarketplaceConnectionDTO(connection()).revocationStale).toBe(false);
-  });
-
-  test("a recent update sync does not hide a stale revocation feed", () => {
-    const stale = connection({
-      lastSyncAt: new Date(NOW.getTime() - 60_000),
-      lastRevocationSyncAt: new Date(NOW.getTime() - 46 * 60_000),
+describe("marketplace connection DTO", () => {
+  test("maps the active connection without revocation staleness", () => {
+    const dto = toMarketplaceConnectionDTO(connection());
+    expect(dto).toMatchObject({
+      id: "mpconn_test",
+      storeId: "str_test",
+      marketplaceOrigin: "https://marketplace.test",
+      status: "active",
+      telemetryEnabled: false,
+      syncIntervalMinutes: 15,
     });
-    expect(toMarketplaceConnectionDTO(stale).revocationStale).toBe(true);
-  });
-
-  test("a new connection gets a grace period before it is stale", () => {
-    expect(
-      toMarketplaceConnectionDTO(
-        connection({ lastRevocationSyncAt: null, createdAt: NOW })
-      ).revocationStale
-    ).toBe(false);
-    expect(
-      toMarketplaceConnectionDTO(
-        connection({
-          lastRevocationSyncAt: null,
-          createdAt: new Date(NOW.getTime() - 60 * 60_000),
-        })
-      ).revocationStale
-    ).toBe(true);
-  });
-
-  test("an inactive connection is stale even after a recent sync", () => {
-    expect(
-      toMarketplaceConnectionDTO(
-        connection({
-          status: "reauth_required",
-          lastRevocationSyncAt: new Date(NOW.getTime() - 60_000),
-        })
-      ).revocationStale
-    ).toBe(true);
+    expect("revocationStale" in dto).toBe(false);
+    expect("resetRequired" in dto).toBe(false);
   });
 });

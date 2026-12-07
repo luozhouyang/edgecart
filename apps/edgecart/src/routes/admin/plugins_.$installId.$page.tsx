@@ -74,7 +74,11 @@ function PluginConsoleRoute() {
   if (!release) {
     return <ConsoleMessage title="Plugin release is unavailable" />;
   }
-  if (release.yankedAt || release.reviewStatus !== "approved") {
+  if (
+    release.yankedAt ||
+    release.marketplaceRevokedAt ||
+    release.reviewStatus !== "approved"
+  ) {
     return <ConsoleMessage title="This plugin release is no longer available" />;
   }
 

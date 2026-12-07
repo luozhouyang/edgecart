@@ -18,6 +18,7 @@ export * from "./dto/customer";
 export * from "./dto/email";
 export * from "./dto/fulfillment";
 export * from "./dto/inventory";
+export * from "./dto/marketplace";
 export * from "./dto/observability";
 export * from "./dto/order";
 export * from "./dto/order-change";

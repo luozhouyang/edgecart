@@ -53,7 +53,7 @@ export type MarketplaceReleaseAttestation = {
   bundle_size: number;
   publisher: MarketplaceAttestationPublisher;
   scan: {
-    verdict: "pass";
+    verdict: "pass" | "warn";
     ruleset: string;
     report_hash: string;
   };
@@ -199,11 +199,11 @@ function parseScan(value: MetadataValue): MarketplaceReleaseAttestation["scan"] 
       contractError("invalid_attestation", `scan.${key} is unknown`);
     }
   }
-  if (value.verdict !== "pass") {
-    contractError("invalid_attestation", "scan.verdict must be pass");
+  if (value.verdict !== "pass" && value.verdict !== "warn") {
+    contractError("invalid_attestation", "scan.verdict must be pass or warn");
   }
   return {
-    verdict: "pass",
+    verdict: value.verdict,
     ruleset: requiredString(value, "ruleset", 128),
     report_hash: requiredHash(value, "report_hash"),
   };
@@ -367,7 +367,7 @@ export async function verifyMarketplaceReleaseAttestation(
 }
 
 export function parseMarketplaceAttestationEnvelope(
-  input: MetadataValue
+  input: MetadataValue | undefined
 ): MarketplaceAttestationEnvelope {
   if (!isRecord(input)) {
     contractError(
@@ -397,7 +397,7 @@ export function parseMarketplaceAttestationEnvelope(
 
 export async function verifyMarketplaceAttestationEnvelope(
   publicKeyBase64: string,
-  input: MetadataValue
+  input: MetadataValue | undefined
 ): Promise<MarketplaceReleaseAttestation | null> {
   try {
     const envelope = parseMarketplaceAttestationEnvelope(input);

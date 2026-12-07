@@ -28,16 +28,15 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
  *
  * D1 has no interactive transaction that can hold a read across an HTTP
  * round trip, so the lease lives in a row: acquiring is an atomic upsert that
- * only wins when no unexpired holder exists. Every install/upgrade/enable and
- * release-reinstate path for a store takes the same lock before counting
- * active plugins, which closes the check-then-insert race. A crashed holder is
- * recovered when its lease expires.
+ * only wins when no unexpired holder exists. Every install/upgrade/enable
+ * path for a store takes the same lock before counting active plugins, which
+ * closes the check-then-insert race. A crashed holder is recovered when its
+ * lease expires.
  *
- * The lease is renewed while the callback runs. Reinstate can hold locks
- * across many stores and take longer than one lease; without renewal another
- * request could acquire the expired lease mid-check and both would mutate
- * capacity. Release remains token-scoped, so a lease that was lost is never
- * deleted by the old holder.
+ * The lease is renewed while the callback runs, so a slow operation cannot
+ * outlive its lease and let another request acquire it mid-check. Release
+ * remains token-scoped, so a lease that was lost is never deleted by the old
+ * holder.
  */
 export async function withPluginStoreLock<T>(
   db: CommerceDatabase,

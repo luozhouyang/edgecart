@@ -1,16 +1,12 @@
-import { CommerceError, ID_PREFIX, appliedRowCount, isUniqueViolation, newId, pluginPublisher, pluginInstallation, pluginRelease, pluginReview, toPluginPublisherDTO, toPluginReleaseDTO, toPluginReviewDTO, withPluginStoreLock, type CommerceDatabase, type PluginReleaseRow } from "@edgecart/commerce-core";
+import { CommerceError, ID_PREFIX, appliedRowCount, isUniqueViolation, newId, pluginPublisher, pluginRelease, pluginReview, toPluginPublisherDTO, toPluginReleaseDTO, toPluginReviewDTO, type CommerceDatabase, type PluginReleaseRow } from "@edgecart/commerce-core";
 import { PLUGIN_REVIEW_STATUSES } from "@edgecart/contract";
 import type { PluginReviewStatus } from "@edgecart/contract";
 import type { PluginPublisherDTO, PluginManifestDocument, PluginReleaseDTO, PluginReviewDTO } from "@edgecart/contract";
 import {
-  MAX_SYNC_PLUGINS_PER_HOOK,
-  PLUGIN_HOOK_DEFINITIONS,
   computePluginTrustHash,
   parsePluginManifest,
-  type PluginHook,
-  type PluginManifest,
 } from "@edgecart/plugin-sdk";
-import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { getPluginPublisherRow } from "./publishers";
 import { releaseSignaturePayload, verifyReleaseSignature } from "./signatures";
 
@@ -397,158 +393,6 @@ export async function listPluginReviews(
     .where(eq(pluginReview.releaseId, releaseId))
     .orderBy(desc(pluginReview.createdAt));
   return rows.map(toPluginReviewDTO);
-}
-
-/**
- * Kill switch: yanked releases immediately stop running for active
- * installations (the runtime filters them in the hook query) and cannot be
- * installed or upgraded to. Idempotent.
- *
- * The update is deliberately immediate and does not wait for store locks: an
- * install already in flight may commit, but the next runtime query excludes
- * the yanked release. A kill switch must not block behind control-plane work.
- */
-export async function yankPluginRelease(
-  db: CommerceDatabase,
-  releaseId: string
-): Promise<PluginReleaseDTO> {
-  const row = await getPluginReleaseRow(db, releaseId);
-  // Always advance the timestamp, even for an already-yanked release. A
-  // concurrent reinstate uses it as a CAS token; an idempotent no-op here
-  // would let reinstate clear a yank that landed while it was checking stores.
-  // Monotonicity guarantees two yanks in the same millisecond still differ.
-  const previous = row.yankedAt?.getTime() ?? 0;
-  const yankedAt = new Date(Math.max(Date.now(), previous + 1));
-  await db
-    .update(pluginRelease)
-    .set({ yankedAt })
-    .where(eq(pluginRelease.id, releaseId));
-  return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
-}
-
-export async function reinstatePluginRelease(
-  db: CommerceDatabase,
-  releaseId: string
-): Promise<PluginReleaseDTO> {
-  const row = await getPluginReleaseRow(db, releaseId);
-  if (!row.yankedAt) return toPluginReleaseDTO(row);
-  const observedYankedAt = row.yankedAt;
-
-  // Reinstating makes every active installation of this release effective
-  // again. Take each affected store's control lock, then check the final
-  // per-hook fan-out before flipping the kill switch; otherwise a store that
-  // filled the freed slots in the meantime would start failing closed.
-  const storeRows = await db
-    .select({ storeId: pluginInstallation.storeId })
-    .from(pluginInstallation)
-    .where(
-      and(
-        eq(pluginInstallation.releaseId, releaseId),
-        eq(pluginInstallation.status, "active"),
-        isNull(pluginInstallation.deletedAt)
-      )
-    );
-  const stores = [...new Set(storeRows.map((entry) => entry.storeId))].sort();
-
-  const checkStore = async (storeId: string): Promise<void> => {
-    const rows = await db
-      .select({
-        releaseId: pluginRelease.id,
-        yankedAt: pluginRelease.yankedAt,
-        manifest: pluginRelease.manifest,
-      })
-      .from(pluginInstallation)
-      .innerJoin(
-        pluginRelease,
-        eq(pluginInstallation.releaseId, pluginRelease.id)
-      )
-      .where(
-        and(
-          eq(pluginInstallation.storeId, storeId),
-          eq(pluginInstallation.status, "active"),
-          isNull(pluginInstallation.deletedAt)
-        )
-      );
-
-    const counts = new Map<PluginHook, number>();
-    for (const active of rows) {
-      // A different yanked release contributes nothing; this release is about
-      // to become active again.
-      if (active.releaseId !== releaseId && active.yankedAt) continue;
-      let manifest: PluginManifest;
-      try {
-        manifest = parsePluginManifest(active.manifest);
-      } catch {
-        throw new CommerceError(
-          "conflict",
-          "A release used by this store has an invalid manifest; cannot safely reinstate",
-          "plugin_release_invalid_manifest"
-        );
-      }
-      for (const hook of manifest.hooks) {
-        const definition = PLUGIN_HOOK_DEFINITIONS[hook];
-        if (
-          hook === "storefront:action" ||
-          (definition.kind !== "filter" &&
-            definition.kind !== "policy" &&
-            definition.kind !== "provider")
-        ) {
-          continue;
-        }
-        counts.set(hook, (counts.get(hook) ?? 0) + 1);
-      }
-    }
-    for (const [hook, count] of counts) {
-      if (count > MAX_SYNC_PLUGINS_PER_HOOK) {
-        throw new CommerceError(
-          "conflict",
-          `Reinstating this release would exceed ${MAX_SYNC_PLUGINS_PER_HOOK} active plugins for ${hook}`,
-          "plugin_capacity_exceeded"
-        );
-      }
-    }
-  };
-
-  const reinstateUnderLocks = async (index: number): Promise<void> => {
-    if (index < stores.length) {
-      await withPluginStoreLock(db, stores[index], () =>
-        reinstateUnderLocks(index + 1)
-      );
-      return;
-    }
-    await checkStoreAll();
-  };
-
-  const checkStoreAll = async (): Promise<void> => {
-    for (const storeId of stores) {
-      await checkStore(storeId);
-    }
-    const current = await getPluginReleaseRow(db, releaseId);
-    if (!current.yankedAt) return;
-    // CAS on the yank observed before the affected stores were locked. A yank
-    // that lands during the checks advances the timestamp, so this update
-    // matches no row and the fresh yank survives.
-    const result = await db
-      .update(pluginRelease)
-      .set({ yankedAt: null })
-      .where(
-        and(
-          eq(pluginRelease.id, releaseId),
-          eq(pluginRelease.yankedAt, observedYankedAt)
-        )
-      )
-      .run();
-    if (appliedRowCount(result) !== 1) {
-      throw new CommerceError(
-        "conflict",
-        "Plugin release was yanked while it was being reinstated",
-        "plugin_release_yanked_concurrently"
-      );
-    }
-  };
-
-  await reinstateUnderLocks(0);
-  return toPluginReleaseDTO(await getPluginReleaseRow(db, releaseId));
 }
 
 export interface RegistryReleaseDTO extends PluginReleaseDTO {

@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 
-import { pluginAuditLog, pluginConsent, pluginPublisherKey, pluginReview, pluginUsage, type CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import {
+  pluginAuditLog,
+  pluginConsent,
+  pluginPublisherKey,
+  pluginRelease,
+  pluginReview,
+  pluginUsage,
+  type CommerceDatabase,
+} from "../../packages/commerce-core/src/index.ts";
 import type { PluginReleaseDTO } from "@edgecart/contract";
 import {
   approvePluginRelease,
@@ -13,17 +21,14 @@ import {
   listRegistryReleases,
   publishRegistryRelease,
   rejectPluginRelease,
-  reinstatePluginRelease,
   releaseSignaturePayload,
   revokePluginPublisherKey,
   signReleasePayload,
   suspendPluginPublisher,
   submitPluginReleaseForReview,
   verifyPublisherApiKey,
-  yankPluginRelease,
 } from "../../packages/plugin-registry/src/index.ts";
 import {
-  getActivePluginInstallationsForHook,
   installPluginRelease,
   invokePluginHook,
   rollbackPluginInstallation,
@@ -443,58 +448,58 @@ describe("release review and visibility", () => {
   });
 });
 
-describe("kill switch and upgrades", () => {
-  test("yanking a release stops active hooks immediately and blocks installs", async () => {
-    const pluginManifest = manifest();
-    const release = await publishApproved(pluginManifest);
-    await install(release, pluginManifest);
-
-    expect(
-      await getActivePluginInstallationsForHook(db, storeId, "cart:calculate")
-    ).toHaveLength(1);
-
-    await yankPluginRelease(db, release.id);
-    expect(
-      await getActivePluginInstallationsForHook(db, storeId, "cart:calculate")
-    ).toHaveLength(0);
-
-    const secondManifest = manifest({ version: "2.0.0" });
-    const second = await publishApproved(secondManifest);
-    await yankPluginRelease(db, second.id);
-    await expect(
-      install(second, secondManifest)
-    ).rejects.toMatchObject({ type: "conflict" });
-
-    const reinstated = await reinstatePluginRelease(db, release.id);
-    expect(reinstated.yankedAt).toBeNull();
-    expect(
-      await getActivePluginInstallationsForHook(db, storeId, "cart:calculate")
-    ).toHaveLength(1);
-  });
-
-  test("refuses to reinstate a release past the hook capacity", async () => {
-    const definitions = ["acme.cap1", "acme.cap2", "acme.cap3", "acme.cap4"].map(
-      (id) => manifest({ id, name: id })
-    );
-    const releases: PluginReleaseDTO[] = [];
-    for (const definition of definitions.slice(0, 3)) {
-      const release = await publishApproved(definition);
-      releases.push(release);
-      await install(release, definition);
-    }
-
-    await yankPluginRelease(db, releases[2].id);
-    const fourth = await publishApproved(definitions[3]);
-    await install(fourth, definitions[3]);
-
-    await expect(
-      reinstatePluginRelease(db, releases[2].id)
-    ).rejects.toMatchObject({
+describe("historical release fences", () => {
+  test("rejects installs of historically yanked or revoked releases", async () => {
+    const yankedManifest = manifest({ version: "1.0.0" });
+    const yanked = await publishApproved(yankedManifest);
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, yanked.id));
+    await expect(install(yanked, yankedManifest)).rejects.toMatchObject({
       type: "conflict",
-      code: "plugin_capacity_exceeded",
+      code: "plugin_release_not_installable",
+    });
+
+    const revokedManifest = manifest({ version: "1.0.1" });
+    const revoked = await publishApproved(revokedManifest);
+    await db
+      .update(pluginRelease)
+      .set({ marketplaceRevokedAt: new Date() })
+      .where(eq(pluginRelease.id, revoked.id));
+    await expect(install(revoked, revokedManifest)).rejects.toMatchObject({
+      type: "conflict",
+      code: "plugin_release_not_installable",
     });
   });
 
+  test("review decisions and resubmits refuse historically yanked releases", async () => {
+    const pending = await publishSigned(manifest());
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, pending.id));
+    await expect(approvePluginRelease(db, pending.id)).rejects.toMatchObject({
+      type: "conflict",
+      message: "Release is yanked",
+    });
+
+    const rejected = await publishSigned(manifest({ version: "0.9.0" }));
+    await rejectPluginRelease(db, rejected.id);
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, rejected.id));
+    await expect(
+      submitPluginReleaseForReview(db, rejected.id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: "Release is yanked",
+    });
+  });
+});
+
+describe("upgrades", () => {
   test("upgrades and rolls back through one consented helper, preserving settings and status", async () => {
     const v1 = manifest({ version: "1.0.0" });
     const v2 = manifest({ version: "2.0.0" });

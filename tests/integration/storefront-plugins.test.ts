@@ -233,7 +233,7 @@ describe("GET /api/store/plugins/ui", () => {
     expect(response.status).toBe(401);
   });
 
-  test("excludes disabled installs and yanked releases", async () => {
+  test("excludes disabled, yanked and marketplace-revoked releases", async () => {
     const { installId, releaseId } = await installManifest(manifest());
 
     await setPluginInstallationEnabled(db, storeId, installId, false);
@@ -246,6 +246,17 @@ describe("GET /api/store/plugins/ui", () => {
     await db
       .update(pluginRelease)
       .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, releaseId));
+    body = (await (
+      await getUi("/api/store/plugins/ui?slot=product.detail.below")
+    ).json()) as UiBody;
+    expect(body.plugins).toEqual([]);
+
+    // A historical marketplace revocation is a separate fence; it must hide
+    // the release even when the local yank flag is cleared.
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: null, marketplaceRevokedAt: new Date() })
       .where(eq(pluginRelease.id, releaseId));
     body = (await (
       await getUi("/api/store/plugins/ui?slot=product.detail.below")

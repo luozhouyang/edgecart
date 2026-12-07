@@ -325,6 +325,9 @@ export function pluginInstallBlockReason(
   if (release.yankedAt) {
     return "This release has been yanked and can no longer be installed.";
   }
+  if (release.marketplaceRevokedAt) {
+    return "This release was revoked by the marketplace and can no longer be installed.";
+  }
   if (release.reviewStatus === "rejected") {
     return "This release was rejected in review.";
   }

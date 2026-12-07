@@ -26,6 +26,7 @@ export type * from "./dto/observability";
 export type * from "./dto/order-change-inputs";
 export type * from "./dto/order-change";
 export type * from "./dto/order-status";
+export type * from "./dto/marketplace";
 export type * from "./dto/order";
 export type * from "./dto/payment-inputs";
 export type * from "./dto/payment-status";

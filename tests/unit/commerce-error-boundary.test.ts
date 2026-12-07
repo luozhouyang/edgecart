@@ -16,17 +16,17 @@ describe("commerce error normalization", () => {
     // prototype; simulate that exact shape.
     const remote = {
       name: "CommerceError",
-      message: "Plugin release was yanked",
+      message: "Plugin release is not installable",
       type: "conflict",
-      code: "yanked",
+      code: "plugin_release_not_installable",
     };
     const normalized = commerceErrorLike(remote);
     expect(normalized).toBeInstanceOf(CommerceError);
     expect(normalized).toMatchObject({
       type: "conflict",
       status: 409,
-      message: "Plugin release was yanked",
-      code: "yanked",
+      message: "Plugin release is not installable",
+      code: "plugin_release_not_installable",
     });
   });
 

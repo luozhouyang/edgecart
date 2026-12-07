@@ -10,6 +10,7 @@ import type { Metadata, PluginInstallationDTO, PluginManifestDocument, PluginRel
 import {
   PLUGIN_HOOK_CAPABILITY,
   PLUGIN_HOOK_DEFINITIONS,
+  assertEdgecartCompatible,
   computePluginTrustHash,
   isPluginCapability,
   parsePluginManifest,
@@ -57,6 +58,8 @@ export interface InstallPluginInput {
   grantedCapabilities: string[];
   trustHash: string;
   actorId?: string;
+  /** Host EdgeCart version; when present, engines.edgecart is enforced. */
+  edgecartVersion?: string;
 }
 
 export interface ActivePluginInstallation {
@@ -427,8 +430,12 @@ export async function installPluginRelease(
   input: InstallPluginInput
 ): Promise<PluginInstallationDTO> {
   const release = await getPluginReleaseRow(input.db, input.releaseId);
-  if (release.yankedAt) {
-    throw new CommerceError("conflict", "Plugin release was yanked");
+  if (release.yankedAt || release.marketplaceRevokedAt) {
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is not installable",
+      "plugin_release_not_installable"
+    );
   }
   if (release.reviewStatus !== "approved") {
     throw new CommerceError("conflict", "Plugin release is not approved");
@@ -448,6 +455,17 @@ export async function installPluginRelease(
       "Only sandboxed releases can be installed through the plugin kernel"
     );
   }
+  if (input.edgecartVersion) {
+    try {
+      assertEdgecartCompatible(manifest, input.edgecartVersion);
+    } catch (error) {
+      throw new CommerceError(
+        "conflict",
+        error instanceof Error ? error.message : "Plugin is incompatible with this EdgeCart version",
+        "plugin_incompatible"
+      );
+    }
+  }
   const capabilities = validateGrantedCapabilities(
     manifest,
     input.grantedCapabilities
@@ -461,6 +479,7 @@ export async function installPluginRelease(
   const lockedRelease = await getPluginReleaseRow(input.db, input.releaseId);
   if (
     lockedRelease.yankedAt ||
+    lockedRelease.marketplaceRevokedAt ||
     lockedRelease.reviewStatus !== "approved" ||
     lockedRelease.trustHash !== input.trustHash
   ) {
@@ -578,6 +597,8 @@ export interface UpgradePluginInstallationInput {
   trustHash: string;
   grantedCapabilities: string[];
   actorId?: string;
+  /** Host EdgeCart version; when present, engines.edgecart is enforced. */
+  edgecartVersion?: string;
   /** Dedicated settings-encryption key supplied by the kernel. */
   secretKey?: string;
   /** Previous encryption keys retained during a key rotation. */
@@ -642,8 +663,12 @@ export async function upgradePluginInstallation(
       "Release belongs to a different plugin"
     );
   }
-  if (release.yankedAt) {
-    throw new CommerceError("conflict", "Plugin release was yanked");
+  if (release.yankedAt || release.marketplaceRevokedAt) {
+    throw new CommerceError(
+      "conflict",
+      "Plugin release is not installable",
+      "plugin_release_not_installable"
+    );
   }
   if (release.reviewStatus !== "approved") {
     throw new CommerceError("conflict", "Plugin release is not approved");
@@ -667,6 +692,17 @@ export async function upgradePluginInstallation(
       "conflict",
       "Only sandboxed releases can be installed through the plugin kernel"
     );
+  }
+  if (input.edgecartVersion) {
+    try {
+      assertEdgecartCompatible(manifest, input.edgecartVersion);
+    } catch (error) {
+      throw new CommerceError(
+        "conflict",
+        error instanceof Error ? error.message : "Plugin is incompatible with this EdgeCart version",
+        "plugin_incompatible"
+      );
+    }
   }
   const capabilities = validateGrantedCapabilities(
     manifest,
@@ -910,7 +946,7 @@ export async function setPluginInstallationEnabled(
     // Re-check capacity before re-enabling; otherwise the hook fan-out would
     // exceed MAX_SYNC_PLUGINS_PER_HOOK and fail closed for every request.
     const release = await getPluginReleaseRow(db, row.releaseId);
-    if (release.yankedAt || release.reviewStatus !== "approved") {
+    if (release.yankedAt || release.marketplaceRevokedAt || release.reviewStatus !== "approved") {
       throw new CommerceError(
         "conflict",
         "The plugin release is no longer approved and cannot be enabled"
@@ -1134,9 +1170,10 @@ export async function getActivePluginInstallationsForHook(
         eq(pluginInstallation.storeId, storeId),
         eq(pluginInstallation.status, "active"),
         isNull(pluginInstallation.deletedAt),
-        // The kill switch: a yanked release stops running immediately, even
-        // for stores that installed it before the yank.
-        isNull(pluginRelease.yankedAt)
+        // The kill switch: a yanked or marketplace-revoked release stops
+        // running immediately, even for stores that installed it before.
+        isNull(pluginRelease.yankedAt),
+        isNull(pluginRelease.marketplaceRevokedAt)
       )
     );
 
@@ -1169,9 +1206,10 @@ export async function getActivePluginInstallationsForHook(
 }
 
 /**
- * Active installations whose release has not been yanked. Used by the
- * storefront UI endpoint, which renders manifest-declared blocks for any
- * plugin, regardless of which hooks it subscribes to.
+ * Active installations whose release has not been yanked or
+ * marketplace-revoked. Used by the storefront UI endpoint, which renders
+ * manifest-declared blocks for any plugin, regardless of which hooks it
+ * subscribes to.
  *
  * A release with an unparseable manifest is skipped instead of failing the
  * caller: one broken installation must not take the whole storefront down.
@@ -1197,7 +1235,8 @@ export async function getActivePluginInstallationsForStore(
         eq(pluginInstallation.storeId, storeId),
         eq(pluginInstallation.status, "active"),
         isNull(pluginInstallation.deletedAt),
-        isNull(pluginRelease.yankedAt)
+        isNull(pluginRelease.yankedAt),
+        isNull(pluginRelease.marketplaceRevokedAt)
       )
     );
 

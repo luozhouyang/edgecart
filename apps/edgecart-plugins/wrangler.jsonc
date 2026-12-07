@@ -32,6 +32,8 @@
     }
   ],
   "vars": {
-    "PLUGIN_COMPATIBILITY_DATE": "2026-11-24"
+    "PLUGIN_COMPATIBILITY_DATE": "2026-11-24",
+    "MARKETPLACE_TRUSTED_KEYS": "{}",
+    "EDGECART_VERSION": "0.1.0"
   }
 }

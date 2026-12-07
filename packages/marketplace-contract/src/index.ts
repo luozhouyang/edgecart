@@ -8,7 +8,7 @@
  */
 export * from "./errors";
 export * from "./attestation";
-export * from "./revocations";
+export * from "./transparency";
 export * from "./api";
 
 export {
@@ -27,17 +27,49 @@ export {
   publisherKeyFingerprint,
   validatePublisherPublicKey,
   generateReleaseSigningKeyPair,
-  sha256Hex,
+  sha256Hex as sha256Bytes,
   decodeBase64,
   encodeBase64,
   parseSemver,
-  compareSemver,
   isValidSemverRange,
   satisfiesSemverRange,
   satisfiesRange,
   isEdgecartCompatible,
   assertEdgecartCompatible,
 } from "@edgecart/plugin-sdk";
+
+import {
+  compareSemver as compareParsedSemver,
+  parseSemver as parseSemverValue,
+  sha256Hex as sha256Bytes,
+  type ParsedSemver,
+} from "@edgecart/plugin-sdk";
+
+const textEncoder = new TextEncoder();
+
+/** Accepts the same string or byte inputs as the marketplace contract. */
+export async function sha256Hex(
+  input: ArrayBuffer | Uint8Array | string
+): Promise<string> {
+  return await sha256Bytes(
+    typeof input === "string" ? textEncoder.encode(input) : input
+  );
+}
+
+/** Compare two SemVer strings (or already-parsed versions). */
+export function compareSemver(
+  left: string | ParsedSemver,
+  right: string | ParsedSemver
+): number {
+  const parsedLeft =
+    typeof left === "string" ? parseSemverValue(left) : left;
+  const parsedRight =
+    typeof right === "string" ? parseSemverValue(right) : right;
+  if (!parsedLeft || !parsedRight) {
+    throw new TypeError("compareSemver requires valid SemVer versions");
+  }
+  return compareParsedSemver(parsedLeft, parsedRight);
+}
 
 export type {
   PluginManifest,

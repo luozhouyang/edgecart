@@ -9,6 +9,18 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
 import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
+
+// Storage shape for the marketplace attestation. The marketplace kernel parses
+// and verifies it before use; keeping the structural type here avoids a
+// commerce-core -> marketplace-contract dependency edge.
+export interface MarketplaceAttestationEnvelope {
+  kid: string;
+  payload: {
+    scan: { verdict: string };
+    [key: string]: unknown;
+  };
+  signature: string;
+}
 import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, MERCHANT_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type MerchantRuleStatus } from "@edgecart/contract";
 
 /**
@@ -85,12 +97,42 @@ export const pluginRelease = sqliteTable(
       .$type<PluginManifestDocument>()
       .notNull(),
     trustHash: text("trust_hash").notNull(),
+    manifestHash: text("manifest_hash"),
+    source: text("source").$type<"local" | "marketplace">().default("local").notNull(),
     bundleKey: text("bundle_key").notNull(),
     bundleHash: text("bundle_hash").notNull(),
     signature: text("signature"),
     publisherId: text("publisher_id").references(() => pluginPublisher.id, {
       onDelete: "set null",
     }),
+    marketplaceOrigin: text("marketplace_origin"),
+    marketplaceReleaseId: text("marketplace_release_id"),
+    marketplaceListingId: text("marketplace_listing_id"),
+    marketplacePublisherId: text("marketplace_publisher_id"),
+    marketplacePublisherNamespace: text("marketplace_publisher_namespace"),
+    marketplaceAttestation: text("marketplace_attestation", { mode: "json" })
+      .$type<MarketplaceAttestationEnvelope>(),
+    marketplaceAttestationKid: text("marketplace_attestation_kid"),
+    marketplaceAttestationSignature: text("marketplace_attestation_signature"),
+    marketplacePublishedAt: integer("marketplace_published_at", {
+      mode: "timestamp_ms",
+    }),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
+    marketplaceRevokedAt: integer("marketplace_revoked_at", {
+      mode: "timestamp_ms",
+    }),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
+    marketplaceRevocationEpoch: integer("marketplace_revocation_epoch")
+      .default(0)
+      .notNull(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
+    marketplaceRevocationSeq: integer("marketplace_revocation_seq"),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
+    yankSource: text("yank_source").$type<
+      "operator" | "publisher" | "marketplace"
+    >(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
+    yankReason: text("yank_reason"),
     reviewStatus: text("review_status")
       .$type<PluginReviewStatus>()
       .default("approved")
@@ -98,6 +140,7 @@ export const pluginRelease = sqliteTable(
     publishedAt: integer("published_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
       .notNull(),
+    /** @deprecated Historical yank/revocation fence; no new writes. */
     yankedAt: integer("yanked_at", { mode: "timestamp_ms" }),
   },
   (table) => [
@@ -109,6 +152,11 @@ export const pluginRelease = sqliteTable(
     index("ix_plugin_release_trust").on(table.trustHash),
     index("ix_plugin_release_review").on(table.reviewStatus),
     index("ix_plugin_release_publisher").on(table.publisherId),
+    uniqueIndex("uq_plugin_release_marketplace_remote").on(
+      table.marketplaceOrigin,
+      table.marketplaceReleaseId
+    ),
+    index("ix_plugin_release_source").on(table.source),
   ]
 );
 
@@ -149,6 +197,7 @@ export const pluginInstallation = sqliteTable(
       .$type<PluginInstallationStatus>()
       .default("pending_consent")
       .notNull(),
+    channel: text("channel").$type<"stable" | "prerelease">().default("stable").notNull(),
     grantedCapabilities: text("granted_capabilities", { mode: "json" })
       .$type<string[]>()
       .notNull(),
@@ -487,9 +536,9 @@ export const pluginUsage = sqliteTable(
 );
 
 /**
- * Short-lived control-plane lock per store. Install/upgrade/enable/reinstate
- * take this lease before reading capacity, making the "count active plugins,
- * then write" sequence serializable without holding a D1 transaction open.
+ * Short-lived control-plane lock per store. Install/upgrade/enable take this
+ * lease before reading capacity, making the "count active plugins, then write"
+ * sequence serializable without holding a D1 transaction open.
  * Expired leases are reclaimable so a crashed request cannot deadlock the
  * store.
  */

@@ -50,6 +50,11 @@
       "entrypoint": "PluginKernel"
     }
   ],
+  "vars": {
+    "MARKETPLACE_ORIGIN": "http://localhost:8787",
+    "MARKETPLACE_TRUSTED_KEYS": "{}",
+    "EDGECART_VERSION": "0.1.0"
+  },
   "triggers": {
     "crons": ["* * * * *"]
   }

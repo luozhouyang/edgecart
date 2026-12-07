@@ -8,8 +8,8 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
  * `PLATFORM_ADMIN_EMAILS` is a comma-separated allow-list of Better Auth user
  * emails. When it is unset the registry API fails closed; a self-hosted
  * deployment must explicitly name its operator(s). This prevents any store
- * admin on a multi-tenant deployment from approving or yanking releases used
- * by every other store.
+ * admin on a multi-tenant deployment from approving releases used by every
+ * other store.
  */
 export const requirePlatformAdmin: MiddlewareHandler<HonoRuntimeContext> =
   async (c, next) => {

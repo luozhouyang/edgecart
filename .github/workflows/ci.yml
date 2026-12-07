@@ -41,6 +41,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Build standalone marketplace contract
+        run: pnpm --filter @edgecart/marketplace-contract build
+
       - name: Outbox worker dry-run deploy
         run: pnpm --filter edgecart exec wrangler deploy --dry-run --config workers/outbox/wrangler.jsonc
 

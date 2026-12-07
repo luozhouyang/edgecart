@@ -107,7 +107,7 @@ Client packages:
 ```text
 admin-api             framework-agnostic Admin API request client + image upload
 storefront-api        storefront request client + config bootstrap
-marketplace-contract  manifest/trust/signature, attestation and revocation contract
+marketplace-contract  manifest/trust/signature and attestation contract
 marketplace-api       marketplace instance API client built on the contract
 ```
 
@@ -689,8 +689,10 @@ Admin pages:
 - `/admin/plugins/<installId>/<page>` — host-rendered plugin console. Pages,
   tables, forms, stats, charts and actions are declarative data; interactions
   are executed by the plugin in the sandbox via `admin:interaction`.
+- `/admin/marketplace` — connect a store to the signed plugin marketplace,
+  browse/preflight/install, review updates, and disconnect.
 - `/admin/plugin-registry` — publishers and one-time API keys, release review
-  (approve/reject), yank/reinstate, usage counters.
+  (approve/reject), usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
   history and a cart simulator.
 
@@ -712,11 +714,162 @@ requires `PLATFORM_ADMIN_EMAILS`):
 | `POST`/`DELETE` | `/api/plugin-registry/publishers/:id/keys` | Create a one-time API key / revoke |
 | `GET` | `/api/plugin-registry/releases` | Review queue and release listing |
 | `POST` | `/api/plugin-registry/releases/:id/approve` / `reject` | Review decision |
-| `POST` | `/api/plugin-registry/releases/:id/yank` / `reinstate` | Kill switch |
 | `POST` | `/api/plugin-registry/installs/:installId/upgrade` | Consented upgrade or rollback |
 | `GET`/`POST` | `/api/merchant-rules` | List rule-set versions / create a draft |
 | `POST` | `/api/merchant-rules/:id/activate` | Activate one rule set |
 | `POST` | `/api/merchant-rules/simulate` | Evaluate rules against a cart |
+
+Marketplace:
+
+- `/admin/marketplace` connects a store with OAuth 2.0 Device Authorization
+  Grant. The browser shows the user code and verification URI; the app server
+  polls `/oauth/token`, encrypts the access/refresh tokens with
+  `MARKETPLACE_TOKEN_KEY`, and keeps them scoped to one store.
+- The catalog and release preflight are proxied through
+  `/api/marketplace/*`. Preflight verifies the marketplace attestation,
+  manifest/trust hashes, listing/channel, publisher namespace/key fingerprint
+  and publisher signature. Bundle bytes are hashed and size-checked on
+  download, then verified again by the kernel before the release row is
+  written.
+- `POST /api/marketplace/installs` downloads the artifact, imports it through
+  the kernel (`importMarketplaceRelease`), then reuses the normal install
+  (`POST /api/plugins/installs`) with the same trust hash and capabilities.
+- Updates are checked by the outbox cron every 1–60 minutes per store and can
+  be reviewed/applied from the admin page. Revocation receipts are retained as
+  historical read fences: a revoked target is rejected on install/upgrade and
+  never auto-uninstalls a plugin.
+- Uninstall remains the normal `DELETE /api/plugins/installs/:id`; it also
+  removes any pending marketplace update row.
+- Required config: `MARKETPLACE_ORIGIN`, `MARKETPLACE_TRUSTED_KEYS` (JSON
+  `kid -> base64 SPKI`), `EDGECART_VERSION`, and the
+  `MARKETPLACE_TOKEN_KEY` secret on both the app and outbox workers.
+
+#### Marketplace rollout order
+
+The historical receipt fence runs in the EdgeCart app, not in the plugin
+kernel. Deploy in this order so an old app can never call a new kernel without
+the fence:
+
+1. Deploy the EdgeCart app and the outbox worker first. The app carries the
+   app-level receipt fence used by install and upgrade.
+2. Deploy the plugin kernel (`edgecart-plugins`).
+3. Deploy the marketplace server.
+
+Or use a maintenance window that blocks installs and update applications while
+the kernel rolls out.
+
+#### Manual marketplace-origin cleanup
+
+Changing `MARKETPLACE_ORIGIN` after a store imported releases from the previous
+marketplace is refused with `marketplace_origin_changed`; there is no in-app
+reset. The check covers the whole instance, not only a store's connection row:
+a deleted or recreated connection does not clear old-origin releases.
+Uninstalling a plugin only deletes its `plugin_installation` row, so old
+`plugin_release` rows keep the origin change blocked. Recover with the manual
+cleanup below.
+
+Before starting, pause the outbox worker (or disable its cron) and confirm no
+plugin install or marketplace update is in flight in `/admin/plugins` and
+`/admin/marketplace`. The cleanup rewrites instance-wide marketplace state, so
+a concurrent update check or install must not race it.
+
+> **Back up D1 first.** These statements permanently delete marketplace
+> installation state and history, and plugins imported from the old marketplace
+> stop running once their release rows are removed.
+
+Use the previous configured origin as the stored value; find it with:
+
+```sql
+SELECT DISTINCT marketplace_origin
+FROM plugin_release
+WHERE source = 'marketplace';
+```
+
+Replace `https://old-marketplace.example` below with that value and
+`<store-id>` with the affected store id. The release, installation and receipt
+deletes cover the whole instance; repeat the update and connection steps for
+each store connected to the old origin.
+
+1. Delete old-origin installations (their plugin state and consents cascade):
+
+   ```sql
+   DELETE FROM plugin_installation
+   WHERE release_id IN (
+     SELECT id FROM plugin_release
+     WHERE source = 'marketplace'
+       AND marketplace_origin = 'https://old-marketplace.example'
+   );
+   ```
+
+2. Delete leftover consents for the old-origin releases. `plugin_consent.release_id`
+   is `ON DELETE RESTRICT`, and an upgraded installation can still reference a
+   consent for its previous release even though the installation now points at
+   a new one:
+
+   ```sql
+   DELETE FROM plugin_consent
+   WHERE release_id IN (
+     SELECT id FROM plugin_release
+     WHERE source = 'marketplace'
+       AND marketplace_origin = 'https://old-marketplace.example'
+   );
+   ```
+
+3. Delete the old-origin release rows:
+
+   ```sql
+   DELETE FROM plugin_release
+   WHERE source = 'marketplace'
+     AND marketplace_origin = 'https://old-marketplace.example';
+   ```
+
+4. Delete the old-origin revocation receipts:
+
+   ```sql
+   DELETE FROM plugin_marketplace_revocation
+   WHERE marketplace_origin = 'https://old-marketplace.example';
+   ```
+
+5. Delete this store's pending marketplace update rows:
+
+   ```sql
+   DELETE FROM plugin_marketplace_update
+   WHERE store_id = '<store-id>';
+   ```
+
+6. Delete the old connection row for each affected store. Deleting the row is
+   preferred over disconnecting and reconnecting: a reconnect runs the normal
+   device flow and can race the old origin state. After every old-origin
+   release and receipt is gone, connect the store again from
+   `/admin/marketplace` so it records the new origin:
+
+   ```sql
+   DELETE FROM store_marketplace_connection
+   WHERE store_id = '<store-id>';
+   ```
+
+Bundle objects for the deleted releases remain in R2 as immutable orphans and
+can be garbage-collected separately.
+
+#### Deprecated marketplace revocation data
+
+The revocation feed and local yank controls are gone, but their historical data
+is kept for wire compatibility and read fences:
+
+- `plugin_marketplace_revocation` rows are still read: the latest receipt for
+  `(store, marketplace origin, plugin, version)` across all epochs blocks
+  installs and upgrades. A newer `reinstate` receipt unblocks the release; a
+  newer `yank`/`takedown`/`publisher_suspend` receipt keeps it blocked.
+- `plugin_release.marketplace_revoked_at` still disables hooks, storefront
+  output, console calls and installs/upgrades. `yanked_at`, `yank_source`,
+  `yank_reason`, `marketplace_revocation_epoch` and
+  `marketplace_revocation_seq` are historical.
+- `store_marketplace_connection.revocation_cursor`, `revocation_epoch` and
+  `last_revocation_sync_at` are historical and no longer read or written.
+
+Do not drop these columns or tables before the future cleanup migration. Old
+rows still gate plugins; removing them early would re-enable releases that were
+revoked or yanked.
 
 Storefront routes (publishable key required):
 
@@ -745,7 +898,8 @@ Hooks wired today:
   sandbox with an admin actor context. Responses are capped at 256 KiB, 20
   levels, 2,000 nodes and 1,000 array items; the host validates every block
   before rendering. Console requests re-check installation status, release
-  approval/yank, `admin:ui` consent and the declared page on every call.
+  approval and historical yank/revocation state, `admin:ui` consent and the
+  declared page on every call.
 - Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
   `order:cancelled`, `refund:created`) reuse the transactional outbox.
   `plugin_delivery` rows are
@@ -768,13 +922,13 @@ Registry publishing:
   cannot impersonate another or take over an existing install base. Bundle
   keys are content-addressed and an upload is only deleted when the request
   created it, so a retried publish never removes a bundle stores still run.
-- Yanking a release is the kill switch: new installs/upgrades are rejected,
-  active installations stop receiving hooks, and host calls made with a token
-  signed before the yank are rejected too. Only approved, non-yanked releases
-  can be installed or upgraded, and the kernel re-checks that the R2 bundle
-  exists before install/upgrade. Reinstating a release re-checks the final
-  per-hook fan-out under the store's control-plane lock.
-- Registry operations (publishers, review, yank/reinstate) are platform-level:
+- Historically yanked or marketplace-revoked releases stay blocked: new
+  installs/upgrades are rejected, active installations stop receiving hooks,
+  and host calls made with a token signed before the yank or revocation are
+  rejected too. Only approved, non-yanked, non-revoked releases can be
+  installed or upgraded, and the kernel re-checks that the R2 bundle exists
+  before install/upgrade. There is no in-app yank or reinstate control.
+- Registry operations (publishers and review) are platform-level:
   set `PLATFORM_ADMIN_EMAILS` on the app to a comma-separated allow-list of
   operator emails. Store admin membership alone is not enough, an unset
   allow-list fails closed, and a signed-in non-operator receives `403`.
@@ -791,10 +945,9 @@ Registry publishing:
   `ctx.http.fetch` accepts `secret_headers` mappings; the host injects the
   decrypted value only into an outbound header for one of those hosts. Core
   settings writes without a key fail rather than storing a secret as plaintext.
-- Control-plane lock/tombstone rows serialize install/upgrade/enable/
-  uninstall/reinstate per store. The lease is renewed while a slow operation
-  (such as reinstating a release across many stores) is running, so it cannot
-  silently expire mid-check. `plugin_usage` is not foreign-keyed to the
+- Control-plane lock/tombstone rows serialize install/upgrade/enable/uninstall
+  per store. The lease is renewed while a slow operation is running, so it
+  cannot silently expire mid-check. `plugin_usage` is not foreign-keyed to the
   installation so uninstalling keeps historical usage. Invocation/audit
   history and rate-limit buckets are purged by the outbox scheduled job, with
   `created_at` indexes for the purge scans.
@@ -921,10 +1074,11 @@ are maintained as local operator notes.
   payment panel with an explicit capture/refund.
 - Plugin registry operations are intentionally self-hosted/single-operator:
   store admins act as registry operators, so in a multi-store deployment any
-  store admin can review/yank releases used by all stores. A public
-  marketplace, per-publisher billing, percentage canaries and a separate
-  platform-admin role are not implemented. Upgrades and rollbacks are
-  consented full-release transitions; the kill switch is release yank.
+  store admin can review releases used by all stores. A public marketplace,
+  per-publisher billing, percentage canaries and a separate platform-admin role
+  are not implemented. Upgrades and rollbacks are consented full-release
+  transitions; historically yanked or revoked releases remain blocked by the
+  read fences.
 - Plugin `secret` settings are encrypted at rest in the app D1 (AES-256-GCM
   with key ids; `PLUGIN_ENCRYPTION_KEY` with a `TOKEN_SECRET` fallback, plus a
   previous-key ring for rotation). They are write-only in the admin API and

@@ -21,6 +21,7 @@ import { Route as StorefrontAccountRouteImport } from './routes/_storefront/acco
 import { Route as StorefrontCartRouteImport } from './routes/_storefront/cart'
 import { Route as StorefrontCheckoutRouteImport } from './routes/_storefront/checkout'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
+import { Route as AdminMarketplaceRouteImport } from './routes/admin/marketplace'
 import { Route as AdminMerchantRulesRouteImport } from './routes/admin/merchant-rules'
 import { Route as AdminPluginRegistryRouteImport } from './routes/admin/plugin-registry'
 import { Route as AdminPluginsRouteImport } from './routes/admin/plugins'
@@ -100,6 +101,11 @@ const StorefrontCheckoutRoute = StorefrontCheckoutRouteImport.update({
 const AdminIndexRoute = AdminIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminMarketplaceRoute = AdminMarketplaceRouteImport.update({
+  id: '/marketplace',
+  path: '/marketplace',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminMerchantRulesRoute = AdminMerchantRulesRouteImport.update({
@@ -223,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/account': typeof StorefrontAccountRoute
   '/cart': typeof StorefrontCartRoute
   '/checkout': typeof StorefrontCheckoutRoute
+  '/admin/marketplace': typeof AdminMarketplaceRoute
   '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
@@ -255,6 +262,7 @@ export interface FileRoutesByTo {
   '/account': typeof StorefrontAccountRoute
   '/cart': typeof StorefrontCartRoute
   '/checkout': typeof StorefrontCheckoutRoute
+  '/admin/marketplace': typeof AdminMarketplaceRoute
   '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
@@ -291,6 +299,7 @@ export interface FileRoutesById {
   '/_storefront/account': typeof StorefrontAccountRoute
   '/_storefront/cart': typeof StorefrontCartRoute
   '/_storefront/checkout': typeof StorefrontCheckoutRoute
+  '/admin/marketplace': typeof AdminMarketplaceRoute
   '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
@@ -328,6 +337,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/cart'
     | '/checkout'
+    | '/admin/marketplace'
     | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
@@ -360,6 +370,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/cart'
     | '/checkout'
+    | '/admin/marketplace'
     | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
@@ -395,6 +406,7 @@ export interface FileRouteTypes {
     | '/_storefront/account'
     | '/_storefront/cart'
     | '/_storefront/checkout'
+    | '/admin/marketplace'
     | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
@@ -515,6 +527,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/admin/'
       preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/marketplace': {
+      id: '/admin/marketplace'
+      path: '/marketplace'
+      fullPath: '/admin/marketplace'
+      preLoaderRoute: typeof AdminMarketplaceRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/merchant-rules': {
@@ -694,6 +713,7 @@ const StorefrontRouteWithChildren = StorefrontRoute._addFileChildren(
 )
 
 interface AdminRouteChildren {
+  AdminMarketplaceRoute: typeof AdminMarketplaceRoute
   AdminMerchantRulesRoute: typeof AdminMerchantRulesRoute
   AdminPluginRegistryRoute: typeof AdminPluginRegistryRoute
   AdminPluginsRoute: typeof AdminPluginsRoute
@@ -714,6 +734,7 @@ interface AdminRouteChildren {
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
+  AdminMarketplaceRoute: AdminMarketplaceRoute,
   AdminMerchantRulesRoute: AdminMerchantRulesRoute,
   AdminPluginRegistryRoute: AdminPluginRegistryRoute,
   AdminPluginsRoute: AdminPluginsRoute,

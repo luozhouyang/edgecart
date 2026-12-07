@@ -5,6 +5,7 @@ import {
   pluginAuditLog,
   pluginInstallation,
   pluginInvocation,
+  pluginRelease,
   pluginUsage,
   type CommerceDatabase,
 } from "../../packages/commerce-core/src/index.ts";
@@ -532,7 +533,8 @@ describe("plugin releases and installations", () => {
     ).toBe("{{SECRET_legacy_plain}}");
   });
 
-  test("requires the release trust hash and a full capability grant", async () => {    const pluginManifest = manifest();
+  test("requires the release trust hash and a full capability grant", async () => {
+    const pluginManifest = manifest();
     const release = await publish(pluginManifest);
 
     await expect(
@@ -1246,5 +1248,57 @@ describe("plugin hook dispatch", () => {
     });
     expect(failing.results[0].ok).toBe(false);
     expect(failing.errors).toHaveLength(1);
+  });
+
+  test("stops dispatching hooks for marketplace-revoked releases", async () => {
+    const pluginManifest = manifest({
+      capabilities: ["discounts:propose"],
+      storage: undefined,
+    });
+    const release = await publish(pluginManifest);
+    await installPluginRelease({
+      db,
+      storeId,
+      releaseId: release.id,
+      grantedCapabilities: pluginManifest.capabilities,
+      trustHash: release.trustHash,
+    });
+    expect(
+      await getActivePluginInstallationsForHook(
+        db,
+        storeId,
+        "cart:calculate"
+      )
+    ).toHaveLength(1);
+
+    await db
+      .update(pluginRelease)
+      .set({ marketplaceRevokedAt: new Date() })
+      .where(eq(pluginRelease.id, release.id));
+
+    expect(
+      await getActivePluginInstallationsForHook(
+        db,
+        storeId,
+        "cart:calculate"
+      )
+    ).toHaveLength(0);
+
+    let called = false;
+    await invokePluginHook({
+      db,
+      storeId,
+      hook: "cart:calculate",
+      payload: {},
+      context: { requestId: "req_marketplace_revoked", currency: "usd" },
+      runner: {
+        async run() {
+          called = true;
+          return { ok: true, value: { adjustments: [] } };
+        },
+      },
+      tokenSecret: TOKEN_SECRET,
+    });
+    expect(called).toBe(false);
   });
 });

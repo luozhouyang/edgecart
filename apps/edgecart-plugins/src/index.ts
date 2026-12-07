@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
-import { CommerceError, createCommerceDatabase, isCommerceError, pluginInvocation, toPluginInvocationDTO, type CommerceDatabase } from "@edgecart/commerce-core";
+import { CommerceError, createCommerceDatabase, isCommerceError, pluginInvocation, toPluginInvocationDTO, toPluginReleaseDTO, type CommerceDatabase } from "@edgecart/commerce-core";
 import type { PluginInstallationDTO, PluginInvocationDTO, PluginReleaseDTO, PluginSettings } from "@edgecart/contract";
 import {
   decodeBase64,
@@ -32,6 +32,7 @@ import {
   upgradePluginInstallation,
   getPluginInstallation,
   getPluginRelease,
+  type ImportMarketplaceReleaseRpcInput,
   type PluginInstallationRpc,
   type PluginReleaseRpc,
   type PluginSettingsRpc,
@@ -49,6 +50,10 @@ import {
   type StorefrontActionInvocationInput,
   type StorefrontActionRpcResult,
 } from "@edgecart/plugin-runtime";
+import {
+  getMarketplaceImport as getMarketplaceImportRecord,
+  importMarketplaceRelease as importMarketplaceReleaseRecord,
+} from "./marketplace";
 
 /**
  * The generated types declare this in the kernel's own program. Restating it
@@ -226,7 +231,7 @@ function unauthorized(message: string): Response {
  *
  * The kernel also exposes `/v1` for external publishers. Those routes use
  * publisher API keys instead of the service binding. Registry administration
- * (publisher create/revoke, review, yank) is a separate platform-admin surface
+ * (publisher create/revoke, review) is a separate platform-admin surface
  * on the app Worker gated by `PLATFORM_ADMIN_EMAILS`.
  */
 function settingsRpc(settings: PluginSettings): PluginSettingsRpc {
@@ -487,6 +492,29 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     return releaseRpc(await getPluginRelease(db(this.env), releaseId));
   }
 
+  async importMarketplaceRelease(
+    input: ImportMarketplaceReleaseRpcInput
+  ): Promise<PluginReleaseRpc> {
+    const release = await importMarketplaceReleaseRecord({
+      db: db(this.env),
+      env: this.env,
+      data: input,
+    });
+    return releaseRpc(toPluginReleaseDTO(release));
+  }
+
+  async getMarketplaceImport(
+    marketplaceOrigin: string,
+    remoteReleaseId: string
+  ): Promise<PluginReleaseRpc | null> {
+    const release = await getMarketplaceImportRecord({
+      db: db(this.env),
+      marketplaceOrigin,
+      remoteReleaseId,
+    });
+    return release ? releaseRpc(toPluginReleaseDTO(release)) : null;
+  }
+
   async publishRelease(input: {
     manifest: PluginManifest;
     bundleKey: string;
@@ -584,6 +612,7 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
     return installationRpc(await installPluginRelease({
       db: db(this.env),
       ...input,
+      edgecartVersion: this.env.EDGECART_VERSION,
     }));
   }
 
@@ -616,6 +645,7 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       trustHash: input.trustHash,
       grantedCapabilities: input.grantedCapabilities,
       actorId: input.actorId,
+      edgecartVersion: this.env.EDGECART_VERSION,
       secretKey: this.settingsSecret(),
       previousSecretKeys: this.previousSettingsSecrets(),
     }));

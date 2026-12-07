@@ -1,14 +1,18 @@
 import type { MetadataValue } from "@edgecart/contract";
 import {
+  MARKETPLACE_CONTRACT_MAJOR,
   MARKETPLACE_CONTRACT_VERSION,
   MARKETPLACE_MAX_BUNDLE_BYTES,
   computePluginManifestHash,
   computePluginTrustHash,
+  isEdgecartCompatible,
+  parseMarketplaceCheckpointEnvelope,
+  parsePluginManifest,
   publisherKeyFingerprint,
   releaseSignaturePayload,
   sha256Hex,
   verifyMarketplaceAttestationEnvelope,
-  verifyMarketplaceRevocationBatch,
+  verifyMarketplaceCheckpoint,
   verifyReleaseSignature,
   type MarketplaceCatalogQuery,
   type MarketplaceCatalogResponse,
@@ -16,15 +20,19 @@ import {
   type MarketplaceDeviceAuthorizationResponse,
   type MarketplaceErrorBody,
   type MarketplaceHeartbeatRequest,
+  type MarketplaceInstanceMe,
+  type MarketplaceInstancePluginDetail,
   type MarketplaceKeySet,
+  type MarketplaceOAuthErrorBody,
+  type MarketplaceCheckpointEnvelope,
   type MarketplacePluginDetail,
   type MarketplaceReleaseMetadata,
   type MarketplaceReleasePreflight,
-  type MarketplaceRevocationsResponse,
-  type MarketplaceRevocationBatch,
+  type MarketplaceReleaseVersionResponse,
   type MarketplaceTokenResponse,
   type MarketplaceUpdatesRequest,
   type MarketplaceUpdatesResponse,
+  type MarketplaceVersionsResponse,
 } from "@edgecart/marketplace-contract";
 
 export class MarketplaceApiError extends Error {
@@ -51,7 +59,7 @@ export interface MarketplaceApiClientOptions {
   origin: string;
   /**
    * Bearer token or provider. Public catalog calls work without it; instance
-   * calls (release preflight, artifact, updates, revocations) require it.
+   * calls (release preflight, artifact, updates) require it.
    */
   accessToken?:
     | string
@@ -61,7 +69,7 @@ export interface MarketplaceApiClientOptions {
   timeoutMs?: number;
   /**
    * Trusted marketplace signing keys (`kid` → base64 SPKI). When present,
-   * preflight/revocation verification is performed before returning data.
+   * preflight verification is performed before returning data.
    * Never source this from the connection response itself.
    */
   trustedKeys?: Record<string, string>;
@@ -112,18 +120,30 @@ function errorFromBody(
     status,
     body?.error?.code ?? `marketplace_http_${status}`,
     body?.error?.message ?? `Marketplace request failed with status ${status}`,
-    body?.error?.details
+    body?.error?.details as MetadataValue | undefined
   );
 }
 
 async function readError(response: Response): Promise<MarketplaceApiError> {
-  let body: MarketplaceErrorBody | null = null;
+  let body: unknown = null;
   try {
-    body = (await response.json()) as MarketplaceErrorBody;
+    body = await response.json();
   } catch {
     body = null;
   }
-  return errorFromBody(response.status, body);
+  if (
+    body !== null &&
+    typeof body === "object" &&
+    typeof (body as MarketplaceOAuthErrorBody).error === "string"
+  ) {
+    const oauth = body as MarketplaceOAuthErrorBody;
+    return new MarketplaceApiError(
+      response.status,
+      oauth.error,
+      oauth.error_description ?? oauth.error
+    );
+  }
+  return errorFromBody(response.status, body as MarketplaceErrorBody | null);
 }
 
 async function readBodyWithLimit(
@@ -171,8 +191,8 @@ async function readBodyWithLimit(
  *
  * The client never reads or writes marketplace signing keys implicitly:
  * `trustedKeys` must be supplied by the host configuration. Without it,
- * `verifyReleaseMetadata` and `getRevocations` refuse to make a trust
- * decision rather than accepting data from the transport.
+ * `verifyReleaseMetadata` refuses to make a trust decision rather than
+ * accepting data from the transport.
  */
 export class MarketplaceApi {
   readonly origin: string;
@@ -214,7 +234,6 @@ export class MarketplaceApi {
       return await this.fetchImpl(url, {
         ...init,
         redirect: "manual",
-        credentials: "omit",
         signal: controller.signal,
       });
     } catch (error) {
@@ -291,6 +310,37 @@ export class MarketplaceApi {
     return (await response.json()) as T;
   }
 
+  private assertContractVersion(version: string | undefined): void {
+    const major = version?.split(".")[0];
+    if (major !== String(MARKETPLACE_CONTRACT_MAJOR)) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_contract_incompatible",
+        `Marketplace contract ${version ?? "unknown"} is incompatible with this EdgeCart instance`
+      );
+    }
+  }
+
+  private querySuffix<T extends object>(query: T): string {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== "") {
+        params.set(key, String(value));
+      }
+    }
+    return params.toString().length > 0 ? `?${params.toString()}` : "";
+  }
+
+  private assertTrustedKeysConfigured(operation: string): void {
+    if (Object.keys(this.trustedKeys).length === 0) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_trust_not_configured",
+        `Marketplace trusted keys are required for ${operation}`
+      );
+    }
+  }
+
   private async form<T>(
     path: string,
     values: Record<string, string>
@@ -329,18 +379,79 @@ export class MarketplaceApi {
     );
   }
 
-  async getReleasePreflight(
-    remoteReleaseId: string,
-    options: { verify?: boolean } = {}
-  ): Promise<MarketplaceReleasePreflight> {
-    const preflight = await this.json<MarketplaceReleasePreflight>(
-      `/instance/releases/${encodeURIComponent(remoteReleaseId)}`,
+  async getInstanceMe(): Promise<MarketplaceInstanceMe> {
+    const response = await this.json<MarketplaceInstanceMe>("/instance/me", {
+      auth: true,
+    });
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
+  }
+
+  async getInstanceCatalog(
+    query: MarketplaceCatalogQuery = {}
+  ): Promise<MarketplaceCatalogResponse> {
+    return await this.json<MarketplaceCatalogResponse>(
+      `/instance/catalog${this.querySuffix(query)}`,
       { auth: true }
     );
-    if (options.verify !== false && Object.keys(this.trustedKeys).length > 0) {
-      await this.verifyReleaseMetadata(preflight.release);
+  }
+
+  async getInstancePlugin(
+    pluginId: string,
+    options: { includeUnavailable?: boolean } = {}
+  ): Promise<MarketplaceInstancePluginDetail> {
+    const suffix = options.includeUnavailable ? "?include_unavailable=1" : "";
+    return await this.json<MarketplaceInstancePluginDetail>(
+      `/instance/plugins/${encodeURIComponent(pluginId)}${suffix}`,
+      { auth: true }
+    );
+  }
+
+  async getVersions(pluginId: string): Promise<MarketplaceVersionsResponse> {
+    return await this.json<MarketplaceVersionsResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/versions`,
+      { auth: false }
+    );
+  }
+
+  async getReleaseVersion(
+    pluginId: string,
+    version: string
+  ): Promise<MarketplaceReleaseVersionResponse> {
+    return await this.json<MarketplaceReleaseVersionResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/versions/${encodeURIComponent(version)}`,
+      { auth: false }
+    );
+  }
+
+  async getReleasePreflight(
+    remoteReleaseId: string,
+    options: { compat?: string; verify?: boolean; edgecartVersion?: string } = {}
+  ): Promise<MarketplaceReleasePreflight> {
+    if (options.verify !== false) {
+      this.assertTrustedKeysConfigured("release preflight");
     }
+    const suffix = options.compat
+      ? `?compat=${encodeURIComponent(options.compat)}`
+      : "";
+    const preflight = await this.json<MarketplaceReleasePreflight>(
+      `/instance/releases/${encodeURIComponent(remoteReleaseId)}${suffix}`,
+      { auth: true }
+    );
+    if (options.verify === false) return preflight;
+    await this.verifyReleaseMetadata(preflight.release, {
+      edgecartVersion: options.edgecartVersion ?? options.compat,
+    });
     return preflight;
+  }
+
+  async getChangelog(
+    remoteReleaseId: string
+  ): Promise<{ release_id: string; markdown: string }> {
+    return await this.json<{ release_id: string; markdown: string }>(
+      `/instance/releases/${encodeURIComponent(remoteReleaseId)}/changelog`,
+      { auth: true }
+    );
   }
 
   async downloadArtifact(
@@ -371,39 +482,84 @@ export class MarketplaceApi {
   async checkUpdates(
     input: MarketplaceUpdatesRequest
   ): Promise<MarketplaceUpdatesResponse> {
-    return await this.json<MarketplaceUpdatesResponse>("/instance/updates", {
-      method: "POST",
-      bodyValue: input,
-      auth: true,
-    });
+    const response = await this.json<MarketplaceUpdatesResponse>(
+      "/instance/updates",
+      {
+        method: "POST",
+        bodyValue: input,
+        auth: true,
+      }
+    );
+    this.assertContractVersion(response.contract_version);
+    return response;
   }
 
-  async getRevocations(
-    since: number,
-    limit = 100
-  ): Promise<MarketplaceRevocationBatch> {
-    const response = await this.json<MarketplaceRevocationsResponse>(
-      `/instance/revocations?since=${encodeURIComponent(String(since))}&limit=${encodeURIComponent(String(limit))}`,
-      { auth: true }
-    );
-    if (Object.keys(this.trustedKeys).length > 0) {
-      return await this.verifyRevocationResponse(response);
+  async getCheckpoint(): Promise<MarketplaceCheckpointEnvelope> {
+    this.assertTrustedKeysConfigured("transparency checkpoint");
+    const raw = await this.json<unknown>("/log/checkpoint", { auth: false });
+    const envelope = parseMarketplaceCheckpointEnvelope(raw);
+    const key = this.trustedKeys[envelope.checkpoint.key_id];
+    if (!key) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_trust_not_configured",
+        `No trusted marketplace key for kid ${envelope.checkpoint.key_id}`
+      );
     }
-    return response.batch;
+    const valid = await verifyMarketplaceCheckpoint(
+      key,
+      envelope.checkpoint,
+      envelope.signature
+    );
+    if (!valid) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_checkpoint_invalid",
+        "Marketplace checkpoint signature is invalid"
+      );
+    }
+    if (envelope.checkpoint.marketplace !== this.origin) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_checkpoint_mismatch",
+        "Checkpoint was issued by a different marketplace origin"
+      );
+    }
+    return envelope;
+  }
+
+  async getLogEntries(
+    since = 0,
+    limit = 100
+  ): Promise<{ items: unknown[] }> {
+    return await this.json<{ items: unknown[] }>(
+      `/log/entries?since=${encodeURIComponent(String(since))}&limit=${encodeURIComponent(String(limit))}`,
+      { auth: false }
+    );
   }
 
   async requestDeviceAuthorization(
     input: MarketplaceDeviceAuthorizationRequest
   ): Promise<MarketplaceDeviceAuthorizationResponse> {
+    const values: Record<string, string> = {
+      client_id: input.client_id,
+      instance_origin: input.instance_origin,
+      store_id: input.store_id,
+    };
+    if (input.store_label) values.store_label = input.store_label;
+    const scopes = Array.isArray(input.scopes)
+      ? input.scopes
+      : input.scopes
+        ? [input.scopes]
+        : Array.isArray(input.scope)
+          ? input.scope
+          : input.scope
+            ? input.scope.split(/\s+/).filter(Boolean)
+            : [];
+    if (scopes.length > 0) values.scope = scopes.join(" ");
     return await this.form<MarketplaceDeviceAuthorizationResponse>(
       "/oauth/device_authorization",
-      {
-        client_id: input.client_id,
-        instance_origin: input.instance_origin,
-        store_id: input.store_id,
-        store_label: input.store_label,
-        scope: input.scope,
-      }
+      values
     );
   }
 
@@ -411,22 +567,32 @@ export class MarketplaceApi {
     deviceCode: string,
     clientId = "edgecart-instance"
   ): Promise<MarketplaceTokenResponse> {
-    return await this.form<MarketplaceTokenResponse>("/oauth/token", {
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: deviceCode,
-      client_id: clientId,
-    });
+    const response = await this.form<MarketplaceTokenResponse>(
+      "/oauth/token",
+      {
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        device_code: deviceCode,
+        client_id: clientId,
+      }
+    );
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
   }
 
   async refreshToken(
     refreshToken: string,
     clientId = "edgecart-instance"
   ): Promise<MarketplaceTokenResponse> {
-    return await this.form<MarketplaceTokenResponse>("/oauth/token", {
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-      client_id: clientId,
-    });
+    const response = await this.form<MarketplaceTokenResponse>(
+      "/oauth/token",
+      {
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        client_id: clientId,
+      }
+    );
+    this.assertContractVersion(response.marketplace.contract_version);
+    return response;
   }
 
   async revokeToken(
@@ -459,7 +625,9 @@ export class MarketplaceApi {
       `${this.origin}/.well-known/edgecart-marketplace-keys.json`,
       { auth: false }
     );
-    return (await response.json()) as MarketplaceKeySet;
+    const keySet = (await response.json()) as MarketplaceKeySet;
+    this.assertContractVersion(keySet.contract_version);
+    return keySet;
   }
 
   /**
@@ -468,7 +636,8 @@ export class MarketplaceApi {
    * data that has not passed the full chain.
    */
   async verifyReleaseMetadata(
-    release: MarketplaceReleaseMetadata
+    release: MarketplaceReleaseMetadata,
+    options: { edgecartVersion?: string } = {}
   ): Promise<void> {
     if (!release.attestation || typeof release.attestation.kid !== "string") {
       throw new MarketplaceApiError(
@@ -506,9 +675,12 @@ export class MarketplaceApi {
     if (
       payload.plugin_id !== release.plugin_id ||
       payload.version !== release.version ||
+      payload.listing_id !== release.listing_id ||
+      payload.channel !== release.channel ||
       payload.trust_hash !== release.trust_hash ||
       payload.bundle_hash !== release.bundle_hash ||
-      payload.bundle_size !== release.bundle_size
+      payload.bundle_size !== release.bundle_size ||
+      payload.publisher.namespace !== release.publisher.namespace
     ) {
       throw new MarketplaceApiError(
         0,
@@ -516,8 +688,73 @@ export class MarketplaceApi {
         "Attestation fields do not match the release"
       );
     }
-    const manifestHash = await computePluginManifestHash(release.manifest);
-    const trustHash = await computePluginTrustHash(release.manifest);
+    let manifest: ReturnType<typeof parsePluginManifest>;
+    try {
+      // Parse before hashing: stableStringify recurses, so an untrusted deep
+      // manifest must hit the depth/node guard first.
+      manifest = parsePluginManifest(release.manifest);
+    } catch (error) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_manifest_invalid",
+        error instanceof Error ? error.message : "Release manifest is invalid"
+      );
+    }
+    if (manifest.version !== release.version) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_manifest_mismatch",
+        "Manifest version does not match the release version"
+      );
+    }
+    if (manifest.id !== release.plugin_id) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_manifest_mismatch",
+        "Manifest id does not match the release plugin id"
+      );
+    }
+    if (
+      !manifest.id.startsWith(`${release.publisher.namespace}.`)
+    ) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_namespace_mismatch",
+        "Plugin id is outside the publisher namespace"
+      );
+    }
+    if (
+      manifest.publisher?.id !== undefined &&
+      manifest.publisher.id !== release.publisher.namespace
+    ) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_publisher_mismatch",
+        "Manifest publisher id does not match the release publisher"
+      );
+    }
+    if (
+      manifest.publisher?.name !== undefined &&
+      manifest.publisher.name !== release.publisher.name
+    ) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_publisher_mismatch",
+        "Manifest publisher name does not match the release publisher"
+      );
+    }
+    if (
+      options.edgecartVersion !== undefined &&
+      !isEdgecartCompatible(manifest, options.edgecartVersion)
+    ) {
+      throw new MarketplaceApiError(
+        0,
+        "marketplace_incompatible",
+        `Release does not accept EdgeCart ${options.edgecartVersion}`
+      );
+    }
+    const manifestHash = await computePluginManifestHash(manifest);
+    const trustHash = await computePluginTrustHash(manifest);
     if (
       manifestHash !== payload.manifest_hash ||
       trustHash !== payload.trust_hash
@@ -565,31 +802,5 @@ export class MarketplaceApi {
         "Publisher signature is invalid"
       );
     }
-  }
-
-  async verifyRevocationResponse(
-    response: MarketplaceRevocationsResponse
-  ): Promise<MarketplaceRevocationBatch> {
-    const key = this.trustedKeys[response.batch.key_id];
-    if (!key) {
-      throw new MarketplaceApiError(
-        0,
-        "marketplace_trust_not_configured",
-        `No trusted marketplace key for kid ${response.batch.key_id}`
-      );
-    }
-    const valid = await verifyMarketplaceRevocationBatch(
-      key,
-      response.batch,
-      response.signature
-    );
-    if (!valid) {
-      throw new MarketplaceApiError(
-        0,
-        "marketplace_revocations_invalid",
-        "Revocation batch signature is invalid"
-      );
-    }
-    return response.batch;
   }
 }

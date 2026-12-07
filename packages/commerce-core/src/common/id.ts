@@ -117,6 +117,10 @@ export const ID_PREFIX = {
   themeAsset: "thasset",
   themeInstallation: "thinst",
   themeConsent: "thcons",
+  marketplaceConnection: "mpconn",
+  marketplaceConnectAttempt: "mpatt",
+  marketplaceRelease: "mprel",
+  marketplaceUpdate: "mpupd",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIX)[keyof typeof ID_PREFIX];

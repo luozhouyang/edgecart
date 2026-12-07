@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  MARKETPLACE_SCOPES,
+  compareSemver,
   computePluginManifestHash,
   computePluginTrustHash,
   generateReleaseSigningKeyPair,
@@ -12,17 +14,15 @@ import {
   satisfiesSemverRange,
   sha256Hex,
   signMarketplaceReleaseAttestation,
-  signMarketplaceRevocationBatch,
   signReleasePayload,
   verifyMarketplaceReleaseAttestation,
-  verifyMarketplaceRevocationBatch,
   verifyReleaseSignature,
   type MarketplaceReleaseAttestation,
-  type MarketplaceRevocationBatch,
   parseMarketplaceReleaseAttestation,
   parseMarketplaceAttestationEnvelope,
-  parseMarketplaceRevocationBatch,
   verifyMarketplaceAttestationEnvelope,
+  type MarketplaceReleaseStatus,
+  type MarketplaceUpdatesResponse,
 } from "../../packages/marketplace-contract/src/index.ts";
 import type { PluginManifestInput } from "../../packages/plugin-sdk/src/index.ts";
 
@@ -109,6 +109,32 @@ async function fixture() {
   };
 }
 
+test("revocation helpers are removed but compatibility fields remain", async () => {
+  const contract = await import(
+    "../../packages/marketplace-contract/src/index.ts"
+  );
+  expect("parseMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("signMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("verifyMarketplaceRevocationBatch" in contract).toBe(false);
+  expect("MARKETPLACE_REVOCATIONS_KIND" in contract).toBe(false);
+  expect(MARKETPLACE_SCOPES).toContain("revocations:read");
+
+  // The update response keeps the deprecated sequence field for wire
+  // compatibility; old instances still send and read it.
+  const updates: MarketplaceUpdatesResponse = {
+    contract_version: "1.0.0",
+    checked_at: "2026-12-05T00:00:00.000Z",
+    revocations_seq: 0,
+    results: [],
+  };
+  expect(updates.revocations_seq).toBe(0);
+
+  // Historical release statuses stay in the wire union even though the
+  // revocation feed and local yank controls are gone.
+  const historical: MarketplaceReleaseStatus[] = ["yanked", "taken_down"];
+  expect(historical).toEqual(["yanked", "taken_down"]);
+});
+
 describe("marketplace SemVer compatibility", () => {
   test("supports the ranges publishers use for engines.edgecart", () => {
     expect(satisfiesSemverRange("1.2.3", "^1.2.0")).toBe(true);
@@ -139,6 +165,19 @@ describe("marketplace SemVer compatibility", () => {
     expect(isEdgecartCompatible({ engines: {} }, "1.0.0")).toBe(true);
   });
 
+  test("rejects pathologically deep manifests", () => {
+    let nested: Record<string, unknown> = { leaf: true };
+    for (let index = 0; index < 40; index += 1) {
+      nested = { nested };
+    }
+    expect(() =>
+      parsePluginManifest({
+        ...MANIFEST_INPUT,
+        admin: nested,
+      } as PluginManifestInput)
+    ).toThrow(/nested more than/);
+  });
+
   test("validates engines.edgecart in the manifest parser", () => {
     expect(() =>
       parsePluginManifest({ ...MANIFEST_INPUT, engines: { edgecart: "latest" } })
@@ -149,6 +188,21 @@ describe("marketplace SemVer compatibility", () => {
         engines: { edgecart: ">=0.1.0 <1.0.0" },
       })
     ).not.toThrow();
+  });
+});
+
+describe("contract helpers", () => {
+  test("sha256Hex accepts strings and bytes", async () => {
+    const expected =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    expect(await sha256Hex("abc")).toBe(expected);
+    expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(expected);
+  });
+
+  test("compareSemver accepts strings and parsed versions", () => {
+    expect(compareSemver("1.2.3", "1.3.0")).toBeLessThan(0);
+    expect(compareSemver("2.0.0", "1.9.9")).toBeGreaterThan(0);
+    expect(compareSemver("1.0.0", "1.0.0")).toBe(0);
   });
 });
 
@@ -190,6 +244,26 @@ describe("marketplace attestation", () => {
         data.attestationSignature
       )
     ).toBe(false);
+  });
+
+  test("accepts and verifies a warn scan verdict", async () => {
+    const data = await fixture();
+    const warn: MarketplaceReleaseAttestation = {
+      ...data.attestation,
+      scan: { ...data.attestation.scan, verdict: "warn" },
+    };
+    const signature = await signMarketplaceReleaseAttestation(
+      data.marketplaceKeys.privateKey,
+      warn
+    );
+    expect(
+      await verifyMarketplaceReleaseAttestation(
+        data.marketplaceKeys.publicKey,
+        warn,
+        signature
+      )
+    ).toBe(true);
+    expect(parseMarketplaceReleaseAttestation(warn).scan.verdict).toBe("warn");
   });
 
   test("parses strictly and binds plugin id to the publisher namespace", async () => {
@@ -258,81 +332,5 @@ describe("marketplace attestation", () => {
     expect(
       await publisherKeyFingerprint(data.publisherKeys.publicKey)
     ).toBe(data.attestation.publisher.key_fingerprint);
-  });
-});
-
-describe("marketplace revocation batches", () => {
-  async function batch(): Promise<MarketplaceRevocationBatch> {
-    return {
-      v: 1,
-      kind: "edgecart.marketplace.revocations",
-      marketplace: "https://marketplace.edgecart.dev",
-      from_cursor: 0,
-      next_cursor: 1,
-      reset: false,
-      events: [
-        {
-          seq: 1,
-          event_id: "evt_1",
-          action: "yank",
-          plugin_id: "acme.loyalty",
-          version: "1.2.0",
-          remote_release_id: "mrel_1",
-          reason_code: "malware",
-          reason: "Removed by moderation",
-          effective_at: "2026-12-03T10:00:00.000Z",
-        },
-      ],
-      issued_at: "2026-12-03T10:00:01.000Z",
-      key_id: "mp_2026_12",
-    };
-  }
-
-  test("signs and verifies a batch", async () => {
-    const keys = await generateReleaseSigningKeyPair();
-    const value = await batch();
-    const signature = await signMarketplaceRevocationBatch(
-      keys.privateKey,
-      value
-    );
-    expect(
-      await verifyMarketplaceRevocationBatch(keys.publicKey, value, signature)
-    ).toBe(true);
-    expect(
-      await verifyMarketplaceRevocationBatch(
-        keys.publicKey,
-        { ...value, next_cursor: 2 },
-        signature
-      )
-    ).toBe(false);
-  });
-
-  test("rejects unordered events and unknown fields", async () => {
-    const value = await batch();
-    const keys = await generateReleaseSigningKeyPair();
-    const signature = await signMarketplaceRevocationBatch(
-      keys.privateKey,
-      value
-    );
-    expect(
-      await verifyMarketplaceRevocationBatch(
-        keys.publicKey,
-        {
-          ...value,
-          events: [
-            { ...value.events[0], seq: 2 },
-            { ...value.events[0], seq: 1, event_id: "evt_2" },
-          ],
-          next_cursor: 2,
-        },
-        signature
-      )
-    ).toBe(false);
-    expect(() =>
-      parseMarketplaceRevocationBatch({
-        ...value,
-        extra: true,
-      })
-    ).toThrow();
   });
 });

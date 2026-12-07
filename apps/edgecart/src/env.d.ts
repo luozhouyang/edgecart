@@ -43,6 +43,12 @@ interface EdgeCartEnvBindings {
    */
   PLUGIN_ASSETS_ORIGIN?: string;
   /**
+   * Dedicated key for encrypting marketplace access/refresh tokens at rest.
+   * Falls back to BETTER_AUTH_SECRET in local development only.
+   */
+  MARKETPLACE_TOKEN_KEY?: string;
+  MARKETPLACE_TOKEN_KEY_PREVIOUS?: string;
+  /**
    * HMAC secret used to sign storefront theme preview tokens. Optional in
    * development (a fixed local value is used); required in production.
    */

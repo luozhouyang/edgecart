@@ -69,8 +69,8 @@ function PluginRegistryPage() {
       <div>
         <h1 className="text-2xl font-bold">Plugin registry</h1>
         <p className="text-sm text-muted-foreground">
-          Publishers, release review, the yank kill switch, and monthly
-          invocation usage for {currentStore.name}.
+          Publishers, release review, and monthly invocation usage for{" "}
+          {currentStore.name}.
         </p>
         <a
           href="/admin/plugins"
@@ -442,6 +442,11 @@ function ReleaseRow({
               yanked
             </span>
           ) : null}
+          {release.marketplaceRevokedAt ? (
+            <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
+              marketplace revoked
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -488,31 +493,6 @@ function ReleaseRow({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        {release.yankedAt ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              run(() => actions.reinstateRelease(release.id))
-            }
-          >
-            Reinstate
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={busy}
-            onClick={() => run(() => actions.yankRelease(release.id))}
-          >
-            Yank release
-          </Button>
-        )}
-      </div>
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {adminErrorMessage(error)}
@@ -541,9 +521,9 @@ function ReleaseSection() {
       <CardHeader>
         <CardTitle>Release review</CardTitle>
         <CardDescription>
-          Publisher releases enter as pending. Only approved, non-yanked
-          releases are installable; yanking stops existing installations
-          immediately.
+          Publisher releases enter as pending. Only approved releases that are
+          neither yanked nor marketplace-revoked are installable; historical
+          yanked and marketplace-revoked releases remain blocked.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

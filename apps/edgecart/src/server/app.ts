@@ -26,6 +26,7 @@ import { router as customerGroupRouter } from "./customer-groups";
 import { router as dashboardRouter } from "./dashboard";
 import { router as fulfillmentRouter } from "./fulfillments";
 import { router as inventoryRouter } from "./inventory";
+import { router as marketplaceRouter } from "./marketplace";
 import { router as merchantRulesRouter } from "./merchant-rules";
 import { router as observabilityRouter } from "./observability";
 import { router as orderChangeRouter } from "./order-changes";
@@ -116,6 +117,9 @@ app.use("*", async (c, next) => {
 app.use("*", auditMutations);
 app.use("*", idempotentAdminMutations);
 app.use("/store/*", rateLimit("basic"));
+app.use("/marketplace/*", rateLimit("basic"));
+app.use("/marketplace/connect/start", rateLimit("strict"));
+app.use("/marketplace/installs", rateLimit("strict"));
 // Key-free bootstrap: rate-limit it too, since it can provision a key.
 app.use("/storefront-config", rateLimit("basic"));
 app.use("*", fieldSelection);
@@ -149,6 +153,7 @@ app.route("/", paymentRouter);
 app.route("/", pluginRegistryRouter);
 app.route("/", pluginRouter);
 app.route("/", pluginAdminRouter);
+app.route("/", marketplaceRouter);
 app.route("/", storeCatalogRouter);
 app.route("/", storeCustomerRouter);
 app.route("/", storefrontPluginsRouter);

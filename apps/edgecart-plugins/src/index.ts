@@ -231,7 +231,7 @@ function unauthorized(message: string): Response {
  *
  * The kernel also exposes `/v1` for external publishers. Those routes use
  * publisher API keys instead of the service binding. Registry administration
- * (publisher create/revoke, review, yank) is a separate platform-admin surface
+ * (publisher create/revoke, review) is a separate platform-admin surface
  * on the app Worker gated by `PLATFORM_ADMIN_EMAILS`.
  */
 function settingsRpc(settings: PluginSettings): PluginSettingsRpc {

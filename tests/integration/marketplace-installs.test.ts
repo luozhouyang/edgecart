@@ -1,14 +1,24 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
-import { installMarketplaceRelease } from "../../apps/edgecart/src/server/marketplace/installs.ts";
+import {
+  applyMarketplaceUpdate,
+  installMarketplaceRelease,
+} from "../../apps/edgecart/src/server/marketplace/installs.ts";
 import { encryptMarketplaceToken } from "../../packages/marketplace-api/src/index.ts";
 import {
   createCommerceDatabase,
   store,
 } from "../../packages/commerce-core/src/index.ts";
-import { storeMarketplaceConnection } from "../../packages/commerce-core/src/schemas/index.ts";
-import { buildMarketplaceRelease } from "./marketplace-release-fixture";
+import {
+  pluginMarketplaceRevocation,
+  pluginMarketplaceUpdate,
+  storeMarketplaceConnection,
+} from "../../packages/commerce-core/src/schemas/index.ts";
+import {
+  buildMarketplaceRelease,
+  type MarketplaceReleaseFixture,
+} from "./marketplace-release-fixture";
 import { resetDatabase } from "./helpers";
 
 const ORIGIN = "https://marketplace.test";
@@ -48,6 +58,59 @@ function testEnv(kernel: unknown, publicKey: string): Env {
     EDGECART_VERSION: "0.1.0",
     PLUGIN_KERNEL: kernel,
   } as unknown as Env;
+}
+
+/** Serves the fixture release preflight and artifact for a test fetch. */
+function releaseEndpoints(fixture: MarketplaceReleaseFixture) {
+  return (url: string): Response => {
+    if (url.includes("/instance/releases/mrel_1/artifact")) {
+      return new Response(fixture.bundle.buffer as ArrayBuffer, {
+        status: 200,
+        headers: { "content-type": "application/javascript" },
+      });
+    }
+    if (url.includes("/instance/releases/mrel_1")) {
+      return json({
+        release: fixture.metadata,
+        installable: true,
+      });
+    }
+    return json({ error: { code: "not_found", message: "not found" } }, 404);
+  };
+}
+
+/** A kernel that fails loudly if a revoked release ever reaches it. */
+function forbiddenKernel(): unknown {
+  const forbidden = async () => {
+    throw new Error("kernel must not be called for a revoked release");
+  };
+  return {
+    importMarketplaceRelease: forbidden,
+    install: forbidden,
+    upgradeInstall: forbidden,
+  };
+}
+
+async function seedRevocationReceipt(input: {
+  db: ReturnType<typeof createCommerceDatabase>;
+  id: string;
+  pluginId: string;
+  version: string;
+  seq: number;
+  action: string;
+}): Promise<void> {
+  await input.db.insert(pluginMarketplaceRevocation).values({
+    id: input.id,
+    storeId: STORE_ID,
+    marketplaceOrigin: ORIGIN,
+    epoch: 0,
+    seq: input.seq,
+    remoteReleaseId: "mrel_1",
+    pluginId: input.pluginId,
+    version: input.version,
+    action: input.action,
+    status: "applied",
+  });
 }
 
 describe("marketplace install flow", () => {
@@ -112,24 +175,7 @@ describe("marketplace install flow", () => {
     };
 
     await withFetch(
-      (url) => {
-        if (url.includes("/instance/releases/mrel_1/artifact")) {
-          return new Response(fixture.bundle.buffer as ArrayBuffer, {
-            status: 200,
-            headers: { "content-type": "application/javascript" },
-          });
-        }
-        if (url.includes("/instance/releases/mrel_1")) {
-          return json({
-            release: fixture.metadata,
-            installable: true,
-          });
-        }
-        return json(
-          { error: { code: "not_found", message: "not found" } },
-          404
-        );
-      },
+      releaseEndpoints(fixture),
       async () => {
         const result = await installMarketplaceRelease({
           db,
@@ -145,5 +191,79 @@ describe("marketplace install flow", () => {
     );
 
     expect(calls).toEqual(["import", "install"]);
+  });
+
+  test("rejects an install when a historical receipt revoked the release", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_install_fence",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      seq: 1,
+      action: "yank",
+    });
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      await expect(
+        installMarketplaceRelease({
+          db,
+          env: testEnv(forbiddenKernel(), fixture.marketplaceKeys.publicKey),
+          storeId: STORE_ID,
+          remoteReleaseId: "mrel_1",
+          trustHash: fixture.metadata.trust_hash,
+          grantedCapabilities: fixture.metadata.manifest.capabilities,
+        })
+      ).rejects.toMatchObject({
+        type: "conflict",
+        code: "marketplace_release_revoked",
+      });
+    });
+  });
+
+  test("rejects an upgrade when a historical receipt revoked the target", async () => {
+    const db = createCommerceDatabase(env.DB);
+    const fixture = await buildMarketplaceRelease({
+      origin: ORIGIN,
+      kid: KID,
+      version: "1.0.0",
+    });
+    await db.insert(pluginMarketplaceUpdate).values({
+      id: "mpupd_revoked_target",
+      storeId: STORE_ID,
+      pluginId: fixture.metadata.plugin_id,
+      currentVersion: "0.9.0",
+      availableReleaseId: "mrel_1",
+      availableVersion: fixture.metadata.version,
+    });
+    await seedRevocationReceipt({
+      db,
+      id: "mprev_upgrade_fence",
+      pluginId: fixture.metadata.plugin_id,
+      version: fixture.metadata.version,
+      seq: 2,
+      action: "takedown",
+    });
+
+    await withFetch(releaseEndpoints(fixture), async () => {
+      await expect(
+        applyMarketplaceUpdate({
+          db,
+          env: testEnv(forbiddenKernel(), fixture.marketplaceKeys.publicKey),
+          storeId: STORE_ID,
+          pluginId: fixture.metadata.plugin_id,
+          trustHash: fixture.metadata.trust_hash,
+          grantedCapabilities: fixture.metadata.manifest.capabilities,
+        })
+      ).rejects.toMatchObject({
+        type: "conflict",
+        code: "marketplace_release_revoked",
+      });
+    });
   });
 });

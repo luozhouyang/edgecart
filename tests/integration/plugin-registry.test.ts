@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 
-import { pluginAuditLog, pluginConsent, pluginPublisherKey, pluginReview, pluginUsage, type CommerceDatabase } from "../../packages/commerce-core/src/index.ts";
+import {
+  pluginAuditLog,
+  pluginConsent,
+  pluginPublisherKey,
+  pluginRelease,
+  pluginReview,
+  pluginUsage,
+  type CommerceDatabase,
+} from "../../packages/commerce-core/src/index.ts";
 import type { PluginReleaseDTO } from "@edgecart/contract";
 import {
   approvePluginRelease,
@@ -437,6 +445,57 @@ describe("release review and visibility", () => {
 
     const clamped = await listRegistryReleases(db, { limit: 5_000 });
     expect(clamped.limit).toBe(100);
+  });
+});
+
+describe("historical release fences", () => {
+  test("rejects installs of historically yanked or revoked releases", async () => {
+    const yankedManifest = manifest({ version: "1.0.0" });
+    const yanked = await publishApproved(yankedManifest);
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, yanked.id));
+    await expect(install(yanked, yankedManifest)).rejects.toMatchObject({
+      type: "conflict",
+      message: "Plugin release was yanked",
+    });
+
+    const revokedManifest = manifest({ version: "1.0.1" });
+    const revoked = await publishApproved(revokedManifest);
+    await db
+      .update(pluginRelease)
+      .set({ marketplaceRevokedAt: new Date() })
+      .where(eq(pluginRelease.id, revoked.id));
+    await expect(install(revoked, revokedManifest)).rejects.toMatchObject({
+      type: "conflict",
+      message: "Plugin release was yanked",
+    });
+  });
+
+  test("review decisions and resubmits refuse historically yanked releases", async () => {
+    const pending = await publishSigned(manifest());
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, pending.id));
+    await expect(approvePluginRelease(db, pending.id)).rejects.toMatchObject({
+      type: "conflict",
+      message: "Release is yanked",
+    });
+
+    const rejected = await publishSigned(manifest({ version: "0.9.0" }));
+    await rejectPluginRelease(db, rejected.id);
+    await db
+      .update(pluginRelease)
+      .set({ yankedAt: new Date() })
+      .where(eq(pluginRelease.id, rejected.id));
+    await expect(
+      submitPluginReleaseForReview(db, rejected.id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: "Release is yanked",
+    });
   });
 });
 

@@ -79,7 +79,7 @@ const PLUGIN_CAPABILITY_SET: ReadonlySet<string> = new Set(PLUGIN_CAPABILITIES);
 /**
  * Fan-out budget for synchronous hooks. Shared by the dispatcher and by all
  * control-plane paths that can add an active installation (install, upgrade,
- * enable, release reinstate).
+ * enable).
  */
 export const MAX_SYNC_PLUGINS_PER_HOOK = 3;
 

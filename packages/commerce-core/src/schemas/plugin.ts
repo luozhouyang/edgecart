@@ -536,9 +536,9 @@ export const pluginUsage = sqliteTable(
 );
 
 /**
- * Short-lived control-plane lock per store. Install/upgrade/enable/reinstate
- * take this lease before reading capacity, making the "count active plugins,
- * then write" sequence serializable without holding a D1 transaction open.
+ * Short-lived control-plane lock per store. Install/upgrade/enable take this
+ * lease before reading capacity, making the "count active plugins, then write"
+ * sequence serializable without holding a D1 transaction open.
  * Expired leases are reclaimable so a crashed request cannot deadlock the
  * store.
  */

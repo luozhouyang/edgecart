@@ -107,7 +107,7 @@ Client packages:
 ```text
 admin-api             framework-agnostic Admin API request client + image upload
 storefront-api        storefront request client + config bootstrap
-marketplace-contract  manifest/trust/signature, attestation and revocation contract
+marketplace-contract  manifest/trust/signature and attestation contract
 marketplace-api       marketplace instance API client built on the contract
 ```
 
@@ -692,7 +692,7 @@ Admin pages:
 - `/admin/marketplace` — connect a store to the signed plugin marketplace,
   browse/preflight/install, review updates, and disconnect.
 - `/admin/plugin-registry` — publishers and one-time API keys, release review
-  (approve/reject), yank/reinstate, usage counters.
+  (approve/reject), usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
   history and a cart simulator.
 
@@ -714,7 +714,6 @@ requires `PLATFORM_ADMIN_EMAILS`):
 | `POST`/`DELETE` | `/api/plugin-registry/publishers/:id/keys` | Create a one-time API key / revoke |
 | `GET` | `/api/plugin-registry/releases` | Review queue and release listing |
 | `POST` | `/api/plugin-registry/releases/:id/approve` / `reject` | Review decision |
-| `POST` | `/api/plugin-registry/releases/:id/yank` / `reinstate` | Kill switch |
 | `POST` | `/api/plugin-registry/installs/:installId/upgrade` | Consented upgrade or rollback |
 | `GET`/`POST` | `/api/merchant-rules` | List rule-set versions / create a draft |
 | `POST` | `/api/merchant-rules/:id/activate` | Activate one rule set |
@@ -736,8 +735,9 @@ Marketplace:
   the kernel (`importMarketplaceRelease`), then reuses the normal install
   (`POST /api/plugins/installs`) with the same trust hash and capabilities.
 - Updates are checked by the outbox cron every 1–60 minutes per store and can
-  be reviewed/applied from the admin page. Revocations are pulled from the
-  signed feed, applied through the kernel, and never auto-uninstall a plugin.
+  be reviewed/applied from the admin page. Revocation receipts are retained as
+  historical read fences: a revoked target is rejected on install/upgrade and
+  never auto-uninstalls a plugin.
 - Uninstall remains the normal `DELETE /api/plugins/installs/:id`; it also
   removes any pending marketplace update row.
 - Required config: `MARKETPLACE_ORIGIN`, `MARKETPLACE_TRUSTED_KEYS` (JSON
@@ -854,7 +854,8 @@ Hooks wired today:
   sandbox with an admin actor context. Responses are capped at 256 KiB, 20
   levels, 2,000 nodes and 1,000 array items; the host validates every block
   before rendering. Console requests re-check installation status, release
-  approval/yank, `admin:ui` consent and the declared page on every call.
+  approval and historical yank/revocation state, `admin:ui` consent and the
+  declared page on every call.
 - Async action hooks (`order:created`, `order:paid`, `order:fulfilled`,
   `order:cancelled`, `refund:created`) reuse the transactional outbox.
   `plugin_delivery` rows are
@@ -877,13 +878,13 @@ Registry publishing:
   cannot impersonate another or take over an existing install base. Bundle
   keys are content-addressed and an upload is only deleted when the request
   created it, so a retried publish never removes a bundle stores still run.
-- Yanking a release is the kill switch: new installs/upgrades are rejected,
-  active installations stop receiving hooks, and host calls made with a token
-  signed before the yank are rejected too. Only approved, non-yanked releases
-  can be installed or upgraded, and the kernel re-checks that the R2 bundle
-  exists before install/upgrade. Reinstating a release re-checks the final
-  per-hook fan-out under the store's control-plane lock.
-- Registry operations (publishers, review, yank/reinstate) are platform-level:
+- Historically yanked or marketplace-revoked releases stay blocked: new
+  installs/upgrades are rejected, active installations stop receiving hooks,
+  and host calls made with a token signed before the yank or revocation are
+  rejected too. Only approved, non-yanked releases can be installed or
+  upgraded, and the kernel re-checks that the R2 bundle exists before
+  install/upgrade. There is no in-app yank or reinstate control.
+- Registry operations (publishers and review) are platform-level:
   set `PLATFORM_ADMIN_EMAILS` on the app to a comma-separated allow-list of
   operator emails. Store admin membership alone is not enough, an unset
   allow-list fails closed, and a signed-in non-operator receives `403`.
@@ -900,10 +901,9 @@ Registry publishing:
   `ctx.http.fetch` accepts `secret_headers` mappings; the host injects the
   decrypted value only into an outbound header for one of those hosts. Core
   settings writes without a key fail rather than storing a secret as plaintext.
-- Control-plane lock/tombstone rows serialize install/upgrade/enable/
-  uninstall/reinstate per store. The lease is renewed while a slow operation
-  (such as reinstating a release across many stores) is running, so it cannot
-  silently expire mid-check. `plugin_usage` is not foreign-keyed to the
+- Control-plane lock/tombstone rows serialize install/upgrade/enable/uninstall
+  per store. The lease is renewed while a slow operation is running, so it
+  cannot silently expire mid-check. `plugin_usage` is not foreign-keyed to the
   installation so uninstalling keeps historical usage. Invocation/audit
   history and rate-limit buckets are purged by the outbox scheduled job, with
   `created_at` indexes for the purge scans.
@@ -1030,10 +1030,11 @@ are maintained as local operator notes.
   payment panel with an explicit capture/refund.
 - Plugin registry operations are intentionally self-hosted/single-operator:
   store admins act as registry operators, so in a multi-store deployment any
-  store admin can review/yank releases used by all stores. A public
-  marketplace, per-publisher billing, percentage canaries and a separate
-  platform-admin role are not implemented. Upgrades and rollbacks are
-  consented full-release transitions; the kill switch is release yank.
+  store admin can review releases used by all stores. A public marketplace,
+  per-publisher billing, percentage canaries and a separate platform-admin role
+  are not implemented. Upgrades and rollbacks are consented full-release
+  transitions; historically yanked or revoked releases remain blocked by the
+  read fences.
 - Plugin `secret` settings are encrypted at rest in the app D1 (AES-256-GCM
   with key ids; `PLUGIN_ENCRYPTION_KEY` with a `TOKEN_SECRET` fallback, plus a
   previous-key ring for rotation). They are write-only in the admin API and

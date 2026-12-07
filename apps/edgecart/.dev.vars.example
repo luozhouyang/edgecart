@@ -44,7 +44,7 @@ STRIPE_PUBLISHABLE_KEY=
 PLUGIN_ASSETS_ORIGIN=
 
 # Plugin registry (platform-level). Only these Better Auth emails may manage
-# publishers, reviews, yanks and reinstates. Unset fails the registry API
+# publishers and reviews. Unset fails the registry API
 # closed; store admin membership is not sufficient.
 PLATFORM_ADMIN_EMAILS=owner@example.com
 

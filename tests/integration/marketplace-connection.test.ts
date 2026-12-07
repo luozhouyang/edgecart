@@ -370,7 +370,7 @@ describe("marketplace device flow", () => {
     expect(rows[0]?.refreshLockUntil).toBeNull();
   });
 
-  test("connection DTO does not expose an origin reset flag", async () => {
+  test("connection DTO does not expose origin reset or revocation staleness flags", async () => {
     const db = createCommerceDatabase(env.DB);
     await db.insert(storeMarketplaceConnection).values({
       id: "mpconn_no_reset_flag",
@@ -383,6 +383,7 @@ describe("marketplace device flow", () => {
     const current = await getMarketplaceConnectionDTO(db, STORE_ID);
     expect(current).not.toBeNull();
     expect("resetRequired" in current!).toBe(false);
+    expect("revocationStale" in current!).toBe(false);
   });
 
   test("returns a newer unexpired token while another isolate holds the lock", async () => {

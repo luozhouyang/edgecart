@@ -36,7 +36,6 @@ const DEFAULT_SCOPES = [
   "catalog:read",
   "artifact:read",
   "updates:read",
-  "revocations:read",
   "telemetry:write",
 ] as const;
 const ACCESS_REFRESH_WINDOW_MS = 60_000;

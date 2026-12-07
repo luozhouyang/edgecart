@@ -6,6 +6,7 @@ import {
   applyMarketplaceUpdate,
   checkMarketplaceUpdates,
 } from "../../apps/edgecart/src/server/marketplace/installs.ts";
+import { syncMarketplaceConnections } from "../../apps/edgecart/src/server/marketplace/sync.ts";
 import { encryptMarketplaceToken } from "../../packages/marketplace-api/src/index.ts";
 import {
   createCommerceDatabase,
@@ -342,5 +343,15 @@ describe("marketplace update verification", () => {
         )
       );
     expect(installation?.version).toBe("1.0.0");
+  });
+
+  test("marketplace sync summary has no revocation count", async () => {
+    const summary = await syncMarketplaceConnections({
+      db: createCommerceDatabase(env.DB),
+      env,
+      now: new Date("2026-12-05T12:00:00.000Z"),
+    });
+    expect("revoked" in summary).toBe(false);
+    expect(summary).toMatchObject({ stores: 0, updated: 0, failed: 0 });
   });
 });

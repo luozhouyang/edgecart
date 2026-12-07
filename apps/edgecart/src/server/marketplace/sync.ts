@@ -2,20 +2,18 @@ import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 import type { CommerceDatabase } from "@edgecart/commerce";
 import { storeMarketplaceConnection } from "@edgecart/commerce/schema";
 import { checkMarketplaceUpdates } from "./installs";
-import { syncMarketplaceRevocations } from "./revocations";
 import { markMarketplaceReauthRequired } from "./connection";
 import { isMarketplaceAuthError, marketplaceError } from "./errors";
 
 export interface MarketplaceSyncSummary {
   stores: number;
   updated: number;
-  revoked: number;
   failed: number;
 }
 
 /**
  * Polls due store connections. Failures are isolated per store: one broken
- * connection must not stop updates/revocations for the rest.
+ * connection must not stop updates for the rest.
  */
 export async function syncMarketplaceConnections(input: {
   db: CommerceDatabase;
@@ -41,7 +39,6 @@ export async function syncMarketplaceConnections(input: {
     .limit(limit);
 
   let updated = 0;
-  let revoked = 0;
   let failed = 0;
   let claimedStores = 0;
   for (const connection of due) {
@@ -74,16 +71,6 @@ export async function syncMarketplaceConnections(input: {
       updated += updates.length;
     } catch (error) {
       firstError = error;
-    }
-    try {
-      const revocations = await syncMarketplaceRevocations({
-        db: input.db,
-        env: input.env,
-        storeId: connection.storeId,
-      });
-      revoked += revocations.applied;
-    } catch (error) {
-      if (firstError === null) firstError = error;
     }
 
     const nextSyncAt = new Date(
@@ -119,5 +106,5 @@ export async function syncMarketplaceConnections(input: {
       })
       .where(eq(storeMarketplaceConnection.id, connection.id));
   }
-  return { stores: claimedStores, updated, revoked, failed };
+  return { stores: claimedStores, updated, failed };
 }

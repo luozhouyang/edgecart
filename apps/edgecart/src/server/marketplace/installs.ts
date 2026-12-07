@@ -138,7 +138,6 @@ async function importRelease(input: {
 
   const imported = await kernel(input.env).importMarketplaceRelease({
     marketplaceOrigin: marketplaceConfig(input.env).origin,
-    storeId: input.storeId,
     remoteReleaseId: release.remote_release_id,
     listingId: release.listing_id,
     manifestJson: JSON.stringify(release.manifest),

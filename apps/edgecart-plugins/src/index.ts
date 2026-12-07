@@ -32,7 +32,6 @@ import {
   upgradePluginInstallation,
   getPluginInstallation,
   getPluginRelease,
-  type ApplyMarketplaceRevocationRpcInput,
   type ImportMarketplaceReleaseRpcInput,
   type PluginInstallationRpc,
   type PluginReleaseRpc,
@@ -52,7 +51,6 @@ import {
   type StorefrontActionRpcResult,
 } from "@edgecart/plugin-runtime";
 import {
-  applyMarketplaceRevocation as applyMarketplaceRevocationRecord,
   getMarketplaceImport as getMarketplaceImportRecord,
   importMarketplaceRelease as importMarketplaceReleaseRecord,
 } from "./marketplace";
@@ -513,16 +511,6 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
       db: db(this.env),
       marketplaceOrigin,
       remoteReleaseId,
-    });
-    return release ? releaseRpc(toPluginReleaseDTO(release)) : null;
-  }
-
-  async applyMarketplaceRevocation(
-    input: ApplyMarketplaceRevocationRpcInput
-  ): Promise<PluginReleaseRpc | null> {
-    const release = await applyMarketplaceRevocationRecord({
-      db: db(this.env),
-      data: input,
     });
     return release ? releaseRpc(toPluginReleaseDTO(release)) : null;
   }

@@ -24,7 +24,6 @@ import {
   installMarketplaceRelease,
   listMarketplaceUpdates,
 } from "./marketplace/installs";
-import { syncMarketplaceRevocations } from "./marketplace/revocations";
 import { marketplaceConnectionClient } from "./marketplace/connection";
 import { marketplaceConfig } from "./marketplace/config";
 import { marketplaceError } from "./marketplace/errors";
@@ -246,15 +245,6 @@ router.post("/marketplace/updates/:pluginId/dismiss", async (c) => {
     pluginId: c.req.param("pluginId"),
   });
   return c.json({ ok: true });
-});
-
-router.post("/marketplace/revocations/check", async (c) => {
-  const result = await syncMarketplaceRevocations({
-    db: c.get("db"),
-    env: c.env,
-    storeId: c.get("storeId")!,
-  });
-  return c.json({ marketplaceRevocations: result });
 });
 
 export { router };

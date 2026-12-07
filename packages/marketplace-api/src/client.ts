@@ -13,7 +13,6 @@ import {
   sha256Hex,
   verifyMarketplaceAttestationEnvelope,
   verifyMarketplaceCheckpoint,
-  verifyMarketplaceRevocationBatch,
   verifyReleaseSignature,
   type MarketplaceCatalogQuery,
   type MarketplaceCatalogResponse,
@@ -30,8 +29,6 @@ import {
   type MarketplaceReleaseMetadata,
   type MarketplaceReleasePreflight,
   type MarketplaceReleaseVersionResponse,
-  type MarketplaceRevocationsResponse,
-  type MarketplaceRevocationBatch,
   type MarketplaceTokenResponse,
   type MarketplaceUpdatesRequest,
   type MarketplaceUpdatesResponse,
@@ -62,7 +59,7 @@ export interface MarketplaceApiClientOptions {
   origin: string;
   /**
    * Bearer token or provider. Public catalog calls work without it; instance
-   * calls (release preflight, artifact, updates, revocations) require it.
+   * calls (release preflight, artifact, updates) require it.
    */
   accessToken?:
     | string
@@ -72,7 +69,7 @@ export interface MarketplaceApiClientOptions {
   timeoutMs?: number;
   /**
    * Trusted marketplace signing keys (`kid` → base64 SPKI). When present,
-   * preflight/revocation verification is performed before returning data.
+   * preflight verification is performed before returning data.
    * Never source this from the connection response itself.
    */
   trustedKeys?: Record<string, string>;
@@ -194,8 +191,8 @@ async function readBodyWithLimit(
  *
  * The client never reads or writes marketplace signing keys implicitly:
  * `trustedKeys` must be supplied by the host configuration. Without it,
- * `verifyReleaseMetadata` and `getRevocations` refuse to make a trust
- * decision rather than accepting data from the transport.
+ * `verifyReleaseMetadata` refuses to make a trust decision rather than
+ * accepting data from the transport.
  */
 export class MarketplaceApi {
   readonly origin: string;
@@ -495,31 +492,6 @@ export class MarketplaceApi {
     );
     this.assertContractVersion(response.contract_version);
     return response;
-  }
-
-  async getRevocations(
-    since: number,
-    limit = 100,
-    options: { verify?: boolean; epoch?: number } = {}
-  ): Promise<MarketplaceRevocationBatch> {
-    if (options.verify !== false) {
-      this.assertTrustedKeysConfigured("revocations");
-    }
-    const params = new URLSearchParams({
-      since: String(since),
-      limit: String(limit),
-    });
-    if (options.epoch !== undefined) {
-      // The server compares this with its feed lineage and replays from zero
-      // when a restore or epoch bump made the cursor incomparable.
-      params.set("epoch", String(options.epoch));
-    }
-    const response = await this.json<MarketplaceRevocationsResponse>(
-      `/instance/revocations?${params.toString()}`,
-      { auth: true }
-    );
-    if (options.verify === false) return response.batch;
-    return await this.verifyRevocationResponse(response);
   }
 
   async getCheckpoint(): Promise<MarketplaceCheckpointEnvelope> {
@@ -830,38 +802,5 @@ export class MarketplaceApi {
         "Publisher signature is invalid"
       );
     }
-  }
-
-  async verifyRevocationResponse(
-    response: MarketplaceRevocationsResponse
-  ): Promise<MarketplaceRevocationBatch> {
-    const key = this.trustedKeys[response.batch.key_id];
-    if (!key) {
-      throw new MarketplaceApiError(
-        0,
-        "marketplace_trust_not_configured",
-        `No trusted marketplace key for kid ${response.batch.key_id}`
-      );
-    }
-    const valid = await verifyMarketplaceRevocationBatch(
-      key,
-      response.batch,
-      response.signature
-    );
-    if (!valid) {
-      throw new MarketplaceApiError(
-        0,
-        "marketplace_revocations_invalid",
-        "Revocation batch signature is invalid"
-      );
-    }
-    if (response.batch.marketplace !== this.origin) {
-      throw new MarketplaceApiError(
-        0,
-        "marketplace_revocation_mismatch",
-        "Revocation batch was issued by a different marketplace origin"
-      );
-    }
-    return response.batch;
   }
 }

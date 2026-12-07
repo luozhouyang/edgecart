@@ -17,7 +17,6 @@ const DEFAULT_SCOPES = [
   "catalog:read",
   "artifact:read",
   "updates:read",
-  "revocations:read",
   "telemetry:write",
 ];
 

@@ -614,8 +614,7 @@ describe("marketplace-api", () => {
     await expect(api.getReleasePreflight("mrel_1")).rejects.toMatchObject({
       code: "marketplace_trust_not_configured",
     });
-    await expect(api.getRevocations(0)).rejects.toMatchObject({
-      code: "marketplace_trust_not_configured",
-    });
+    expect("getRevocations" in api).toBe(false);
+    expect("verifyRevocationResponse" in api).toBe(false);
   });
 });

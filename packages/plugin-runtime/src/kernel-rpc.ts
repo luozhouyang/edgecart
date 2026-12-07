@@ -48,8 +48,6 @@ export interface MarketplacePublisherRpc {
  */
 export interface ImportMarketplaceReleaseRpcInput {
   marketplaceOrigin: string;
-  /** Store whose revocation receipts must be applied to the imported row. */
-  storeId?: string;
   remoteReleaseId: string;
   listingId: string;
   manifestJson: string;
@@ -65,26 +63,6 @@ export interface ImportMarketplaceReleaseRpcInput {
     payloadJson: string;
     signature: string;
   };
-  actorId?: string;
-}
-
-export interface ApplyMarketplaceRevocationRpcInput {
-  marketplaceOrigin: string;
-  /** Feed epoch; ordering is lexicographic on (epoch, seq). */
-  epoch: number;
-  seq: number;
-  remoteReleaseId: string;
-  pluginId: string;
-  version: string;
-  action:
-    | "yank"
-    | "reinstate"
-    | "takedown"
-    | "publisher_suspend"
-    | "publisher_reinstate";
-  reasonCode?: string;
-  reason?: string;
-  effectiveAt?: string;
   actorId?: string;
 }
 

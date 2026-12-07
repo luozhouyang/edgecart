@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import {
   CommerceError,
   isUniqueViolation,
@@ -23,28 +23,14 @@ import {
   type MarketplaceAttestationEnvelope,
   type MarketplaceReleaseAttestation,
 } from "@edgecart/marketplace-contract";
-import { assertPluginReinstateCapacity } from "@edgecart/plugin-registry";
 import {
-  pluginMarketplaceRevocation,
   pluginRelease,
   pluginReview,
-  storeMarketplaceConnection,
 } from "@edgecart/commerce-core/schema";
-import type {
-  ApplyMarketplaceRevocationRpcInput,
-  ImportMarketplaceReleaseRpcInput,
-} from "@edgecart/plugin-runtime";
+import type { ImportMarketplaceReleaseRpcInput } from "@edgecart/plugin-runtime";
 
 const MAX_BUNDLE_BYTES = 10 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
-const REVOKE_ACTIONS = new Set(["yank", "takedown", "publisher_suspend"]);
-const KNOWN_REVOCATION_ACTIONS = new Set([
-  "yank",
-  "reinstate",
-  "takedown",
-  "publisher_suspend",
-  "publisher_reinstate",
-]);
 
 export interface MarketplaceKernelEnv {
   DB: D1Database;
@@ -109,60 +95,6 @@ function bundleKey(
   return `marketplace/${host}/${pluginId}/${version}/${bundleHash}.js`;
 }
 
-async function latestRevocationReceipt(input: {
-  db: CommerceDatabase;
-  storeId: string;
-  marketplaceOrigin: string;
-  epoch: number;
-  pluginId: string;
-  version: string;
-}): Promise<{
-  action: string;
-  epoch: number;
-  seq: number;
-  effectiveAt: Date | null;
-  reasonCode: string | null;
-  reason: string | null;
-} | null> {
-  const rows = await input.db
-    .select({
-      action: pluginMarketplaceRevocation.action,
-      epoch: pluginMarketplaceRevocation.epoch,
-      seq: pluginMarketplaceRevocation.seq,
-      effectiveAt: pluginMarketplaceRevocation.effectiveAt,
-      reasonCode: pluginMarketplaceRevocation.reasonCode,
-      reason: pluginMarketplaceRevocation.reason,
-    })
-    .from(pluginMarketplaceRevocation)
-    .where(
-      and(
-        eq(pluginMarketplaceRevocation.storeId, input.storeId),
-        eq(
-          pluginMarketplaceRevocation.marketplaceOrigin,
-          input.marketplaceOrigin
-        ),
-        eq(pluginMarketplaceRevocation.epoch, input.epoch),
-        eq(pluginMarketplaceRevocation.pluginId, input.pluginId),
-        eq(pluginMarketplaceRevocation.version, input.version)
-      )
-    )
-    .orderBy(desc(pluginMarketplaceRevocation.seq))
-    .limit(1);
-  return rows[0] ?? null;
-}
-
-async function getById(
-  db: CommerceDatabase,
-  releaseId: string
-): Promise<PluginReleaseRow | null> {
-  const rows = await db
-    .select()
-    .from(pluginRelease)
-    .where(eq(pluginRelease.id, releaseId))
-    .limit(1);
-  return rows[0] ?? null;
-}
-
 async function getByRemote(
   db: CommerceDatabase,
   marketplaceOrigin: string,
@@ -191,62 +123,6 @@ export async function getMarketplaceImport(input: {
     input.marketplaceOrigin,
     input.remoteReleaseId
   );
-}
-
-async function applyConsumedReceipt(input: {
-  db: CommerceDatabase;
-  storeId: string | undefined;
-  marketplaceOrigin: string;
-  remoteReleaseId: string;
-  pluginId: string;
-  version: string;
-  release: PluginReleaseRow;
-}): Promise<PluginReleaseRow> {
-  if (!input.storeId) return input.release;
-  // Receipts belong to the epoch the connection is currently replaying. An
-  // older epoch's receipts are stale and must not be applied to a new import.
-  const connectionRows = await input.db
-    .select({ revocationEpoch: storeMarketplaceConnection.revocationEpoch })
-    .from(storeMarketplaceConnection)
-    .where(
-      and(
-        eq(storeMarketplaceConnection.storeId, input.storeId),
-        eq(
-          storeMarketplaceConnection.marketplaceOrigin,
-          input.marketplaceOrigin
-        )
-      )
-    )
-    .limit(1);
-  const epoch = connectionRows[0]?.revocationEpoch ?? 0;
-  const receipt = await latestRevocationReceipt({
-    db: input.db,
-    storeId: input.storeId,
-    marketplaceOrigin: input.marketplaceOrigin,
-    epoch,
-    pluginId: input.pluginId,
-    version: input.version,
-  });
-  if (!receipt || !REVOKE_ACTIONS.has(receipt.action)) return input.release;
-  const updated = await applyMarketplaceRevocation({
-    db: input.db,
-    data: {
-      marketplaceOrigin: input.marketplaceOrigin,
-      epoch: receipt.epoch,
-      seq: receipt.seq,
-      remoteReleaseId: input.remoteReleaseId,
-      pluginId: input.pluginId,
-      version: input.version,
-      action: receipt.action as
-        | "yank"
-        | "takedown"
-        | "publisher_suspend",
-      reasonCode: receipt.reasonCode ?? undefined,
-      reason: receipt.reason ?? undefined,
-      effectiveAt: receipt.effectiveAt?.toISOString(),
-    },
-  });
-  return updated ?? input.release;
 }
 
 export async function importMarketplaceRelease(input: {
@@ -470,15 +346,7 @@ export async function importMarketplaceRelease(input: {
       existingRemote.bundleHash === bundleHash &&
       existingRemote.manifestHash === manifestHash
     ) {
-      return await applyConsumedReceipt({
-        db: input.db,
-        storeId: data.storeId,
-        marketplaceOrigin: data.marketplaceOrigin,
-        remoteReleaseId: data.remoteReleaseId,
-        pluginId: manifest.id,
-        version: manifest.version,
-        release: existingRemote,
-      });
+      return existingRemote;
     }
     throw new CommerceError(
       "conflict",
@@ -660,136 +528,5 @@ export async function importMarketplaceRelease(input: {
       "marketplace_import_failed"
     );
   }
-  return await applyConsumedReceipt({
-    db: input.db,
-    storeId: data.storeId,
-    marketplaceOrigin: data.marketplaceOrigin,
-    remoteReleaseId: data.remoteReleaseId,
-    pluginId: manifest.id,
-    version: manifest.version,
-    release,
-  });
-}
-
-export async function applyMarketplaceRevocation(input: {
-  db: CommerceDatabase;
-  data: ApplyMarketplaceRevocationRpcInput;
-}): Promise<PluginReleaseRow | null> {
-  const data = input.data;
-  if (!KNOWN_REVOCATION_ACTIONS.has(data.action)) {
-    throw new CommerceError(
-      "invalid_data",
-      `Unknown marketplace revocation action: ${String(data.action)}`,
-      "marketplace_revocation_unknown_action"
-    );
-  }
-  let release = await getByRemote(
-    input.db,
-    data.marketplaceOrigin,
-    data.remoteReleaseId
-  );
-  if (!release) {
-    const rows = await input.db
-      .select()
-      .from(pluginRelease)
-      .where(
-        and(
-          eq(pluginRelease.pluginId, data.pluginId),
-          eq(pluginRelease.version, data.version),
-          eq(pluginRelease.source, "marketplace"),
-          eq(pluginRelease.marketplaceOrigin, data.marketplaceOrigin)
-        )
-      )
-      .limit(1);
-    release = rows[0] ?? null;
-  }
-  if (!release) return null;
-  if (
-    release.pluginId !== data.pluginId ||
-    release.version !== data.version ||
-    (release.marketplaceReleaseId !== null &&
-      release.marketplaceReleaseId !== data.remoteReleaseId)
-  ) {
-    throw new CommerceError(
-      "conflict",
-      "Revocation event does not match the imported release",
-      "marketplace_revocation_mismatch"
-    );
-  }
-  // Ordering is lexicographic on (epoch, seq): a higher epoch always wins, a
-  // lower epoch is ignored, and within one epoch only a greater sequence
-  // applies. A delayed event from a reset epoch must not undo newer state.
-  if (
-    data.epoch < release.marketplaceRevocationEpoch ||
-    (data.epoch === release.marketplaceRevocationEpoch &&
-      release.marketplaceRevocationSeq !== null &&
-      data.seq <= release.marketplaceRevocationSeq)
-  ) {
-    return release;
-  }
-
-  const now = new Date();
-  const effectiveAt = data.effectiveAt ? new Date(data.effectiveAt) : now;
-  const revoke = data.action === "yank" ||
-    data.action === "takedown" ||
-    data.action === "publisher_suspend";
-  const inOrder = or(
-    lt(pluginRelease.marketplaceRevocationEpoch, data.epoch),
-    and(
-      eq(pluginRelease.marketplaceRevocationEpoch, data.epoch),
-      or(
-        isNull(pluginRelease.marketplaceRevocationSeq),
-        lt(pluginRelease.marketplaceRevocationSeq, data.seq)
-      )
-    )
-  );
-  const reason = data.reasonCode ?? data.reason ?? data.action;
-  if (revoke) {
-    // An operator yank is an independent local kill switch. Evaluate the
-    // predicate inside the UPDATE so a concurrent operator yank that lands
-    // between the read and the write still wins.
-    const rows = await input.db
-      .update(pluginRelease)
-      .set({
-        marketplaceRevokedAt: effectiveAt,
-        marketplaceRevocationEpoch: data.epoch,
-        marketplaceRevocationSeq: data.seq,
-        yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else ${now.getTime()} end`,
-        yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else 'marketplace' end`,
-        yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else ${reason} end`,
-      })
-      .where(and(eq(pluginRelease.id, release.id), inOrder))
-      .returning();
-    return rows[0] ?? (await getById(input.db, release.id)) ?? release;
-  }
-
-  const reinstate = async (): Promise<PluginReleaseRow> => {
-    const rows = await input.db
-      .update(pluginRelease)
-      .set({
-        marketplaceRevokedAt: null,
-        marketplaceRevocationEpoch: data.epoch,
-        marketplaceRevocationSeq: data.seq,
-        yankedAt: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankedAt} else null end`,
-        yankSource: sql`case when ${pluginRelease.yankSource} = 'operator' then 'operator' else null end`,
-        yankReason: sql`case when ${pluginRelease.yankSource} = 'operator' then ${pluginRelease.yankReason} else null end`,
-      })
-      .where(and(eq(pluginRelease.id, release.id), inOrder))
-      .returning();
-    return rows[0] ?? (await getById(input.db, release.id)) ?? release;
-  };
-
-  if (release.marketplaceRevokedAt || release.yankSource === "marketplace") {
-    // Clearing the marketplace revocation makes every active installation of
-    // this release effective again; enforce the same per-hook capacity check
-    // as the operator reinstate path while holding each store's control lock.
-    return (
-      (await assertPluginReinstateCapacity(
-        input.db,
-        release.id,
-        reinstate
-      )) ?? release
-    );
-  }
-  return await reinstate();
+  return release;
 }

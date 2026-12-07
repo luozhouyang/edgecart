@@ -296,7 +296,6 @@ export default {
           event: "marketplace.sync",
           stores: marketplace.stores,
           updated: marketplace.updated,
-          revoked: marketplace.revoked,
           failed: marketplace.failed,
         })
       );

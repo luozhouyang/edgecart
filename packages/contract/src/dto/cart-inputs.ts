@@ -68,3 +68,14 @@ export interface CartCustomerRequest {
 export interface ApplyPromotionRequest {
   code?: string;
 }
+
+/** API body of `POST /store/gift-cards/redeem`. */
+export interface RedeemGiftCardRequest {
+  code: string;
+  /**
+   * Amount to draw from the card in minor units. Omitted applies as much as
+   * the card and the cart's remaining amount allow.
+   */
+  amount?: number;
+  idempotencyKey?: string;
+}

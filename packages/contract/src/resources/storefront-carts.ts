@@ -4,6 +4,7 @@ import type {
   AddLineItemRequest,
   ApplyPromotionRequest,
   CreateCartRequest,
+  RedeemGiftCardRequest,
   ShippingMethodRequest,
   UpdateCartRequest,
   UpdateLineItemRequest,
@@ -31,6 +32,13 @@ export interface StorefrontCartPromotionsResource {
   remove(cartId: string, promotionId: string): Promise<CartDTO>;
 }
 
+export interface StorefrontCartGiftCardsResource {
+  /** Applies a gift card to the cart and returns the updated cart. */
+  apply(cartId: string, input: RedeemGiftCardRequest): Promise<CartDTO>;
+  /** Removes every tender of the card from the cart. */
+  remove(cartId: string, giftCardId: string): Promise<CartDTO>;
+}
+
 export interface StorefrontCartsResource {
   create(input: CreateCartRequest): Promise<CartDTO>;
   get(id: string): Promise<CartDTO>;
@@ -44,4 +52,5 @@ export interface StorefrontCartsResource {
   lineItems: StorefrontCartLineItemsResource;
   shippingMethods: StorefrontCartShippingMethodsResource;
   promotions: StorefrontCartPromotionsResource;
+  giftCards: StorefrontCartGiftCardsResource;
 }

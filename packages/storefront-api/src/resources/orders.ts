@@ -1,5 +1,7 @@
 import type {
+  GiftCardRevealedDTO,
   OrderEntityResponse,
+  OrderGiftCardsResponse,
   OrderListResponse,
   StorefrontOrderGetOptions,
   StorefrontOrdersResource,
@@ -42,5 +44,27 @@ export function createStorefrontOrdersResource(
       );
       return body.order;
     },
+
+    async giftCards(id, options) {
+      return await request<OrderGiftCardsResponse>(
+        `${orderPath(id)}/gift-cards`,
+        { headers: guestHeaders(options) }
+      );
+    },
+
+    async revealGiftCard(id, giftCardId, options) {
+      return await request<GiftCardRevealedDTO>(
+        `${orderPath(id)}/gift-cards/${segment(giftCardId)}/reveal`,
+        { method: "POST", headers: guestHeaders(options) }
+      );
+    },
   };
+}
+
+function guestHeaders(
+  options: StorefrontOrderGetOptions | undefined
+): Record<string, string> | undefined {
+  return options?.guestToken
+    ? { "x-guest-token": options.guestToken }
+    : undefined;
 }

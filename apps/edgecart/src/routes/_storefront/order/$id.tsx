@@ -2,6 +2,10 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import {
+  giftCardErrorMessage,
+  giftCardLast4Label,
+} from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import {
   clearOrderTokenHash,
@@ -9,9 +13,9 @@ import {
   readOrderTokenFromHash,
   storeOrderToken,
 } from "@/lib/storefront/session";
-import type { OrderDTO } from "@edgecart/contract";
+import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CheckCircle2, Package, Receipt } from "lucide-react";
+import { CheckCircle2, Copy, Gift, Package, Receipt } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 
@@ -57,6 +61,16 @@ function paymentLabel(order: OrderDTO): string {
   }
 }
 
+interface PurchasedGiftCard {
+  card: GiftCardDTO;
+  code: string | null;
+  codeError: string | null;
+}
+
+const GIFT_CARD_UNAVAILABLE =
+  giftCardErrorMessage({ code: "gift_card_reveal_unavailable" }) ??
+  "The full code cannot be shown for this card.";
+
 function OrderPage() {
   const { id } = Route.useParams();
   const { api, locale } = useStorefront();
@@ -78,6 +92,48 @@ function OrderPage() {
     () => api.orders.get(id, { guestToken: token ?? undefined }),
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
+
+  // Gift cards bought on this order, with their codes when the server can
+  // decrypt them. The list itself never carries codes; each reveal is
+  // authorized by the guest token/session and audited server-side.
+  const { data: purchasedGiftCards } = useSWR<PurchasedGiftCard[]>(
+    data ? ["storefront-order-gift-cards", id, token] : null,
+    async () => {
+      const listed = await api.orders.giftCards(id, {
+        guestToken: token ?? undefined,
+      });
+      return await Promise.all(
+        listed.giftCards.map(async (card) => {
+          if (!card.revealAvailable) {
+            return {
+              card,
+              code: null,
+              codeError: GIFT_CARD_UNAVAILABLE,
+            };
+          }
+          try {
+            const revealed = await api.orders.revealGiftCard(id, card.id, {
+              guestToken: token ?? undefined,
+            });
+            return {
+              card: revealed.giftCard,
+              code: revealed.code,
+              codeError: null,
+            };
+          } catch (revealError) {
+            return {
+              card,
+              code: null,
+              codeError:
+                giftCardErrorMessage(revealError) ?? GIFT_CARD_UNAVAILABLE,
+            };
+          }
+        })
+      );
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  );
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
 
   if (isLoading) {
     return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
@@ -179,6 +235,74 @@ function OrderPage() {
           </div>
         </dl>
       </section>
+
+      {purchasedGiftCards && purchasedGiftCards.length > 0 && (
+        <section className="rounded-xl border">
+          <h2 className="flex items-center gap-2 border-b px-5 py-3 text-sm font-semibold">
+            <Gift className="h-4 w-4" />
+            Gift cards
+          </h2>
+          <ul className="divide-y">
+            {purchasedGiftCards.map(({ card, code, codeError }) => (
+              <li key={card.id} className="space-y-1.5 px-5 py-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    {giftCardLast4Label(card.codeLast4)}
+                  </span>
+                  <span className="flex items-center gap-2">
+                    {card.status !== "active" && (
+                      <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                        {card.status === "disabled"
+                          ? "Canceled / refunded"
+                          : card.status}
+                      </span>
+                    )}
+                    <span>{money(card.initialAmount)}</span>
+                  </span>
+                </div>
+                {code ? (
+                  <div className="flex items-center gap-2">
+                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                      {code}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(code);
+                          setCopiedCardId(card.id);
+                          window.setTimeout(() => {
+                            setCopiedCardId((current) =>
+                              current === card.id ? null : current
+                            );
+                          }, 2000);
+                        } catch {
+                          // Clipboard access can be denied; the code stays
+                          // visible so the buyer can select it manually.
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    >
+                      <Copy className="h-3 w-3" />
+                      {copiedCardId === card.id ? "Copied" : "Copy code"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {codeError ?? GIFT_CARD_UNAVAILABLE}
+                  </p>
+                )}
+                {card.balance !== card.initialAmount &&
+                  card.status === "active" && (
+                    <p className="text-xs text-muted-foreground">
+                      Remaining balance: {money(card.balance)}
+                    </p>
+                  )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {address && (
         <section className="rounded-xl border p-5 text-sm">

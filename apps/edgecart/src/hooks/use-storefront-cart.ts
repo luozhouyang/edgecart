@@ -179,6 +179,34 @@ export function useStorefrontCart() {
     [api, mutateCart]
   );
 
+  const applyGiftCard = useCallback(
+    async (code: string, amount?: number) => {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : undefined;
+      return mutateCart(
+        async (cartId) =>
+          await api.carts.giftCards.apply(cartId, {
+            code,
+            amount,
+            idempotencyKey,
+          })
+      );
+    },
+    [api, mutateCart]
+  );
+
+  const removeGiftCard = useCallback(
+    async (giftCardId: string) => {
+      return mutateCart(
+        async (cartId) =>
+          await api.carts.giftCards.remove(cartId, giftCardId)
+      );
+    },
+    [api, mutateCart]
+  );
+
   const refresh = useCallback(async () => {
     await globalMutate(key);
   }, [globalMutate, key]);
@@ -197,5 +225,7 @@ export function useStorefrontCart() {
     selectShippingOption,
     applyPromotion,
     removePromotion,
+    applyGiftCard,
+    removeGiftCard,
   };
 }

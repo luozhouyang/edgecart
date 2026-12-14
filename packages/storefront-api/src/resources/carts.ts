@@ -6,6 +6,7 @@ import type {
   CreateCartRequest,
   DeletedResponse,
   OrderEntityResponse,
+  RedeemGiftCardRequest,
   ShippingMethodRequest,
   StorefrontCartsResource,
   UpdateCartRequest,
@@ -123,6 +124,24 @@ export function createStorefrontCartsResource(
         return await cartRequest(
           request,
           `${cartPath(cartId)}/promotions/${segment(promotionId)}`,
+          { method: "DELETE" }
+        );
+      },
+    },
+
+    giftCards: {
+      async apply(cartId: string, input: RedeemGiftCardRequest) {
+        return await cartRequest(request, "/store/gift-cards/redeem", {
+          method: "POST",
+          body: { ...input, cartId },
+          idempotencyKey: input.idempotencyKey,
+        });
+      },
+
+      async remove(cartId: string, giftCardId: string) {
+        return await cartRequest(
+          request,
+          `${cartPath(cartId)}/gift-cards/${segment(giftCardId)}`,
           { method: "DELETE" }
         );
       },

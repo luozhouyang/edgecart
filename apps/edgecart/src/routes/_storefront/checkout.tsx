@@ -12,6 +12,11 @@ import {
   getCheckoutState,
   storeCheckoutState,
 } from "@/lib/storefront/checkout";
+import {
+  giftCardAmountDue,
+  giftCardErrorMessage,
+  giftCardLast4Label,
+} from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import {
   clearCheckoutIdempotencyKey,
@@ -23,7 +28,7 @@ import {
 import { getStripe, isStripeKey } from "@/lib/storefront/stripe";
 import type { CartDTO, PaymentCollectionDTO, ShippingOptionDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ChevronLeft, Loader2, ShieldCheck } from "lucide-react";
+import { ChevronLeft, Gift, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
@@ -82,6 +87,8 @@ function CheckoutPage() {
     refresh,
     updateCart,
     selectShippingOption,
+    applyGiftCard,
+    removeGiftCard,
   } = useStorefrontCart();
   const { config, api, currencyCode, locale } = useStorefront();
   const money = (amount: number) =>
@@ -101,11 +108,26 @@ function CheckoutPage() {
   const [error, setError] = useState("");
   const [statusText, setStatusText] = useState("");
   const [returnUrl, setReturnUrl] = useState("");
+  const [giftCode, setGiftCode] = useState("");
+  const [giftPending, setGiftPending] = useState(false);
+  const [giftError, setGiftError] = useState("");
+  const [storedSession, setStoredSession] = useState(false);
   const resumed = useRef(false);
+
+  const amountDue = cart
+    ? giftCardAmountDue(cart.total, cart.giftCardTotal)
+    : 0;
+  // Editing tenders after a Stripe session exists would leave that intent
+  // priced for the old amount. The server rejects it; keep the UI locked too.
+  const giftCardsLocked = Boolean(clientSecret) || storedSession;
 
   useEffect(() => {
     setReturnUrl(`${window.location.origin}/checkout`);
   }, []);
+
+  useEffect(() => {
+    setStoredSession(cartId ? Boolean(getCheckoutState(cartId)) : false);
+  }, [cartId]);
 
   const { data: providers } = useSWR<StorefrontProviders>(
     "storefront-providers",
@@ -225,6 +247,7 @@ function CheckoutPage() {
       }
       clearCheckoutIdempotencyKey(params.cartIdToUse);
       clearCheckoutState(params.cartIdToUse);
+      setStoredSession(false);
       clearStoredCartId(storeHandle);
       window.location.assign(`/order/${order.id}`);
     },
@@ -254,6 +277,35 @@ function CheckoutPage() {
         setBusy(false);
       });
   }, [cart, cartId, finalizeOrder, storeHandle]);
+
+  async function handleGiftCardApply(event: React.FormEvent) {
+    event.preventDefault();
+    const code = giftCode.trim();
+    if (!code || giftPending || !cartId) return;
+    setGiftPending(true);
+    setGiftError("");
+    try {
+      await applyGiftCard(code);
+      setGiftCode("");
+    } catch (err) {
+      setGiftError(giftCardErrorMessage(err) ?? errorMessage(err));
+    } finally {
+      setGiftPending(false);
+    }
+  }
+
+  async function handleGiftCardRemove(giftCardId: string) {
+    if (giftPending) return;
+    setGiftPending(true);
+    setGiftError("");
+    try {
+      await removeGiftCard(giftCardId);
+    } catch (err) {
+      setGiftError(giftCardErrorMessage(err) ?? errorMessage(err));
+    } finally {
+      setGiftPending(false);
+    }
+  }
 
   async function handleDetailsSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -329,6 +381,7 @@ function CheckoutPage() {
       setCollection(null);
       setClientSecret(null);
       setSessionId(null);
+      setStoredSession(false);
       setStep("payment");
       return;
     }
@@ -396,6 +449,7 @@ function CheckoutPage() {
       sessionId: active.id,
       clientSecret: secret,
     });
+    setStoredSession(true);
 
     setCollection(nextCollection);
     setSessionId(active.id);
@@ -450,10 +504,17 @@ function CheckoutPage() {
     setBusy(true);
     setError("");
     try {
+      // A cart fully covered by gift cards still has a collection (the
+      // tenders are payment rows), so completion must poll that collection's
+      // authorized total instead of treating the order as free.
+      const collectionId =
+        (cart?.total ?? 0) > 0
+          ? (await api.paymentCollections.create({ cartId })).id
+          : "";
       await finalizeOrder({
         cartIdToUse: cartId,
         sessionIdToAuthorize: null,
-        collectionIdToUse: "",
+        collectionIdToUse: collectionId,
       });
     } catch (err) {
       setError(errorMessage(err));
@@ -742,10 +803,12 @@ function CheckoutPage() {
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             <p className="text-sm text-muted-foreground">{statusText}</p>
           </div>
-        ) : cart.total <= 0 ? (
+        ) : amountDue <= 0 ? (
           <div className="space-y-4 rounded-xl border p-6">
             <p className="text-sm text-muted-foreground">
-              This order has no amount due, so no payment is required.
+              {cart.giftCardTotal > 0 && cart.total > 0
+                ? "Your gift cards cover this order, so no payment is required."
+                : "This order has no amount due, so no payment is required."}
             </p>
             <PluginSlot slot="checkout.beforeSubmit" />
             <button
@@ -763,7 +826,7 @@ function CheckoutPage() {
             <StripePaymentForm
               stripePromise={getStripe(stripeKey)}
               clientSecret={clientSecret}
-              amount={cart.total}
+              amount={amountDue}
               currencyCode={currencyCode}
               locale={locale ?? undefined}
               returnUrl={returnUrl}
@@ -821,10 +884,22 @@ function CheckoutPage() {
               <dd>{money(cart.taxTotal)}</dd>
             </div>
           )}
-          <div className="flex justify-between border-t pt-2 text-base font-semibold">
-            <dt>Total</dt>
+          <div className="flex justify-between border-t pt-2">
+            <dt className="text-muted-foreground">Total</dt>
             <dd>{money(cart.total)}</dd>
           </div>
+          {cart.giftCardTotal > 0 && (
+            <>
+              <div className="flex justify-between text-emerald-700">
+                <dt>Gift cards</dt>
+                <dd>−{money(cart.giftCardTotal)}</dd>
+              </div>
+              <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                <dt>Amount due</dt>
+                <dd>{money(amountDue)}</dd>
+              </div>
+            </>
+          )}
         </dl>
         {cart.shippingMethods.length > 0 && (
           <div className="border-t pt-3 text-sm text-muted-foreground">
@@ -836,6 +911,80 @@ function CheckoutPage() {
             ))}
           </div>
         )}
+        <div className="space-y-2 border-t pt-4">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Gift className="h-4 w-4" />
+            Gift card
+          </h2>
+
+          {!giftCardsLocked && (
+            <form onSubmit={handleGiftCardApply} className="flex gap-2">
+              <input
+                value={giftCode}
+                onChange={(event) => setGiftCode(event.target.value)}
+                placeholder="Gift card code"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
+              />
+              <button
+                type="submit"
+                disabled={giftPending || !giftCode.trim() || busy}
+                className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
+              >
+                {giftPending ? "Applying..." : "Apply"}
+              </button>
+            </form>
+          )}
+
+          {giftCardsLocked && (
+            <p className="text-xs text-muted-foreground">
+              Gift cards cannot be changed once card payment has started.
+              Apply them before continuing to payment.
+            </p>
+          )}
+
+          {giftError && (
+            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              {giftError}
+            </p>
+          )}
+
+          {cart.giftCards.length > 0 && (
+            <ul className="space-y-1.5">
+              {cart.giftCards.map((card) => (
+                <li
+                  key={card.giftCardId}
+                  className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-1.5 text-xs"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Gift className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {giftCardLast4Label(card.last4)}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-muted-foreground">
+                      −{money(card.amount)}
+                    </span>
+                    {!giftCardsLocked && (
+                      <button
+                        type="button"
+                        disabled={giftPending || busy}
+                        onClick={() => handleGiftCardRemove(card.giftCardId)}
+                        className="text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        aria-label="Remove gift card"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={() => refresh()}

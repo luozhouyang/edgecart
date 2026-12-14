@@ -5,6 +5,7 @@ import {
     resolveOrCreateCustomer,
 } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
+import { enforceGiftCardAttemptLimit, recordGiftCardFailure } from "@/server/middlewares/ratelimit";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import {
     applyPluginCartHooks,
@@ -12,8 +13,9 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, issueGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getGiftCardForStore, getOrderForBuyer, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
+import { env } from "cloudflare:workers";
 import type { Context } from "hono";
 import { Hono } from "hono";
 
@@ -84,17 +86,41 @@ router.use("/store/orders/*", requirePublishableKey);
 
 router.post("/store/gift-cards/redeem", async (c) => {
     const body = await readJsonWithSchema(c, redeemGiftCardSchema);
-    const cart = await applyGiftCardToCart(
-        c.get("db"),
-        c.get("storeId")!,
-        body.cartId,
-        {
-            code: body.code,
-            amount: body.amount,
-            idempotencyKey: body.idempotencyKey,
-        }
-    );
-    return cartResponse(c, cart);
+    const attempt = await enforceGiftCardAttemptLimit(c, body.cartId);
+    if (!attempt.allowed) {
+        return c.json(
+            errorBody(
+                "not_allowed",
+                "Too many gift card attempts. Please wait and try again.",
+                "rate_limit_exceeded"
+            ),
+            429
+        );
+    }
+    try {
+        const cart = await applyGiftCardToCart(
+            c.get("db"),
+            c.get("storeId")!,
+            body.cartId,
+            {
+                code: body.code,
+                amount: body.amount,
+                idempotencyKey: body.idempotencyKey,
+            }
+        );
+        return cartResponse(c, cart);
+    } catch (error) {
+        await recordGiftCardFailure(attempt);
+        // Diagnostics only: never log the submitted code or its last four.
+        console.warn("Gift card redemption failed", {
+            cartId: body.cartId,
+            storeId: c.get("storeId"),
+            ipHash: attempt.ipHash,
+            errorType: (error as { type?: string } | null)?.type ?? null,
+            failureCode: (error as { code?: string } | null)?.code ?? null,
+        });
+        throw error;
+    }
 });
 
 router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
@@ -343,15 +369,92 @@ router.post("/store/orders/:id/claim", resolveCustomer, async (c) => {
     return c.json(entityResponse("order", order));
 });
 
+function buyerAccess(c: Context<HonoRuntimeContext>) {
+    return {
+        customerId: c.get("customerId") ?? null,
+        guestToken: c.req.header("x-guest-token") ?? null,
+    };
+}
+
+/**
+ * Cards purchased by an order, visible only to the signed-in owner or the
+ * holder of the order's guest token. Codes are not included; the buyer must
+ * reveal each card explicitly so every reveal is audited.
+ */
+router.get("/store/orders/:id/gift-cards", resolveCustomer, async (c) => {
+    const storeId = c.get("storeId")!;
+    const order = await getOrderForBuyer(
+        c.get("db"),
+        storeId,
+        c.req.param("id"),
+        buyerAccess(c)
+    );
+    const cards = await listGiftCardsForOrder(
+        c.get("db"),
+        storeId,
+        order.id
+    );
+    const encryptionKey = env.GIFT_CARD_ENCRYPTION_KEY || undefined;
+    const giftCards = await Promise.all(
+        cards.map(async (card) => {
+            try {
+                // Re-read with the key so the DTO reports whether the code
+                // can actually be decrypted for this card.
+                const { transactions: _transactions, ...summary } =
+                    await getGiftCardForStore(c.get("db"), storeId, card.id, {
+                        encryptionKey,
+                    });
+                return summary;
+            } catch {
+                return card;
+            }
+        })
+    );
+    c.header("Cache-Control", "no-store");
+    return c.json({ giftCards });
+});
+
+router.post(
+    "/store/orders/:id/gift-cards/:giftCardId/reveal",
+    resolveCustomer,
+    async (c) => {
+        const storeId = c.get("storeId")!;
+        const order = await getOrderForBuyer(
+            c.get("db"),
+            storeId,
+            c.req.param("id"),
+            buyerAccess(c)
+        );
+        const cards = await listGiftCardsForOrder(
+            c.get("db"),
+            storeId,
+            order.id
+        );
+        const giftCardId = c.req.param("giftCardId");
+        if (!cards.some((card) => card.id === giftCardId)) {
+            throw new CommerceError("not_found", "Gift card not found");
+        }
+        c.header("Cache-Control", "no-store");
+        return c.json(
+            await revealGiftCardCodeForStore(
+                c.get("db"),
+                storeId,
+                giftCardId,
+                {
+                    encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY || undefined,
+                    actorId: c.get("customerId") ?? null,
+                }
+            )
+        );
+    }
+);
+
 router.get("/store/orders/:id", resolveCustomer, async (c) => {
     const order = await getOrderForBuyer(
         c.get("db"),
         c.get("storeId")!,
         c.req.param("id"),
-        {
-            customerId: c.get("customerId") ?? null,
-            guestToken: c.req.header("x-guest-token") ?? null,
-        }
+        buyerAccess(c)
     );
     return c.json(entityResponse("order", order));
 });

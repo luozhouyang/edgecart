@@ -68,6 +68,14 @@ export interface GiftCardRevealedDTO {
   code: string;
 }
 
+/**
+ * Buyer-facing list of the cards purchased by one order. Codes are not part
+ * of the list; the buyer reveals them individually.
+ */
+export interface OrderGiftCardsResponse {
+  giftCards: GiftCardDTO[];
+}
+
 export interface CreateGiftCardRequest {
   /** Positive integer minor units. */
   amount: number;

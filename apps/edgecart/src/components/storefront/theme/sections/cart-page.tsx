@@ -4,10 +4,15 @@ import {
   useStorefront,
 } from "@/components/storefront/storefront-provider";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
+import {
+  giftCardAmountDue,
+  giftCardErrorMessage,
+  giftCardLast4Label,
+} from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
-import { ImageOff, ShoppingBag, Trash2 } from "lucide-react";
+import { Gift, ImageOff, ShoppingBag, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 export function CartPage(_props: ThemeSectionProps) {
@@ -18,6 +23,8 @@ export function CartPage(_props: ThemeSectionProps) {
     removeItem,
     applyPromotion,
     removePromotion,
+    applyGiftCard,
+    removeGiftCard,
   } = useStorefrontCart();
   const { currencyCode, locale } = useStorefront();
   const money = (amount: number) =>
@@ -26,6 +33,8 @@ export function CartPage(_props: ThemeSectionProps) {
   const [error, setError] = useState("");
   const [promoCode, setPromoCode] = useState("");
   const [promoPending, setPromoPending] = useState(false);
+  const [giftCode, setGiftCode] = useState("");
+  const [giftPending, setGiftPending] = useState(false);
 
   async function run<T>(action: () => Promise<T>, lineId?: string) {
     setError("");
@@ -52,6 +61,22 @@ export function CartPage(_props: ThemeSectionProps) {
       setError(errorMessage(err));
     } finally {
       setPromoPending(false);
+    }
+  }
+
+  async function handleGiftCard(event: FormEvent) {
+    event.preventDefault();
+    const code = giftCode.trim();
+    if (!code || giftPending) return;
+    setGiftPending(true);
+    setError("");
+    try {
+      await applyGiftCard(code);
+      setGiftCode("");
+    } catch (err) {
+      setError(giftCardErrorMessage(err) ?? errorMessage(err));
+    } finally {
+      setGiftPending(false);
     }
   }
 
@@ -216,6 +241,66 @@ export function CartPage(_props: ThemeSectionProps) {
               ))}
             </ul>
           )}
+
+          <div className="space-y-2 border-t pt-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Gift className="h-4 w-4" />
+              Gift card
+            </h2>
+            <form onSubmit={handleGiftCard} className="flex gap-2">
+              <input
+                value={giftCode}
+                onChange={(event) => setGiftCode(event.target.value)}
+                placeholder="Gift card code"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
+              />
+              <button
+                type="submit"
+                disabled={giftPending || !giftCode.trim()}
+                className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
+              >
+                {giftPending ? "Applying..." : "Apply"}
+              </button>
+            </form>
+            {cart.giftCards.length > 0 && (
+              <ul className="space-y-1.5">
+                {cart.giftCards.map((card) => (
+                  <li
+                    key={card.giftCardId}
+                    className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-1.5 text-xs"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Gift className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {giftCardLast4Label(card.last4)}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-muted-foreground">
+                        −{money(card.amount)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={pendingLine === "cart"}
+                        onClick={() =>
+                          run(
+                            () => removeGiftCard(card.giftCardId),
+                            "cart"
+                          )
+                        }
+                        className="text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        aria-label="Remove gift card"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
         <aside className="h-fit space-y-4 rounded-xl border p-5">
@@ -243,10 +328,26 @@ export function CartPage(_props: ThemeSectionProps) {
                 <dd>{money(cart.taxTotal)}</dd>
               </div>
             )}
-            <div className="flex justify-between border-t pt-2 text-base font-semibold">
-              <dt>Total</dt>
+            <div className="flex justify-between border-t pt-2">
+              <dt className="text-muted-foreground">Total</dt>
               <dd>{money(cart.total)}</dd>
             </div>
+            {cart.giftCardTotal > 0 && (
+              <>
+                <div className="flex justify-between text-emerald-700">
+                  <dt>Gift cards</dt>
+                  <dd>−{money(cart.giftCardTotal)}</dd>
+                </div>
+                <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                  <dt>Amount due</dt>
+                  <dd>
+                    {money(
+                      giftCardAmountDue(cart.total, cart.giftCardTotal)
+                    )}
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
 
           <Link

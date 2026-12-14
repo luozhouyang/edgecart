@@ -26,6 +26,7 @@ import {
   ID_PREFIX,
   newId,
   normalizeGiftCardCode,
+  order,
   payment,
   paymentCollection,
   paymentSession,
@@ -143,8 +144,9 @@ async function checkoutCart(quantity = 1): Promise<string> {
   return cart.id;
 }
 
-async function publishableKey(): Promise<string> {
-  const email = "storefront@example.com";
+async function publishableKey(
+  email = "storefront@example.com"
+): Promise<string> {
   await signUpAndSignIn(email);
   await addStoreMember(storeId, email, "viewer");
   const user = await env.DB.prepare("select id from user where email = ?")
@@ -821,5 +823,102 @@ describe("gift card redemption", () => {
     expect(removedBody.cart.giftCardTotal).toBe(0);
     expect(removedBody.cart.giftCards).toEqual([]);
     expect((await readCard(cardId)).balance).toBe(2_000);
+  });
+
+  test("blocks a cart after ten failed redemption attempts", async () => {
+    const key = await publishableKey("gift-card-limiter@example.com");
+    const fresh = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+    } as never);
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const failed = await storefrontRequest(
+        "/store/gift-cards/redeem",
+        key,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            cartId: fresh.id,
+            code: "0000-0000-0000-0000",
+          }),
+        }
+      );
+      expect(failed.status).toBe(404);
+    }
+
+    const blocked = await storefrontRequest(
+      "/store/gift-cards/redeem",
+      key,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          cartId: fresh.id,
+          code: "0000-0000-0000-0000",
+        }),
+      }
+    );
+    expect(blocked.status).toBe(429);
+    const blockedBody = (await blocked.json()) as { code?: string };
+    expect(blockedBody.code).toBe("rate_limit_exceeded");
+  });
+
+  test("order gift cards require the guest token and reveal fails cleanly without a key", async () => {
+    const key = await publishableKey("order-gift-cards@example.com");
+    const orderId = "ord_gift_card_http";
+    await db.insert(order).values({
+      id: orderId,
+      storeId,
+      cartId,
+      displayId: 9_001,
+      currencyCode: "usd",
+      status: "completed",
+      paymentStatus: "captured",
+      guestToken: "guest-token-123",
+    });
+    await db
+      .update(giftCard)
+      .set({ orderId })
+      .where(eq(giftCard.id, cardId));
+
+    const anonymous = await storefrontRequest(
+      `/store/orders/${orderId}/gift-cards`,
+      key
+    );
+    expect(anonymous.status).toBe(404);
+
+    const wrongToken = await storefrontRequest(
+      `/store/orders/${orderId}/gift-cards`,
+      key,
+      { headers: { "x-guest-token": "wrong-token" } }
+    );
+    expect(wrongToken.status).toBe(404);
+
+    const listed = await storefrontRequest(
+      `/store/orders/${orderId}/gift-cards`,
+      key,
+      { headers: { "x-guest-token": "guest-token-123" } }
+    );
+    expect(listed.status).toBe(200);
+    const listedBody = (await listed.json()) as {
+      giftCards: { id: string; codeLast4: string; revealAvailable: boolean }[];
+    };
+    expect(listedBody.giftCards).toHaveLength(1);
+    expect(listedBody.giftCards[0]).toMatchObject({
+      id: cardId,
+      codeLast4: normalizeGiftCardCode(code).slice(-4),
+      revealAvailable: false,
+    });
+
+    const reveal = await storefrontRequest(
+      `/store/orders/${orderId}/gift-cards/${cardId}/reveal`,
+      key,
+      {
+        method: "POST",
+        headers: { "x-guest-token": "guest-token-123" },
+      }
+    );
+    expect(reveal.status).toBe(400);
+    const revealBody = (await reveal.json()) as { code?: string };
+    expect(revealBody.code).toBe("gift_card_reveal_unavailable");
   });
 });

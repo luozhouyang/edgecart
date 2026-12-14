@@ -105,6 +105,11 @@ function AccountPage() {
                         {new Date(order.createdAt).toLocaleDateString()} ·{" "}
                         {order.paymentStatus.replaceAll("_", " ")}
                       </span>
+                      {order.items.some((item) => item.isGiftcard) && (
+                        <span className="block text-xs text-muted-foreground">
+                          Includes gift cards — open to view codes
+                        </span>
+                      )}
                     </span>
                     <span className="font-medium">
                       {formatMoney(order.total, order.currencyCode, locale ?? undefined)}

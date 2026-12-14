@@ -470,6 +470,12 @@ export interface ConvertDraftOrderOptions {
   /** Request path used to scope the idempotency key. */
   requestPath?: string;
   requestMethod?: string;
+  /**
+   * Optimistic-concurrency guard: the cart `updatedAt` the caller rendered.
+   * A header mutation (customer, region, address, ...) after that moment
+   * conflicts instead of converting a cart the caller no longer sees.
+   */
+  expectedCartUpdatedAt?: string | Date;
 }
 
 /**
@@ -550,7 +556,13 @@ export async function convertDraftOrderForStore(
   }
 
   try {
-    const result = await performDraftConversion(db, storeId, draftId, input);
+    const result = await performDraftConversion(
+      db,
+      storeId,
+      draftId,
+      input,
+      options
+    );
 
     if (idemId) {
       await db
@@ -582,7 +594,8 @@ async function performDraftConversion(
   db: CommerceDatabase,
   storeId: string,
   draftId: string,
-  input: ConvertDraftOrderInput
+  input: ConvertDraftOrderInput,
+  options: ConvertDraftOrderOptions = {}
 ): Promise<OrderDTO> {
   // Read the order directly (rather than through the draft lookup) so a
   // converted order reports a conflict instead of masquerading as missing.
@@ -591,7 +604,318 @@ async function performDraftConversion(
     throw new CommerceError("conflict", "Order is not a draft");
   }
 
-  const cart = await getCartForStore(db, storeId, draft.cartId);
+  let cart = await getCartForStore(db, storeId, draft.cartId);
+  assertDraftCartConvertible(cart);
+
+  // Optimistic concurrency: the caller may have rendered an older cart. A
+  // header mutation after that read conflicts instead of converting stale
+  // customer/address/shipping totals.
+  const viewedUpdatedAt = options.expectedCartUpdatedAt
+    ? new Date(options.expectedCartUpdatedAt)
+    : new Date(cart.updatedAt);
+  if (
+    Number.isNaN(viewedUpdatedAt.getTime()) ||
+    new Date(cart.updatedAt).getTime() !== viewedUpdatedAt.getTime()
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Draft cart changed since it was read; review and retry"
+    );
+  }
+
+  // Claim the cart before building the snapshot. Once completed_at is set,
+  // every cart mutation path rejects, so no staged change can slip between
+  // this read and the conversion batch. The updated_at predicate additionally
+  // fails the claim when a header mutation raced the read.
+  const claimAt = new Date();
+  const [claimed] = await db
+    .update(cartTable)
+    .set({ completedAt: claimAt })
+    .where(
+      and(
+        eq(cartTable.storeId, storeId),
+        eq(cartTable.id, cart.id),
+        isNull(cartTable.completedAt),
+        eq(cartTable.updatedAt, new Date(cart.updatedAt))
+      )
+    )
+    .returning({ id: cartTable.id });
+
+  if (!claimed) {
+    throw new CommerceError(
+      "conflict",
+      "Draft cart changed while converting; review and retry"
+    );
+  }
+
+  try {
+    // Re-read after the claim: a line-item mutation does not bump the cart
+    // header's updated_at, so the latest lines must be materialized, not the
+    // snapshot from before the claim.
+    cart = await getCartForStore(db, storeId, draft.cartId);
+    assertDraftCartConvertible(cart);
+  } catch (error) {
+    await releaseDraftCartClaim(db, storeId, cart.id, claimAt);
+    throw error;
+  }
+
+  try {
+    const lineIdByItem = new Map<string, string>();
+    for (const item of cart.items) {
+      lineIdByItem.set(item.id, newId(ID_PREFIX.orderLineItem));
+    }
+
+    const reservationPlans = await planReservations(
+      db,
+      storeId,
+      cart.items,
+      lineIdByItem
+    );
+
+    const shippingAddressId = cart.shippingAddress
+      ? newId(ID_PREFIX.orderAddress)
+      : null;
+    const billingAddressId = cart.billingAddress
+      ? newId(ID_PREFIX.orderAddress)
+      : null;
+
+    const statements: BatchItem<"sqlite">[] = [];
+
+    // A draft cart normally has no collection yet. If one exists (for example
+    // an admin created it through the payment routes), reuse it and link it to
+    // the order instead of violating the cart/order unique indexes.
+    const [existingCollection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.cartId, cart.id)
+        )
+      )
+      .limit(1);
+
+    if (existingCollection) {
+      // A captured or terminal collection means the draft already holds money.
+      // Reusing it would either double-capture (manual) or report the order as
+      // unpaid while funds exist (pending), so settle it through the payment
+      // flow first.
+      if (
+        existingCollection.capturedAmount > 0 ||
+        existingCollection.status === "completed" ||
+        existingCollection.status === "canceled" ||
+        existingCollection.status === "failed"
+      ) {
+        throw new CommerceError(
+          "conflict",
+          `Draft payment collection is ${existingCollection.status}; refund or cancel it before converting`
+        );
+      }
+      if (
+        input.payment === "manual" &&
+        existingCollection.authorizedAmount > 0
+      ) {
+        // Money already held for the draft must be captured/refunded through
+        // the payment flow; recording the full total again would double-charge.
+        throw new CommerceError(
+          "conflict",
+          "Draft already has an authorized payment; capture or cancel it before manual conversion"
+        );
+      }
+    }
+
+    // Pending conversion keeps an existing authorization on the order; only a
+    // fresh draft starts unpaid. Manual conversion records the full capture.
+    const initialPaymentStatus =
+      input.payment === "manual"
+        ? "captured"
+        : resolveInitialPaymentStatus(existingCollection, cart.total);
+
+    let collectionId: string | null = null;
+    if (cart.total > 0) {
+      if (existingCollection) {
+        collectionId = existingCollection.id;
+        const floor = Math.max(
+          existingCollection.authorizedAmount,
+          existingCollection.capturedAmount
+        );
+        statements.push(
+          db
+            .update(paymentCollection)
+            .set({
+              orderId: draft.id,
+              amount: Math.max(cart.total, floor),
+            })
+            .where(
+              and(
+                eq(paymentCollection.id, existingCollection.id),
+                eq(paymentCollection.storeId, storeId)
+              )
+            )
+        );
+      } else {
+        collectionId = newId(ID_PREFIX.paymentCollection);
+        statements.push(
+          db.insert(paymentCollection).values({
+            id: collectionId,
+            storeId,
+            cartId: cart.id,
+            orderId: draft.id,
+            currencyCode: cart.currencyCode,
+            amount: cart.total,
+          })
+        );
+      }
+    } else if (existingCollection) {
+      // A fully discounted draft needs no collection amount, but an existing
+      // collection must still point at the order it now belongs to.
+      collectionId = existingCollection.id;
+      statements.push(
+        db
+          .update(paymentCollection)
+          .set({ orderId: draft.id })
+          .where(
+            and(
+              eq(paymentCollection.id, existingCollection.id),
+              eq(paymentCollection.storeId, storeId)
+            )
+          )
+      );
+    }
+
+    if (input.payment === "manual" && collectionId && cart.total > 0) {
+      statements.push(
+        ...manualPaymentStatements(db, {
+          storeId,
+          orderId: draft.id,
+          collectionId,
+          amount: cart.total,
+          currencyCode: cart.currencyCode,
+        })
+      );
+    }
+
+    statements.push(
+      ...buildOrderMaterializationStatements(db, {
+        storeId,
+        cart,
+        orderId: draft.id,
+        displayId: draft.displayId,
+        guestToken: null,
+        initialPaymentStatus,
+        mode: "draft",
+        draftFinalStatus: input.payment === "manual" ? "completed" : "pending",
+        lineIdByItem,
+        noNotification: input.noNotification ?? true,
+        shippingAddressId,
+        billingAddressId,
+      })
+    );
+
+    if (shippingAddressId && cart.shippingAddress) {
+      statements.push(
+        db.insert(orderAddress).values(
+          orderAddressValues(
+            shippingAddressId,
+            storeId,
+            cart.customerId,
+            cart.shippingAddress
+          )
+        )
+      );
+    }
+    if (billingAddressId && cart.billingAddress) {
+      statements.push(
+        db.insert(orderAddress).values(
+          orderAddressValues(
+            billingAddressId,
+            storeId,
+            cart.customerId,
+            cart.billingAddress
+          )
+        )
+      );
+    }
+
+    statements.push(
+      ...(await buildPromotionUsageStatements(db, storeId, cart))
+    );
+
+    for (const plan of reservationPlans) {
+      statements.push(
+        db.insert(reservationItem).values({
+          id: plan.id,
+          storeId,
+          inventoryItemId: plan.inventoryItemId,
+          lineItemId: plan.lineItemId,
+          locationId: plan.locationId,
+          quantity: plan.quantity,
+          allowBackorder: plan.allowBackorder,
+          description: `Reservation for order ${draft.id}`,
+        })
+      );
+    }
+
+    statements.push(
+      buildOutboxEventStatement(db, {
+        storeId,
+        eventType: "order.created",
+        aggregateType: "order",
+        aggregateId: draft.id,
+        payload: {
+          order_id: draft.id,
+          cart_id: cart.id,
+          display_id: draft.displayId,
+          total: cart.total,
+          currency_code: cart.currencyCode,
+        },
+      })
+    );
+
+    statements.push(
+      buildOutboxEventStatement(db, {
+        storeId,
+        eventType: "draft_order.converted",
+        aggregateType: "order",
+        aggregateId: draft.id,
+        payload: {
+          order_id: draft.id,
+          cart_id: cart.id,
+          display_id: draft.displayId,
+          total: cart.total,
+          currency_code: cart.currencyCode,
+          payment: input.payment,
+        },
+      })
+    );
+
+    try {
+      const [firstStatement, ...restStatements] = statements;
+      if (firstStatement) {
+        await db.batch([firstStatement, ...restStatements]);
+      }
+    } catch (error) {
+      // A concurrent conversion commits the same version-1 snapshot. The batch
+      // is atomic, so this request wrote nothing; return the winning order.
+      if (isUniqueViolation(error)) {
+        const current = await getOrderById(db, storeId, draftId);
+        if (current.status !== "draft") {
+          return current;
+        }
+      }
+      throw error;
+    }
+
+  } catch (error) {
+    await releaseDraftCartClaim(db, storeId, cart.id, claimAt);
+    throw error;
+  }
+
+  return await getOrderById(db, storeId, draftId);
+}
+
+/** Structural requirements every draft conversion must satisfy. */
+function assertDraftCartConvertible(cart: CartDTO): void {
   if (cart.items.length === 0) {
     throw new CommerceError("invalid_data", "Draft has no items");
   }
@@ -605,247 +929,39 @@ async function performDraftConversion(
       "A shipping method is required before converting the draft"
     );
   }
-
-  const lineIdByItem = new Map<string, string>();
-  for (const item of cart.items) {
-    lineIdByItem.set(item.id, newId(ID_PREFIX.orderLineItem));
-  }
-
-  const reservationPlans = await planReservations(
-    db,
-    storeId,
-    cart.items,
-    lineIdByItem
-  );
-
-  const shippingAddressId = cart.shippingAddress
-    ? newId(ID_PREFIX.orderAddress)
-    : null;
-  const billingAddressId = cart.billingAddress
-    ? newId(ID_PREFIX.orderAddress)
-    : null;
-
-  const statements: BatchItem<"sqlite">[] = [];
-
-  // A draft cart normally has no collection yet. If one exists (for example
-  // an admin created it through the payment routes), reuse it and link it to
-  // the order instead of violating the cart/order unique indexes.
-  const [existingCollection] = await db
-    .select()
-    .from(paymentCollection)
-    .where(
-      and(
-        eq(paymentCollection.storeId, storeId),
-        eq(paymentCollection.cartId, cart.id)
-      )
-    )
-    .limit(1);
-
-  if (existingCollection) {
-    // A captured or terminal collection means the draft already holds money.
-    // Reusing it would either double-capture (manual) or report the order as
-    // unpaid while funds exist (pending), so settle it through the payment
-    // flow first.
-    if (
-      existingCollection.capturedAmount > 0 ||
-      existingCollection.status === "completed" ||
-      existingCollection.status === "canceled" ||
-      existingCollection.status === "failed"
-    ) {
-      throw new CommerceError(
-        "conflict",
-        `Draft payment collection is ${existingCollection.status}; refund or cancel it before converting`
-      );
-    }
-    if (
-      input.payment === "manual" &&
-      existingCollection.authorizedAmount > 0
-    ) {
-      // Money already held for the draft must be captured/refunded through
-      // the payment flow; recording the full total again would double-charge.
-      throw new CommerceError(
-        "conflict",
-        "Draft already has an authorized payment; capture or cancel it before manual conversion"
-      );
-    }
-  }
-
-  // Pending conversion keeps an existing authorization on the order; only a
-  // fresh draft starts unpaid. Manual conversion records the full capture.
-  const initialPaymentStatus =
-    input.payment === "manual"
-      ? "captured"
-      : resolveInitialPaymentStatus(existingCollection, cart.total);
-
-  let collectionId: string | null = null;
-  if (cart.total > 0) {
-    if (existingCollection) {
-      collectionId = existingCollection.id;
-      const floor = Math.max(
-        existingCollection.authorizedAmount,
-        existingCollection.capturedAmount
-      );
-      statements.push(
-        db
-          .update(paymentCollection)
-          .set({
-            orderId: draft.id,
-            amount: Math.max(cart.total, floor),
-          })
-          .where(
-            and(
-              eq(paymentCollection.id, existingCollection.id),
-              eq(paymentCollection.storeId, storeId)
-            )
-          )
-      );
-    } else {
-      collectionId = newId(ID_PREFIX.paymentCollection);
-      statements.push(
-        db.insert(paymentCollection).values({
-          id: collectionId,
-          storeId,
-          cartId: cart.id,
-          orderId: draft.id,
-          currencyCode: cart.currencyCode,
-          amount: cart.total,
-        })
-      );
-    }
-  } else if (existingCollection) {
-    // A fully discounted draft needs no collection amount, but an existing
-    // collection must still point at the order it now belongs to.
-    collectionId = existingCollection.id;
-    statements.push(
-      db
-        .update(paymentCollection)
-        .set({ orderId: draft.id })
-        .where(
-          and(
-            eq(paymentCollection.id, existingCollection.id),
-            eq(paymentCollection.storeId, storeId)
-          )
-        )
+  if (requiresShipping && !cart.shippingAddress) {
+    throw new CommerceError(
+      "invalid_data",
+      "A shipping address is required before converting the draft"
     );
   }
+}
 
-  if (input.payment === "manual" && collectionId && cart.total > 0) {
-    statements.push(
-      ...manualPaymentStatements(db, {
-        storeId,
-        orderId: draft.id,
-        collectionId,
-        amount: cart.total,
-        currencyCode: cart.currencyCode,
-      })
-    );
-  }
-
-  statements.push(
-    ...buildOrderMaterializationStatements(db, {
-      storeId,
-      cart,
-      orderId: draft.id,
-      displayId: draft.displayId,
-      guestToken: null,
-      initialPaymentStatus,
-      mode: "draft",
-      draftFinalStatus: input.payment === "manual" ? "completed" : "pending",
-      lineIdByItem,
-      noNotification: input.noNotification ?? true,
-      shippingAddressId,
-      billingAddressId,
-    })
-  );
-
-  if (shippingAddressId && cart.shippingAddress) {
-    statements.push(
-      db.insert(orderAddress).values(
-        orderAddressValues(
-          shippingAddressId,
-          storeId,
-          cart.customerId,
-          cart.shippingAddress
-        )
-      )
-    );
-  }
-  if (billingAddressId && cart.billingAddress) {
-    statements.push(
-      db.insert(orderAddress).values(
-        orderAddressValues(
-          billingAddressId,
-          storeId,
-          cart.customerId,
-          cart.billingAddress
-        )
-      )
-    );
-  }
-
-  statements.push(
-    ...(await buildPromotionUsageStatements(db, storeId, cart))
-  );
-
-  for (const plan of reservationPlans) {
-    statements.push(
-      db.insert(reservationItem).values({
-        id: plan.id,
-        storeId,
-        inventoryItemId: plan.inventoryItemId,
-        lineItemId: plan.lineItemId,
-        locationId: plan.locationId,
-        quantity: plan.quantity,
-        allowBackorder: plan.allowBackorder,
-        description: `Reservation for order ${draft.id}`,
-      })
-    );
-  }
-
-  statements.push(
-    db
-      .update(cartTable)
-      .set({ completedAt: new Date() })
-      .where(
-        and(eq(cartTable.storeId, storeId), eq(cartTable.id, cart.id))
-      )
-  );
-
-  statements.push(
-    buildOutboxEventStatement(db, {
-      storeId,
-      eventType: "draft_order.converted",
-      aggregateType: "order",
-      aggregateId: draft.id,
-      payload: {
-        order_id: draft.id,
-        cart_id: cart.id,
-        display_id: draft.displayId,
-        total: cart.total,
-        currency_code: cart.currencyCode,
-        payment: input.payment,
-      },
-    })
-  );
-
+/**
+ * Best-effort release of the conversion claim when the snapshot batch fails.
+ * The completed_at timestamp scopes the release to this attempt.
+ */
+async function releaseDraftCartClaim(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string,
+  claimedAt: Date
+): Promise<void> {
   try {
-    const [firstStatement, ...restStatements] = statements;
-    if (firstStatement) {
-      await db.batch([firstStatement, ...restStatements]);
-    }
-  } catch (error) {
-    // A concurrent conversion commits the same version-1 snapshot. The batch
-    // is atomic, so this request wrote nothing; return the winning order.
-    if (isUniqueViolation(error)) {
-      const current = await getOrderById(db, storeId, draftId);
-      if (current.status !== "draft") {
-        return current;
-      }
-    }
-    throw error;
+    await db
+      .update(cartTable)
+      .set({ completedAt: null })
+      .where(
+        and(
+          eq(cartTable.storeId, storeId),
+          eq(cartTable.id, cartId),
+          eq(cartTable.completedAt, claimedAt)
+        )
+      );
+  } catch {
+    // The batch failed either way; a stuck claim is reported by the caller's
+    // conflict on retry instead of masking the original error.
   }
-
-  return await getOrderById(db, storeId, draftId);
 }
 
 /**

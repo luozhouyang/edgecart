@@ -25,6 +25,7 @@ import {
   getOrderForBuyer,
   listDraftOrdersForStore,
   order,
+  outboxEvent,
   payment,
   paymentCollection,
   promotion,
@@ -388,6 +389,19 @@ async function seedDraftWithItem(): Promise<DraftResponse> {
   return draft;
 }
 
+/** Shippable conversion requires an address; most tests are not about it. */
+async function addDraftShippingAddress(draftId: string): Promise<void> {
+  await updateDraftOrderForStore(db, storeId, draftId, {
+    shippingAddress: {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      address1: "1 Main St",
+      city: "Test",
+      countryCode: "us",
+    },
+  });
+}
+
 describe("draft order editing", () => {
   test("sets customer, shipping and reads them back", async () => {
     const draft = await seedDraftWithItem();
@@ -716,6 +730,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(draft.order.id);
 
     const converted = await convertDraftOrderForStore(
       db,
@@ -749,6 +764,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(draft.order.id);
 
     const first = await convertDraftOrderForStore(
       db,
@@ -792,6 +808,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(draft.order.id);
     await convertDraftOrderForStore(db, storeId, draft.order.id, {
       payment: "pending",
     });
@@ -867,6 +884,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(draft.order.id);
 
     const converted = await convertDraftOrderForStore(
       db,
@@ -930,6 +948,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(draft.order.id);
 
     const converted = await convertDraftOrderForStore(
       db,
@@ -971,6 +990,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(capturedDraft.order.id);
     await db.insert(paymentCollection).values({
       id: "paycol_draft_captured",
       storeId,
@@ -995,6 +1015,7 @@ describe("draft order conversion", () => {
       amount: 0,
       isTaxInclusive: false,
     });
+    await addDraftShippingAddress(authorizedDraft.order.id);
     await db.insert(paymentCollection).values({
       id: "paycol_draft_authorized",
       storeId,
@@ -1016,6 +1037,99 @@ describe("draft order conversion", () => {
     expect(converted.paymentStatus).toBe("authorized");
   });
 
+  test("requires a shipping address for shippable lines", async () => {
+    const draft = await seedDraftWithItem();
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+
+    await expect(
+      convertDraftOrderForStore(db, storeId, draft.order.id, {
+        payment: "manual",
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.order.status).toBe("draft");
+    expect(still.cart.completedAt).toBeNull();
+    expect(still.cart.items).toHaveLength(1);
+    expect(still.order.items).toHaveLength(0);
+    expect(still.order.summary).toBeNull();
+  });
+
+  test("conflicts when the cart changed since the caller read it", async () => {
+    const draft = await seedDraftWithItem();
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+    await addDraftShippingAddress(draft.order.id);
+
+    const viewed = await getDraftOrderForStore(db, storeId, draft.order.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await updateDraftOrderForStore(db, storeId, draft.order.id, {
+      email: "changed@example.com",
+    });
+
+    await expect(
+      convertDraftOrderForStore(
+        db,
+        storeId,
+        draft.order.id,
+        { payment: "manual" },
+        { expectedCartUpdatedAt: viewed.cart.updatedAt }
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.cart.email).toBe("changed@example.com");
+    expect(still.cart.completedAt).toBeNull();
+    expect(still.order.items).toHaveLength(0);
+  });
+
+  test("claims the cart so concurrent conversions cannot double-materialize", async () => {
+    const draft = await seedDraftWithItem();
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+    await addDraftShippingAddress(draft.order.id);
+
+    const results = await Promise.allSettled([
+      convertDraftOrderForStore(db, storeId, draft.order.id, {
+        payment: "pending",
+      }),
+      convertDraftOrderForStore(db, storeId, draft.order.id, {
+        payment: "pending",
+      }),
+    ]);
+
+    const fulfilled = results.filter(
+      (result) => result.status === "fulfilled"
+    );
+    const rejected = results.filter(
+      (result) => result.status === "rejected"
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      type: "conflict",
+    });
+
+    const converted = await getOrderById(db, storeId, draft.order.id);
+    expect(converted.items).toHaveLength(1);
+    expect(
+      await db
+        .select()
+        .from(paymentCollection)
+        .where(eq(paymentCollection.orderId, draft.order.id))
+    ).toHaveLength(1);
+  });
+
   test("converts over HTTP and rejects a second conversion", async () => {
     const created = await createDraftOverHttp();
     await adminRequest(`/orders/drafts/${created.order.id}/items`, {
@@ -1029,18 +1143,38 @@ describe("draft order conversion", () => {
         body: JSON.stringify({ name: "Standard", amount: 0, isTaxInclusive: false }),
       }
     );
+    await adminRequest(`/orders/drafts/${created.order.id}`, {
+      method: "POST",
+      body: JSON.stringify({
+        shippingAddress: {
+          firstName: "Ada",
+          address1: "1 Main St",
+          city: "Test",
+          countryCode: "us",
+        },
+      }),
+    });
 
     const converted = await adminRequest(
       `/orders/drafts/${created.order.id}/convert`,
       {
         method: "POST",
-        body: JSON.stringify({ payment: "manual" }),
+        body: JSON.stringify({ payment: "manual", noNotification: false }),
       }
     );
     expect(converted.status).toBe(200);
     const body = (await converted.json()) as { order: OrderDTO };
     expect(body.order.status).toBe("completed");
     expect(body.order.paymentStatus).toBe("captured");
+    expect(body.order.noNotification).toBe(false);
+
+    const events = await db
+      .select({ eventType: outboxEvent.eventType })
+      .from(outboxEvent)
+      .where(eq(outboxEvent.storeId, storeId));
+    const eventTypes = events.map((event) => event.eventType);
+    expect(eventTypes).toContain("order.created");
+    expect(eventTypes).toContain("draft_order.converted");
 
     const draftRead = await adminRequest(
       `/orders/drafts/${created.order.id}`

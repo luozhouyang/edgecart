@@ -272,6 +272,18 @@ export const updateDraftOrderItemSchema = z.object({
   quantity: z.number().int().min(1).max(10_000),
 });
 
+/** Body of `POST /orders/drafts/:id/region`. */
+export const updateDraftOrderRegionSchema = z.object({
+  regionId: z.string().trim().max(64).nullable(),
+});
+
+/** Body of `POST /orders/drafts/:id/convert`. */
+export const convertDraftOrderSchema = z.object({
+  payment: z.enum(["manual", "pending"]),
+  noNotification: z.boolean().optional(),
+  idempotencyKey: optionalString(255),
+});
+
 export type CreateFulfillmentInput = z.output<
   typeof createFulfillmentSchema
 >;
@@ -307,4 +319,10 @@ export type CreateDraftOrderItemInput = z.output<
 >;
 export type UpdateDraftOrderItemInput = z.output<
   typeof updateDraftOrderItemSchema
+>;
+export type UpdateDraftOrderRegionInput = z.output<
+  typeof updateDraftOrderRegionSchema
+>;
+export type ConvertDraftOrderInput = z.output<
+  typeof convertDraftOrderSchema
 >;

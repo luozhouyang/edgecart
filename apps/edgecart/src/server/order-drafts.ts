@@ -3,21 +3,36 @@ import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import {
+    applyPromotionSchema,
+    cartCustomerSchema,
+    convertDraftOrderSchema,
     createDraftOrderItemSchema,
     createDraftOrderSchema,
+    shippingMethodSchema,
+    updateCartSchema,
     updateDraftOrderItemSchema,
+    updateDraftOrderRegionSchema,
 } from "@edgecart/api-schemas";
 import {
     addDraftLineItemForStore,
+    addDraftShippingMethodForStore,
+    applyDraftPromotionForStore,
+    convertDraftOrderForStore,
     createDraftOrderForStore,
     deletedResponse,
     deleteDraftLineItemForStore,
     deleteDraftOrderForStore,
+    deleteDraftShippingMethodForStore,
+    entityResponse,
     getDraftOrderForStore,
     listDraftOrdersForStore,
     listResponse,
     parseListParams,
+    removeDraftPromotionForStore,
+    updateDraftCustomerForStore,
     updateDraftLineItemForStore,
+    updateDraftOrderForStore,
+    updateDraftRegionForStore,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -85,6 +100,164 @@ router.delete(
             id
         );
         return c.json(deletedResponse(id, "order"));
+    }
+);
+
+// Address, email, locale and metadata edits. The draft's hidden cart owns
+// these fields, so the cart service remains the single pricing path.
+router.post(
+    "/orders/drafts/:id",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, updateCartSchema);
+        const draft = await updateDraftOrderForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(draft);
+    }
+);
+
+router.post(
+    "/orders/drafts/:id/customer",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, cartCustomerSchema);
+        const draft = await updateDraftCustomerForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(draft);
+    }
+);
+
+router.delete(
+    "/orders/drafts/:id/customer",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const draft = await updateDraftCustomerForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            { customerId: null }
+        );
+        return c.json(draft);
+    }
+);
+
+router.post(
+    "/orders/drafts/:id/region",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, updateDraftOrderRegionSchema);
+        const draft = await updateDraftRegionForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(draft);
+    }
+);
+
+router.delete(
+    "/orders/drafts/:id/region",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const draft = await updateDraftRegionForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            { regionId: null }
+        );
+        return c.json(draft);
+    }
+);
+
+router.post(
+    "/orders/drafts/:id/shipping-methods",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, shippingMethodSchema);
+        const draft = await addDraftShippingMethodForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(draft, 201);
+    }
+);
+
+router.delete(
+    "/orders/drafts/:id/shipping-methods/:methodId",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const draft = await deleteDraftShippingMethodForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            c.req.param("methodId")
+        );
+        return c.json(draft);
+    }
+);
+
+router.post(
+    "/orders/drafts/:id/promotions",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, applyPromotionSchema);
+        const draft = await applyDraftPromotionForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(draft, 201);
+    }
+);
+
+router.delete(
+    "/orders/drafts/:id/promotions/:promotionId",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const draft = await removeDraftPromotionForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            c.req.param("promotionId")
+        );
+        return c.json(draft);
+    }
+);
+
+router.post(
+    "/orders/drafts/:id/convert",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, convertDraftOrderSchema);
+        const order = await convertDraftOrderForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(entityResponse("order", order));
     }
 );
 

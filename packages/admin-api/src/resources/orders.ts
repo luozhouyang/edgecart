@@ -1,17 +1,26 @@
 import type {
+  AddDraftOrderItemRequest,
   AdminOrdersResource,
-  CartDTO,
+  ApplyPromotionRequest,
+  CartCustomerRequest,
   CreateFulfillmentRequest,
   DeletedResponse,
+  DraftOrderConvertRequest,
+  DraftOrderCreateRequest,
+  DraftOrderDTO,
+  DraftOrderListQuery,
+  DraftOrderRegionRequest,
   EntityResponse,
   FulfillmentDTO,
+  FulfillmentEntityResponse,
   ListResponse,
+  OrderDTO,
+  OrderEntityResponse,
   OrderGetOptions,
   OrderListQuery,
-  OrderEntityResponse,
-  FulfillmentEntityResponse,
-  OrderListResponse,
-  OrderDTO,
+  ShippingMethodRequest,
+  UpdateCartRequest,
+  UpdateDraftOrderItemRequest,
 } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
@@ -50,73 +59,13 @@ function listQuery(query: OrderListQuery | undefined): string {
   return search.toString();
 }
 
-/** A draft order together with the hidden cart that holds its contents. */
-export interface DraftOrderDTO {
-  order: OrderDTO;
-  cart: CartDTO;
-}
-
-/** Body of `POST /orders/drafts`. */
-export interface CreateDraftOrderRequest {
-  regionId?: string;
-  customerId?: string;
-  salesChannelId?: string;
-  currencyCode?: string;
-  locale?: string;
-  email?: string;
-}
-
-/**
- * Draft list query. Drafts are always filtered to `status=draft`; pagination
- * and sorting match the order list.
- */
-export interface DraftOrderListQuery {
-  q?: string;
-  limit?: number;
-  offset?: number;
-  order?: string;
-  fields?: string;
-}
-
-export interface AddDraftOrderItemRequest {
-  variantId: string;
-  quantity: number;
-}
-
-export interface UpdateDraftOrderItemRequest {
-  quantity: number;
-}
-
-export interface AdminOrderDraftsResource {
-  create(input: CreateDraftOrderRequest): Promise<DraftOrderDTO>;
-  list(
-    query?: DraftOrderListQuery
-  ): Promise<ListResponse<"orders", OrderDTO>>;
-  get(id: string): Promise<DraftOrderDTO>;
-  delete(id: string): Promise<DeletedResponse>;
-  addItem(
-    id: string,
-    input: AddDraftOrderItemRequest
-  ): Promise<DraftOrderDTO>;
-  updateItem(
-    id: string,
-    lineId: string,
-    input: UpdateDraftOrderItemRequest
-  ): Promise<DraftOrderDTO>;
-  removeItem(id: string, lineId: string): Promise<DeletedResponse>;
-}
-
-export type AdminOrdersResourceWithDrafts = AdminOrdersResource & {
-  drafts: AdminOrderDraftsResource;
-};
-
 export function createOrdersResource(
   request: AdminRequest
-): AdminOrdersResourceWithDrafts {
+): AdminOrdersResource {
   return {
     async list(query?: OrderListQuery) {
       const search = listQuery(query);
-      return await request<OrderListResponse>(
+      return await request<ListResponse<"orders", OrderDTO>>(
         search ? `/orders?${search}` : "/orders"
       );
     },
@@ -169,7 +118,7 @@ export function createOrdersResource(
     },
 
     drafts: {
-      async create(input: CreateDraftOrderRequest) {
+      async create(input: DraftOrderCreateRequest) {
         return await request<DraftOrderDTO>(draftPath(), {
           method: "POST",
           body: input,
@@ -192,10 +141,45 @@ export function createOrdersResource(
         return await request<DraftOrderDTO>(draftPath(id));
       },
 
+      async update(id: string, input: UpdateCartRequest) {
+        return await request<DraftOrderDTO>(draftPath(id), {
+          method: "POST",
+          body: input,
+        });
+      },
+
       async delete(id: string) {
         return await request<DeletedResponse>(draftPath(id), {
           method: "DELETE",
         });
+      },
+
+      async setCustomer(id: string, input: CartCustomerRequest) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/customer`,
+          { method: "POST", body: input }
+        );
+      },
+
+      async removeCustomer(id: string) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/customer`,
+          { method: "DELETE" }
+        );
+      },
+
+      async setRegion(id: string, input: DraftOrderRegionRequest) {
+        return await request<DraftOrderDTO>(`${draftPath(id)}/region`, {
+          method: "POST",
+          body: input,
+        });
+      },
+
+      async removeRegion(id: string) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/region`,
+          { method: "DELETE" }
+        );
       },
 
       async addItem(id: string, input: AddDraftOrderItemRequest) {
@@ -221,6 +205,45 @@ export function createOrdersResource(
           `${draftPath(id)}/items/${segment(lineId)}`,
           { method: "DELETE" }
         );
+      },
+
+      async addShippingMethod(
+        id: string,
+        input: ShippingMethodRequest
+      ) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/shipping-methods`,
+          { method: "POST", body: input }
+        );
+      },
+
+      async removeShippingMethod(id: string, methodId: string) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/shipping-methods/${segment(methodId)}`,
+          { method: "DELETE" }
+        );
+      },
+
+      async applyPromotion(id: string, input: ApplyPromotionRequest) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/promotions`,
+          { method: "POST", body: input }
+        );
+      },
+
+      async removePromotion(id: string, promotionId: string) {
+        return await request<DraftOrderDTO>(
+          `${draftPath(id)}/promotions/${segment(promotionId)}`,
+          { method: "DELETE" }
+        );
+      },
+
+      async convert(id: string, input: DraftOrderConvertRequest) {
+        const body = await request<OrderEntityResponse>(
+          `${draftPath(id)}/convert`,
+          { method: "POST", body: input }
+        );
+        return body.order;
       },
     },
   };

@@ -23,6 +23,7 @@ import { eq, isNull, or, like, and, inArray, count, asc, desc, sql } from "drizz
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadLevelsByItemIds, assertLocations } from "./_shared";
+import { getStockLocationById } from "./stock-locations";
 
 export interface InventoryItemListResult {
   inventoryItems: InventoryItemDTO[];
@@ -430,9 +431,11 @@ export async function setInventoryLevelForItem(
 }
 
 /**
- * Applies a relative stock change to one item/location level. The guard sits
+ * Applies a relative stock change to one item/location level. The guards sit
  * in the UPDATE itself so concurrent adjustments cannot race the level below
- * zero between a read and a write.
+ * zero or below its reservation between a read and a write. A zero-row update
+ * is then classified so missing targets surface as `not_found` and only a
+ * real stock violation surfaces as `conflict`.
  */
 export async function adjustInventoryLevelForStore(
   db: CommerceDatabase,
@@ -457,14 +460,50 @@ export async function adjustInventoryLevelForStore(
         eq(inventoryLevel.inventoryItemId, itemId),
         eq(inventoryLevel.locationId, locationId),
         isNull(inventoryLevel.deletedAt),
-        sql`${inventoryLevel.stockedQuantity} + ${delta} >= 0`
+        sql`${inventoryLevel.stockedQuantity} + ${delta} >= 0`,
+        sql`${inventoryLevel.stockedQuantity} + ${delta} >= ${inventoryLevel.reservedQuantity}`
       )
     )
     .returning();
 
-  if (updated.length === 0) {
-    throw new CommerceError("invalid_data", "Stock cannot go below zero");
+  if (updated.length > 0) {
+    return toInventoryLevelDTO(updated[0]!);
   }
 
-  return toInventoryLevelDTO(updated[0]!);
+  // The guarded update changed nothing. Re-read each scoped target to say
+  // which one is missing before blaming the stock level.
+  await getInventoryItemById(db, storeId, itemId);
+  await getStockLocationById(db, storeId, locationId);
+
+  const [level] = await db
+    .select()
+    .from(inventoryLevel)
+    .where(
+      and(
+        eq(inventoryLevel.storeId, storeId),
+        eq(inventoryLevel.inventoryItemId, itemId),
+        eq(inventoryLevel.locationId, locationId),
+        isNull(inventoryLevel.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!level) {
+    throw new CommerceError("not_found", "Inventory level not found");
+  }
+
+  const nextStockedQuantity = level.stockedQuantity + delta;
+
+  if (nextStockedQuantity < 0) {
+    throw new CommerceError("conflict", "Stock cannot go below zero");
+  }
+
+  if (nextStockedQuantity < level.reservedQuantity) {
+    throw new CommerceError(
+      "conflict",
+      "Stock cannot go below reserved quantity"
+    );
+  }
+
+  throw new CommerceError("conflict", "Stock could not be adjusted");
 }

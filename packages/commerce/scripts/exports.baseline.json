@@ -62,6 +62,7 @@
     "cancelOrderForStore",
     "cancelReturnForStore",
     "canDecryptGiftCardCiphertext",
+    "canDecryptGiftCardCiphertextAsync",
     "canRevealGiftCard",
     "capture",
     "capturePaymentForStore",

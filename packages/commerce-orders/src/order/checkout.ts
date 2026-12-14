@@ -219,6 +219,9 @@ async function performCheckout(
   if (options.prepareCart) {
     cart = await options.prepareCart(cart);
   }
+  // Re-check the post-overlay prices before any write; a pricing plugin must
+  // not be able to push a gift-card face value past the limit.
+  assertGiftCardUnitLimits(cart.items);
   if (options.validateCheckout) {
     await options.validateCheckout({ cart });
   }

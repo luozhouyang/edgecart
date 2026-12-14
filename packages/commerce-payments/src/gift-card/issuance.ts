@@ -36,6 +36,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "driz
 import type { SQL } from "drizzle-orm";
 import {
   canDecryptGiftCardCiphertext,
+  canDecryptGiftCardCiphertextAsync,
   decryptGiftCardCode,
   encryptGiftCardCodeIfConfigured,
   generateGiftCardCode,
@@ -88,12 +89,12 @@ export function canRevealGiftCard(
   );
 }
 
-function isRevealable(
+async function isRevealable(
   row: GiftCardRow,
   options: GiftCardIssueOptions
-): boolean {
-  return canRevealGiftCard(
-    row,
+): Promise<boolean> {
+  return await canDecryptGiftCardCiphertextAsync(
+    row.codeCiphertext,
     options.encryptionKey,
     options.previousEncryptionKeys ?? []
   );
@@ -341,7 +342,7 @@ async function replayIssuedCard(
   }
   const card = await getGiftCardRow(db, storeId, row.giftCardId);
   assertGiftCardReplayMatches(card, expected);
-  const revealAvailable = isRevealable(card, options);
+  const revealAvailable = await isRevealable(card, options);
   const code = revealAvailable && card.codeCiphertext
     ? await decryptGiftCardCode(
         card.codeCiphertext,
@@ -375,7 +376,8 @@ export async function createGiftCardForStore(
   if (input.amount > MAX_GIFT_CARD_AMOUNT) {
     throw new CommerceError(
       "invalid_data",
-      `amount cannot exceed ${MAX_GIFT_CARD_AMOUNT}`
+      `amount cannot exceed ${MAX_GIFT_CARD_AMOUNT}`,
+      "gift_card_amount_exceeded"
     );
   }
   const currencyCode = normalizeCurrency(input.currencyCode);
@@ -500,7 +502,7 @@ export async function createGiftCardForStore(
           assertGiftCardReplayMatches(existing, expected);
           return {
             giftCard: toGiftCardDTO(existing, {
-              revealAvailable: isRevealable(existing, options),
+              revealAvailable: await isRevealable(existing, options),
             }),
             code: null,
           };
@@ -518,7 +520,7 @@ export async function createGiftCardForStore(
   const card = await getGiftCardRow(db, storeId, id);
   return {
     giftCard: toGiftCardDTO(card, {
-      revealAvailable: isRevealable(card, options),
+      revealAvailable: await isRevealable(card, options),
     }),
     code,
   };
@@ -727,6 +729,13 @@ export async function issueGiftCardsForOrder(
       if (existingUnits.has(`${line.id}:${sequence}`)) {
         continue;
       }
+      if (amount > MAX_GIFT_CARD_AMOUNT) {
+        throw new CommerceError(
+          "invalid_data",
+          `Gift card face value cannot exceed ${MAX_GIFT_CARD_AMOUNT}`,
+          "gift_card_amount_exceeded"
+        );
+      }
       pending.push({ line, sequence, amount });
     }
   }
@@ -813,10 +822,12 @@ export async function listGiftCardsForStore(
     .offset(params.offset);
 
   return {
-    giftCards: rows.map((row) =>
-      toGiftCardDTO(row, {
-        revealAvailable: isRevealable(row, options),
-      })
+    giftCards: await Promise.all(
+      rows.map(async (row) =>
+        toGiftCardDTO(row, {
+          revealAvailable: await isRevealable(row, options),
+        })
+      )
     ),
     count: Number(value),
   };
@@ -959,7 +970,7 @@ export async function getGiftCardForStore(
 
   return {
     ...toGiftCardDTO(card, {
-      revealAvailable: isRevealable(card, options),
+      revealAvailable: await isRevealable(card, options),
     }),
     transactions: transactions.map(toGiftCardTransactionDTO),
   };
@@ -967,12 +978,20 @@ export async function getGiftCardForStore(
 
 const DISABLE_ATTEMPTS = 3;
 
+/** Monotonic state timestamp so each transition has a distinct ledger key. */
+function nextGiftCardStateUpdatedAt(previous: Date): Date {
+  const now = Date.now();
+  return new Date(now > previous.getTime() ? now : previous.getTime() + 1);
+}
+
 /**
  * Disables a card without touching its balance. The zero-amount `disable`
- * ledger row is written once; a concurrent balance movement aborts the batch
- * through the ledger trigger and the whole attempt is retried from a fresh
- * read. The internal ledger key cannot collide with caller-supplied keys
- * because issuance rejects the reserved prefix.
+ * ledger row is written once per transition; a repeated call on the same
+ * disabled state is an idempotent no-op. The internal ledger key includes the
+ * observed `updatedAt`, and state timestamps advance monotonically, so a
+ * disable after a later re-enable is a fresh transition instead of a key
+ * collision. A concurrent balance movement still aborts the batch through
+ * the ledger trigger and retries from a fresh read.
  */
 export async function disableGiftCardForStore(
   db: CommerceDatabase,
@@ -980,17 +999,16 @@ export async function disableGiftCardForStore(
   id: string,
   options: GiftCardIssueOptions = {}
 ): Promise<GiftCardDTO> {
-  const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-disable:${storeId}:${id}`;
-
   for (let attempt = 0; attempt < DISABLE_ATTEMPTS; attempt += 1) {
     const card = await getGiftCardRow(db, storeId, id);
     if (card.status === "disabled") {
       return toGiftCardDTO(card, {
-        revealAvailable: isRevealable(card, options),
+        revealAvailable: await isRevealable(card, options),
       });
     }
 
-    const now = new Date();
+    const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-disable:${storeId}:${id}:${card.updatedAt.getTime()}`;
+    const now = nextGiftCardStateUpdatedAt(card.updatedAt);
     const ledgerId = newId(ID_PREFIX.giftCardTransaction);
     try {
       const results = await db.batch([
@@ -1002,6 +1020,7 @@ export async function disableGiftCardForStore(
               eq(giftCard.storeId, storeId),
               eq(giftCard.id, id),
               eq(giftCard.status, "active"),
+              eq(giftCard.updatedAt, card.updatedAt),
               sql`${giftCard.balance} = ${card.balance}`,
               isNull(giftCard.deletedAt)
             )
@@ -1031,7 +1050,7 @@ export async function disableGiftCardForStore(
 
       const updated = await getGiftCardRow(db, storeId, id);
       return toGiftCardDTO(updated, {
-        revealAvailable: isRevealable(updated, options),
+        revealAvailable: await isRevealable(updated, options),
       });
     } catch (error) {
       if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
@@ -1048,7 +1067,7 @@ export async function disableGiftCardForStore(
         const current = await getGiftCardRow(db, storeId, id);
         if (current.status === "disabled") {
           return toGiftCardDTO(current, {
-            revealAvailable: isRevealable(current, options),
+            revealAvailable: await isRevealable(current, options),
           });
         }
         throw new CommerceError(
@@ -1103,15 +1122,14 @@ export async function enableGiftCardForStore(
   id: string,
   options: GiftCardMutationOptions = {}
 ): Promise<GiftCardDTO> {
-  const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-enable:${storeId}:${id}`;
-
   for (let attempt = 0; attempt < STATE_CHANGE_ATTEMPTS; attempt += 1) {
     const card = await getGiftCardRow(db, storeId, id);
     if (card.status === "active") {
-      return toGiftCardDTO(card, { revealAvailable: isRevealable(card, options) });
+      return toGiftCardDTO(card, { revealAvailable: await isRevealable(card, options) });
     }
 
-    const now = new Date();
+    const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-enable:${storeId}:${id}:${card.updatedAt.getTime()}`;
+    const now = nextGiftCardStateUpdatedAt(card.updatedAt);
     const ledgerId = newId(ID_PREFIX.giftCardTransaction);
     const auditId = newId(ID_PREFIX.auditLog);
     try {
@@ -1124,6 +1142,7 @@ export async function enableGiftCardForStore(
               eq(giftCard.storeId, storeId),
               eq(giftCard.id, id),
               eq(giftCard.status, "disabled"),
+              eq(giftCard.updatedAt, card.updatedAt),
               eq(giftCard.balance, card.balance),
               isNull(giftCard.deletedAt)
             )
@@ -1164,7 +1183,7 @@ export async function enableGiftCardForStore(
 
       const updated = await getGiftCardRow(db, storeId, id);
       return toGiftCardDTO(updated, {
-        revealAvailable: isRevealable(updated, options),
+        revealAvailable: await isRevealable(updated, options),
       });
     } catch (error) {
       if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
@@ -1181,7 +1200,7 @@ export async function enableGiftCardForStore(
         const current = await getGiftCardRow(db, storeId, id);
         if (current.status === "active") {
           return toGiftCardDTO(current, {
-            revealAvailable: isRevealable(current, options),
+            revealAvailable: await isRevealable(current, options),
           });
         }
         throw new CommerceError(
@@ -1237,7 +1256,7 @@ export async function extendGiftCardExpiryForStore(
     );
   }
   if (nextExpiry.getTime() === card.expiresAt.getTime()) {
-    return toGiftCardDTO(card, { revealAvailable: isRevealable(card, options) });
+    return toGiftCardDTO(card, { revealAvailable: await isRevealable(card, options) });
   }
 
   const previousExpiresAt = card.expiresAt.toISOString();
@@ -1300,7 +1319,7 @@ export async function extendGiftCardExpiryForStore(
 
     const updated = await getGiftCardRow(db, storeId, id);
     return toGiftCardDTO(updated, {
-      revealAvailable: isRevealable(updated, options),
+      revealAvailable: await isRevealable(updated, options),
     });
   } catch (error) {
     if (
@@ -1311,7 +1330,7 @@ export async function extendGiftCardExpiryForStore(
       const current = await getGiftCardRow(db, storeId, id);
       if (current.expiresAt?.getTime() === nextExpiry.getTime()) {
         return toGiftCardDTO(current, {
-          revealAvailable: isRevealable(current, options),
+          revealAvailable: await isRevealable(current, options),
         });
       }
       throw new CommerceError(
@@ -1454,7 +1473,7 @@ export async function regenerateGiftCardCodeForStore(
   const updatedCard = { ...card, codeHash, codeLast4, codeCiphertext, updatedAt: now };
   return {
     giftCard: toGiftCardDTO(updatedCard, {
-      revealAvailable: isRevealable(updatedCard, options),
+      revealAvailable: await isRevealable(updatedCard, options),
     }),
     code,
   };

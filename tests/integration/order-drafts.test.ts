@@ -11,6 +11,7 @@ import {
   cancelOrderForStore,
   capture,
   cart as cartTable,
+  cartLineItem,
   convertDraftOrderForStore,
   createApiKeyForStore,
   createCampaignForStore,
@@ -25,6 +26,7 @@ import {
   getOrderForBuyer,
   giftCard,
   listDraftOrdersForStore,
+  MAX_GIFT_CARD_AMOUNT,
   order,
   outboxEvent,
   payment,
@@ -877,6 +879,74 @@ describe("draft order conversion", () => {
     ).toHaveLength(0);
     expect(await db.select().from(payment)).toHaveLength(0);
     expect(await db.select().from(giftCard)).toHaveLength(0);
+  });
+
+  test("rejects an oversized gift card face value during draft conversion before any writes", async () => {
+    await db
+      .update(product)
+      .set({ isGiftcard: true })
+      .where(eq(product.storeId, storeId));
+
+    const draft = await createDraftOrderForStore(db, storeId, {
+      regionId,
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    });
+    const cartWithItem = await addLineItemToCart(
+      db,
+      storeId,
+      draft.order.cartId,
+      { variantId, quantity: 1 }
+    );
+    await db
+      .update(cartLineItem)
+      .set({ unitPrice: MAX_GIFT_CARD_AMOUNT + 1 })
+      .where(eq(cartLineItem.id, cartWithItem.items[0].id));
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+    await addDraftShippingAddress(draft.order.id);
+
+    const response = await app.request(
+      `http://localhost/api/orders/drafts/${draft.order.id}/convert`,
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          "x-store-id": storeId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          payment: "manual",
+          idempotencyKey: "convert-gift-card-oversized",
+        }),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: "draft-oversized-gift-card-key" }
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_amount_exceeded",
+    });
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, draft.order.id));
+    expect(orderRow.status).toBe("draft");
+    expect(orderRow.isDraftOrder).toBe(true);
+    expect(
+      await db
+        .select()
+        .from(paymentCollection)
+        .where(eq(paymentCollection.orderId, draft.order.id))
+    ).toHaveLength(0);
+    expect(await db.select().from(payment)).toHaveLength(0);
+    expect(await db.select().from(giftCard)).toHaveLength(0);
+    const cartAfter = await getCartForStore(db, storeId, draft.cart.id);
+    expect(cartAfter.completedAt).toBeNull();
   });
 
   test("pending conversion leaves the order unpaid and creates a collection", async () => {

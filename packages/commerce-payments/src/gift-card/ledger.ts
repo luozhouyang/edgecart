@@ -304,6 +304,30 @@ export function canDecryptGiftCardCiphertext(
 }
 
 /**
+ * Async variant that also validates legacy v1 ciphertexts by attempting a
+ * decrypt with the keyring, avoiding a false-positive reveal capability when
+ * no configured key matches.
+ */
+export async function canDecryptGiftCardCiphertextAsync(
+  ciphertext: string | null | undefined,
+  secret: string | null | undefined,
+  previousKeys: readonly string[] = []
+): Promise<boolean> {
+  if (!canDecryptGiftCardCiphertext(ciphertext, secret, previousKeys)) {
+    return false;
+  }
+  if (!ciphertext || !ciphertext.startsWith("v1.")) {
+    return true;
+  }
+  try {
+    await decryptGiftCardCode(ciphertext, secret ?? "", previousKeys);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Encrypts the code only when an encryption secret is configured; otherwise
  * returns null so the database keeps the hash-only representation.
  */

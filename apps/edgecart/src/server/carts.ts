@@ -13,7 +13,7 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, canDecryptGiftCardCiphertext, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, parseGiftCardPreviousKeys, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, canDecryptGiftCardCiphertextAsync, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, parseGiftCardPreviousKeys, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import { env } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
@@ -504,14 +504,19 @@ router.get("/store/orders/:id/gift-cards", resolveCustomer, async (c) => {
                   )
             : [];
     const revealableIds = new Set(
-        ciphertextRows
-            .filter((row) =>
-                canDecryptGiftCardCiphertext(
-                    row.codeCiphertext,
-                    encryptionKey,
-                    previousEncryptionKeys
-                )
+        (
+            await Promise.all(
+                ciphertextRows.map(async (row) => ({
+                    id: row.id,
+                    revealable: await canDecryptGiftCardCiphertextAsync(
+                        row.codeCiphertext,
+                        encryptionKey,
+                        previousEncryptionKeys
+                    ),
+                }))
             )
+        )
+            .filter((row) => row.revealable)
             .map((row) => row.id)
     );
     const giftCards = cards.map((card) => ({

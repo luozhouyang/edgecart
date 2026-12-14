@@ -516,6 +516,44 @@ test("enables a disabled card with ledger and audit entries and allows redeeming
   expect(redeemed.balanceAfter).toBe(4_900);
 });
 
+test("cycles disable and enable with per-transition ledger keys and no-op duplicates", async () => {
+  const created = await createGiftCardForStore(db, storeId, {
+    amount: 3_000,
+    currencyCode: "usd",
+  });
+  const id = created.giftCard.id;
+
+  await disableGiftCardForStore(db, storeId, id);
+  await disableGiftCardForStore(db, storeId, id);
+  await enableGiftCardForStore(db, storeId, id);
+  await enableGiftCardForStore(db, storeId, id);
+  await disableGiftCardForStore(db, storeId, id);
+  await enableGiftCardForStore(db, storeId, id);
+  await disableGiftCardForStore(db, storeId, id);
+
+  const rows = await db
+    .select()
+    .from(giftCardTransaction)
+    .where(eq(giftCardTransaction.giftCardId, id));
+  const disables = rows.filter((row) => row.type === "disable");
+  const enables = rows.filter((row) => row.type === "enable");
+  expect(disables).toHaveLength(3);
+  expect(enables).toHaveLength(2);
+
+  const keys = [...disables, ...enables].map((row) => row.idempotencyKey);
+  expect(keys.every((key) => Boolean(key))).toBe(true);
+  expect(new Set(keys).size).toBe(5);
+
+  const read = await getGiftCardForStore(db, storeId, id);
+  expect(read.status).toBe("disabled");
+  expect(
+    read.transactions.filter((row) => row.type === "disable")
+  ).toHaveLength(3);
+  expect(
+    read.transactions.filter((row) => row.type === "enable")
+  ).toHaveLength(2);
+});
+
 test("extends an expired card expiry with ledger and audit entries and allows redeeming", async () => {
   const created = await createGiftCardForStore(db, storeId, {
     amount: 5_000,
@@ -666,6 +704,35 @@ test("decrypts legacy v1 ciphertext with the current or a previous key", async (
     type: "invalid_data",
     code: "gift_card_key_mismatch",
   });
+
+  // Reads validate legacy v1 ciphertexts against the keyring instead of
+  // reporting revealAvailable merely because some key is configured.
+  const created = await createGiftCardForStore(
+    db,
+    storeId,
+    { amount: 1_000, currencyCode: "usd" },
+    { encryptionKey: secret }
+  );
+  const legacyForCard = await encryptLegacyV1(legacyCode, secret);
+  await db
+    .update(giftCard)
+    .set({ codeCiphertext: legacyForCard })
+    .where(eq(giftCard.id, created.giftCard.id));
+
+  const wrongKey = await getGiftCardForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { encryptionKey: nextSecret }
+  );
+  expect(wrongKey.revealAvailable).toBe(false);
+  const rotatedKey = await getGiftCardForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { encryptionKey: nextSecret, previousEncryptionKeys: [secret] }
+  );
+  expect(rotatedKey.revealAvailable).toBe(true);
 });
 
 test("rejects cross-store customer, order and line item references", async () => {

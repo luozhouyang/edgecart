@@ -22,6 +22,7 @@ import {
   orderShipping,
   orderShippingMethodAdjustment,
   orderShippingMethodTaxLine,
+  MAX_GIFT_CARD_AMOUNT,
   MAX_GIFT_CARD_UNITS_PER_LINE,
   MAX_GIFT_CARD_UNITS_PER_ORDER,
 } from "@edgecart/commerce-core";
@@ -45,11 +46,17 @@ const DISPLAY_ID_SEQUENCE = "order_display_id";
 export const IDEMPOTENCY_LOCK_MS = 60_000;
 
 /**
- * Rejects bulk gift-card purchases before payment/checkout. The post-payment
- * issuance guard keeps the same limits, but this is the path a buyer hits.
+ * Rejects bulk or oversized gift-card purchases before payment/checkout. The
+ * post-payment issuance guard keeps the same limits, but this is the path a
+ * buyer hits before an order or payment is committed.
  */
 export function assertGiftCardUnitLimits(
-  items: { isGiftcard: boolean; quantity: number }[]
+  items: {
+    isGiftcard: boolean;
+    quantity: number;
+    unitPrice?: number;
+    adjustments?: { amount: number }[];
+  }[]
 ): void {
   let total = 0;
   for (const item of items) {
@@ -62,6 +69,23 @@ export function assertGiftCardUnitLimits(
         `A gift card line cannot exceed ${MAX_GIFT_CARD_UNITS_PER_LINE} units`,
         "gift_card_quantity_exceeded"
       );
+    }
+    if (item.unitPrice !== undefined) {
+      const adjustments = (item.adjustments ?? []).reduce(
+        (sum, adjustment) => sum + adjustment.amount,
+        0
+      );
+      const faceValue = item.unitPrice * item.quantity - adjustments;
+      if (
+        faceValue > 0 &&
+        Math.ceil(faceValue / item.quantity) > MAX_GIFT_CARD_AMOUNT
+      ) {
+        throw new CommerceError(
+          "invalid_data",
+          `Gift card face value cannot exceed ${MAX_GIFT_CARD_AMOUNT}`,
+          "gift_card_amount_exceeded"
+        );
+      }
     }
     total += item.quantity;
   }

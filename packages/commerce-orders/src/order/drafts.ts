@@ -683,6 +683,7 @@ async function performDraftConversion(
     // snapshot from before the claim.
     cart = await getCartForStore(db, storeId, draft.cartId);
     assertDraftCartConvertible(cart);
+    assertGiftCardUnitLimits(cart.items);
   } catch (error) {
     await releaseDraftCartClaim(db, storeId, cart.id, claim.token);
     throw error;

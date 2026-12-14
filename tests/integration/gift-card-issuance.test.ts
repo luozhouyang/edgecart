@@ -18,6 +18,7 @@ import {
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   cart,
+  cartLineItem,
   completeCartForStore,
   confirmOrderEditForStore,
   createApiKeyForStore,
@@ -28,12 +29,14 @@ import {
   createReturnForStore,
   customer,
   disableGiftCardForStore,
+  enableGiftCardForStore,
   getOrderById,
   giftCard,
   giftCardTransaction,
   handlePaymentWebhookEvent,
   issueGiftCardsForOrder,
   listGiftCardsForOrder,
+  MAX_GIFT_CARD_AMOUNT,
   order,
   orderItem,
   orderLineItem,
@@ -979,6 +982,52 @@ describe("issueGiftCardsForOrder", () => {
     expect(orders).toHaveLength(0);
   });
 
+  test("rejects oversized gift card face value before payment or order creation", async () => {
+    await db
+      .update(product)
+      .set({ isGiftcard: true })
+      .where(eq(product.id, productId));
+    const created = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    } as never);
+    const cartWithItem = await addLineItemToCart(db, storeId, created.id, {
+      variantId,
+      quantity: 1,
+    } as never);
+    await db
+      .update(cartLineItem)
+      .set({ unitPrice: MAX_GIFT_CARD_AMOUNT + 1 })
+      .where(eq(cartLineItem.id, cartWithItem.items[0].id));
+
+    await expect(
+      completeCartForStore(db, storeId, created.id, {
+        requestPath: "/test/oversized-gift-card-amount",
+        requestMethod: "POST",
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_amount_exceeded",
+    });
+
+    expect(await db.select().from(order)).toHaveLength(0);
+    expect(await db.select().from(payment)).toHaveLength(0);
+    expect(await db.select().from(giftCard)).toHaveLength(0);
+  });
+
+  test("rejects oversized gift card face value before writing any card", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      unitPrice: MAX_GIFT_CARD_AMOUNT + 1,
+    });
+
+    await expect(issue(orderId)).rejects.toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_amount_exceeded",
+    });
+    expect(await cardsForOrder(orderId)).toHaveLength(0);
+  });
+
   test("disables cards from the durable outbox path after a full refund", async () => {
     const { orderId } = await seedOrderWithLine({
       quantity: 2,
@@ -993,6 +1042,10 @@ describe("issueGiftCardsForOrder", () => {
       { giftCardEncryptionKey: ENCRYPTION_KEY }
     );
     expect(await cardsForOrder(orderId)).toHaveLength(2);
+    for (const card of await cardsForOrder(orderId)) {
+      await disableGiftCardForStore(db, storeId, card.id);
+      await enableGiftCardForStore(db, storeId, card.id);
+    }
 
     await refundPaymentForStore(
       db,
@@ -1189,6 +1242,10 @@ describe("issueGiftCardsForOrder", () => {
       { giftCardEncryptionKey: ENCRYPTION_KEY }
     );
     expect(await cardsForOrder(orderId)).toHaveLength(1);
+    const [reEnabledCard] = await cardsForOrder(orderId);
+    await disableGiftCardForStore(db, storeId, reEnabledCard.id);
+    await enableGiftCardForStore(db, storeId, reEnabledCard.id);
+    expect((await cardsForOrder(orderId))[0].status).toBe("active");
     const headers = await adminHeaders("refund-guard-unused@example.com");
 
     const response = await app.request(
@@ -1244,12 +1301,15 @@ describe("issueGiftCardsForOrder", () => {
     expect((await cardsForOrder(orderId))[0].status).toBe("active");
   });
 
-  test("HTTP cancel allows an unused gift card purchase and disables its cards", async () => {
+  test("HTTP cancel allows an unused re-enabled gift card purchase and disables its cards", async () => {
     const { orderId } = await seedOrderWithLine({
       quantity: 1,
       status: "pending",
     });
-    expect(await issue(orderId)).toHaveLength(1);
+    const [issuedCard] = await issue(orderId);
+    await disableGiftCardForStore(db, storeId, issuedCard.id);
+    await enableGiftCardForStore(db, storeId, issuedCard.id);
+    expect((await cardsForOrder(orderId))[0].status).toBe("active");
     const headers = await adminHeaders("cancel-guard-unused@example.com");
 
     const response = await app.request(

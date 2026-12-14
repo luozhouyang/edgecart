@@ -19,6 +19,7 @@ import {
     applyDraftPromotionForStore,
     convertDraftOrderForStore,
     CommerceError,
+    commerceErrorLike,
     createDraftOrderForStore,
     deletedResponse,
     deleteDraftLineItemForStore,
@@ -267,9 +268,14 @@ router.post(
             requiresEncryption = draft.cart.items.some(
                 (item) => item.isGiftcard
             );
-        } catch {
-            // Missing/not-convertible drafts and idempotent replays are
-            // resolved by convertDraftOrderForStore itself.
+        } catch (error) {
+            // A missing draft (including an idempotent conversion replay) is
+            // resolved by convertDraftOrderForStore itself; transient read
+            // errors must not be swallowed.
+            const commerceError = commerceErrorLike(error);
+            if (!commerceError || commerceError.type !== "not_found") {
+                throw error;
+            }
         }
         if (requiresEncryption && !c.env.GIFT_CARD_ENCRYPTION_KEY) {
             throw new CommerceError(

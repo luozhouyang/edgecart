@@ -24,6 +24,19 @@ export interface CreateCampaignRequest {
   metadata?: Metadata;
 }
 
+/** Raw campaign update payload; untrusted, so every field is optional. */
+export interface UpdateCampaignRequest {
+  name?: string;
+  description?: string | null;
+  campaignIdentifier?: string | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  budgetType?: "spend" | "usage" | null;
+  budgetLimit?: number | null;
+  budgetUsed?: number;
+  metadata?: Metadata;
+}
+
 export interface ApplicationMethodRequest {
   type?: ApplicationMethodType;
   targetType?: ApplicationTargetType;

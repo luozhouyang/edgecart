@@ -1,4 +1,4 @@
-import type { AdminCampaignsResource, AdminPromotionsResource, CampaignDTO, CreateCampaignRequest, CreatePromotionRequest, DeletedResponse, PromotionDTO, PromotionRuleRequest, UpdatePromotionRequest, CampaignEntityResponse, PromotionRuleEntityResponse, PromotionEntityResponse } from "@edgecart/contract";
+import type { AdminCampaignsResource, AdminPromotionsResource, CampaignDTO, CreateCampaignRequest, CreatePromotionRequest, DeletedResponse, PromotionDTO, PromotionRuleRequest, UpdateCampaignRequest, UpdatePromotionRequest, CampaignEntityResponse, PromotionRuleEntityResponse, PromotionEntityResponse } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -22,6 +22,14 @@ export function createCampaignsResource(
     async get(id: string) {
       const body = await request<CampaignEntityResponse>(
         `/campaigns/${segment(id)}`
+      );
+      return body.campaign;
+    },
+
+    async update(id: string, input: UpdateCampaignRequest) {
+      const body = await request<CampaignEntityResponse>(
+        `/campaigns/${segment(id)}`,
+        { method: "POST", body: input }
       );
       return body.campaign;
     },

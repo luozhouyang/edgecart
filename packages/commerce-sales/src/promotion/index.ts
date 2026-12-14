@@ -14,6 +14,7 @@ export {
   createCampaignForStore,
   listCampaignsForStore,
   getCampaignForStore,
+  updateCampaignForStore,
   deleteCampaignForStore,
 } from "./campaigns";
 export {

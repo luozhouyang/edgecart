@@ -1,9 +1,9 @@
 import { readJsonWithSchema } from "@/server/http";
-import { createCampaignSchema, createPromotionSchema, promotionRuleCreateSchema, updatePromotionSchema } from "@edgecart/api-schemas";
+import { createCampaignSchema, createPromotionSchema, promotionRuleCreateSchema, updateCampaignSchema, updatePromotionSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, createCampaignForStore, createPromotionForStore, createPromotionRuleForStore, deletedResponse, deleteCampaignForStore, deletePromotionForStore, deletePromotionRuleForStore, entityResponse, getCampaignForStore, getPromotionForStore, listCampaignsForStore, listPromotionsForStore, updatePromotionForStore } from "@edgecart/commerce";
+import { CommerceError, createCampaignForStore, createPromotionForStore, createPromotionRuleForStore, deletedResponse, deleteCampaignForStore, deletePromotionForStore, deletePromotionRuleForStore, entityResponse, getCampaignForStore, getPromotionForStore, listCampaignsForStore, listPromotionsForStore, updateCampaignForStore, updatePromotionForStore } from "@edgecart/commerce";
 import { PROMOTION_STATUSES } from "@edgecart/contract";
 import type { AddPromotionToCartRequest, ApplicationMethodRequest, CampaignBudgetRequest, CreateCampaignRequest, CreatePromotionRequest, PromotionRuleRequest, PromotionStatus, UpdatePromotionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
@@ -59,6 +59,21 @@ router.get(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id")
+        );
+        return c.json(entityResponse("campaign", campaign));
+    }
+);
+
+router.post(
+    "/campaigns/:id",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const campaign = await updateCampaignForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            await readJsonWithSchema(c, updateCampaignSchema)
         );
         return c.json(entityResponse("campaign", campaign));
     }

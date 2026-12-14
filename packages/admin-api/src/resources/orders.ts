@@ -3,7 +3,6 @@ import type {
   AdminMutationOptions,
   AdminOrdersResource,
   ApplyPromotionRequest,
-  CaptureDTO,
   CartCustomerRequest,
   CreateFulfillmentRequest,
   DeletedResponse,
@@ -19,11 +18,14 @@ import type {
   OrderChangeDTO,
   OrderDTO,
   OrderEditActionRequest,
+  OrderEditConfirmRequest,
   OrderEditDTO,
+  OrderEditEntityResponse,
   OrderEntityResponse,
   OrderGetOptions,
   OrderListQuery,
-  PaymentDTO,
+  ManualPaymentResult,
+  RecordManualPaymentRequest,
   ShippingMethodRequest,
   UpdateCartRequest,
   UpdateDraftOrderItemRequest,
@@ -32,57 +34,10 @@ import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
 /**
- * Backwards-compatible alias: `AdminOrdersResource` now declares `drafts`
- * itself, but callers importing the old intersection type keep working.
+ * Backwards-compatible alias: `AdminOrdersResource` now declares drafts and
+ * edits itself, but callers importing the old intersection type keep working.
  */
 export type AdminOrdersResourceWithDrafts = AdminOrdersResource;
-
-/** Result of `POST /orders/:id/payments/manual`. */
-export interface ManualPaymentResult {
-  payment: PaymentDTO;
-  capture: CaptureDTO;
-}
-
-/** Body of `POST /orders/:id/payments/manual`. */
-export interface RecordManualPaymentRequest {
-  amount: number;
-}
-
-export interface OrderEditConfirmRequest {
-  expectedVersion: number;
-}
-
-/**
- * Staged order editing. The working cart is seeded from the current order
- * version; confirming applies it as a new version and returns the order.
- *
- * These methods are declared here (rather than in the contract's
- * `AdminOrdersResource`) because the contract resource predates the edit
- * endpoints. `AdminOrdersResourceWithEdits` is the typed view the admin UI
- * uses.
- */
-export interface AdminOrderEditsResource {
-  create(orderId: string): Promise<OrderEditDTO>;
-  getCurrent(orderId: string): Promise<OrderEditDTO>;
-  cancel(changeId: string): Promise<OrderChangeDTO>;
-  addAction(
-    changeId: string,
-    input: OrderEditActionRequest
-  ): Promise<OrderEditDTO>;
-  confirm(
-    changeId: string,
-    input: OrderEditConfirmRequest
-  ): Promise<OrderDTO>;
-}
-
-export type AdminOrdersResourceWithEdits = AdminOrdersResource & {
-  edits: AdminOrderEditsResource;
-  recordManualPayment(
-    orderId: string,
-    input: RecordManualPaymentRequest,
-    options?: AdminMutationOptions
-  ): Promise<ManualPaymentResult>;
-};
 
 function orderPath(id: string): string {
   return `/orders/${segment(id)}`;
@@ -124,7 +79,7 @@ function listQuery(query: OrderListQuery | undefined): string {
 
 export function createOrdersResource(
   request: AdminRequest
-): AdminOrdersResourceWithEdits {
+): AdminOrdersResource {
   return {
     async list(query?: OrderListQuery) {
       const search = listQuery(query);
@@ -180,15 +135,18 @@ export function createOrdersResource(
 
     edits: {
       async create(orderId: string) {
-        return await request<OrderEditDTO>(`${orderPath(orderId)}/edits`, {
-          method: "POST",
-        });
+        const body = await request<OrderEditEntityResponse>(
+          `${orderPath(orderId)}/edits`,
+          { method: "POST" }
+        );
+        return body.orderEdit;
       },
 
       async getCurrent(orderId: string) {
-        return await request<OrderEditDTO>(
+        const body = await request<OrderEditEntityResponse>(
           `${orderPath(orderId)}/edits/current`
         );
+        return body.orderEdit;
       },
 
       async cancel(changeId: string) {
@@ -202,10 +160,11 @@ export function createOrdersResource(
       // Idempotency-Key is sent. A retried action can therefore stage twice;
       // the UI keeps actions single-flight and refreshes on conflicts.
       async addAction(changeId: string, input: OrderEditActionRequest) {
-        return await request<OrderEditDTO>(
+        const body = await request<OrderEditEntityResponse>(
           `${editPath(changeId)}/actions`,
           { method: "POST", body: input }
         );
+        return body.orderEdit;
       },
 
       async confirm(changeId: string, input: OrderEditConfirmRequest) {

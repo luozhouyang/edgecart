@@ -19,7 +19,7 @@ import type {
   ServiceZoneDTO,
 } from "./dto/fulfillment";
 import type { OrderChangeDTO, OrderClaimDTO, OrderExchangeDTO, OrderReturnDTO } from "./dto/order-change";
-import type { OrderDTO } from "./dto/order";
+import type { OrderDTO, OrderEditDTO } from "./dto/order";
 import type { PaymentCollectionDTO, PaymentDTO } from "./dto/payment";
 import type { PriceDTO, PriceListDTO } from "./dto/pricing";
 import type { CampaignDTO, PromotionDTO, PromotionRuleDTO } from "./dto/promotion";
@@ -156,6 +156,10 @@ export type WebhookEndpointEntityResponse = EntityResponse<
   WebhookEndpointDTO
 >;
 export type OrderEntityResponse = EntityResponse<"order", OrderDTO>;
+export type OrderEditEntityResponse = EntityResponse<
+  "orderEdit",
+  OrderEditDTO
+>;
 export type PaymentCollectionEntityResponse = EntityResponse<
   "paymentCollection",
   PaymentCollectionDTO

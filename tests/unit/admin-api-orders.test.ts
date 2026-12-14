@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { createAdminRequest } from "../../packages/admin-api/src/index.ts";
-import { createOrdersResource } from "../../packages/admin-api/src/resources/orders.ts";
+import { createAdminApi } from "../../packages/admin-api/src/index.ts";
+import type { AdminApi } from "@edgecart/contract";
 
 interface FetchCall {
   input: RequestInfo | URL;
@@ -56,13 +56,13 @@ describe("admin orders draft and edit client", () => {
         return jsonResponse(draft);
       }
       if (url.endsWith("/orders/ord_1/edits/current")) {
-        return jsonResponse(edit);
+        return jsonResponse({ orderEdit: edit });
       }
       if (url.endsWith("/orders/ord_1/edits")) {
-        return jsonResponse(edit);
+        return jsonResponse({ orderEdit: edit });
       }
       if (url.endsWith("/order-edits/oc_1/actions")) {
-        return jsonResponse(edit);
+        return jsonResponse({ orderEdit: edit });
       }
       if (url.endsWith("/order-edits/oc_1/cancel")) {
         return jsonResponse({
@@ -81,12 +81,13 @@ describe("admin orders draft and edit client", () => {
       return jsonResponse({});
     });
 
-    const request = createAdminRequest({
+    // The contract's `AdminApi["orders"]` must be assignable without a cast.
+    const api: AdminApi = createAdminApi({
       storeId: "store_1",
       apiBaseUrl: "https://shop.test/api",
       fetch: fake.fetch,
     });
-    const orders = createOrdersResource(request);
+    const orders = api.orders;
 
     await orders.drafts.create({
       email: "buyer@example.com",
@@ -103,20 +104,30 @@ describe("admin orders draft and edit client", () => {
       payment: "manual",
       idempotencyKey: "conv_1",
     });
-    await orders.edits.create("ord_1");
-    await orders.edits.getCurrent("ord_1");
-    await orders.edits.addAction("oc_1", {
+    const createdEdit = await orders.edits.create("ord_1");
+    expect(createdEdit.change.id).toBe("oc_1");
+    expect(createdEdit.cart.id).toBe("cart_1");
+    const currentEdit = await orders.edits.getCurrent("ord_1");
+    expect(currentEdit.change.id).toBe("oc_1");
+    const stagedEdit = await orders.edits.addAction("oc_1", {
       action: "set_quantity",
       itemId: "item_1",
       quantity: 3,
     });
-    await orders.edits.cancel("oc_1");
-    await orders.edits.confirm("oc_1", { expectedVersion: 1 });
-    await orders.recordManualPayment(
+    expect(stagedEdit.actions).toEqual([]);
+    const canceledChange = await orders.edits.cancel("oc_1");
+    expect(canceledChange.status).toBe("canceled");
+    const confirmedOrder = await orders.edits.confirm("oc_1", {
+      expectedVersion: 1,
+    });
+    expect(confirmedOrder.version).toBe(2);
+    const manual = await orders.recordManualPayment(
       "ord_1",
       { amount: 500 },
       { idempotencyKey: "idem_1" }
     );
+    expect(manual.payment.id).toBe("pay_1");
+    expect(manual.capture.id).toBe("cap_1");
 
     expect(fake.calls.map((call) => String(call.input))).toEqual([
       "https://shop.test/api/orders/drafts",

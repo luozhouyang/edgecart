@@ -1,9 +1,5 @@
 import { useAdminRequest } from "@/hooks/use-admin-request";
-import {
-  adminErrorMessage,
-  AdminApiError,
-  type AdminOrdersResourceWithEdits,
-} from "@/lib/admin/api";
+import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
 import {
   currencyDecimals,
   formatMoney,
@@ -78,7 +74,7 @@ export function OrderEditPanel({
   onChanged: () => Promise<void>;
 }) {
   const { api, request, storeId } = useAdminRequest();
-  const ordersApi: AdminOrdersResourceWithEdits | null = api?.orders ?? null;
+  const ordersApi = api?.orders ?? null;
 
   const {
     data: edit,
@@ -88,8 +84,11 @@ export function OrderEditPanel({
   } = useSWR<OrderEditDTO | null>(
     ordersApi && storeId ? ["admin-order-edit", storeId, order.id] : null,
     async () => {
+      if (!ordersApi) {
+        return null;
+      }
       try {
-        return await ordersApi!.edits.getCurrent(order.id);
+        return await ordersApi.edits.getCurrent(order.id);
       } catch (cause) {
         if (cause instanceof AdminApiError && cause.status === 404) {
           return null;
@@ -162,17 +161,28 @@ export function OrderEditPanel({
   if (!ordersApi) {
     return null;
   }
+  // Non-null alias for the hoisted handlers below; control-flow narrowing
+  // does not follow `ordersApi` into function declarations.
+  const orders = ordersApi;
 
   const blockedReason = editBlockedReason(order);
   const shippingOptions = shippingData?.shippingOptions ?? [];
 
-  async function refreshAll(): Promise<void> {
+  /**
+   * Reloads the order and current edit. Returns the refresh error so a caller
+   * recovering from a conflict cannot hide a failed refresh behind its own
+   * message.
+   */
+  async function refreshAll(): Promise<string | null> {
     setBusy("refresh");
     setActionError(null);
     try {
       await Promise.all([mutateEdit(), onChanged()]);
+      return null;
     } catch (cause) {
-      setActionError(adminErrorMessage(cause));
+      const message = adminErrorMessage(cause);
+      setActionError(message);
+      return message;
     } finally {
       setBusy(null);
     }
@@ -184,7 +194,7 @@ export function OrderEditPanel({
     setActionError(null);
     setNotice(null);
     try {
-      const created = await ordersApi!.edits.create(order.id);
+      const created = await orders.edits.create(order.id);
       await mutateEdit(created, { revalidate: false });
       setNotice(
         "Edit started. Changes stay staged until you confirm; the order is unchanged."
@@ -193,9 +203,13 @@ export function OrderEditPanel({
       if (cause instanceof AdminApiError && cause.status === 409) {
         // Another tab may have started an edit; load it instead of leaving
         // the admin with a dead-end error.
-        const message = `${adminErrorMessage(cause)} Loading the current edit and order.`;
-        await refreshAll();
-        setActionError(message);
+        const conflict = `${adminErrorMessage(cause)} Loading the current edit and order.`;
+        const refreshError = await refreshAll();
+        setActionError(
+          refreshError
+            ? `${conflict} That refresh also failed: ${refreshError}`
+            : conflict
+        );
       } else {
         setActionError(adminErrorMessage(cause));
       }
@@ -217,8 +231,13 @@ export function OrderEditPanel({
       return updated;
     } catch (cause) {
       if (cause instanceof AdminApiError && cause.status === 409) {
-        setActionError(adminErrorMessage(cause));
-        await Promise.all([mutateEdit(), onChanged()]);
+        const conflict = adminErrorMessage(cause);
+        const refreshError = await refreshAll();
+        setActionError(
+          refreshError
+            ? `${conflict} Refreshing the order and edit also failed: ${refreshError}`
+            : conflict
+        );
       } else {
         setActionError(adminErrorMessage(cause));
       }
@@ -243,7 +262,7 @@ export function OrderEditPanel({
     setActionError(null);
     setNotice(null);
     try {
-      const confirmed = await ordersApi!.edits.confirm(edit.change.id, {
+      const confirmed = await orders.edits.confirm(edit.change.id, {
         expectedVersion: edit.change.version,
       });
       await Promise.all([mutateEdit(), onChanged()]);
@@ -257,10 +276,14 @@ export function OrderEditPanel({
       );
     } catch (cause) {
       if (cause instanceof AdminApiError && cause.status === 409) {
+        const conflict =
+          "This order changed since the edit was created, so the confirm was rejected and nothing was applied. Review the staged changes or cancel this edit and start again.";
+        const refreshError = await refreshAll();
         setActionError(
-          "This order changed since the edit was created, so the confirm was rejected and nothing was applied. The order and edit were refreshed — review the staged changes or cancel this edit and start again."
+          refreshError
+            ? `${conflict} Refreshing the order and edit also failed: ${refreshError}`
+            : `${conflict} The order and edit were refreshed.`
         );
-        await Promise.all([mutateEdit(), onChanged()]);
       } else {
         setActionError(adminErrorMessage(cause));
       }
@@ -282,14 +305,18 @@ export function OrderEditPanel({
     setActionError(null);
     setNotice(null);
     try {
-      await ordersApi!.edits.cancel(edit.change.id);
+      await orders.edits.cancel(edit.change.id);
       await mutateEdit(null, { revalidate: false });
       setNotice("Edit canceled. The order was not changed.");
     } catch (cause) {
       if (cause instanceof AdminApiError && cause.status === 409) {
-        const message = `${adminErrorMessage(cause)} The order and edit were refreshed.`;
-        await refreshAll();
-        setActionError(message);
+        const conflict = adminErrorMessage(cause);
+        const refreshError = await refreshAll();
+        setActionError(
+          refreshError
+            ? `${conflict} Refreshing the order and edit also failed: ${refreshError}`
+            : `${conflict} The order and edit were refreshed.`
+        );
       } else {
         setActionError(adminErrorMessage(cause));
       }
@@ -313,7 +340,7 @@ export function OrderEditPanel({
     setActionError(null);
     setNotice(null);
     try {
-      await ordersApi!.recordManualPayment(
+      await orders.recordManualPayment(
         order.id,
         { amount },
         { idempotencyKey: manualKey.current }
@@ -483,7 +510,7 @@ export function OrderEditPanel({
     address: CartAddressRequest
   ) {
     await stage(kind, () =>
-      ordersApi!.edits.addAction(changeId, {
+      orders.edits.addAction(changeId, {
         action: kind,
         address,
       })
@@ -590,7 +617,7 @@ export function OrderEditPanel({
                       busy={stagingDisabled}
                       onQuantity={(quantity) =>
                         stage("line", () =>
-                          ordersApi.edits.addAction(changeId, {
+                          orders.edits.addAction(changeId, {
                             action: "set_quantity",
                             itemId: item.id,
                             quantity,
@@ -599,7 +626,7 @@ export function OrderEditPanel({
                       }
                       onRemove={() =>
                         stage("line", () =>
-                          ordersApi.edits.addAction(changeId, {
+                          orders.edits.addAction(changeId, {
                             action: "remove_item",
                             itemId: item.id,
                           })
@@ -617,7 +644,7 @@ export function OrderEditPanel({
               disabled={stagingDisabled}
               onAdd={async (variantId) => {
                 const updated = await stage("line", () =>
-                  ordersApi.edits.addAction(changeId, {
+                  orders.edits.addAction(changeId, {
                     action: "add_item",
                     variantId,
                     quantity: 1,
@@ -654,7 +681,7 @@ export function OrderEditPanel({
                     type="button"
                     onClick={() =>
                       void stage("shipping", () =>
-                        ordersApi.edits.addAction(changeId, {
+                        orders.edits.addAction(changeId, {
                           action: "remove_shipping_method",
                         })
                       )
@@ -704,7 +731,7 @@ export function OrderEditPanel({
                             disabled={stagingDisabled || unavailable}
                             onChange={() =>
                               void stage("shipping", () =>
-                                ordersApi.edits.addAction(changeId, {
+                                orders.edits.addAction(changeId, {
                                   action: "set_shipping_method",
                                   shippingOptionId: option.id,
                                 })
@@ -733,7 +760,7 @@ export function OrderEditPanel({
               event.preventDefault();
               if (stagingDisabled || !email.trim()) return;
               void stage("email", () =>
-                ordersApi.edits.addAction(changeId, {
+                orders.edits.addAction(changeId, {
                   action: "set_email",
                   email: email.trim(),
                 })
@@ -808,7 +835,7 @@ export function OrderEditPanel({
                       type="button"
                       onClick={() =>
                         void stage("promotion", () =>
-                          ordersApi.edits.addAction(changeId, {
+                          orders.edits.addAction(changeId, {
                             action: "remove_promotion",
                             promotionId: promotion.id,
                           })
@@ -828,7 +855,7 @@ export function OrderEditPanel({
                 event.preventDefault();
                 if (stagingDisabled || !promotionCode.trim()) return;
                 void stage("promotion", async () => {
-                  const updated = await ordersApi.edits.addAction(changeId, {
+                  const updated = await orders.edits.addAction(changeId, {
                     action: "apply_promotion",
                     code: promotionCode.trim(),
                   });

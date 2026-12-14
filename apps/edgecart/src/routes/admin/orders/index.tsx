@@ -351,7 +351,6 @@ function OrdersPage() {
                   <tr>
                     <th className="px-4 py-2.5">Draft</th>
                     <th className="px-4 py-2.5">Created</th>
-                    <th className="px-4 py-2.5">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -368,9 +367,6 @@ function OrdersPage() {
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
                         {new Date(draft.createdAt).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge value={draft.status} />
                       </td>
                     </tr>
                   ))}

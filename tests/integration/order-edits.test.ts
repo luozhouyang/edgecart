@@ -44,7 +44,7 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { createPromotionSchema } from "../../packages/api-schemas/src/index.ts";
-import type { OrderDTO } from "@edgecart/contract";
+import type { OrderChangeDTO, OrderDTO } from "@edgecart/contract";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -1521,14 +1521,21 @@ describe("order edit HTTP routes", () => {
       body: JSON.stringify({}),
     });
     expect(created.status).toBe(201);
-    const editBody = (await created.json()) as {
-      change: { id: string; status: string };
-      cart: { items: { id: string }[] };
+    const createdBody = (await created.json()) as {
+      orderEdit: {
+        change: { id: string; status: string };
+        cart: { items: { id: string }[] };
+      };
     };
+    const editBody = createdBody.orderEdit;
     expect(editBody.change.status).toBe("requested");
 
     const current = await request(`/orders/${order.id}/edits/current`);
     expect(current.status).toBe(200);
+    const currentBody = (await current.json()) as {
+      orderEdit: { change: { id: string } };
+    };
+    expect(currentBody.orderEdit.change.id).toBe(editBody.change.id);
 
     const crossStoreAction = await request(
       `/order-edits/${editBody.change.id}/actions`,
@@ -1566,6 +1573,11 @@ describe("order edit HTTP routes", () => {
       }
     );
     expect(staged.status).toBe(200);
+    const stagedBody = (await staged.json()) as {
+      orderEdit: { change: { id: string; status: string } };
+    };
+    expect(stagedBody.orderEdit.change.id).toBe(editBody.change.id);
+    expect(stagedBody.orderEdit.change.status).toBe("requested");
 
     const confirmed = await request(
       `/order-edits/${editBody.change.id}/confirm`,
@@ -1595,6 +1607,24 @@ describe("order edit HTTP routes", () => {
       }
     );
     expect(second.status).toBe(409);
+
+    const nextEdit = await request(`/orders/${order.id}/edits`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    expect(nextEdit.status).toBe(201);
+    const nextEditBody = (await nextEdit.json()) as {
+      orderEdit: { change: { id: string } };
+    };
+    const canceled = await request(
+      `/order-edits/${nextEditBody.orderEdit.change.id}/cancel`,
+      { method: "POST" }
+    );
+    expect(canceled.status).toBe(200);
+    const canceledBody = (await canceled.json()) as {
+      orderChange: OrderChangeDTO;
+    };
+    expect(canceledBody.orderChange.status).toBe("canceled");
 
     const otherStore = await request(
       `/orders/${order.id}/edits/current`,

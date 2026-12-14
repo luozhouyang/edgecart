@@ -35,7 +35,7 @@ router.post(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(edit, 201);
+        return c.json(entityResponse("orderEdit", edit), 201);
     }
 );
 
@@ -49,7 +49,7 @@ router.get(
             c.get("storeId")!,
             c.req.param("id")
         );
-        return c.json(edit);
+        return c.json(entityResponse("orderEdit", edit));
     }
 );
 
@@ -65,7 +65,7 @@ router.post(
             c.req.param("id"),
             body as OrderEditActionRequest
         );
-        return c.json(edit);
+        return c.json(entityResponse("orderEdit", edit));
     }
 );
 

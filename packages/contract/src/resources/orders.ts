@@ -7,9 +7,17 @@ import type {
   UpdateCartRequest,
 } from "../dto/cart-inputs";
 import type { CartDTO } from "../dto/cart";
-import type { DraftOrderConvertRequest, OrderDTO } from "../dto/order";
+import type {
+  DraftOrderConvertRequest,
+  OrderDTO,
+  OrderEditActionRequest,
+  OrderEditDTO,
+} from "../dto/order";
+import type { OrderChangeDTO } from "../dto/order-change";
 import type { OrderStatus } from "../dto/order-status";
+import type { CaptureDTO, PaymentDTO } from "../dto/payment";
 import type { DeletedResponse, ListResponse } from "../common/pagination";
+import type { AdminMutationOptions } from "./payments";
 
 export interface OrderListQuery {
   q?: string;
@@ -125,12 +133,59 @@ export interface AdminOrderDraftsResource {
   ): Promise<OrderDTO>;
 }
 
+/** Result of `POST /orders/:id/payments/manual`. */
+export interface ManualPaymentResult {
+  payment: PaymentDTO;
+  capture: CaptureDTO;
+}
+
+/** Body of `POST /orders/:id/payments/manual`. */
+export interface RecordManualPaymentRequest {
+  amount: number;
+}
+
+/** Body of `POST /order-edits/:id/confirm`. */
+export interface OrderEditConfirmRequest {
+  expectedVersion: number;
+  /** Cart snapshot the admin acted on; stale snapshots conflict. */
+  expectedCartUpdatedAt?: string;
+  /** Required when changing addresses after a fulfillment shipped. */
+  acknowledgeShippedAddressChange?: boolean;
+}
+
+/**
+ * Staged order editing. The API seeds a hidden working cart from the current
+ * order version; every action mutates that cart and only Confirm writes a new
+ * order version. The order is untouched until then.
+ */
+export interface AdminOrderEditsResource {
+  create(orderId: string): Promise<OrderEditDTO>;
+  getCurrent(orderId: string): Promise<OrderEditDTO>;
+  cancel(changeId: string): Promise<OrderChangeDTO>;
+  addAction(
+    changeId: string,
+    input: OrderEditActionRequest
+  ): Promise<OrderEditDTO>;
+  confirm(
+    changeId: string,
+    input: OrderEditConfirmRequest
+  ): Promise<OrderDTO>;
+}
+
 export interface AdminOrdersResource {
   list(query?: OrderListQuery): Promise<ListResponse<"orders", OrderDTO>>;
   get(id: string, options?: OrderGetOptions): Promise<OrderDTO>;
   cancel(id: string): Promise<OrderDTO>;
   archive(id: string): Promise<OrderDTO>;
   delete(id: string): Promise<DeletedResponse>;
+  /** Staged editing; Confirm writes a new order version. */
+  edits: AdminOrderEditsResource;
+  /** Records an offline payment against the order's collection. */
+  recordManualPayment(
+    orderId: string,
+    input: RecordManualPaymentRequest,
+    options?: AdminMutationOptions
+  ): Promise<ManualPaymentResult>;
   fulfillments: AdminOrderFulfillmentsResource;
   drafts: AdminOrderDraftsResource;
 }

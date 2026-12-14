@@ -245,7 +245,8 @@ GET/POST/DELETE     /api/orders/drafts/:id
 POST/DELETE         /api/orders/drafts/:id/items[/:lineId]
 POST/DELETE         /api/orders/drafts/:id/customer
 POST/DELETE         /api/orders/drafts/:id/region
-POST/DELETE         /api/orders/drafts/:id/shipping-methods[/:methodId]
+POST                /api/orders/drafts/:id/shipping-methods
+DELETE              /api/orders/drafts/:id/shipping-methods/:methodId
 POST/DELETE         /api/orders/drafts/:id/promotions[/:promotionId]
 POST                /api/orders/drafts/:id/convert
 POST                /api/orders/:id/edits
@@ -469,10 +470,12 @@ collection.
 `POST /api/orders/drafts/:id/convert` snapshots the draft cart into a real
 order. `payment` is `manual` (records a full offline capture and completes
 the order) or `pending` (leaves it unpaid and creates a payment collection).
-Conversion requires at least one item and a shipping method when any line
-requires shipping, accepts an optional `Idempotency-Key`, and sets
-`isDraftOrder=false`; `order.metadata.draftOrder` and the
-`draft_order.converted` event keep the origin.
+Conversion requires at least one item, a shipping method and a shipping
+address when any line requires shipping, accepts an optional
+`Idempotency-Key`, and sets `isDraftOrder=false`; `order.metadata.draftOrder`
+and the `draft_order.converted` event keep the origin. The batch also emits
+`order.created` (honoring `noNotification`) so existing webhooks and email
+templates see draft-origin orders.
 
 `POST /api/orders/:id/edits` starts an edit unless the order is a draft,
 canceled or archived. Changes are staged on a hidden working cart (`metadata.orderEdit`) with
@@ -494,11 +497,17 @@ return-requested quantity. Staged actions are create-then-delete on the
 working cart (a replacement shipping method is added before the old one is
 removed), so a rejected replacement leaves the previous staging intact.
 Shipping and address changes are written only when the edit is confirmed;
-existing fulfillments keep the address they snapshotted. Cart recalculation
-skips a promotion that has reached its usage limit, so such a promotion may
-not survive an edit. Manual payments are capped at the order's remaining
-balance, cannot be recorded while an authorization is awaiting capture or
-after the order is fully paid, and are idempotent per `Idempotency-Key`.
+existing fulfillments keep the address they snapshotted. Shipping method
+changes are rejected once a fulfillment has shipped or been delivered, and
+removing the last method is rejected while shippable lines remain. Address
+changes on a shipped order require `acknowledgeShippedAddressChange=true`
+when confirming. Seeded lines keep the order's unit price, adjustments and
+tax snapshot (scaled by quantity), and promotions already applied to the
+order are grandfathered, including usage-limited codes; they are removed
+only by an explicit `remove_promotion` action. Manual payments are capped at
+the order's remaining balance, cannot be recorded while an authorization is
+awaiting capture or after the order is fully paid, and are idempotent per
+`Idempotency-Key`.
 
 ### Storefront checkout
 
@@ -1131,8 +1140,9 @@ are maintained as local operator notes.
 - Draft orders and order editing are admin-only; hidden draft/edit carts are
   never exposed by the storefront. An edit cannot reduce a line below its
   fulfilled/shipped/delivered or return-requested quantity, cannot lower
-  captured money, and a promotion already at its usage limit may be dropped
-  when the edit cart reprices. Shipping/address edits stay staged until
+  captured money, and preserves the order's unit price and applied
+  promotion/discount snapshot unless an action removes them. Shipping/address
+  edits stay staged until
   confirm, existing fulfillments keep their original address snapshot, and
   replacements are create-then-delete actions on the working cart. Manual
   payments are capped at the order's remaining balance. There is no

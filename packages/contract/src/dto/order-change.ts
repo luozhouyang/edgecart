@@ -14,6 +14,8 @@ export interface OrderChangeActionDTO {
 export interface OrderChangeDTO {
   id: string;
   orderId: string;
+  /** Working cart of an in-progress edit; null for other change types. */
+  cartId: string | null;
   type: string;
   status: string;
   version: number;

@@ -1,6 +1,9 @@
 import type { Metadata } from "../common/metadata";
 import type { LineTotals, TotalsSnapshot } from "../common/totals";
 import type { VariantOptionValue } from "../common/data";
+import type { CartAddressRequest } from "./cart-inputs";
+import type { CartDTO } from "./cart";
+import type { OrderChangeActionDTO, OrderChangeDTO } from "./order-change";
 
 export type OrderTotalsDTO = TotalsSnapshot;
 
@@ -135,4 +138,40 @@ export interface OrderDTO extends OrderTotalsDTO {
    * response; admin and list responses never expose it.
    */
   guestToken?: string;
+}
+
+// --- draft orders / order edits -------------------------------------------
+
+/** Raw body of `POST /orders/drafts/:id/convert`. */
+export interface DraftOrderConvertRequest {
+  payment: "manual" | "pending";
+  noNotification?: boolean;
+}
+
+/**
+ * One staged change on an order edit. The action is replayed against the
+ * edit's working cart and recorded in `order_change_action`.
+ */
+export type OrderEditActionRequest =
+  | { action: "add_item"; variantId: string; quantity: number }
+  | { action: "set_quantity"; itemId: string; quantity: number }
+  | { action: "remove_item"; itemId: string }
+  | {
+      action: "set_shipping_method";
+      shippingOptionId?: string;
+      name?: string;
+      amount?: number;
+    }
+  | { action: "remove_shipping_method" }
+  | { action: "set_shipping_address"; address: CartAddressRequest }
+  | { action: "set_billing_address"; address: CartAddressRequest }
+  | { action: "set_email"; email: string }
+  | { action: "apply_promotion"; code: string }
+  | { action: "remove_promotion"; promotionId: string };
+
+/** Current edit state: the change row, its working cart and its actions. */
+export interface OrderEditDTO {
+  change: OrderChangeDTO;
+  cart: CartDTO;
+  actions: OrderChangeActionDTO[];
 }

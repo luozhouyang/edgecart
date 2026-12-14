@@ -29,4 +29,9 @@ export interface TotalsSnapshot {
   total: number;
   subtotal: number;
   taxTotal: number;
+  /**
+   * Amount still owed after an order edit. Only written on snapshots that
+   * came from a confirmed edit; checkout snapshots omit it.
+   */
+  differenceDue?: number;
 }

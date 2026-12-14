@@ -55,6 +55,7 @@ export function toOrderChangeDTO(
   return {
     id: row.id,
     orderId: row.orderId,
+    cartId: row.cartId ?? null,
     type: row.type,
     status: row.status,
     version: row.version,

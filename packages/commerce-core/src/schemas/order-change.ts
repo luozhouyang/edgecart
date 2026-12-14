@@ -6,6 +6,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { cart } from "./cart";
 import { order, orderLineItem } from "./order";
 import { store } from "./store";
 import type { OrderChangeData, Metadata } from "@edgecart/contract";
@@ -34,6 +35,13 @@ export const orderChange = sqliteTable(
     orderId: text("order_id")
       .notNull()
       .references(() => order.id, { onDelete: "cascade" }),
+    /**
+     * Working cart of an in-progress edit. The edit is staged here until it is
+     * confirmed into a new order version, then the cart is deleted.
+     */
+    cartId: text("cart_id").references(() => cart.id, {
+      onDelete: "set null",
+    }),
     type: text("type").$type<OrderChangeType>().notNull(),
     status: text("status")
       .$type<OrderChangeStatus>()
@@ -63,6 +71,12 @@ export const orderChange = sqliteTable(
     index("ix_order_change_order_id").on(table.orderId),
     index("ix_order_change_status").on(table.status),
     index("ix_order_change_store_id").on(table.storeId),
+    index("ix_order_change_cart_id").on(table.cartId),
+    // At most one edit may be staged per order at a time; confirmed, declined
+    // and canceled edits keep their historical rows.
+    uniqueIndex("uq_order_change_active_edit")
+      .on(table.orderId)
+      .where(sql`type = 'edit' and status = 'requested'`),
   ]
 );
 

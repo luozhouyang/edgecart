@@ -201,6 +201,7 @@ export const product = sqliteTable(
       .on(table.storeId, table.handle)
       .where(sql`deleted_at is null`),
     index("ix_product_store_id").on(table.storeId),
+    index("ix_product_store_thumbnail").on(table.storeId, table.thumbnail),
     index("ix_product_status").on(table.status),
     index("ix_product_collection_id").on(table.collectionId),
     index("ix_product_type_id").on(table.typeId),
@@ -334,6 +335,10 @@ export const productVariant = sqliteTable(
       .on(table.storeId, table.upc)
       .where(sql`deleted_at is null and upc is not null`),
     index("ix_product_variant_store_id").on(table.storeId),
+    index("ix_product_variant_store_thumbnail").on(
+      table.storeId,
+      table.thumbnail
+    ),
     index("ix_product_variant_product_id").on(table.productId),
   ]
 );
@@ -364,6 +369,7 @@ export const productImage = sqliteTable(
   },
   (table) => [
     index("ix_product_image_store_id").on(table.storeId),
+    index("ix_product_image_store_url").on(table.storeId, table.url),
     index("ix_product_image_product_id").on(table.productId),
   ]
 );

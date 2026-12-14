@@ -6,6 +6,7 @@ export * from "./currency";
 export * from "./email";
 export * from "./customer";
 export * from "./fulfillment";
+export * from "./gift-card";
 export * from "./idempotency";
 export * from "./inventory";
 export * from "./marketplace";

@@ -70,6 +70,8 @@ export const ID_PREFIX = {
   capture: "cap",
   refund: "ref",
   paymentWebhookEvent: "payevt",
+  giftCard: "gc",
+  giftCardTransaction: "gctx",
   fulfillmentSet: "fset",
   serviceZone: "serzone",
   shippingProfile: "shprof",

@@ -120,6 +120,10 @@ export const inventoryItem = sqliteTable(
       .on(table.storeId, table.sku)
       .where(sql`deleted_at is null and sku is not null`),
     index("ix_inventory_item_store_id").on(table.storeId),
+    index("ix_inventory_item_store_thumbnail").on(
+      table.storeId,
+      table.thumbnail
+    ),
     index("ix_inventory_item_deleted_at").on(table.deletedAt),
   ]
 );

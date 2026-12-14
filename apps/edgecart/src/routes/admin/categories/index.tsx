@@ -4,6 +4,7 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { AdminRequest } from "@edgecart/admin-api";
 import type {
+  Metadata,
   ProductCategoryDTO,
   ProductCollectionDTO,
   UpdateCategoryRequest,
@@ -27,6 +28,23 @@ interface CategoryListResponse {
 interface CollectionListResponse {
   collections: ProductCollectionDTO[];
   count: number;
+}
+
+function parseMetadataJson(value: string): Metadata {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (cause) {
+    throw new Error(
+      `Metadata must be valid JSON: ${
+        cause instanceof Error ? cause.message : "parse failed"
+      }`
+    );
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Metadata must be a JSON object.");
+  }
+  return parsed as Metadata;
 }
 
 function CategoriesPage() {
@@ -327,6 +345,7 @@ function CategoryEditDialog({
     rank: String(category.rank ?? 0),
     isActive: category.isActive,
     isInternal: category.isInternal,
+    metadata: JSON.stringify(category.metadata ?? {}, null, 2),
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -363,6 +382,14 @@ function CategoryEditDialog({
       return;
     }
 
+    let metadata: Metadata;
+    try {
+      metadata = parseMetadataJson(form.metadata);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Invalid metadata.");
+      return;
+    }
+
     setError(null);
     setSaving(true);
     const payload: UpdateCategoryRequest = {
@@ -373,6 +400,7 @@ function CategoryEditDialog({
       rank: Number(form.rank) || 0,
       isActive: form.isActive,
       isInternal: form.isInternal,
+      metadata,
     };
 
     try {
@@ -467,6 +495,22 @@ function CategoryEditDialog({
               className="h-8 rounded-md border bg-transparent px-2"
             />
           </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Metadata (JSON)</span>
+            <textarea
+              value={form.metadata}
+              onChange={(event) =>
+                updateField("metadata", event.target.value)
+              }
+              rows={6}
+              spellCheck={false}
+              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
+            />
+            <span className="text-xs text-muted-foreground">
+              JSON object. Values merge with existing metadata; an empty string
+              removes a key.
+            </span>
+          </label>
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -530,6 +574,7 @@ function CollectionEditDialog({
     title: collection.title,
     handle: collection.handle,
     externalId: collection.externalId ?? "",
+    metadata: JSON.stringify(collection.metadata ?? {}, null, 2),
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -566,12 +611,21 @@ function CollectionEditDialog({
       return;
     }
 
+    let metadata: Metadata;
+    try {
+      metadata = parseMetadataJson(form.metadata);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Invalid metadata.");
+      return;
+    }
+
     setError(null);
     setSaving(true);
     const payload: UpdateCollectionRequest = {
       title: form.title.trim(),
       ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
       externalId: form.externalId.trim() || null,
+      metadata,
     };
 
     try {
@@ -637,6 +691,22 @@ function CollectionEditDialog({
               maxLength={100}
               className="h-8 rounded-md border bg-transparent px-2"
             />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Metadata (JSON)</span>
+            <textarea
+              value={form.metadata}
+              onChange={(event) =>
+                updateField("metadata", event.target.value)
+              }
+              rows={6}
+              spellCheck={false}
+              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
+            />
+            <span className="text-xs text-muted-foreground">
+              JSON object. Values merge with existing metadata; an empty string
+              removes a key.
+            </span>
           </label>
 
           {error ? (

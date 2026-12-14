@@ -4,8 +4,11 @@ import {
   createCollectionForStore,
   createCustomerForStore,
   createPromotionForStore,
+  getCustomerById,
+  store,
   updateCategoryForStore,
   updateCollectionForStore,
+  updateCustomerAddress,
   updateCustomerForStore,
   updatePromotionForStore,
 } from "../../packages/commerce/src/index.ts";
@@ -14,6 +17,7 @@ import {
   createCollectionSchema,
   createCustomerSchema,
   createPromotionSchema,
+  customerAddressSchema,
   updateCategorySchema,
   updateCollectionSchema,
   updateCustomerSchema,
@@ -98,6 +102,199 @@ describe("admin edit services", () => {
       updateCollectionSchema.parse({ title: "Winter" })
     );
     expect(updated.title).toBe("Winter");
+  });
+
+  test("round-trips customer metadata and keeps it on later edits", async () => {
+    const customer = await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: "metadata@example.com",
+        metadata: { tier: "gold" },
+      })
+    );
+
+    const updated = await updateCustomerForStore(
+      db,
+      storeId,
+      customer.id,
+      updateCustomerSchema.parse({
+        firstName: "Ada",
+        metadata: { tier: "silver", vip: true },
+      })
+    );
+    expect(updated.metadata).toEqual({ tier: "silver", vip: true });
+
+    const renamed = await updateCustomerForStore(
+      db,
+      storeId,
+      customer.id,
+      updateCustomerSchema.parse({ lastName: "Lovelace" })
+    );
+    expect(renamed.metadata).toEqual({ tier: "silver", vip: true });
+  });
+
+  test("sets and clears customer default addresses", async () => {
+    const customer = await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: "addresses@example.com",
+        addresses: [
+          {
+            addressName: "Home",
+            address1: "1 Main St",
+            isDefaultShipping: true,
+            isDefaultBilling: true,
+          },
+          { addressName: "Work", address1: "2 Main St" },
+        ],
+      })
+    );
+    const [home, work] = customer.addresses;
+    expect(home).toMatchObject({
+      isDefaultShipping: true,
+      isDefaultBilling: true,
+    });
+
+    await updateCustomerAddress(
+      db,
+      storeId,
+      customer.id,
+      work.id,
+      customerAddressSchema.parse({ isDefaultShipping: true })
+    );
+
+    let refreshed = await getCustomerById(db, storeId, customer.id);
+    expect(
+      refreshed.addresses.find((address) => address.id === work.id)
+    ).toMatchObject({ isDefaultShipping: true });
+    expect(
+      refreshed.addresses.find((address) => address.id === home.id)
+    ).toMatchObject({ isDefaultShipping: false });
+
+    await updateCustomerAddress(
+      db,
+      storeId,
+      customer.id,
+      home.id,
+      customerAddressSchema.parse({ isDefaultBilling: false })
+    );
+
+    refreshed = await getCustomerById(db, storeId, customer.id);
+    expect(
+      refreshed.addresses.find((address) => address.id === home.id)
+        ?.isDefaultBilling
+    ).toBe(false);
+  });
+
+  test("round-trips category description and metadata", async () => {
+    const category = await createCategoryForStore(
+      db,
+      storeId,
+      createCategorySchema.parse({
+        name: "Featured",
+        handle: "featured",
+        metadata: { source: "import" },
+      })
+    );
+
+    const updated = await updateCategoryForStore(
+      db,
+      storeId,
+      category.id,
+      updateCategorySchema.parse({
+        description: "Curated products",
+        metadata: { source: "manual", highlighted: true },
+      })
+    );
+
+    expect(updated.description).toBe("Curated products");
+    expect(updated.metadata).toEqual({ source: "manual", highlighted: true });
+  });
+
+  test("round-trips collection metadata", async () => {
+    const collection = await createCollectionForStore(
+      db,
+      storeId,
+      createCollectionSchema.parse({
+        title: "Seasonal",
+        metadata: { season: "summer" },
+      })
+    );
+
+    const updated = await updateCollectionForStore(
+      db,
+      storeId,
+      collection.id,
+      updateCollectionSchema.parse({
+        metadata: { season: "winter", featured: true },
+      })
+    );
+
+    expect(updated.metadata).toEqual({ season: "winter", featured: true });
+  });
+
+  test("keeps metadata and default-address edits scoped to the store", async () => {
+    const otherStoreId = "str_other";
+    await db.insert(store).values({
+      id: otherStoreId,
+      name: "Other store",
+      handle: "other-store",
+    });
+
+    const customer = await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: "scoped@example.com",
+        addresses: [{ address1: "1 Scoped St" }],
+      })
+    );
+    const category = await createCategoryForStore(
+      db,
+      storeId,
+      createCategorySchema.parse({ name: "Scoped", handle: "scoped" })
+    );
+    const collection = await createCollectionForStore(
+      db,
+      storeId,
+      createCollectionSchema.parse({ title: "Scoped", handle: "scoped" })
+    );
+
+    await expect(
+      updateCustomerForStore(
+        db,
+        otherStoreId,
+        customer.id,
+        updateCustomerSchema.parse({ metadata: { leaked: true } })
+      )
+    ).rejects.toMatchObject({ type: "not_found", status: 404 });
+    await expect(
+      updateCustomerAddress(
+        db,
+        otherStoreId,
+        customer.id,
+        customer.addresses[0].id,
+        customerAddressSchema.parse({ isDefaultShipping: true })
+      )
+    ).rejects.toMatchObject({ type: "not_found", status: 404 });
+    await expect(
+      updateCategoryForStore(
+        db,
+        otherStoreId,
+        category.id,
+        updateCategorySchema.parse({ metadata: { leaked: true } })
+      )
+    ).rejects.toMatchObject({ type: "not_found", status: 404 });
+    await expect(
+      updateCollectionForStore(
+        db,
+        otherStoreId,
+        collection.id,
+        updateCollectionSchema.parse({ metadata: { leaked: true } })
+      )
+    ).rejects.toMatchObject({ type: "not_found", status: 404 });
   });
 
   test("edits a promotion status and limit", async () => {

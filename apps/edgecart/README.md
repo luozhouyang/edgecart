@@ -1118,11 +1118,13 @@ are maintained as local operator notes.
   are excluded from that revenue number, so it is never a mixed-currency sum.
 - Customer groups are list/create/delete only in the admin; membership is
   managed through `/api/customer-groups/:id/customers`.
-- Customer metadata and default addresses, and category/collection metadata,
-  remain API-only in the admin. Inventory items can be created and edited
-  (title, SKU, `requiresShipping`) at `/admin/inventory`; variant links are
-  still made from the product editor, and the inventory page shows links from
-  the first 100 products because the API has no reverse variant endpoint.
+- Customer addresses are created and edited through the customer API or the
+  storefront account; the admin customer drawer only selects an existing
+  address as the default shipping or billing address. Inventory items can be
+  created and edited (title, SKU, `requiresShipping`) at `/admin/inventory`;
+  variant links are still made from the product editor, and the inventory page
+  shows links from the first 100 products because the API has no reverse
+  variant endpoint.
 - The admin promotion editor omits a blank code when saving, so an existing
   promotion code cannot be cleared from the UI. Deactivate or delete the
   promotion, or create a new one with the wanted code.

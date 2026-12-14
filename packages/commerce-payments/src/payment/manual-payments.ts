@@ -4,6 +4,7 @@ import {
   ID_PREFIX,
   newId,
   order,
+  outboxEvent,
   payment,
   paymentCollection,
   toCaptureDTO,
@@ -20,9 +21,8 @@ import type {
   PaymentCollectionDTO,
   PaymentDTO,
 } from "@edgecart/contract";
-import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { getOrderById } from "@edgecart/commerce-orders";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { orderPaymentStatusSql } from "./_shared";
@@ -33,11 +33,25 @@ import {
 
 export const MANUAL_PAYMENT_PROVIDER_ID = "manual";
 
+/**
+ * Orders that can still receive money. Canceled, archived, draft and
+ * requires_action orders are rejected at read time and again at write time.
+ */
+export const MANUAL_PAYMENT_ORDER_STATUSES = ["pending", "completed"] as const;
+
 export interface RecordManualPaymentInput {
   /** Integer minor units. */
   amount: number;
   /** Replays the earlier manual capture instead of charging twice. */
   idempotencyKey?: string | null;
+}
+
+export interface RecordManualPaymentOptions {
+  /**
+   * Test seam: runs after the guards and before the conditional write, so a
+   * test can cancel/archive the order in the window the race covers.
+   */
+  beforeWrite?: () => Promise<void> | void;
 }
 
 export interface ManualPaymentResult {
@@ -158,7 +172,8 @@ export async function recordManualPaymentForStore(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  input: RecordManualPaymentInput
+  input: RecordManualPaymentInput,
+  options: RecordManualPaymentOptions = {}
 ): Promise<ManualPaymentResult> {
   const amount = input.amount;
   if (!Number.isSafeInteger(amount) || amount <= 0) {
@@ -204,7 +219,11 @@ export async function recordManualPaymentForStore(
     }
   }
 
-  if (orderDto.status === "canceled" || orderDto.status === "archived") {
+  if (
+    !(MANUAL_PAYMENT_ORDER_STATUSES as readonly string[]).includes(
+      orderDto.status
+    )
+  ) {
     throw new CommerceError("conflict", `Order is ${orderDto.status}`);
   }
 
@@ -297,10 +316,27 @@ export async function recordManualPaymentForStore(
         captureId: newId(ID_PREFIX.capture),
       };
 
+  // Let a test (or a future caller) interleave a state change in the window
+  // between the read-side guards and the conditional write.
+  await options.beforeWrite?.();
+
   // All state derives from the live row inside the batch, never from the
   // pre-read: two partial payments that together cover the total must end
   // completed even though neither one did on its own.
   const capturedAfterSql = sql`${paymentCollection.capturedAmount} + ${amount}`;
+  // Every money write also checks that the order is still payable. D1 batches
+  // do not abort on zero rows, so the inserts themselves are conditional and
+  // the post-batch check below rejects the request when nothing was written.
+  const payableOrderStatusList = sql.join(
+    MANUAL_PAYMENT_ORDER_STATUSES.map((status) => sql`${status}`),
+    sql`, `
+  );
+  const payableOrderExists = sql`EXISTS (
+    SELECT 1 FROM ${order}
+    WHERE ${order.id} = ${orderId}
+      AND ${order.storeId} = ${storeId}
+      AND ${order.status} IN (${payableOrderStatusList})
+  )`;
   const statements: BatchItem<"sqlite">[] = [
     // Grow/align the amount before inserting the payment: the payment amount
     // trigger checks the collection amount as it exists at insert time.
@@ -325,33 +361,55 @@ export async function recordManualPaymentForStore(
       .where(
         and(
           eq(paymentCollection.id, collectionRow.id),
-          eq(paymentCollection.storeId, storeId)
+          eq(paymentCollection.storeId, storeId),
+          payableOrderExists
         )
       ),
-    db.insert(payment).values({
-      id: paymentId,
-      storeId,
-      paymentCollectionId: collectionRow.id,
-      amount,
-      currencyCode: collectionRow.currencyCode,
-      providerId: MANUAL_PAYMENT_PROVIDER_ID,
-      data: {
-        provider: MANUAL_PAYMENT_PROVIDER_ID,
-        authorized: true,
-        captured: true,
-      },
-      metadata: { source: "admin_manual" },
-      capturedAt: now,
-    }),
-    db.insert(capture).values({
-      id: captureId,
-      storeId,
-      paymentId,
-      amount,
-      reference: captureId,
-      idempotencyKey,
-      metadata: { provider: MANUAL_PAYMENT_PROVIDER_ID, source: "manual" },
-    }),
+    // Raw SELECT keeps the insert conditional on the order row. SQLite
+    // requires every column to be supplied in table order when INSERT ...
+    // SELECT omits a column list, so the optional columns are explicit.
+    db.insert(payment).select(sql`
+      SELECT
+        ${paymentId},
+        ${storeId},
+        ${collectionRow.id},
+        NULL,
+        ${amount},
+        ${collectionRow.currencyCode},
+        ${MANUAL_PAYMENT_PROVIDER_ID},
+        ${JSON.stringify({
+          provider: MANUAL_PAYMENT_PROVIDER_ID,
+          authorized: true,
+          captured: true,
+        })},
+        ${JSON.stringify({ source: "admin_manual" })},
+        ${now.getTime()},
+        NULL,
+        ${now.getTime()},
+        ${now.getTime()}
+      FROM ${order}
+      WHERE ${order.id} = ${orderId}
+        AND ${order.storeId} = ${storeId}
+        AND ${order.status} IN (${payableOrderStatusList})
+    `),
+    db.insert(capture).select(sql`
+      SELECT
+        ${captureId},
+        ${storeId},
+        ${paymentId},
+        ${amount},
+        ${captureId},
+        ${idempotencyKey},
+        ${JSON.stringify({
+          provider: MANUAL_PAYMENT_PROVIDER_ID,
+          source: "manual",
+        })},
+        ${now.getTime()},
+        ${now.getTime()}
+      FROM ${payment}
+      WHERE ${payment.id} = ${paymentId}
+        AND ${payment.storeId} = ${storeId}
+    `),
     db
       .update(order)
       .set({
@@ -364,23 +422,41 @@ export async function recordManualPaymentForStore(
         END`,
         paymentStatus: orderPaymentStatusSql(collectionRow.id),
       })
-      .where(and(eq(order.id, orderId), eq(order.storeId, storeId))),
-    buildOutboxEventStatement(db, {
-      storeId,
-      eventType: "payment.captured",
-      aggregateType: "payment",
-      aggregateId: paymentId,
-      payload: {
-        payment_id: paymentId,
-        payment_collection_id: collectionRow.id,
-        order_id: orderId,
-        amount,
-        // Informational projection from the pre-read; the persisted state
-        // above is derived from live rows.
-        fully_captured:
-          collectionRow.capturedAmount + amount >= nextAmount,
-      },
-    }),
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          inArray(order.status, MANUAL_PAYMENT_ORDER_STATUSES)
+        )
+      ),
+    db.insert(outboxEvent).select(sql`
+      SELECT
+        ${newId(ID_PREFIX.outboxEvent)},
+        ${storeId},
+        ${"payment.captured"},
+        ${"payment"},
+        ${paymentId},
+        ${JSON.stringify({
+          payment_id: paymentId,
+          payment_collection_id: collectionRow.id,
+          order_id: orderId,
+          amount,
+          // Informational projection from the pre-read; the persisted state
+          // above is derived from live rows.
+          fully_captured: collectionRow.capturedAmount + amount >= nextAmount,
+        })},
+        'pending',
+        0,
+        ${now.getTime()},
+        NULL,
+        NULL,
+        NULL,
+        ${now.getTime()},
+        ${now.getTime()}
+      FROM ${payment}
+      WHERE ${payment.id} = ${paymentId}
+        AND ${payment.storeId} = ${storeId}
+    `),
   ];
 
   try {
@@ -418,10 +494,9 @@ export async function recordManualPaymentForStore(
     .limit(1);
 
   if (!paymentRow || !captureRow) {
-    throw new CommerceError(
-      "conflict",
-      "Manual payment could not be recorded"
-    );
+    // The payable-order predicate skipped every write: a concurrent cancel or
+    // archive committed after the read-side guards.
+    throw new CommerceError("conflict", "Order is no longer payable");
   }
 
   return toManualPaymentResult(paymentRow, captureRow);

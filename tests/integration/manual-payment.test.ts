@@ -275,6 +275,95 @@ describe("recordManualPaymentForStore", () => {
     expect(payments).toHaveLength(0);
   });
 
+  test("does not mutate money when the order is canceled before the write", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const collection = await createPaymentCollectionForStore(db, storeId, {
+      orderId,
+    });
+
+    await expect(
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 5_000 },
+        {
+          // Cancels after the read-side guards but before the conditional
+          // batch, exactly like a request interleaving the cancel commit.
+          beforeWrite: async () => {
+            await db
+              .update(order)
+              .set({ status: "canceled" })
+              .where(eq(order.id, orderId));
+          },
+        }
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(0);
+    const captures = await db.select().from(capture);
+    expect(captures).toHaveLength(0);
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.id, collection.id));
+    expect(collectionRow.authorizedAmount).toBe(0);
+    expect(collectionRow.capturedAmount).toBe(0);
+    expect(collectionRow.amount).toBe(5_000);
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.status).toBe("canceled");
+    expect(orderRow.paymentStatus).toBe("not_paid");
+  });
+
+  test("does not mutate money when the order is archived before the write", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const collection = await createPaymentCollectionForStore(db, storeId, {
+      orderId,
+    });
+
+    await expect(
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 5_000 },
+        {
+          beforeWrite: async () => {
+            await db
+              .update(order)
+              .set({ status: "archived" })
+              .where(eq(order.id, orderId));
+          },
+        }
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(0);
+    const captures = await db.select().from(capture);
+    expect(captures).toHaveLength(0);
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.id, collection.id));
+    expect(collectionRow.authorizedAmount).toBe(0);
+    expect(collectionRow.capturedAmount).toBe(0);
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.status).toBe("archived");
+    expect(orderRow.paymentStatus).toBe("not_paid");
+  });
+
   test("rejects a second payment on a completed collection", async () => {
     const { db, storeId, orderId } = await seedManualOrder();
     await recordManualPaymentForStore(db, storeId, orderId, { amount: 5_000 });

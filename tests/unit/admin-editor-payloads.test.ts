@@ -216,22 +216,32 @@ describe("admin editor payloads", () => {
     ).toEqual({ description: null, rank: 2 });
   });
 
-  test("collection save omits unchanged fields and patches metadata", () => {
-    const collection = makeCollection({
-      externalId: "external-1",
+  test("collection saves emit externalId only when it changes", () => {
+    const withoutExternalId = makeCollection({
+      externalId: null,
       metadata: { keep: "yes" },
     });
-    const payload = buildCollectionUpdatePayload(collection, {
-      title: collection.title,
-      handle: collection.handle,
+    const metadataOnly = buildCollectionUpdatePayload(withoutExternalId, {
+      title: withoutExternalId.title,
+      handle: withoutExternalId.handle,
       externalId: "",
       metadata: { keep: "yes", featured: true },
     });
 
-    expect(payload).toEqual({
-      externalId: null,
-      metadata: { featured: true },
+    expect(metadataOnly).toEqual({ metadata: { featured: true } });
+
+    const withExternalId = makeCollection({
+      externalId: "external-1",
+      metadata: { keep: "yes" },
     });
+    const cleared = buildCollectionUpdatePayload(withExternalId, {
+      title: withExternalId.title,
+      handle: withExternalId.handle,
+      externalId: "",
+      metadata: withExternalId.metadata,
+    });
+
+    expect(cleared).toEqual({ externalId: null });
   });
 
   test("metadata JSON must parse to an object", () => {

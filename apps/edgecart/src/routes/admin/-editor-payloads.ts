@@ -284,7 +284,7 @@ export function buildCollectionUpdatePayload(
   }
 
   const externalId = draft.externalId.trim() || null;
-  if (externalId !== (collection.externalId ?? "")) {
+  if (externalId !== (collection.externalId ?? null)) {
     payload.externalId = externalId;
   }
 

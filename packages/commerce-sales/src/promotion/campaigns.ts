@@ -111,32 +111,56 @@ export async function updateCampaignForStore(
   id: string,
   input: UpdateCampaignRequest
 ): Promise<CampaignDTO> {
-  const existing = await getCampaignForStore(db, storeId, id);
+  // Read the persisted row: the DTO hides the budget when budgetType is null,
+  // but budgetUsed still applies once a budget is enabled again.
+  const [row] = await db
+    .select()
+    .from(campaign)
+    .where(
+      and(
+        eq(campaign.id, id),
+        eq(campaign.storeId, storeId),
+        isNull(campaign.deletedAt)
+      )
+    )
+    .limit(1);
 
-  const used = input.budgetUsed ?? existing.budget?.used ?? 0;
-  const limit =
-    input.budgetLimit !== undefined
-      ? input.budgetLimit
-      : existing.budget?.limit ?? null;
-  if (limit !== null && used > limit) {
-    throw new CommerceError(
-      "invalid_data",
-      "budgetUsed cannot exceed budgetLimit"
-    );
+  if (!row) {
+    throw new CommerceError("not_found", "Campaign not found");
   }
 
-  const budgetType =
-    input.budgetType !== undefined
-      ? input.budgetType
-      : existing.budget?.type ?? null;
+  const existing = toCampaignDTO(row);
+  const persistedType = row.budgetType ?? null;
+  const persistedLimit = row.budgetLimit ?? null;
+  const persistedUsed = row.budgetUsed;
+
+  const nextType =
+    input.budgetType !== undefined ? input.budgetType : persistedType;
+  const nextUsed = input.budgetUsed ?? persistedUsed;
+  // A campaign without a budget type cannot retain a limit. Clearing the type
+  // also clears the stored limit so re-enabling cannot resurrect an old cap.
+  const nextLimit =
+    nextType === null
+      ? null
+      : input.budgetLimit !== undefined
+        ? input.budgetLimit
+        : persistedLimit;
+
   if (
     input.budgetLimit !== undefined &&
     input.budgetLimit !== null &&
-    !budgetType
+    nextType === null
   ) {
     throw new CommerceError(
       "invalid_data",
       "budgetType is required when setting a budget limit"
+    );
+  }
+
+  if (nextType !== null && nextLimit !== null && nextUsed > nextLimit) {
+    throw new CommerceError(
+      "invalid_data",
+      "budgetUsed cannot exceed budgetLimit"
     );
   }
 
@@ -169,9 +193,15 @@ export async function updateCampaignForStore(
   if (input.campaignIdentifier !== undefined) {
     patch.campaignIdentifier = input.campaignIdentifier || null;
   }
-  if (input.budgetType !== undefined) patch.budgetType = input.budgetType;
-  if (input.budgetLimit !== undefined) patch.budgetLimit = input.budgetLimit;
-  if (input.budgetUsed !== undefined) patch.budgetUsed = input.budgetUsed;
+  const budgetTouched =
+    input.budgetType !== undefined ||
+    input.budgetLimit !== undefined ||
+    input.budgetUsed !== undefined;
+  if (budgetTouched) {
+    patch.budgetType = nextType;
+    patch.budgetLimit = nextLimit;
+    patch.budgetUsed = nextUsed;
+  }
   if (input.startsAt !== undefined) patch.startsAt = startsAt;
   if (input.endsAt !== undefined) patch.endsAt = endsAt;
   if (input.metadata !== undefined) {

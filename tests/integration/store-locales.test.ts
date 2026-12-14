@@ -1,15 +1,22 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import app from "../../apps/edgecart/src/server/app.ts";
-import { storeLocale } from "../../packages/commerce/src/index.ts";
+import {
+  createStoreForUser,
+  listStoreLocalesForStore,
+  storeLocale,
+} from "../../packages/commerce/src/index.ts";
+import { createStoreSchema } from "../../packages/api-schemas/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
+let db: any;
 let cookie = "";
 let storeId = "";
 
 beforeEach(async () => {
   await resetDatabase();
   const seeded = await seedPricedVariant();
+  db = seeded.db;
   storeId = seeded.storeId;
   await seeded.db.insert(storeLocale).values({
     id: "loc_en",
@@ -57,6 +64,18 @@ describe("store locales", () => {
     expect(locales.find((l: any) => l.localeCode === "en").isDefault).toBe(
       false
     );
+  });
+
+  test("new stores start with exactly one default locale", async () => {
+    const created = await createStoreForUser(
+      db,
+      "user_creator",
+      createStoreSchema.parse({ name: "Second store", handle: "second-store" })
+    );
+
+    const locales = await listStoreLocalesForStore(db, created.id);
+    expect(locales).toHaveLength(1);
+    expect(locales[0]?.isDefault).toBe(true);
   });
 
   test("refuses to delete the default locale", async () => {

@@ -524,11 +524,11 @@ unfilled slots move to other eligible lines. The calculation is line-level, so
 large quantities do not allocate per-unit objects; cart lines are capped at
 10,000 units.
 
-Creating, updating or deleting a promotion, and creating or deleting a
-campaign, writes `promotion.created|updated|deleted` /
-`campaign.created|deleted` to the same outbox batch as the state change
-(Medusa v2.22.7 parity), so webhook subscribers observe discount changes
-without polling.
+Creating, updating or deleting a promotion, and creating, updating or
+deleting a campaign, writes `promotion.created|updated|deleted` /
+`campaign.created|updated|deleted` to the same outbox batch as the state
+change (Medusa v2.22.7 parity), so webhook subscribers observe discount
+changes without polling.
 
 `GET /api/dashboard` powers the admin overview: order and revenue counts for
 the current and previous 30 days, customer/product totals, a 14-day revenue

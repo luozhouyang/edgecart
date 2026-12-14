@@ -19,6 +19,10 @@ import {
   updateCustomerSchema,
   updatePromotionSchema,
 } from "../../packages/api-schemas/src/index.ts";
+import {
+  formatRule,
+  parseRules,
+} from "../../apps/edgecart/src/routes/admin/promotions/rule-editor.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 let db: any;
@@ -78,7 +82,7 @@ describe("admin edit services", () => {
         parent.id,
         updateCategorySchema.parse({ parentCategoryId: child.id })
       )
-    ).rejects.toMatchObject({ type: "invalid_data" });
+    ).rejects.toMatchObject({ type: "invalid_data", status: 400 });
   });
 
   test("edits a collection title", async () => {
@@ -117,5 +121,45 @@ describe("admin edit services", () => {
     );
     expect(updated.status).toBe("active");
     expect(updated.limit).toBe(5);
+  });
+
+  test("validates rule JSON before the admin sends it", () => {
+    expect(() =>
+      parseRules(
+        JSON.stringify([
+          {
+            attribute: "x".repeat(121),
+            operator: "eq",
+            values: ["sku"],
+          },
+        ])
+      )
+    ).toThrow(/at most 120 characters/);
+
+    expect(() =>
+      parseRules(
+        JSON.stringify([{ attribute: "sku", operator: "eq", values: [] }])
+      )
+    ).toThrow(/values array/);
+  });
+
+  test("preserves rule id and metadata through the editor round trip", () => {
+    const [parsed] = parseRules(
+      JSON.stringify([
+        formatRule({
+          id: "promrule_1",
+          promotionId: "promo_1",
+          attribute: "sku",
+          operator: "eq",
+          values: ["A"],
+          metadata: { source: "manual" },
+        }),
+      ])
+    );
+
+    expect(parsed).toMatchObject({
+      id: "promrule_1",
+      metadata: { source: "manual" },
+    });
   });
 });

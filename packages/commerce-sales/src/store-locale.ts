@@ -8,6 +8,7 @@ import {
 import {
   CommerceError,
   ID_PREFIX,
+  isUniqueViolation,
   newId,
   storeLocale,
 } from "@edgecart/commerce-core";
@@ -86,12 +87,19 @@ export async function createStoreLocaleForStore(
     .where(eq(storeLocale.storeId, storeId));
 
   const id = newId(ID_PREFIX.storeLocale);
-  await db.insert(storeLocale).values({
-    id,
-    storeId,
-    localeCode: normalized,
-    isDefault: Number(value) === 0,
-  });
+  try {
+    await db.insert(storeLocale).values({
+      id,
+      storeId,
+      localeCode: normalized,
+      isDefault: Number(value) === 0,
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new CommerceError("conflict", "Locale already exists");
+    }
+    throw error;
+  }
 
   return await getStoreLocaleForStore(db, storeId, id);
 }
@@ -103,23 +111,33 @@ export async function setDefaultStoreLocaleForStore(
 ): Promise<StoreLocaleDTO> {
   await getStoreLocaleForStore(db, storeId, id);
 
-  await db.batch([
-    db
-      .update(storeLocale)
-      .set({ isDefault: false })
-      .where(
-        and(
-          eq(storeLocale.storeId, storeId),
-          eq(storeLocale.isDefault, true)
-        )
-      ),
-    db
-      .update(storeLocale)
-      .set({ isDefault: true })
-      .where(
-        and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
-      ),
-  ]);
+  try {
+    await db.batch([
+      db
+        .update(storeLocale)
+        .set({ isDefault: false })
+        .where(
+          and(
+            eq(storeLocale.storeId, storeId),
+            eq(storeLocale.isDefault, true)
+          )
+        ),
+      db
+        .update(storeLocale)
+        .set({ isDefault: true })
+        .where(
+          and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
+        ),
+    ]);
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new CommerceError(
+        "conflict",
+        "Another locale became the default; refresh and retry"
+      );
+    }
+    throw error;
+  }
 
   return await getStoreLocaleForStore(db, storeId, id);
 }

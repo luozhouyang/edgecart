@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { eq } from "drizzle-orm";
 import {
+  campaign,
   createCampaignForStore,
   updateCampaignForStore,
 } from "../../packages/commerce/src/index.ts";
@@ -42,6 +44,54 @@ describe("updateCampaignForStore", () => {
         budgetUsed: 20_000,
         budgetLimit: 10_000,
       })
-    ).rejects.toMatchObject({ type: "invalid_data" });
+    ).rejects.toMatchObject({ type: "invalid_data", status: 400 });
+  });
+
+  test("enforces persisted usage when a budget is enabled later", async () => {
+    const campaignWithoutBudget = await createCampaignForStore(
+      db,
+      storeId,
+      createCampaignSchema.parse({ name: "Spring" })
+    );
+
+    const used = await updateCampaignForStore(
+      db,
+      storeId,
+      campaignWithoutBudget.id,
+      { budgetUsed: 20_000 }
+    );
+    expect(used.budget).toBeNull();
+
+    await expect(
+      updateCampaignForStore(db, storeId, campaignWithoutBudget.id, {
+        budgetType: "spend",
+        budgetLimit: 10_000,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data", status: 400 });
+  });
+
+  test("clearing the budget type also clears the stored limit", async () => {
+    const cleared = await updateCampaignForStore(
+      db,
+      storeId,
+      campaignId,
+      { budgetType: null }
+    );
+    expect(cleared.budget).toBeNull();
+
+    const [row] = await db
+      .select()
+      .from(campaign)
+      .where(eq(campaign.id, campaignId))
+      .limit(1);
+    expect(row.budgetLimit).toBeNull();
+
+    const reenabled = await updateCampaignForStore(
+      db,
+      storeId,
+      campaignId,
+      { budgetType: "spend" }
+    );
+    expect(reenabled.budget?.limit).toBeNull();
   });
 });

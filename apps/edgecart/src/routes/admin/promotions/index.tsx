@@ -5,18 +5,17 @@ import { adminErrorMessage } from "@/lib/admin/api";
 import type { AdminRequest } from "@edgecart/admin-api";
 import {
   CAMPAIGN_BUDGET_TYPES,
-  PROMOTION_RULE_OPERATORS,
   PROMOTION_STATUSES,
 } from "@edgecart/contract";
 import type {
   CampaignDTO,
   PromotionDTO,
-  PromotionRuleDTO,
-  PromotionRuleOperator,
   PromotionStatus,
   UpdateCampaignRequest,
   UpdatePromotionRequest,
 } from "@edgecart/contract";
+import { formatRule, parseRules, ruleKey } from "./rule-editor";
+import type { EditableRule } from "./rule-editor";
 import { createFileRoute } from "@tanstack/react-router";
 import { BadgePercent, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -343,80 +342,6 @@ function PromotionsPage() {
   );
 }
 
-interface EditableRule {
-  attribute: string;
-  operator: PromotionRuleOperator;
-  values: (string | number)[];
-}
-
-function ruleKey(rule: {
-  attribute: string;
-  operator: string;
-  values: (string | number)[];
-}): string {
-  return `${rule.attribute}\u0000${rule.operator}\u0000${JSON.stringify(rule.values)}`;
-}
-
-function formatRule(rule: PromotionRuleDTO): EditableRule {
-  return {
-    attribute: rule.attribute,
-    operator: rule.operator as PromotionRuleOperator,
-    values: rule.values,
-  };
-}
-
-function parseRules(text: string): EditableRule[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error("Rules must be valid JSON.");
-  }
-
-  if (!Array.isArray(parsed)) {
-    throw new Error("Rules must be a JSON array.");
-  }
-
-  return parsed.map((entry, index) => {
-    const label = `Rule ${index + 1}`;
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      throw new Error(`${label} must be an object.`);
-    }
-
-    const record = entry as Record<string, unknown>;
-    if (typeof record.attribute !== "string" || !record.attribute.trim()) {
-      throw new Error(`${label} needs a non-empty attribute.`);
-    }
-    if (
-      typeof record.operator !== "string" ||
-      !PROMOTION_RULE_OPERATORS.includes(
-        record.operator as PromotionRuleOperator
-      )
-    ) {
-      throw new Error(
-        `${label} operator must be one of: ${PROMOTION_RULE_OPERATORS.join(", ")}.`
-      );
-    }
-    if (!Array.isArray(record.values) || record.values.length === 0) {
-      throw new Error(`${label} needs a non-empty values array.`);
-    }
-
-    const values = record.values.filter(
-      (value): value is string | number =>
-        typeof value === "string" || typeof value === "number"
-    );
-    if (values.length !== record.values.length) {
-      throw new Error(`${label} values must be strings or numbers.`);
-    }
-
-    return {
-      attribute: record.attribute,
-      operator: record.operator as PromotionRuleOperator,
-      values,
-    };
-  });
-}
-
 function toIsoOrNull(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -512,20 +437,46 @@ function PromotionEditDialog({
 
       await request(`/promotions/${promotion.id}`, { body: payload });
 
-      const existingKeys = new Set(promotion.rules.map(ruleKey));
-      const desiredKeys = new Set(desiredRules.map(ruleKey));
+      // The API has no bulk rule replacement or rule update endpoint. Create
+      // replacements before deleting old rules so a rejected create leaves the
+      // existing rules intact. A failure after some deletes can still leave a
+      // partial set; the dialog keeps the JSON and reports the error. Known
+      // limitation until rules get an atomic replace endpoint.
+      const existingById = new Map(
+        promotion.rules.map((rule) => [rule.id, rule])
+      );
+      const existingByKey = new Map(
+        promotion.rules.map((rule) => [ruleKey(rule), rule])
+      );
+      const toDelete = new Set(promotion.rules.map((rule) => rule.id));
+      const toCreate: EditableRule[] = [];
 
-      for (const rule of promotion.rules) {
-        if (!desiredKeys.has(ruleKey(rule))) {
-          await request(`/promotion-rules/${rule.id}`, { method: "DELETE" });
+      for (const rule of desiredRules) {
+        const match =
+          (rule.id ? existingById.get(rule.id) : undefined) ??
+          existingByKey.get(ruleKey(rule));
+
+        if (!match) {
+          toCreate.push(rule);
+          continue;
+        }
+
+        toDelete.delete(match.id);
+        // A changed rule keeps its metadata but needs a new server row: reuse
+        // is not possible without an update endpoint.
+        if (ruleKey(match) !== ruleKey(rule)) {
+          toCreate.push(rule);
         }
       }
-      for (const rule of desiredRules) {
-        if (!existingKeys.has(ruleKey(rule))) {
-          await request(`/promotions/${promotion.id}/rules`, {
-            body: rule,
-          });
-        }
+
+      for (const rule of toCreate) {
+        const { id: _id, ...body } = rule;
+        await request(`/promotions/${promotion.id}/rules`, {
+          body,
+        });
+      }
+      for (const ruleId of toDelete) {
+        await request(`/promotion-rules/${ruleId}`, { method: "DELETE" });
       }
 
       await onSaved();

@@ -419,7 +419,13 @@ function StoreSettingsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {!localeData ? (
-              <div className="h-16 animate-pulse rounded-md bg-muted" />
+              localeLoadError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  Could not load locales. Refresh the page to try again.
+                </p>
+              ) : (
+                <div className="h-16 animate-pulse rounded-md bg-muted" />
+              )
             ) : locales.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No locales yet. Add one below.

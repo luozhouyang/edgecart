@@ -449,6 +449,16 @@ export const inventoryLevelSchema = z.object({
   metadata: optionalMetadataSchema,
 });
 
+/** Relative stock change; the sign carries the direction. */
+export const adjustInventoryLevelSchema = z.object({
+  delta: z
+    .number()
+    .int()
+    .refine((value) => value !== 0, {
+      message: "delta must be a non-zero integer",
+    }),
+});
+
 export const createReservationSchema = z.object({
   inventoryItemId: idSchema,
   locationId: idSchema,
@@ -723,6 +733,9 @@ export type UpdateInventoryItemInput = z.output<
   typeof updateInventoryItemSchema
 >;
 export type InventoryLevelInput = z.output<typeof inventoryLevelSchema>;
+export type AdjustInventoryLevelInput = z.output<
+  typeof adjustInventoryLevelSchema
+>;
 export type CreateReservationInput = z.output<
   typeof createReservationSchema
 >;

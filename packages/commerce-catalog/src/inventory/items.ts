@@ -19,7 +19,7 @@ import type {
   InventoryLevelInput,
   UpdateInventoryItemInput,
 } from "@edgecart/api-schemas";
-import { eq, isNull, or, like, and, inArray, count, asc, desc } from "drizzle-orm";
+import { eq, isNull, or, like, and, inArray, count, asc, desc, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadLevelsByItemIds, assertLocations } from "./_shared";
@@ -427,4 +427,44 @@ export async function setInventoryLevelForItem(
     .limit(1);
 
   return toInventoryLevelDTO(created!);
+}
+
+/**
+ * Applies a relative stock change to one item/location level. The guard sits
+ * in the UPDATE itself so concurrent adjustments cannot race the level below
+ * zero between a read and a write.
+ */
+export async function adjustInventoryLevelForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  itemId: string,
+  locationId: string,
+  delta: number
+): Promise<InventoryLevelDTO> {
+  if (!Number.isInteger(delta) || delta === 0) {
+    throw new CommerceError(
+      "invalid_data",
+      "delta must be a non-zero integer"
+    );
+  }
+
+  const updated = await db
+    .update(inventoryLevel)
+    .set({ stockedQuantity: sql`${inventoryLevel.stockedQuantity} + ${delta}` })
+    .where(
+      and(
+        eq(inventoryLevel.storeId, storeId),
+        eq(inventoryLevel.inventoryItemId, itemId),
+        eq(inventoryLevel.locationId, locationId),
+        isNull(inventoryLevel.deletedAt),
+        sql`${inventoryLevel.stockedQuantity} + ${delta} >= 0`
+      )
+    )
+    .returning();
+
+  if (updated.length === 0) {
+    throw new CommerceError("invalid_data", "Stock cannot go below zero");
+  }
+
+  return toInventoryLevelDTO(updated[0]!);
 }

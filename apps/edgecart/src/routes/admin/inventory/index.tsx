@@ -1,0 +1,594 @@
+import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useCurrentStore } from "@/hooks/use-stores";
+import { adminErrorMessage } from "@/lib/admin/api";
+import type {
+  InventoryItemDTO,
+  InventoryLevelDTO,
+  StockLocationDTO,
+} from "@edgecart/contract";
+import { createFileRoute } from "@tanstack/react-router";
+import { MapPin, Minus, Package, Plus, Trash2, Warehouse } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import useSWR from "swr";
+
+export const Route = createFileRoute("/admin/inventory/")({
+  head: () => ({ meta: [{ title: "Inventory — EdgeCart" }] }),
+  component: InventoryPage,
+});
+
+interface StockLocationListResponse {
+  stockLocations: StockLocationDTO[];
+  count: number;
+}
+
+interface InventoryItemListResponse {
+  inventoryItems: InventoryItemDTO[];
+  count: number;
+}
+
+type InventoryTab = "locations" | "items" | "levels";
+
+const TABS: { id: InventoryTab; label: string; icon: typeof Warehouse }[] = [
+  { id: "locations", label: "Stock locations", icon: MapPin },
+  { id: "items", label: "Inventory items", icon: Package },
+  { id: "levels", label: "Location levels", icon: Warehouse },
+];
+
+function InventoryPage() {
+  const { currentStoreId } = useCurrentStore();
+  const { request } = useAdminRequest();
+  const [tab, setTab] = useState<InventoryTab>("locations");
+  const [error, setError] = useState<string | null>(null);
+
+  const {
+    data: locationData,
+    error: locationError,
+    mutate: mutateLocations,
+  } = useSWR<StockLocationListResponse>(
+    currentStoreId ? ["admin-stock-locations", currentStoreId] : null,
+    () => request!<StockLocationListResponse>("/stock-locations?limit=100"),
+    { revalidateOnFocus: false }
+  );
+  const {
+    data: itemData,
+    error: itemError,
+    mutate: mutateItems,
+  } = useSWR<InventoryItemListResponse>(
+    currentStoreId ? ["admin-inventory-items", currentStoreId] : null,
+    () => request!<InventoryItemListResponse>("/inventory-items?limit=100"),
+    { revalidateOnFocus: false }
+  );
+
+  if (!currentStoreId) {
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Select a store to manage its inventory.
+      </div>
+    );
+  }
+
+  const locations = locationData?.stockLocations ?? [];
+  const items = itemData?.inventoryItems ?? [];
+
+  return (
+    <div className="space-y-6 p-8">
+      <div>
+        <h1 className="text-2xl font-bold">Inventory</h1>
+        <p className="text-sm text-muted-foreground">
+          Stock locations, inventory items, and the stock kept at each location.
+        </p>
+      </div>
+
+      <div role="tablist" className="flex flex-wrap gap-1 border-b">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => {
+              setError(null);
+              setTab(id);
+            }}
+            className={
+              tab === id
+                ? "-mb-px inline-flex items-center gap-1.5 border-b-2 border-foreground px-3 py-2 text-sm font-medium"
+                : "-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+            }
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {(error || locationError || itemError) && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          {error ?? adminErrorMessage(locationError ?? itemError)}
+        </div>
+      )}
+
+      {tab === "locations" && (
+        <StockLocationsTab
+          request={request}
+          locations={locations}
+          onChanged={mutateLocations}
+          onError={setError}
+        />
+      )}
+
+      {tab === "items" && (
+        <InventoryItemsTab
+          request={request}
+          items={items}
+          onChanged={mutateItems}
+          onError={setError}
+        />
+      )}
+
+      {tab === "levels" && (
+        <LocationLevelsTab
+          request={request}
+          locations={locations}
+          items={items}
+          onChanged={mutateItems}
+          onError={setError}
+        />
+      )}
+    </div>
+  );
+}
+
+type AdminRequest = NonNullable<
+  ReturnType<typeof useAdminRequest>["request"]
+>;
+
+interface TabProps {
+  request: AdminRequest | null;
+  onChanged: () => Promise<unknown>;
+  onError: (message: string | null) => void;
+}
+
+function StockLocationsTab({
+  request,
+  locations,
+  onChanged,
+  onError,
+}: TabProps & { locations: StockLocationDTO[] }) {
+  const [name, setName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+
+  async function addLocation(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    onError(null);
+    try {
+      await request!("/stock-locations", { body: { name: name.trim() } });
+      setName("");
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  async function renameLocation(event: FormEvent) {
+    event.preventDefault();
+    if (!editingId || !editingName.trim()) return;
+    onError(null);
+    try {
+      await request!(`/stock-locations/${editingId}`, {
+        body: { name: editingName.trim() },
+      });
+      setEditingId(null);
+      setEditingName("");
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  async function removeLocation(location: StockLocationDTO) {
+    if (!window.confirm(`Delete "${location.name}"?`)) return;
+    onError(null);
+    try {
+      await request!(`/stock-locations/${location.id}`, { method: "DELETE" });
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border bg-card p-5">
+      <div className="flex items-center gap-2">
+        <MapPin className="h-4 w-4" />
+        <h2 className="text-base font-semibold">Stock locations</h2>
+      </div>
+      <form onSubmit={addLocation} className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground">Name</span>
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            className="h-8 w-56 rounded-md border bg-transparent px-2"
+          />
+        </label>
+        <button
+          type="submit"
+          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
+        >
+          <Plus className="h-4 w-4" /> Add location
+        </button>
+      </form>
+      <div className="divide-y rounded-md border">
+        {locations.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            No stock locations yet.
+          </p>
+        ) : (
+          locations.map((location) => (
+            <div
+              key={location.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+            >
+              {editingId === location.id ? (
+                <form
+                  onSubmit={renameLocation}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={editingName}
+                    onChange={(event) => setEditingName(event.target.value)}
+                    required
+                    autoFocus
+                    className="h-8 w-56 rounded-md border bg-transparent px-2"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-8 items-center rounded-md border px-3"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setEditingName("");
+                    }}
+                    className="inline-flex h-8 items-center rounded-md px-2 text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <span>
+                  <span className="font-medium">{location.name}</span>
+                  {location.address?.city ? (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {location.address.city}
+                    </span>
+                  ) : null}
+                </span>
+              )}
+              {editingId === location.id ? null : (
+                <span className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(location.id);
+                      setEditingName(location.name);
+                    }}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeLocation(location)}
+                    className="text-muted-foreground hover:text-destructive"
+                    aria-label={`Delete ${location.name}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </span>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function InventoryItemsTab({
+  request,
+  items,
+  onChanged,
+  onError,
+}: TabProps & { items: InventoryItemDTO[] }) {
+  const [sku, setSku] = useState("");
+  const [title, setTitle] = useState("");
+
+  async function addItem(event: FormEvent) {
+    event.preventDefault();
+    if (!sku.trim() && !title.trim()) {
+      onError("Provide a SKU or a title for the inventory item.");
+      return;
+    }
+    onError(null);
+    try {
+      await request!("/inventory-items", {
+        body: {
+          ...(sku.trim() ? { sku: sku.trim() } : {}),
+          ...(title.trim() ? { title: title.trim() } : {}),
+          requiresShipping: true,
+        },
+      });
+      setSku("");
+      setTitle("");
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  async function removeItem(item: InventoryItemDTO) {
+    if (!window.confirm("Delete this inventory item and its stock levels?")) {
+      return;
+    }
+    onError(null);
+    try {
+      await request!(`/inventory-items/${item.id}`, { method: "DELETE" });
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border bg-card p-5">
+      <div className="flex items-center gap-2">
+        <Package className="h-4 w-4" />
+        <h2 className="text-base font-semibold">Inventory items</h2>
+      </div>
+      <form onSubmit={addItem} className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground">SKU</span>
+          <input
+            value={sku}
+            onChange={(event) => setSku(event.target.value)}
+            className="h-8 w-44 rounded-md border bg-transparent px-2"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground">Title</span>
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            className="h-8 w-56 rounded-md border bg-transparent px-2"
+          />
+        </label>
+        <button
+          type="submit"
+          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
+        >
+          <Plus className="h-4 w-4" /> Add item
+        </button>
+      </form>
+      <div className="divide-y rounded-md border">
+        {items.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            No inventory items yet.
+          </p>
+        ) : (
+          items.map((item) => (
+            <div
+              key={item.id}
+              className="flex items-center justify-between px-3 py-2 text-sm"
+            >
+              <span>
+                <span className="font-medium">
+                  {item.title ?? item.sku ?? item.id}
+                </span>
+                {item.sku ? (
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {item.sku}
+                  </span>
+                ) : null}
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {item.locationLevels.length} location
+                  {item.locationLevels.length === 1 ? "" : "s"}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => removeItem(item)}
+                className="text-muted-foreground hover:text-destructive"
+                aria-label={`Delete ${item.title ?? item.sku ?? item.id}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function LocationLevelsTab({
+  request,
+  locations,
+  items,
+  onChanged,
+  onError,
+}: TabProps & {
+  locations: StockLocationDTO[];
+  items: InventoryItemDTO[];
+}) {
+  const [locationId, setLocationId] = useState("");
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+
+  const selectedLocationId = locationId || locations[0]?.id || "";
+
+  function quantityFor(itemId: string): string {
+    return quantities[itemId] ?? "1";
+  }
+
+  function setQuantity(itemId: string, value: string) {
+    setQuantities((current) => ({ ...current, [itemId]: value }));
+  }
+
+  function levelFor(item: InventoryItemDTO): InventoryLevelDTO | undefined {
+    return item.locationLevels.find(
+      (level) => level.locationId === selectedLocationId
+    );
+  }
+
+  function parsedQuantity(item: InventoryItemDTO): number | null {
+    const value = Number(quantityFor(item.id));
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }
+
+  async function adjust(item: InventoryItemDTO, sign: 1 | -1) {
+    const quantity = parsedQuantity(item);
+    if (quantity === null) {
+      onError("Enter a positive whole number of units.");
+      return;
+    }
+    onError(null);
+    try {
+      await request!(
+        `/inventory-items/${item.id}/location-levels/${selectedLocationId}/adjust`,
+        { body: { delta: sign * quantity } }
+      );
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  async function createLevel(item: InventoryItemDTO) {
+    const quantity = parsedQuantity(item);
+    if (quantity === null) {
+      onError("Enter a positive whole number of units.");
+      return;
+    }
+    onError(null);
+    try {
+      await request!(`/inventory-items/${item.id}/location-levels`, {
+        body: { locationId: selectedLocationId, stockedQuantity: quantity },
+      });
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  return (
+    <section className="space-y-4 rounded-lg border bg-card p-5">
+      <div className="flex items-center gap-2">
+        <Warehouse className="h-4 w-4" />
+        <h2 className="text-base font-semibold">Location levels</h2>
+      </div>
+      {locations.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Add a stock location before adjusting stock.
+        </p>
+      ) : (
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground">Location</span>
+          <select
+            value={selectedLocationId}
+            onChange={(event) => {
+              onError(null);
+              setLocationId(event.target.value);
+            }}
+            className="h-8 w-64 rounded-md border bg-transparent px-2"
+          >
+            {locations.map((location) => (
+              <option key={location.id} value={location.id}>
+                {location.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {locations.length > 0 && (
+        <div className="divide-y rounded-md border">
+          {items.length === 0 ? (
+            <p className="p-4 text-sm text-muted-foreground">
+              No inventory items to adjust.
+            </p>
+          ) : (
+            items.map((item) => {
+              const level = levelFor(item);
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 text-sm"
+                >
+                  <span>
+                    <span className="font-medium">
+                      {item.title ?? item.sku ?? item.id}
+                    </span>
+                    {item.sku ? (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {item.sku}
+                      </span>
+                    ) : null}
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {level
+                        ? `stocked ${level.stockedQuantity} · reserved ${level.reservedQuantity} · available ${level.availableQuantity}`
+                        : "not stocked here"}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      value={quantityFor(item.id)}
+                      onChange={(event) => setQuantity(item.id, event.target.value)}
+                      inputMode="numeric"
+                      aria-label={`Adjustment quantity for ${item.title ?? item.sku ?? item.id}`}
+                      className="h-8 w-20 rounded-md border bg-transparent px-2"
+                    />
+                    {level ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => adjust(item, 1)}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border px-2"
+                          aria-label="Add stock"
+                        >
+                          <Plus className="h-4 w-4" /> Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adjust(item, -1)}
+                          className="inline-flex h-8 items-center gap-1 rounded-md border px-2"
+                          aria-label="Remove stock"
+                        >
+                          <Minus className="h-4 w-4" /> Remove
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => createLevel(item)}
+                        className="inline-flex h-8 items-center gap-1 rounded-md border px-2"
+                      >
+                        <Plus className="h-4 w-4" /> Set stock
+                      </button>
+                    )}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

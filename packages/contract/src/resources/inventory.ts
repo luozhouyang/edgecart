@@ -6,6 +6,7 @@ import type {
   StockLocationDTO,
 } from "../dto/inventory";
 import type {
+  AdjustInventoryLevelRequest,
   CreateInventoryItemRequest,
   CreateReservationRequest,
   CreateStockLocationRequest,
@@ -36,6 +37,11 @@ export interface AdminInventoryItemsResource {
   setLocationLevel(
     id: string,
     input: InventoryLevelRequest
+  ): Promise<InventoryLevelDTO>;
+  adjustLocationLevel(
+    id: string,
+    locationId: string,
+    input: AdjustInventoryLevelRequest
   ): Promise<InventoryLevelDTO>;
 }
 

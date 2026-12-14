@@ -104,6 +104,11 @@ export interface UpdateInventoryItemRequest {
   metadata?: Metadata;
 }
 
+/** API body of `POST /inventory-items/:id/location-levels/:locationId/adjust`. */
+export interface AdjustInventoryLevelRequest {
+  delta?: number;
+}
+
 /** API body of `POST /inventory-items/:id/location-levels/:locationId`. */
 export interface InventoryLevelRequest {
   locationId?: string;

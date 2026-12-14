@@ -1,9 +1,9 @@
 import { readJsonWithSchema } from "@/server/http";
-import { createInventoryItemSchema, createReservationSchema, createStockLocationSchema, inventoryLevelSchema, updateInventoryItemSchema, updateStockLocationSchema, variantInventoryLinkSchema } from "@edgecart/api-schemas";
+import { adjustInventoryLevelSchema, createInventoryItemSchema, createReservationSchema, createStockLocationSchema, inventoryLevelSchema, updateInventoryItemSchema, updateStockLocationSchema, variantInventoryLinkSchema } from "@edgecart/api-schemas";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { createInventoryItemForStore, createReservationForStore, createStockLocationForStore, deletedResponse, deleteInventoryItemForStore, deleteReservationForStore, deleteStockLocationForStore, entityResponse, getInventoryItemById, getReservationById, getStockLocationById, linkVariantInventoryItem, listInventoryItemsForStore, listReservationsForStore, listResponse, listStockLocationsForStore, parseListParams, setInventoryLevelForItem, unlinkVariantInventoryItem, updateInventoryItemForStore, updateStockLocationForStore } from "@edgecart/commerce";
+import { adjustInventoryLevelForStore, createInventoryItemForStore, createReservationForStore, createStockLocationForStore, deletedResponse, deleteInventoryItemForStore, deleteReservationForStore, deleteStockLocationForStore, entityResponse, getInventoryItemById, getReservationById, getStockLocationById, linkVariantInventoryItem, listInventoryItemsForStore, listReservationsForStore, listResponse, listStockLocationsForStore, parseListParams, setInventoryLevelForItem, unlinkVariantInventoryItem, updateInventoryItemForStore, updateStockLocationForStore } from "@edgecart/commerce";
 import type { CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, VariantInventoryLinkRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -165,6 +165,23 @@ router.post(
             c.get("storeId")!,
             c.req.param("id"),
             body
+        );
+        return c.json(entityResponse("inventoryLevel", level));
+    }
+);
+
+router.post(
+    "/inventory-items/:id/location-levels/:locationId/adjust",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, adjustInventoryLevelSchema);
+        const level = await adjustInventoryLevelForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            c.req.param("locationId"),
+            body.delta
         );
         return c.json(entityResponse("inventoryLevel", level));
     }

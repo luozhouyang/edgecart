@@ -1,4 +1,4 @@
-import type { AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource, CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, DeletedResponse, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, StockLocationListResponse, InventoryItemEntityResponse, InventoryLevelEntityResponse, StockLocationEntityResponse, InventoryItemListResponse, ReservationListResponse, ReservationEntityResponse } from "@edgecart/contract";
+import type { AdjustInventoryLevelRequest, AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource, CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, DeletedResponse, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, StockLocationListResponse, InventoryItemEntityResponse, InventoryLevelEntityResponse, StockLocationEntityResponse, InventoryItemListResponse, ReservationListResponse, ReservationEntityResponse } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -101,6 +101,18 @@ export function createInventoryItemsResource(
         method: "POST",
         body: input,
       });
+      return body.inventoryLevel;
+    },
+
+    async adjustLocationLevel(
+      id: string,
+      locationId: string,
+      input: AdjustInventoryLevelRequest
+    ) {
+      const body = await request<InventoryLevelEntityResponse>(
+        `/inventory-items/${segment(id)}/location-levels/${segment(locationId)}/adjust`,
+        { method: "POST", body: input }
+      );
       return body.inventoryLevel;
     },
   };

@@ -13,6 +13,7 @@ export {
   updateInventoryItemForStore,
   deleteInventoryItemForStore,
   setInventoryLevelForItem,
+  adjustInventoryLevelForStore,
 } from "./items";
 export type { InventoryItemListResult } from "./items";
 export {

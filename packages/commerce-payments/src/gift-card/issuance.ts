@@ -8,6 +8,8 @@ import {
   giftCardTransaction,
   ID_PREFIX,
   isUniqueViolation,
+  MAX_GIFT_CARD_UNITS_PER_LINE,
+  MAX_GIFT_CARD_UNITS_PER_ORDER,
   newId,
   storeCurrency,
 } from "@edgecart/commerce-core";
@@ -525,15 +527,6 @@ function lineUnitTotal(line: OrderLineItemDTO): number {
   return line.unitPrice * line.quantity - adjustments;
 }
 
-/**
- * A single order can contain more gift-card units than one Worker invocation
- * can safely create, and buying gift cards in bulk is not a normal checkout.
- * Larger orders fail before any card is written instead of timing out
- * halfway through issuance.
- */
-export const MAX_GIFT_CARD_UNITS_PER_LINE = 100;
-export const MAX_GIFT_CARD_UNITS_PER_ORDER = 250;
-
 function giftCardEncryptionRequired(): CommerceError {
   return new CommerceError(
     "unexpected_state",
@@ -542,8 +535,50 @@ function giftCardEncryptionRequired(): CommerceError {
   );
 }
 
+export const GIFT_CARD_ORDER_NOT_FOUND_CODE = "gift_card_order_not_found";
+
+/**
+ * Narrow predicate for call sites that may safely skip issuance because the
+ * paid order itself was deleted. It deliberately does not match a missing
+ * customer or any other reference, which must remain a real error.
+ */
+export function isGiftCardOrderMissingError(error: unknown): boolean {
+  return (
+    error instanceof CommerceError &&
+    error.type === "not_found" &&
+    error.code === GIFT_CARD_ORDER_NOT_FOUND_CODE
+  );
+}
+
 function isNotFoundError(error: unknown): boolean {
   return error instanceof CommerceError && error.type === "not_found";
+}
+
+/**
+ * A buyer whose account was deleted after checkout still owns the purchased
+ * card; issue it without the dangling customer reference instead of failing
+ * issuance through assertGiftCardReferences.
+ */
+async function resolveIssuanceCustomerId(
+  db: CommerceDatabase,
+  storeId: string,
+  customerId: string | null
+): Promise<string | undefined> {
+  if (!customerId) {
+    return undefined;
+  }
+  const [row] = await db
+    .select({ id: customer.id })
+    .from(customer)
+    .where(
+      and(
+        eq(customer.storeId, storeId),
+        eq(customer.id, customerId),
+        isNull(customer.deletedAt)
+      )
+    )
+    .limit(1);
+  return row ? customerId : undefined;
 }
 
 /**
@@ -571,7 +606,19 @@ export async function issueGiftCardsForOrder(
   orderId: string,
   options: GiftCardIssueOptions = {}
 ): Promise<GiftCardDTO[]> {
-  const orderRow = await getOrderById(db, storeId, orderId);
+  let orderRow;
+  try {
+    orderRow = await getOrderById(db, storeId, orderId);
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      throw new CommerceError(
+        "not_found",
+        "Order not found",
+        GIFT_CARD_ORDER_NOT_FOUND_CODE
+      );
+    }
+    throw error;
+  }
   if (orderRow.paymentStatus !== "captured") {
     return [];
   }
@@ -657,6 +704,11 @@ export async function issueGiftCardsForOrder(
     throw giftCardEncryptionRequired();
   }
 
+  const customerId = await resolveIssuanceCustomerId(
+    db,
+    storeId,
+    orderRow.customerId
+  );
   const issued: GiftCardDTO[] = [];
   for (const unit of pending) {
     const created = await createGiftCardForStore(
@@ -665,7 +717,7 @@ export async function issueGiftCardsForOrder(
       {
         amount: unit.amount,
         currencyCode: orderRow.currencyCode,
-        customerId: orderRow.customerId ?? undefined,
+        customerId,
         orderId,
         lineItemId: unit.line.id,
         sequence: unit.sequence,

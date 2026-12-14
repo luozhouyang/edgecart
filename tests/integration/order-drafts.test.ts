@@ -788,6 +788,36 @@ describe("draft order conversion", () => {
     expect(cards[0].initialAmount).toBe(body.order.total);
     expect(cards[0].lineItemId).toBe(body.order.items[0].id);
     expect(cards[0].codeCiphertext).not.toBeNull();
+
+    // An idempotent replay after the order was deleted still answers 200; the
+    // narrowed missing-order catch skips issuance instead of returning 500.
+    await db
+      .update(order)
+      .set({ deletedAt: new Date() })
+      .where(eq(order.id, body.order.id));
+    const replay = await app.request(
+      `http://localhost/api/orders/drafts/${draft.order.id}/convert`,
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          "x-store-id": storeId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          payment: "manual",
+          idempotencyKey: "convert-gift-card",
+        }),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: encryptionKey }
+    );
+    expect(replay.status).toBe(200);
+    expect(
+      await db
+        .select()
+        .from(giftCard)
+        .where(eq(giftCard.orderId, body.order.id))
+    ).toHaveLength(1);
   });
 
   test("pending conversion leaves the order unpaid and creates a collection", async () => {

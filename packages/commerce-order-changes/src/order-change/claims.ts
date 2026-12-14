@@ -399,16 +399,30 @@ export async function refundClaimForStore(
     return await getClaimForStore(db, storeId, claimId);
   }
 
-  await db
-    .update(orderClaim)
-    .set({
-      refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
-      manualRefundAmount: sql`${orderClaim.manualRefundAmount} + ${amount}`,
-      refundedAt: new Date(),
-    })
-    .where(
-      and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
-    );
+  await db.batch([
+    db
+      .update(orderClaim)
+      .set({
+        refundAmount: sql`${orderClaim.refundAmount} + ${amount}`,
+        manualRefundAmount: sql`${orderClaim.manualRefundAmount} + ${amount}`,
+        refundedAt: new Date(),
+      })
+      .where(
+        and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order.refunded",
+      aggregateType: "order",
+      aggregateId: claimRow.orderId,
+      payload: {
+        order_id: claimRow.orderId,
+        claim_id: claimId,
+        amount,
+        source: "manual_claim",
+      },
+    }),
+  ]);
 
   return await getClaimForStore(db, storeId, claimId);
 }

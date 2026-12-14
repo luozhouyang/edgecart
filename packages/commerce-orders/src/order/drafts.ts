@@ -56,6 +56,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import {
   IDEMPOTENCY_LOCK_MS,
   allocateOrderDisplayId,
+  assertGiftCardUnitLimits,
   buildOrderMaterializationStatements,
   buildPromotionUsageStatements,
   findIdempotency,
@@ -647,6 +648,7 @@ async function performDraftConversion(
 
   let cart = await getCartForStore(db, storeId, draft.cartId);
   assertDraftCartConvertible(cart);
+  assertGiftCardUnitLimits(cart.items);
 
   // Optimistic concurrency: the caller may have rendered an older cart. A
   // header mutation after that read conflicts instead of converting stale

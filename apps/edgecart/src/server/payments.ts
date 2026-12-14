@@ -6,7 +6,7 @@ import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, issueGiftCardsForOrder, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseListParams, reconcileGiftCardsForOrder, recordManualPaymentForStore, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
+import { authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, isGiftCardOrderMissingError, issueGiftCardsForOrder, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseListParams, reconcileGiftCardsForOrder, recordManualPaymentForStore, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
 import type { CreatePaymentCollectionRequest, CreatePaymentSessionRequest, AmountRequest, CapturePaymentRequest, Metadata, RefundPaymentRequest, WebhookPayload } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -233,12 +233,22 @@ router.post(
         // issue without making commerce-payments import commerce-orders for
         // this direction. A partial capture issues nothing.
         if (collection.orderId) {
-            await issueGiftCardsForOrder(
-                c.get("db"),
-                c.get("storeId")!,
-                collection.orderId,
-                { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
-            );
+            try {
+                await issueGiftCardsForOrder(
+                    c.get("db"),
+                    c.get("storeId")!,
+                    collection.orderId,
+                    { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+                );
+            } catch (error) {
+                if (isGiftCardOrderMissingError(error)) {
+                    console.error(
+                        `[gift-cards] skipping issuance for deleted order ${collection.orderId} after capture`
+                    );
+                } else {
+                    throw error;
+                }
+            }
         }
         return c.json(
             entityResponse("paymentCollection", collection)

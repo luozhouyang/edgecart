@@ -430,19 +430,33 @@ export async function refundExchangeForStore(
     return await getExchangeForStore(db, storeId, exchangeId);
   }
 
-  await db
-    .update(orderExchange)
-    .set({
-      refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
-      manualRefundAmount: sql`${orderExchange.manualRefundAmount} + ${amount}`,
-      refundedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(orderExchange.id, exchangeId),
-        eq(orderExchange.storeId, storeId)
-      )
-    );
+  await db.batch([
+    db
+      .update(orderExchange)
+      .set({
+        refundAmount: sql`${orderExchange.refundAmount} + ${amount}`,
+        manualRefundAmount: sql`${orderExchange.manualRefundAmount} + ${amount}`,
+        refundedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(orderExchange.id, exchangeId),
+          eq(orderExchange.storeId, storeId)
+        )
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order.refunded",
+      aggregateType: "order",
+      aggregateId: exchangeRow.orderId,
+      payload: {
+        order_id: exchangeRow.orderId,
+        exchange_id: exchangeId,
+        amount,
+        source: "manual_exchange",
+      },
+    }),
+  ]);
 
   return await getExchangeForStore(db, storeId, exchangeId);
 }

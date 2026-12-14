@@ -2,6 +2,7 @@ export * from "./common/chunks";
 export * from "./common/currency";
 export * from "./common/errors";
 export * from "./common/filters";
+export * from "./common/gift-card";
 export * from "./common/id";
 export * from "./common/iso-3166";
 export * from "./common/locale";

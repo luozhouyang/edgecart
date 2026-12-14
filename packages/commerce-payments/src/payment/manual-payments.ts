@@ -24,7 +24,10 @@ import type {
   PaymentDTO,
 } from "@edgecart/contract";
 import { getOrderById } from "@edgecart/commerce-orders";
-import { issueGiftCardsForOrder } from "../gift-card/issuance";
+import {
+  isGiftCardOrderMissingError,
+  issueGiftCardsForOrder,
+} from "../gift-card/issuance";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -242,7 +245,7 @@ export async function recordManualPaymentForStore(
         encryptionKey: options.giftCardEncryptionKey ?? null,
       });
     } catch (error) {
-      if (error instanceof CommerceError && error.type === "not_found") {
+      if (isGiftCardOrderMissingError(error)) {
         // A deleted order has nothing to issue; the manual capture itself is
         // already committed and an idempotent replay must still succeed.
         console.error(

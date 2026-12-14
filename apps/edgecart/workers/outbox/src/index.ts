@@ -1,4 +1,4 @@
-import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, listGiftCardsForOrder, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
+import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, reconcileGiftCardsForOrder, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
 import type { EmailDeliveryDTO, EmailDeliveryOutcome, OrderDTO, OutboxEventDTO, StoreDTO, Metadata, MetadataValue } from "@edgecart/contract";
 import {
   deliverPendingPluginDeliveries,
@@ -126,6 +126,62 @@ function validateOutboxMessage(
   };
 }
 
+/**
+ * Durable gift-card side effects keyed off outbox events. Running before the
+ * event is marked processed means a missing encryption key or a D1 failure
+ * leaves the event pending for the next tick; an idempotent retry is safe.
+ */
+async function processGiftCardOutboxEvent(
+  db: CommerceDatabase,
+  env: OutboxWorkerEnv,
+  event: OutboxEventDTO
+): Promise<void> {
+  const orderId =
+    typeof event.payload?.order_id === "string"
+      ? event.payload.order_id
+      : event.aggregateType === "order"
+        ? event.aggregateId
+        : null;
+  if (!orderId) {
+    return;
+  }
+
+  const isIssuanceEvent =
+    event.eventType === "payment.captured" ||
+    event.eventType === "order.created";
+  const isReconcileEvent =
+    event.eventType === "payment.refunded" ||
+    event.eventType === "order.refunded" ||
+    event.eventType === "order.canceled" ||
+    event.eventType === "order.edited";
+  if (!isIssuanceEvent && !isReconcileEvent) {
+    return;
+  }
+
+  try {
+    if (isReconcileEvent) {
+      await reconcileGiftCardsForOrder(db, event.storeId, orderId, {
+        encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY,
+      });
+    }
+    // A captured order.created/payment.captured issues fresh units; an edit
+    // that added units without new money due also catches up here.
+    if (isIssuanceEvent || event.eventType === "order.edited") {
+      await issueGiftCardsForOrder(db, event.storeId, orderId, {
+        encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY,
+      });
+    }
+  } catch (error) {
+    if (isGiftCardOrderMissingError(error)) {
+      console.error(
+        `[gift-cards] skipping ${event.eventType} for deleted order ${orderId} (store ${event.storeId}, event ${event.id})`
+      );
+      return;
+    }
+    throw error;
+  }
+}
+
 export default {
   /**
    * Runs every minute. Batches are intentionally small: at most 20 stores and
@@ -164,6 +220,10 @@ export default {
         // Action hooks are queued per active installation; the unique
         // (installation_id, event_id) index makes repeated fan-out a no-op.
         pluginDeliveries += await fanOutPluginDeliveriesForEvent(db, event);
+        // Gift-card issuance/reconciliation is durable here: the event stays
+        // pending when issuance fails (for example a missing encryption key)
+        // and the retry is idempotent.
+        await processGiftCardOutboxEvent(db, env, event);
         // A successful send marks the row processed; a failed send is retried
         // by the outbox with exponential backoff.
         await env.OUTBOX_QUEUE.send(event);

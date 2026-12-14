@@ -22,6 +22,8 @@ import {
   orderShipping,
   orderShippingMethodAdjustment,
   orderShippingMethodTaxLine,
+  MAX_GIFT_CARD_UNITS_PER_LINE,
+  MAX_GIFT_CARD_UNITS_PER_ORDER,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
 import type { OrderPaymentStatus, OrderTotalsDTO } from "@edgecart/contract";
@@ -41,6 +43,36 @@ import { loadOrderDTOs } from "./reads";
 const DISPLAY_ID_SEQUENCE = "order_display_id";
 
 export const IDEMPOTENCY_LOCK_MS = 60_000;
+
+/**
+ * Rejects bulk gift-card purchases before payment/checkout. The post-payment
+ * issuance guard keeps the same limits, but this is the path a buyer hits.
+ */
+export function assertGiftCardUnitLimits(
+  items: { isGiftcard: boolean; quantity: number }[]
+): void {
+  let total = 0;
+  for (const item of items) {
+    if (!item.isGiftcard || item.quantity <= 0) {
+      continue;
+    }
+    if (item.quantity > MAX_GIFT_CARD_UNITS_PER_LINE) {
+      throw new CommerceError(
+        "invalid_data",
+        `A gift card line cannot exceed ${MAX_GIFT_CARD_UNITS_PER_LINE} units`,
+        "gift_card_quantity_exceeded"
+      );
+    }
+    total += item.quantity;
+  }
+  if (total > MAX_GIFT_CARD_UNITS_PER_ORDER) {
+    throw new CommerceError(
+      "invalid_data",
+      `An order cannot contain more than ${MAX_GIFT_CARD_UNITS_PER_ORDER} gift-card units`,
+      "gift_card_quantity_exceeded"
+    );
+  }
+}
 
 export function newGuestToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));

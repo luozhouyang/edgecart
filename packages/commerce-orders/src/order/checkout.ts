@@ -29,6 +29,7 @@ import {
   orderAddressValues,
   buildOrderMaterializationStatements,
   buildPromotionUsageStatements,
+  assertGiftCardUnitLimits,
 } from "./_checkout";
 import { getOrderById } from "./reads";
 
@@ -182,6 +183,7 @@ async function performCheckout(
   if (cart.items.length === 0) {
     throw new CommerceError("invalid_data", "Cannot complete an empty cart");
   }
+  assertGiftCardUnitLimits(cart.items);
 
   if (!cart.email) {
     throw new CommerceError(

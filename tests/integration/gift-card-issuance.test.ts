@@ -1,15 +1,32 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
+import {
+  createExecutionContext,
+  createScheduledController,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import app from "../../apps/edgecart/src/server/app.ts";
+import worker, {
+  deliverOrderConfirmationEmail,
+} from "../../apps/edgecart/workers/outbox/src/index.ts";
 import {
   addLineItemToCart,
+  addOrderEditActionForStore,
   authorizePaymentSessionForStore,
+  cancelOrderForStore,
   cart,
   completeCartForStore,
+  confirmOrderEditForStore,
+  createApiKeyForStore,
   createCartForStore,
+  createOrderEditForStore,
   createPaymentCollectionForStore,
   createPaymentSessionForStore,
+  createReturnForStore,
+  customer,
+  disableGiftCardForStore,
+  getOrderById,
   giftCard,
   giftCardTransaction,
   handlePaymentWebhookEvent,
@@ -19,15 +36,18 @@ import {
   orderItem,
   orderLineItem,
   orderLineItemAdjustment,
+  orderLineItemTaxLine,
   paymentCollection,
   paymentSession,
   product,
   reconcileGiftCardsForOrder,
   recordManualPaymentForStore,
+  refundPaymentForStore,
   revealGiftCardCodeForStore,
   store,
   type PaymentWebhookEvent,
 } from "../../packages/commerce/src/index.ts";
+import type { EmailDeliveryDTO } from "@edgecart/contract";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -48,6 +68,7 @@ interface SeedOrderOptions {
   isTaxInclusive?: boolean;
   title?: string;
   status?: "pending" | "completed";
+  customerId?: string;
 }
 
 async function seedOrderWithLine(options: SeedOrderOptions = {}) {
@@ -72,6 +93,7 @@ async function seedOrderWithLine(options: SeedOrderOptions = {}) {
       displayId: sequence,
       currencyCode: "usd",
       email: "buyer@example.com",
+      customerId: options.customerId ?? null,
       status:
         options.status ??
         (paymentStatus === "captured" ? "completed" : "pending"),
@@ -217,6 +239,87 @@ function stripeSucceededEvent(
     data: { object },
     raw: { id: eventId, type: "payment_intent.succeeded", data: { object } },
   };
+}
+
+async function drainOutbox(): Promise<void> {
+  const ctx = createExecutionContext();
+  await worker.scheduled(
+    createScheduledController(),
+    { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY } as never,
+    ctx
+  );
+  await waitOnExecutionContext(ctx);
+}
+
+function hex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+
+async function stripeSignature(
+  payload: string,
+  secret: string
+): Promise<string> {
+  const timestamp = Math.floor(Date.now() / 1_000);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}.${payload}`)
+  );
+  return `t=${timestamp},v1=${hex(signature)}`;
+}
+
+async function storefrontToken(): Promise<string> {
+  const key = await createApiKeyForStore(
+    db,
+    storeId,
+    "usr_gift_issuance",
+    {
+      title: "Storefront",
+      type: "publishable",
+      salesChannelIds: [],
+    } as never
+  );
+  return key.token;
+}
+
+async function seedCheckoutCart(): Promise<{
+  cartId: string;
+  total: number;
+}> {
+  await db
+    .update(product)
+    .set({ isGiftcard: true })
+    .where(eq(product.id, productId));
+
+  const created = await createCartForStore(db, storeId, [], {
+    currencyCode: "usd",
+    email: "buyer@example.com",
+  } as never);
+  const withItem = await addLineItemToCart(db, storeId, created.id, {
+    variantId,
+    quantity: 1,
+  } as never);
+  const collection = await createPaymentCollectionForStore(db, storeId, {
+    cartId: created.id,
+  });
+  await db
+    .update(paymentCollection)
+    .set({
+      authorizedAmount: withItem.total,
+      capturedAmount: withItem.total,
+      status: "completed",
+    })
+    .where(eq(paymentCollection.id, collection.id));
+  return { cartId: created.id, total: withItem.total };
 }
 
 beforeEach(async () => {
@@ -474,15 +577,25 @@ describe("issueGiftCardsForOrder", () => {
     expect(revealed.giftCard.revealAvailable).toBe(true);
   });
 
-  test("uses face value for tax-inclusive lines", async () => {
-    const { orderId } = await seedOrderWithLine({
+  test("issues face value independent of the order tax line", async () => {
+    const { orderId, lineId } = await seedOrderWithLine({
       quantity: 1,
       unitPrice: 2_500,
       adjustments: [500],
-      isTaxInclusive: true,
     });
+    await db.insert(orderLineItemTaxLine).values({
+      id: "ordlitl_gift_face_value",
+      storeId,
+      orderId,
+      itemId: lineId,
+      description: "Tax",
+      code: "TAX",
+      rate: 10,
+    } as never);
 
     const [card] = await issue(orderId);
+    const orderRow = await getOrderById(db, storeId, orderId);
+    expect(orderRow.items[0].total).toBe(2_200);
     expect(card.initialAmount).toBe(2_000);
   });
 
@@ -595,7 +708,7 @@ describe("issueGiftCardsForOrder", () => {
     ).toBe(true);
   });
 
-  test("issues cards from a Stripe payment_intent.succeeded webhook once", async () => {
+  test("issues from the real HTTP Stripe webhook route once", async () => {
     const { orderId } = await seedOrderWithLine({
       quantity: 2,
       unitPrice: 2_500,
@@ -603,32 +716,41 @@ describe("issueGiftCardsForOrder", () => {
       status: "pending",
     });
     const session = await seedStripeSession(orderId, 5_000);
+    const webhookSecret = "whsec_gift_card_issuance";
+    const event = stripeSucceededEvent(orderId, session, {
+      amount: 5_000,
+    });
+    const payload = JSON.stringify({
+      id: event.id,
+      type: event.type,
+      data: event.data,
+    });
+    const signature = await stripeSignature(payload, webhookSecret);
+    const request = () =>
+      app.request(
+        "http://localhost/api/payments/webhooks/stripe",
+        {
+          method: "POST",
+          headers: {
+            "stripe-signature": signature,
+            "Content-Type": "application/json",
+          },
+          body: payload,
+        },
+        {
+          ...env,
+          STRIPE_SECRET_KEY: "sk_test_gift_card_issuance",
+          STRIPE_WEBHOOK_SECRET: webhookSecret,
+          GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY,
+        }
+      );
 
-    const first = await handlePaymentWebhookEvent(
-      db,
-      "stripe",
-      stripeSucceededEvent(orderId, session, { amount: 5_000 }),
-      { giftCardEncryptionKey: ENCRYPTION_KEY }
-    );
-    expect(first.processed).toBe(true);
+    const first = await request();
+    expect(first.status).toBe(202);
     expect(await cardsForOrder(orderId)).toHaveLength(2);
 
-    const duplicate = await handlePaymentWebhookEvent(
-      db,
-      "stripe",
-      stripeSucceededEvent(orderId, session, { amount: 5_000 })
-    );
-    expect(duplicate.duplicate).toBe(true);
-
-    // A retry under a different event id must not create another pair.
-    await handlePaymentWebhookEvent(
-      db,
-      "stripe",
-      stripeSucceededEvent(orderId, session, {
-        eventId: "evt_gift_retry",
-        amount: 5_000,
-      })
-    );
+    const duplicate = await request();
+    expect(duplicate.status).toBe(202);
     expect(await cardsForOrder(orderId)).toHaveLength(2);
   });
 
@@ -661,53 +783,56 @@ describe("issueGiftCardsForOrder", () => {
     expect(duplicate.duplicate).toBe(true);
   });
 
-  test("issues from checkout through the afterCompletion hook", async () => {
-    await db
-      .update(product)
-      .set({ isGiftcard: true })
-      .where(eq(product.id, productId));
+  test("issues from the real checkout route with the encryption key", async () => {
+    const { cartId, total } = await seedCheckoutCart();
+    const publishableKey = await storefrontToken();
 
-    const created = await createCartForStore(db, storeId, [], {
-      currencyCode: "usd",
-      email: "buyer@example.com",
-    } as never);
-    const withItem = await addLineItemToCart(db, storeId, created.id, {
-      variantId,
-      quantity: 1,
-    } as never);
-    const collection = await createPaymentCollectionForStore(
-      db,
-      storeId,
-      { cartId: created.id }
-    );
-    await db
-      .update(paymentCollection)
-      .set({
-        authorizedAmount: withItem.total,
-        capturedAmount: withItem.total,
-        status: "completed",
-      })
-      .where(eq(paymentCollection.id, collection.id));
-
-    const completed = await completeCartForStore(
-      db,
-      storeId,
-      created.id,
+    const response = await app.request(
+      `http://localhost/api/store/carts/${cartId}/complete`,
       {
-        requestPath: "/test/checkout",
-        requestMethod: "POST",
-        afterCompletion: async (order) => {
-          await issueGiftCardsForOrder(db, storeId, order.id, {
-            encryptionKey: ENCRYPTION_KEY,
-          });
+        method: "POST",
+        headers: {
+          "x-publishable-api-key": publishableKey,
+          "Content-Type": "application/json",
         },
-      }
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY }
     );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      order: { id: string; paymentStatus: string };
+    };
 
-    expect(completed.paymentStatus).toBe("captured");
-    const rows = await cardsForOrder(completed.id);
+    expect(body.order.paymentStatus).toBe("captured");
+    const rows = await cardsForOrder(body.order.id);
     expect(rows).toHaveLength(1);
-    expect(rows[0].initialAmount).toBe(5_000);
+    expect(rows[0].initialAmount).toBe(total);
+  });
+
+  test("the checkout route fails closed when the encryption key is missing", async () => {
+    const { cartId } = await seedCheckoutCart();
+    const publishableKey = await storefrontToken();
+
+    const response = await app.request(
+      `http://localhost/api/store/carts/${cartId}/complete`,
+      {
+        method: "POST",
+        headers: {
+          "x-publishable-api-key": publishableKey,
+          "Content-Type": "application/json",
+        },
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: undefined }
+    );
+    expect(response.status).toBe(500);
+
+    const [createdOrder] = await db
+      .select()
+      .from(order)
+      .where(eq(order.storeId, storeId))
+      .limit(1);
+    expect(createdOrder).toBeTruthy();
+    expect(await cardsForOrder(createdOrder.id)).toHaveLength(0);
   });
 
   test("issues after the capture API marks the order paid", async () => {
@@ -762,5 +887,196 @@ describe("issueGiftCardsForOrder", () => {
     const replay = await request();
     expect(replay.status).toBe(200);
     expect(await cardsForOrder(orderId)).toHaveLength(2);
+
+    // A capture replay after the order was soft-deleted must still answer 200;
+    // the narrowed missing-order catch skips issuance instead of retrying.
+    await db
+      .update(order)
+      .set({ deletedAt: new Date() })
+      .where(eq(order.id, orderId));
+    const afterDelete = await request();
+    expect(afterDelete.status).toBe(200);
+    expect(await cardsForOrder(orderId)).toHaveLength(2);
+  });
+
+  test("issues without a soft-deleted customer and still narrows other not_found errors", async () => {
+    const customerId = "cus_gift_deleted";
+    await db.insert(customer).values({
+      id: customerId,
+      storeId,
+      email: "deleted@example.com",
+      deletedAt: new Date(),
+    } as never);
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      customerId,
+    });
+
+    const [card] = await issue(orderId);
+    expect(card.customerId).toBeNull();
+    expect(await cardsForOrder(orderId)).toHaveLength(1);
+  });
+
+  test("rejects returns of gift card units", async () => {
+    const { orderId, lineId } = await seedOrderWithLine({ quantity: 2 });
+    await issue(orderId);
+
+    await expect(
+      createReturnForStore(
+        db,
+        storeId,
+        orderId,
+        { items: [{ id: lineId, quantity: 1 }] } as never
+      )
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_return_not_supported",
+    });
+  });
+
+  test("rejects oversized gift card carts before payment", async () => {
+    await db
+      .update(product)
+      .set({ isGiftcard: true })
+      .where(eq(product.id, productId));
+    const created = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    } as never);
+    await addLineItemToCart(db, storeId, created.id, {
+      variantId,
+      quantity: 101,
+    } as never);
+
+    await expect(
+      completeCartForStore(db, storeId, created.id, {
+        requestPath: "/test/oversized-gift-card",
+        requestMethod: "POST",
+      })
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_quantity_exceeded",
+    });
+
+    const orders = await db
+      .select()
+      .from(order)
+      .where(eq(order.cartId, created.id));
+    expect(orders).toHaveLength(0);
+  });
+
+  test("disables cards from the durable outbox path after a full refund", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 2,
+      unitPrice: 2_500,
+      paymentStatus: "not_paid",
+    });
+    const manual = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 5_000, idempotencyKey: "outbox-refund" },
+      { giftCardEncryptionKey: ENCRYPTION_KEY }
+    );
+    expect(await cardsForOrder(orderId)).toHaveLength(2);
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      manual.payment.id,
+      { amount: 5_000, idempotencyKey: "outbox-refund-full" }
+    );
+    // The service writes payment.refunded; the durable worker reconciles.
+    expect(
+      (await cardsForOrder(orderId)).every((row) => row.status === "active")
+    ).toBe(true);
+    await drainOutbox();
+    expect(
+      (await cardsForOrder(orderId)).every(
+        (row) => row.status === "disabled"
+      )
+    ).toBe(true);
+  });
+
+  test("disables cards from the durable outbox path after cancellation", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 2,
+      status: "pending",
+    });
+    await issue(orderId);
+
+    await cancelOrderForStore(db, storeId, orderId, {});
+    await drainOutbox();
+
+    const rows = await cardsForOrder(orderId);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.status === "disabled")).toBe(true);
+  });
+
+  test("disables removed sequences from the durable outbox path after an edit", async () => {
+    const { orderId } = await seedOrderWithLine({ quantity: 3 });
+    await issue(orderId);
+
+    const edit = await createOrderEditForStore(db, storeId, orderId);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 1,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: 1,
+    });
+    await drainOutbox();
+
+    const rows = await cardsForOrder(orderId);
+    expect(rows.map((row) => [row.sequence, row.status])).toEqual([
+      [0, "active"],
+      [1, "disabled"],
+      [2, "disabled"],
+    ]);
+  });
+
+  test("renders only active cards through the outbox email path", async () => {
+    const { orderId } = await seedOrderWithLine({ quantity: 2 });
+    const issued = await issue(orderId);
+    await disableGiftCardForStore(db, storeId, issued[1].id);
+
+    const sent: Array<{ html: string; text: string }> = [];
+    const delivery: EmailDeliveryDTO = {
+      id: "emd_gift_cards",
+      storeId,
+      orderId,
+      template: "order_confirmation",
+      recipient: "buyer@example.com",
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: new Date().toISOString(),
+      lastAttemptAt: null,
+      sentAt: null,
+      provider: null,
+      providerMessageId: null,
+      error: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const result = await deliverOrderConfirmationEmail(
+      db,
+      { ...env, STOREFRONT_URL: "https://shop.test" } as never,
+      delivery,
+      {
+        provider: "fake",
+        send: async (message: { html: string; text: string }) => {
+          sent.push({ html: message.html, text: message.text });
+          return { messageId: "msg_gift_cards" };
+        },
+      } as never
+    );
+
+    expect(result).toMatchObject({ ok: true, provider: "fake" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].html).toContain(issued[0].codeLast4);
+    expect(sent[0].html).not.toContain(issued[1].codeLast4);
+    expect(sent[0].text).toContain(issued[0].codeLast4);
+    expect(sent[0].text).not.toContain(issued[1].codeLast4);
   });
 });

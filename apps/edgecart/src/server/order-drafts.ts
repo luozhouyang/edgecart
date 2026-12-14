@@ -25,6 +25,7 @@ import {
     deleteDraftShippingMethodForStore,
     entityResponse,
     getDraftOrderForStore,
+    isGiftCardOrderMissingError,
     issueGiftCardsForOrder,
     listDraftOrdersForStore,
     listResponse,
@@ -261,12 +262,22 @@ router.post(
         // A manual conversion captures the full order in the same batch, so
         // any gift-card lines are paid and must be issued here. Pending
         // conversions return before capture and issue from the capture path.
-        await issueGiftCardsForOrder(
-            c.get("db"),
-            c.get("storeId")!,
-            order.id,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
-        );
+        try {
+            await issueGiftCardsForOrder(
+                c.get("db"),
+                c.get("storeId")!,
+                order.id,
+                { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            );
+        } catch (error) {
+            if (isGiftCardOrderMissingError(error)) {
+                console.error(
+                    `[gift-cards] skipping issuance for deleted order ${order.id} after draft conversion`
+                );
+            } else {
+                throw error;
+            }
+        }
         return c.json(entityResponse("order", order));
     }
 );

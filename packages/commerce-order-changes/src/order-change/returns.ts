@@ -428,16 +428,30 @@ export async function refundReturnForStore(
     return await getReturnForStore(db, storeId, returnId);
   }
 
-  await db
-    .update(orderReturn)
-    .set({
-      refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
-      manualRefundAmount: sql`${orderReturn.manualRefundAmount} + ${amount}`,
-      refundedAt: new Date(),
-    })
-    .where(
-      and(eq(orderReturn.id, returnId), eq(orderReturn.storeId, storeId))
-    );
+  await db.batch([
+    db
+      .update(orderReturn)
+      .set({
+        refundAmount: sql`${orderReturn.refundAmount} + ${amount}`,
+        manualRefundAmount: sql`${orderReturn.manualRefundAmount} + ${amount}`,
+        refundedAt: new Date(),
+      })
+      .where(
+        and(eq(orderReturn.id, returnId), eq(orderReturn.storeId, storeId))
+      ),
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "order.refunded",
+      aggregateType: "order",
+      aggregateId: returnRow.orderId,
+      payload: {
+        order_id: returnRow.orderId,
+        return_id: returnId,
+        amount,
+        source: "manual_return",
+      },
+    }),
+  ]);
 
   return await getReturnForStore(db, storeId, returnId);
 }

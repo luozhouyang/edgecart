@@ -525,6 +525,9 @@ card is written, because a hash-only card can never be revealed to its buyer.
 With the key set, codes are stored as AES-GCM ciphertext and
 `POST /api/gift-cards/:id/reveal` returns them. The confirmation email shows
 only the amount and last four digits; the buyer's order page reveals the code.
+The confirmation email is queued when the order is created, so a later Stripe
+capture can complete after that email was sent: the order page, not the email,
+is the reliable place to reveal cards for such purchases.
 
 A canceled order or a fully refunded order disables its active purchased
 cards. An order edit that lowers a gift-card line quantity disables the
@@ -535,9 +538,17 @@ money over-tendered without a refund. A partial refund leaves the cards active.
 Reconciliation only disables cards: it never reissues, re-enables or restores
 a card balance that was already spent. Discount and unit-price changes after
 issuance do not alter already-issued cards; they keep the face value from the
-moment they were issued. Bulk purchases are capped at 100 units per line and
-250 units per order so a single issuance cannot exceed the Worker/D1 request
-budget.
+moment they were issued.
+
+Gift-card lines cannot be returned: a return/claim/exchange that targets one
+fails with `gift_card_return_not_supported`; cancel or refund the order or
+lower the quantity through an order edit instead. The same
+`payment.refunded`, `order.canceled`, `order.edited`, `payment.captured`
+and `order.created` events also drive issuance/reconciliation from the outbox
+worker, so a crash after the inline route write is retried durably. Bulk
+purchases are capped at 100 units per line and 250 units per order before
+payment (checkout/draft conversion) and again at issuance, so a single run
+cannot exceed the Worker/D1 request budget.
 
 ### Storefront checkout
 

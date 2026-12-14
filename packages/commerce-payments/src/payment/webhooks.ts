@@ -27,7 +27,10 @@ import {
 } from "./_shared";
 import { processStripeRefundEvent } from "./refunds";
 import { finalizePaymentAuthorization } from "./sessions";
-import { issueGiftCardsForOrder } from "../gift-card/issuance";
+import {
+  isGiftCardOrderMissingError,
+  issueGiftCardsForOrder,
+} from "../gift-card/issuance";
 
 async function processStripeAuthorizationEvent(
   db: CommerceDatabase,
@@ -290,7 +293,7 @@ async function issueGiftCardsForCapturedEvent(
       encryptionKey: options.giftCardEncryptionKey ?? null,
     });
   } catch (error) {
-    if (error instanceof CommerceError && error.type === "not_found") {
+    if (isGiftCardOrderMissingError(error)) {
       // The order was soft-deleted after payment. There is nothing to issue,
       // and leaving the Stripe event unprocessed would retry forever.
       console.error(

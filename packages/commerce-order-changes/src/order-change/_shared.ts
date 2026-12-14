@@ -173,6 +173,16 @@ export async function validateReturnableItems(
         `Order line item not found: ${item.id}`
       );
     }
+    if (line.isGiftcard) {
+      // Gift cards are issued one-per-unit and disabling a returned unit is
+      // not equivalent to a refund. Keep v1 explicit: cancel/refund the order
+      // or lower the quantity through an order edit instead.
+      throw new CommerceError(
+        "invalid_data",
+        "Gift card lines cannot be returned; cancel or refund the order or edit the quantity",
+        "gift_card_return_not_supported"
+      );
+    }
     const current = latestItems.get(item.id);
     const requested = current?.returnRequestedQuantity ?? 0;
     const pendingQuantity = pending.get(item.id) ?? 0;

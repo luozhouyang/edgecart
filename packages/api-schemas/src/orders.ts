@@ -282,6 +282,8 @@ export const convertDraftOrderSchema = z.object({
   payment: z.enum(["manual", "pending"]),
   noNotification: z.boolean().optional(),
   idempotencyKey: optionalString(255),
+  /** Cart snapshot the admin converted; a stale snapshot conflicts. */
+  expectedCartUpdatedAt: z.string().max(40).optional(),
 });
 
 export type CreateFulfillmentInput = z.output<

@@ -389,6 +389,18 @@ async function seedDraftWithItem(): Promise<DraftResponse> {
   return draft;
 }
 
+/** A convertible draft: one shippable line, a shipping method and address. */
+async function seedConvertibleDraft(): Promise<DraftResponse> {
+  const draft = await seedDraftWithItem();
+  await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+    name: "Standard",
+    amount: 0,
+    isTaxInclusive: false,
+  });
+  await addDraftShippingAddress(draft.order.id);
+  return draft;
+}
+
 /** Shippable conversion requires an address; most tests are not about it. */
 async function addDraftShippingAddress(draftId: string): Promise<void> {
   await updateDraftOrderForStore(db, storeId, draftId, {
@@ -1130,6 +1142,139 @@ describe("draft order conversion", () => {
     ).toHaveLength(1);
   });
 
+  test("reclaims a stale conversion claim left by a crash", async () => {
+    const draft = await seedConvertibleDraft();
+
+    // Simulate a Worker that died after claiming the cart but before the
+    // conversion batch: the marker is old and completed_at was never written.
+    await db
+      .update(cartTable)
+      .set({
+        metadata: {
+          ...draft.cart.metadata,
+          conversionClaim: {
+            at: Date.now() - 10 * 60 * 1000,
+            token: "cartclaim_crashed",
+          },
+        },
+      })
+      .where(eq(cartTable.id, draft.cart.id));
+
+    const [before] = await db
+      .select({ completedAt: cartTable.completedAt })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(before.completedAt).toBeNull();
+
+    const converted = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+
+    expect(converted.status).toBe("pending");
+    expect(converted.isDraftOrder).toBe(false);
+    expect(converted.items).toHaveLength(1);
+
+    const [after] = await db
+      .select({
+        completedAt: cartTable.completedAt,
+        metadata: cartTable.metadata,
+      })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(after.completedAt).not.toBeNull();
+    expect(after.metadata?.conversionClaim).toBeUndefined();
+  });
+
+  test("conflicts with a live conversion claim", async () => {
+    const draft = await seedConvertibleDraft();
+    const claim = { at: Date.now(), token: "cartclaim_live" };
+    await db
+      .update(cartTable)
+      .set({
+        metadata: { ...draft.cart.metadata, conversionClaim: claim },
+      })
+      .where(eq(cartTable.id, draft.cart.id));
+
+    await expect(
+      convertDraftOrderForStore(db, storeId, draft.order.id, {
+        payment: "pending",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const [cartRow] = await db
+      .select({
+        completedAt: cartTable.completedAt,
+        metadata: cartTable.metadata,
+      })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(cartRow.completedAt).toBeNull();
+    expect(cartRow.metadata?.conversionClaim).toMatchObject(claim);
+
+    // The claim is an internal handshake and never leaks through the draft
+    // read, so a caller cannot echo or overwrite it.
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.cart.metadata.conversionClaim).toBeUndefined();
+    expect(still.order.status).toBe("draft");
+    expect(still.order.items).toHaveLength(0);
+  });
+
+  test("releases the claim when the conversion batch fails", async () => {
+    const draft = await seedConvertibleDraft();
+
+    // Force the atomic batch to fail after the claim is taken. The trigger is
+    // dropped in finally so a failure cannot leak into other tests.
+    await env.DB.prepare(
+      `create trigger trg_fail_draft_conversion
+       before insert on order_line_item
+       when new.order_id = '${draft.order.id}'
+       begin
+         select raise(abort, 'forced conversion failure');
+       end`
+    ).run();
+
+    try {
+      await expect(
+        convertDraftOrderForStore(db, storeId, draft.order.id, {
+          payment: "pending",
+        })
+      ).rejects.toThrow();
+    } finally {
+      await env.DB.prepare(
+        "drop trigger if exists trg_fail_draft_conversion"
+      ).run();
+    }
+
+    const [cartRow] = await db
+      .select({
+        completedAt: cartTable.completedAt,
+        metadata: cartTable.metadata,
+      })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(cartRow.completedAt).toBeNull();
+    expect(cartRow.metadata?.conversionClaim).toBeUndefined();
+
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.order.status).toBe("draft");
+    expect(still.order.items).toHaveLength(0);
+    expect(
+      await db.select().from(order).where(eq(order.cartId, draft.cart.id))
+    ).toHaveLength(1);
+
+    // The release lets the same draft convert without waiting for the TTL.
+    const converted = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+    expect(converted.status).toBe("pending");
+  });
+
   test("converts over HTTP and rejects a second conversion", async () => {
     const created = await createDraftOverHttp();
     await adminRequest(`/orders/drafts/${created.order.id}/items`, {
@@ -1190,4 +1335,75 @@ describe("draft order conversion", () => {
     );
     expect(again.status).toBe(409);
   });
+
+  test("forwards expectedCartUpdatedAt over HTTP", async () => {
+    const created = await createDraftOverHttp();
+    await adminRequest(`/orders/drafts/${created.order.id}/items`, {
+      method: "POST",
+      body: JSON.stringify({ variantId, quantity: 1 }),
+    });
+    await adminRequest(
+      `/orders/drafts/${created.order.id}/shipping-methods`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: "Standard",
+          amount: 0,
+          isTaxInclusive: false,
+        }),
+      }
+    );
+    await adminRequest(`/orders/drafts/${created.order.id}`, {
+      method: "POST",
+      body: JSON.stringify({
+        shippingAddress: {
+          firstName: "Ada",
+          address1: "1 Main St",
+          city: "Test",
+          countryCode: "us",
+        },
+      }),
+    });
+
+    const viewed = (await (
+      await adminRequest(`/orders/drafts/${created.order.id}`)
+    ).json()) as DraftResponse;
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await adminRequest(`/orders/drafts/${created.order.id}`, {
+      method: "POST",
+      body: JSON.stringify({ email: "changed@example.com" }),
+    });
+
+    const stale = await adminRequest(
+      `/orders/drafts/${created.order.id}/convert`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          payment: "pending",
+          expectedCartUpdatedAt: viewed.cart.updatedAt,
+        }),
+      }
+    );
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as { type: string }).type).toBe("conflict");
+
+    const fresh = (await (
+      await adminRequest(`/orders/drafts/${created.order.id}`)
+    ).json()) as DraftResponse;
+    const converted = await adminRequest(
+      `/orders/drafts/${created.order.id}/convert`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          payment: "pending",
+          expectedCartUpdatedAt: fresh.cart.updatedAt,
+        }),
+      }
+    );
+    expect(converted.status).toBe(200);
+    const body = (await converted.json()) as { order: OrderDTO };
+    expect(body.order.status).toBe("pending");
+  });
+
 });

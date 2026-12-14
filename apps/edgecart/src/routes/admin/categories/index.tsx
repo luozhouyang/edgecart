@@ -1,10 +1,17 @@
+import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { ProductCategoryDTO, ProductCollectionDTO } from "@edgecart/contract";
+import type { AdminRequest } from "@edgecart/admin-api";
+import type {
+  ProductCategoryDTO,
+  ProductCollectionDTO,
+  UpdateCategoryRequest,
+  UpdateCollectionRequest,
+} from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
-import { FolderTree, Plus, Tag, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { FolderTree, Pencil, Plus, Tag, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/categories/")({
@@ -45,6 +52,10 @@ function CategoriesPage() {
   const [categoryHandle, setCategoryHandle] = useState("");
   const [collectionTitle, setCollectionTitle] = useState("");
   const [collectionHandle, setCollectionHandle] = useState("");
+  const [editingCategory, setEditingCategory] =
+    useState<ProductCategoryDTO | null>(null);
+  const [editingCollection, setEditingCollection] =
+    useState<ProductCollectionDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!currentStoreId) {
@@ -171,14 +182,24 @@ function CategoriesPage() {
                       /{category.handle}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => remove("categories", category.id)}
-                    className="text-muted-foreground hover:text-destructive"
-                    aria-label={`Delete ${category.name}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCategory(category)}
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={`Edit ${category.name}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => remove("categories", category.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label={`Delete ${category.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </span>
                 </div>
               ))
             )}
@@ -236,20 +257,409 @@ function CategoriesPage() {
                       /{collection.handle}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => remove("collections", collection.id)}
-                    className="text-muted-foreground hover:text-destructive"
-                    aria-label={`Delete ${collection.title}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCollection(collection)}
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label={`Edit ${collection.title}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => remove("collections", collection.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label={`Delete ${collection.title}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </span>
                 </div>
               ))
             )}
           </div>
         </section>
       </div>
+
+      {editingCategory && request ? (
+        <CategoryEditDialog
+          category={editingCategory}
+          categories={categoryData?.categories ?? []}
+          request={request}
+          onClose={() => setEditingCategory(null)}
+          onSaved={mutateCategories}
+        />
+      ) : null}
+
+      {editingCollection && request ? (
+        <CollectionEditDialog
+          collection={editingCollection}
+          request={request}
+          onClose={() => setEditingCollection(null)}
+          onSaved={mutateCollections}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function CategoryEditDialog({
+  category,
+  categories,
+  request,
+  onClose,
+  onSaved,
+}: {
+  category: ProductCategoryDTO;
+  categories: ProductCategoryDTO[];
+  request: AdminRequest;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [form, setForm] = useState({
+    name: category.name,
+    handle: category.handle,
+    description: category.description ?? "",
+    parentCategoryId: category.parentCategoryId ?? "",
+    rank: String(category.rank ?? 0),
+    isActive: category.isActive,
+    isInternal: category.isInternal,
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  function updateField<K extends keyof typeof form>(
+    key: K,
+    value: (typeof form)[K]
+  ) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    if (!saving) {
+      onClose();
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) {
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    const payload: UpdateCategoryRequest = {
+      name: form.name.trim(),
+      ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
+      description: form.description.trim() || null,
+      parentCategoryId: form.parentCategoryId || null,
+      rank: Number(form.rank) || 0,
+      isActive: form.isActive,
+      isInternal: form.isInternal,
+    };
+
+    try {
+      await request(`/categories/${category.id}`, { body: payload });
+      await onSaved();
+      onClose();
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={handleCancel}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !saving) {
+          onClose();
+        }
+      }}
+      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form onSubmit={handleSubmit} className="flex h-full flex-col">
+        <div className="space-y-1 border-b p-5">
+          <h2 id={titleId} className="text-lg font-semibold">
+            Edit category
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Move the category by choosing another parent. Cycles are rejected.
+          </p>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Name</span>
+            <input
+              value={form.name}
+              onChange={(event) => updateField("name", event.target.value)}
+              required
+              maxLength={200}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Handle</span>
+            <input
+              value={form.handle}
+              onChange={(event) => updateField("handle", event.target.value)}
+              maxLength={80}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Description</span>
+            <textarea
+              value={form.description}
+              onChange={(event) =>
+                updateField("description", event.target.value)
+              }
+              rows={3}
+              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Parent category</span>
+            <select
+              value={form.parentCategoryId}
+              onChange={(event) =>
+                updateField("parentCategoryId", event.target.value)
+              }
+              className="h-8 rounded-md border bg-transparent px-2"
+            >
+              <option value="">No parent</option>
+              {categories
+                .filter((entry) => entry.id !== category.id)
+                .map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Rank</span>
+            <input
+              type="number"
+              value={form.rank}
+              onChange={(event) => updateField("rank", event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.isActive}
+              onChange={(event) =>
+                updateField("isActive", event.target.checked)
+              }
+            />
+            Active in the storefront
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.isInternal}
+              onChange={(event) =>
+                updateField("isInternal", event.target.checked)
+              }
+            />
+            Internal category
+          </label>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t p-5">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={saving}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function CollectionEditDialog({
+  collection,
+  request,
+  onClose,
+  onSaved,
+}: {
+  collection: ProductCollectionDTO;
+  request: AdminRequest;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [form, setForm] = useState({
+    title: collection.title,
+    handle: collection.handle,
+    externalId: collection.externalId ?? "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  function updateField<K extends keyof typeof form>(
+    key: K,
+    value: (typeof form)[K]
+  ) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    if (!saving) {
+      onClose();
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) {
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    const payload: UpdateCollectionRequest = {
+      title: form.title.trim(),
+      ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
+      externalId: form.externalId.trim() || null,
+    };
+
+    try {
+      await request(`/collections/${collection.id}`, { body: payload });
+      await onSaved();
+      onClose();
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={handleCancel}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !saving) {
+          onClose();
+        }
+      }}
+      className="m-0 ml-auto h-dvh w-[min(28rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form onSubmit={handleSubmit} className="flex h-full flex-col">
+        <div className="space-y-1 border-b p-5">
+          <h2 id={titleId} className="text-lg font-semibold">
+            Edit collection
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Collections group products for merchandising.
+          </p>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Title</span>
+            <input
+              value={form.title}
+              onChange={(event) => updateField("title", event.target.value)}
+              required
+              maxLength={200}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Handle</span>
+            <input
+              value={form.handle}
+              onChange={(event) => updateField("handle", event.target.value)}
+              maxLength={80}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">External ID</span>
+            <input
+              value={form.externalId}
+              onChange={(event) =>
+                updateField("externalId", event.target.value)
+              }
+              maxLength={100}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t p-5">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={saving}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      </form>
+    </dialog>
   );
 }

@@ -22,6 +22,7 @@ import {
 import {
   BadgePercent,
   FolderTree,
+  HardDrive,
   KeyRound,
   LayoutDashboard,
   Package,
@@ -34,6 +35,7 @@ import {
   SlidersHorizontal,
   Truck,
   Users,
+  Warehouse,
 } from "lucide-react";
 
 export const Route = createFileRoute("/admin")({
@@ -111,6 +113,14 @@ function AdminLayout() {
             Catalog
           </Link>
           <Link
+            to="/admin/inventory"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Warehouse className="h-4 w-4" />
+            Inventory
+          </Link>
+          <Link
             to="/admin/customers"
             activeProps={{ className: "bg-accent text-accent-foreground" }}
             className={navClass}
@@ -181,6 +191,14 @@ function AdminLayout() {
           >
             <Settings className="h-4 w-4" />
             Store settings
+          </Link>
+          <Link
+            to="/admin/settings/storage"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <HardDrive className="h-4 w-4" />
+            Storage
           </Link>
           <Link to="/" className={navClass}>
             <ShoppingBag className="h-4 w-4" />

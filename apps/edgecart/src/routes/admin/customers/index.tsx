@@ -1,11 +1,17 @@
+import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { CustomerDTO, CustomerGroupDTO } from "@edgecart/contract";
+import type { AdminRequest } from "@edgecart/admin-api";
+import type {
+  CustomerDTO,
+  CustomerGroupDTO,
+  UpdateCustomerRequest,
+} from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, Trash2, Users } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Pencil, Plus, Trash2, Users } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/customers/")({
@@ -55,6 +61,7 @@ function CustomersPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [groupName, setGroupName] = useState("");
+  const [editing, setEditing] = useState<CustomerDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!currentStoreId) {
@@ -221,14 +228,24 @@ function CustomersPage() {
                         {customer.hasAccount ? "Yes" : "No"}
                       </td>
                       <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => removeCustomer(customer.id)}
-                          className="text-muted-foreground hover:text-destructive"
-                          aria-label="Delete customer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(customer)}
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label="Edit customer"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeCustomer(customer.id)}
+                            className="text-muted-foreground hover:text-destructive"
+                            aria-label="Delete customer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -283,6 +300,202 @@ function CustomersPage() {
           </div>
         </section>
       </div>
+
+      {editing && request ? (
+        <CustomerEditDialog
+          customer={editing}
+          request={request}
+          onClose={() => setEditing(null)}
+          onSaved={mutateCustomers}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function CustomerEditDialog({
+  customer,
+  request,
+  onClose,
+  onSaved,
+}: {
+  customer: CustomerDTO;
+  request: AdminRequest;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [form, setForm] = useState({
+    email: customer.email ?? "",
+    firstName: customer.firstName ?? "",
+    lastName: customer.lastName ?? "",
+    companyName: customer.companyName ?? "",
+    phone: customer.phone ?? "",
+    hasAccount: customer.hasAccount,
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  function updateField<K extends keyof typeof form>(
+    key: K,
+    value: (typeof form)[K]
+  ) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    if (!saving) {
+      onClose();
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) {
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    const payload: UpdateCustomerRequest = {
+      email: form.email.trim(),
+      firstName: form.firstName.trim(),
+      lastName: form.lastName.trim(),
+      companyName: form.companyName.trim(),
+      phone: form.phone.trim(),
+      hasAccount: form.hasAccount,
+    };
+
+    try {
+      await request(`/customers/${customer.id}`, { body: payload });
+      await onSaved();
+      onClose();
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={handleCancel}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !saving) {
+          onClose();
+        }
+      }}
+      className="m-0 ml-auto h-dvh w-[min(28rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form onSubmit={handleSubmit} className="flex h-full flex-col">
+        <div className="space-y-1 border-b p-5">
+          <h2 id={titleId} className="text-lg font-semibold">
+            Edit customer
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Update the buyer record. Empty fields are cleared.
+          </p>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Email</span>
+            <input
+              type="email"
+              value={form.email}
+              onChange={(event) => updateField("email", event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+              maxLength={320}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">First name</span>
+            <input
+              value={form.firstName}
+              onChange={(event) =>
+                updateField("firstName", event.target.value)
+              }
+              className="h-8 rounded-md border bg-transparent px-2"
+              maxLength={100}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Last name</span>
+            <input
+              value={form.lastName}
+              onChange={(event) => updateField("lastName", event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+              maxLength={100}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Company</span>
+            <input
+              value={form.companyName}
+              onChange={(event) =>
+                updateField("companyName", event.target.value)
+              }
+              className="h-8 rounded-md border bg-transparent px-2"
+              maxLength={200}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Phone</span>
+            <input
+              value={form.phone}
+              onChange={(event) => updateField("phone", event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+              maxLength={32}
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.hasAccount}
+              onChange={(event) =>
+                updateField("hasAccount", event.target.checked)
+              }
+            />
+            Has a storefront account
+          </label>
+
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t p-5">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onClose}
+            disabled={saving}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      </form>
+    </dialog>
   );
 }

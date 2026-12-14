@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, notExists } from "drizzle-orm";
 import {
   appliedRowCount,
+  CommerceError,
   ID_PREFIX,
   newId,
   productImage,
@@ -54,7 +55,7 @@ function toUploadObject(row: UploadObjectRow): UploadObject {
     contentType: row.contentType,
     size: row.size,
     sha256: row.sha256,
-    url: uploadObjectUrl(row.storeId, row.r2Key),
+    url: row.url,
     createdAt: row.createdAt,
     deletedAt: row.deletedAt,
   };
@@ -68,13 +69,23 @@ export async function recordUploadedObject(
   db: CommerceDatabase,
   input: RecordUploadedObjectInput
 ): Promise<UploadObject> {
+  const prefix = `stores/${input.storeId}/`;
+  if (!input.r2Key.startsWith(prefix) || input.r2Key.length === prefix.length) {
+    throw new CommerceError(
+      "invalid_data",
+      `Upload key must start with ${prefix}`
+    );
+  }
+
   const id = newId(ID_PREFIX.uploadObject);
   const createdAt = new Date();
+  const url = uploadObjectUrl(input.storeId, input.r2Key);
   await db.insert(uploadObject).values({
     id,
     storeId: input.storeId,
     r2Key: input.r2Key,
     contentType: input.contentType,
+    url,
     size: input.size,
     sha256: input.sha256,
     createdAt,
@@ -87,7 +98,7 @@ export async function recordUploadedObject(
     contentType: input.contentType,
     size: input.size,
     sha256: input.sha256,
-    url: uploadObjectUrl(input.storeId, input.r2Key),
+    url,
     createdAt,
     deletedAt: null,
   };
@@ -123,9 +134,15 @@ export interface CleanupOrphanUploadsResult {
  * Deletes R2 objects that were uploaded more than 24 hours ago and are not
  * referenced by a live `product_image.url`, at most `limit` per run.
  *
+ * Candidate selection excludes referenced rows in SQL. Without that filter,
+ * 50 old attached uploads would fill every batch and starve newer orphans
+ * forever. A per-candidate reference check remains as a second guard for a
+ * reference created between the query and the delete.
+ *
  * Rows are selected oldest-first so a backlog drains across ticks. The R2
  * delete happens before the soft delete: if the process dies in between, the
  * next tick retries the (idempotent) R2 delete instead of leaking the object.
+ * A failed delete is logged and skipped so one bad key cannot block the batch.
  */
 export async function cleanupOrphanUploads(
   db: CommerceDatabase,
@@ -142,7 +159,19 @@ export async function cleanupOrphanUploads(
     .where(
       and(
         isNull(uploadObject.deletedAt),
-        lt(uploadObject.createdAt, cutoff)
+        lt(uploadObject.createdAt, cutoff),
+        notExists(
+          db
+            .select({ id: productImage.id })
+            .from(productImage)
+            .where(
+              and(
+                eq(productImage.storeId, uploadObject.storeId),
+                eq(productImage.url, uploadObject.url),
+                isNull(productImage.deletedAt)
+              )
+            )
+        )
       )
     )
     .orderBy(asc(uploadObject.createdAt), asc(uploadObject.id))
@@ -150,14 +179,15 @@ export async function cleanupOrphanUploads(
 
   let deleted = 0;
   for (const candidate of candidates) {
-    const url = uploadObjectUrl(candidate.storeId, candidate.r2Key);
+    // Second guard: a product image may have been attached after the
+    // candidate query ran.
     const [reference] = await db
       .select({ id: productImage.id })
       .from(productImage)
       .where(
         and(
           eq(productImage.storeId, candidate.storeId),
-          eq(productImage.url, url),
+          eq(productImage.url, candidate.url),
           isNull(productImage.deletedAt)
         )
       )
@@ -166,7 +196,20 @@ export async function cleanupOrphanUploads(
       continue;
     }
 
-    await bucket.delete(candidate.r2Key);
+    try {
+      await bucket.delete(candidate.r2Key);
+    } catch (error) {
+      // Leave the row undeleted so a later tick retries this key.
+      console.error(
+        JSON.stringify({
+          event: "upload.cleanup.delete.error",
+          storeId: candidate.storeId,
+          key: candidate.r2Key,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      );
+      continue;
+    }
     const result = await db
       .update(uploadObject)
       .set({ deletedAt: now })

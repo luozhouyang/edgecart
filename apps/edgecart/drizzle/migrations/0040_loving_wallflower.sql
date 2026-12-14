@@ -16,8 +16,14 @@ CREATE INDEX `ix_upload_object_deleted` ON `upload_object` (`store_id`,`deleted_
 ALTER TABLE `store_locale` ADD `is_default` integer DEFAULT false NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_store_locale_default` ON `store_locale` (`store_id`) WHERE is_default = 1;--> statement-breakpoint
 UPDATE `store_locale` SET `is_default` = 1
-WHERE `id` IN (
-  SELECT l.`id` FROM `store_locale` l
-  WHERE l.`store_id` = `store_locale`.`store_id`
-  ORDER BY l.`created_at` ASC, l.`id` ASC LIMIT 1
-);
+WHERE `is_default` = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM `store_locale` d
+    WHERE d.`store_id` = `store_locale`.`store_id`
+      AND d.`is_default` = 1
+  )
+  AND `id` = (
+    SELECT l.`id` FROM `store_locale` l
+    WHERE l.`store_id` = `store_locale`.`store_id`
+    ORDER BY l.`created_at` ASC, l.`id` ASC LIMIT 1
+  );

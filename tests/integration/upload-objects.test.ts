@@ -27,14 +27,19 @@ beforeEach(async () => {
   await addStoreMember(storeId, EMAIL);
 });
 
+function keyFor(file: string, owner = storeId): string {
+  return `stores/${owner}/${file}`;
+}
+
 function pngBytes(): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(PNG_BASE64), (char) => char.charCodeAt(0));
 }
 
 test("records an upload and lists it per store", async () => {
+  const key = keyFor("a.png");
   const row = await recordUploadedObject(db, {
     storeId,
-    r2Key: "str_test/a.png",
+    r2Key: key,
     contentType: "image/png",
     size: 42,
     sha256: "abc",
@@ -44,8 +49,30 @@ test("records an upload and lists it per store", async () => {
   expect(row.deletedAt).toBeNull();
 
   const rows = await listUploadObjectsForStore(db, storeId, 10);
-  expect(rows.map((entry: any) => entry.r2Key)).toContain("str_test/a.png");
+  expect(rows.map((entry: any) => entry.r2Key)).toContain(key);
   expect(rows[0]?.url).toBe(`/api/uploads/${storeId}/a.png`);
+});
+
+test("rejects an upload key outside the store's object prefix", async () => {
+  await expect(
+    recordUploadedObject(db, {
+      storeId,
+      r2Key: "other-store/a.png",
+      contentType: "image/png",
+      size: 1,
+      sha256: "abc",
+    })
+  ).rejects.toThrow(/stores\//);
+
+  await expect(
+    recordUploadedObject(db, {
+      storeId,
+      r2Key: "stores/str_other/a.png",
+      contentType: "image/png",
+      size: 1,
+      sha256: "abc",
+    })
+  ).rejects.toThrow(/stores\//);
 });
 
 test("lists only the selected store's uploads, newest first", async () => {
@@ -56,21 +83,21 @@ test("lists only the selected store's uploads, newest first", async () => {
   });
   await recordUploadedObject(db, {
     storeId,
-    r2Key: "stores/a/first.png",
+    r2Key: keyFor("first.png"),
     contentType: "image/png",
     size: 1,
     sha256: "a",
   });
   await recordUploadedObject(db, {
     storeId,
-    r2Key: "stores/a/second.png",
+    r2Key: keyFor("second.png"),
     contentType: "image/png",
     size: 2,
     sha256: "b",
   });
   await recordUploadedObject(db, {
     storeId: "str_other",
-    r2Key: "stores/b/other.png",
+    r2Key: keyFor("other.png", "str_other"),
     contentType: "image/png",
     size: 3,
     sha256: "c",
@@ -78,7 +105,35 @@ test("lists only the selected store's uploads, newest first", async () => {
 
   const rows = await listUploadObjectsForStore(db, storeId, 10);
   expect(rows.map((entry: any) => entry.r2Key)).toEqual([
-    "stores/a/second.png",
-    "stores/a/first.png",
+    keyFor("second.png"),
+    keyFor("first.png"),
   ]);
+});
+
+test("POST /api/uploads registers the prefixed key and public URL", async () => {
+  const res = await app.request("http://localhost/api/uploads", {
+    method: "POST",
+    headers: {
+      cookie,
+      "x-store-id": storeId,
+      "content-type": "image/png",
+    },
+    body: pngBytes(),
+  });
+  expect(res.status).toBe(201);
+  const body = (await res.json()) as {
+    upload: { key: string; url: string };
+  };
+  expect(body.upload.key.startsWith(keyFor(""))).toBe(true);
+  expect(body.upload.url).toBe(
+    `/api/uploads/${storeId}/${body.upload.key.split("/").pop()}`
+  );
+
+  const rows = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.storeId, storeId));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.r2Key).toBe(body.upload.key);
+  expect(rows[0]?.url).toBe(body.upload.url);
 });

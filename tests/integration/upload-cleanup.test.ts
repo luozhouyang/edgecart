@@ -5,6 +5,7 @@ import app from "../../apps/edgecart/src/server/app.ts";
 import {
   cleanupOrphanUploads,
   recordUploadedObject,
+  UPLOAD_CLEANUP_BATCH,
 } from "../../packages/commerce-observability/src/index.ts";
 import {
   productImage,
@@ -30,38 +31,48 @@ beforeEach(async () => {
   await addStoreMember(storeId, EMAIL);
 });
 
-async function recordOld(key: string) {
+function keyFor(file: string): string {
+  return `stores/${storeId}/${file}`;
+}
+
+async function recordUpload(
+  file: string,
+  createdAt?: Date
+): Promise<any> {
   const row = await recordUploadedObject(db, {
     storeId,
-    r2Key: key,
+    r2Key: keyFor(file),
     contentType: "image/png",
     size: 1,
-    sha256: key,
+    sha256: file,
   });
-  await db
-    .update(uploadObject)
-    .set({ createdAt: new Date(Date.now() - 25 * 3600_000) })
-    .where(eq(uploadObject.id, row.id));
+  if (createdAt) {
+    await db
+      .update(uploadObject)
+      .set({ createdAt })
+      .where(eq(uploadObject.id, row.id));
+  }
   return row;
+}
+
+async function recordOld(file: string): Promise<any> {
+  return recordUpload(file, new Date(Date.now() - 25 * 3600_000));
+}
+
+function fakeBucket(remove: () => Promise<void> = async () => undefined) {
+  return {
+    delete: vi.fn(remove),
+  } as unknown as R2Bucket;
 }
 
 test("deletes unreferenced objects older than 24h and keeps fresh ones", async () => {
   const old = await recordOld("a.png");
-  const fresh = await recordUploadedObject(db, {
-    storeId,
-    r2Key: "b.png",
-    contentType: "image/png",
-    size: 1,
-    sha256: "b",
-  });
+  const fresh = await recordUpload("b.png");
 
-  const bucket = {
-    delete: vi.fn(async () => undefined),
-  } as unknown as R2Bucket;
-
+  const bucket = fakeBucket();
   const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
   expect(result).toEqual({ scanned: 1, deleted: 1, kept: 0 });
-  expect(bucket.delete).toHaveBeenCalledWith("a.png");
+  expect(bucket.delete).toHaveBeenCalledWith(keyFor("a.png"));
 
   const oldRow = await db
     .select()
@@ -76,22 +87,18 @@ test("deletes unreferenced objects older than 24h and keeps fresh ones", async (
   expect(freshRow[0]?.deletedAt).toBeNull();
 });
 
-test("keeps old objects that a product image still references", async () => {
-  const key = "stores/str_test/referenced.png";
-  const row = await recordOld(key);
+test("excludes old objects that a product image still references", async () => {
+  const row = await recordOld("referenced.png");
   await db.insert(productImage).values({
     id: "img_upload_cleanup",
     storeId,
     productId,
-    url: `/api/uploads/${storeId}/referenced.png`,
+    url: row.url,
   });
 
-  const bucket = {
-    delete: vi.fn(async () => undefined),
-  } as unknown as R2Bucket;
-
+  const bucket = fakeBucket();
   const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
-  expect(result).toEqual({ scanned: 1, deleted: 0, kept: 1 });
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
   expect(bucket.delete).not.toHaveBeenCalled();
 
   const kept = await db
@@ -101,6 +108,79 @@ test("keeps old objects that a product image still references", async () => {
   expect(kept[0]?.deletedAt).toBeNull();
 });
 
+test("51 old referenced uploads do not starve a newer orphan", async () => {
+  // Referenced rows are older than the orphan, so an unfiltered 50-row
+  // candidate query would select only references every tick.
+  const referencedBase = Date.now() - 30 * 3600_000;
+  for (let index = 0; index < 51; index += 1) {
+    const row = await recordUpload(
+      `referenced-${index}.png`,
+      new Date(referencedBase + index)
+    );
+    await db.insert(productImage).values({
+      id: `img_starve_${index}`,
+      storeId,
+      productId,
+      url: row.url,
+    });
+  }
+  const orphan = await recordOld("orphan.png");
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 1, deleted: 1, kept: 0 });
+  expect(bucket.delete).toHaveBeenCalledWith(orphan.r2Key);
+
+  const orphanRow = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, orphan.id));
+  expect(orphanRow[0]?.deletedAt).toBeInstanceOf(Date);
+});
+
+test("caps each run at UPLOAD_CLEANUP_BATCH and drains the rest next run", async () => {
+  for (let index = 0; index < UPLOAD_CLEANUP_BATCH + 10; index += 1) {
+    await recordOld(`cap-${index}.png`);
+  }
+
+  const bucket = fakeBucket();
+  const first = await cleanupOrphanUploads(db, bucket, new Date());
+  expect(first).toEqual({
+    scanned: UPLOAD_CLEANUP_BATCH,
+    deleted: UPLOAD_CLEANUP_BATCH,
+    kept: 0,
+  });
+  expect(bucket.delete).toHaveBeenCalledTimes(UPLOAD_CLEANUP_BATCH);
+
+  const second = await cleanupOrphanUploads(db, bucket, new Date());
+  expect(second).toEqual({ scanned: 10, deleted: 10, kept: 0 });
+});
+
+test("an R2 delete failure leaves the row undeleted for the next run", async () => {
+  const row = await recordOld("fails.png");
+  const errorSpy = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+
+  try {
+    const bucket = fakeBucket(async () => {
+      throw new Error("R2 unavailable");
+    });
+    const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+    expect(result).toEqual({ scanned: 1, deleted: 0, kept: 1 });
+
+    const failed = await db
+      .select()
+      .from(uploadObject)
+      .where(eq(uploadObject.id, row.id));
+    expect(failed[0]?.deletedAt).toBeNull();
+    expect(errorSpy).toHaveBeenCalled();
+    expect(String(errorSpy.mock.calls[0]?.[0])).toContain(row.r2Key);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
 test("already deleted objects are not scanned again", async () => {
   const row = await recordOld("done.png");
   await db
@@ -108,23 +188,14 @@ test("already deleted objects are not scanned again", async () => {
     .set({ deletedAt: new Date() })
     .where(eq(uploadObject.id, row.id));
 
-  const bucket = {
-    delete: vi.fn(async () => undefined),
-  } as unknown as R2Bucket;
-
+  const bucket = fakeBucket();
   const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
   expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
 });
 
 test("POST /api/uploads/cleanup runs the same cleanup for the store", async () => {
   const old = await recordOld("http-old.png");
-  const fresh = await recordUploadedObject(db, {
-    storeId,
-    r2Key: "http-fresh.png",
-    contentType: "image/png",
-    size: 1,
-    sha256: "fresh",
-  });
+  const fresh = await recordUpload("http-fresh.png");
 
   const res = await app.request("http://localhost/api/uploads/cleanup", {
     method: "POST",
@@ -141,8 +212,6 @@ test("POST /api/uploads/cleanup runs the same cleanup for the store", async () =
     .from(uploadObject)
     .where(eq(uploadObject.storeId, storeId));
   const byKey = new Map(rows.map((entry: any) => [entry.r2Key, entry]));
-  expect((byKey.get("http-old.png") as any)?.deletedAt).toBeInstanceOf(Date);
-  expect((byKey.get("http-fresh.png") as any)?.deletedAt).toBeNull();
-  expect(old.id).toBeTruthy();
-  expect(fresh.id).toBeTruthy();
+  expect((byKey.get(old.r2Key) as any)?.deletedAt).toBeInstanceOf(Date);
+  expect((byKey.get(fresh.r2Key) as any)?.deletedAt).toBeNull();
 });

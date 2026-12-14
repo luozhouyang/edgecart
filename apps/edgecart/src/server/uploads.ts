@@ -7,6 +7,9 @@ import {
     CommerceError,
     listUploadObjectsForStore,
     recordUploadedObject,
+    UPLOAD_CLEANUP_BATCH,
+    UPLOAD_OBJECT_LIST_LIMIT,
+    uploadObjectUrl,
 } from "@edgecart/commerce";
 import { Hono } from "hono";
 
@@ -185,7 +188,7 @@ router.post(
             {
                 upload: {
                     key,
-                    url: `/api/uploads/${c.get("storeId")}/${file}`,
+                    url: uploadObjectUrl(storeId, key),
                     contentType: contentType,
                     size: buffer.byteLength,
                 },
@@ -203,7 +206,7 @@ router.get(
         const uploads = await listUploadObjectsForStore(
             c.get("db"),
             c.get("storeId")!,
-            100
+            UPLOAD_OBJECT_LIST_LIMIT
         );
         return c.json({ uploads, count: uploads.length });
     }
@@ -217,7 +220,8 @@ router.post(
         const cleanup = await cleanupOrphanUploads(
             c.get("db"),
             bucket(c.env),
-            new Date()
+            new Date(),
+            UPLOAD_CLEANUP_BATCH
         );
         return c.json({ cleanup });
     }

@@ -25,6 +25,8 @@ export const uploadObject = sqliteTable(
       .references(() => store.id, { onDelete: "cascade" }),
     r2Key: text("r2_key").notNull(),
     contentType: text("content_type").notNull(),
+    /** Public serving path; stored so cleanup can join on product_image.url. */
+    url: text("url").notNull().default(""),
     size: integer("size").notNull(),
     sha256: text("sha256").notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })

@@ -134,6 +134,33 @@ describe("admin edit services", () => {
     expect(renamed.metadata).toEqual({ tier: "silver", vip: true });
   });
 
+  test("clears metadata keys with an empty string and keeps untouched keys", async () => {
+    const customer = await createCustomerForStore(
+      db,
+      storeId,
+      createCustomerSchema.parse({
+        email: "metadata-clear@example.com",
+        metadata: { keep: "yes", remove: "now", blank: "" },
+      })
+    );
+
+    const cleared = await updateCustomerForStore(
+      db,
+      storeId,
+      customer.id,
+      updateCustomerSchema.parse({ metadata: { remove: "" } })
+    );
+    expect(cleared.metadata).toEqual({ keep: "yes", blank: "" });
+
+    const renamed = await updateCustomerForStore(
+      db,
+      storeId,
+      customer.id,
+      updateCustomerSchema.parse({ firstName: "Grace" })
+    );
+    expect(renamed.metadata).toEqual({ keep: "yes", blank: "" });
+  });
+
   test("sets and clears customer default addresses", async () => {
     const customer = await createCustomerForStore(
       db,

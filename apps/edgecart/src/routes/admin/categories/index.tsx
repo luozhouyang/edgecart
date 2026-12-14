@@ -1,3 +1,4 @@
+import { MetadataField } from "@/components/admin/metadata-field";
 import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
@@ -7,13 +8,16 @@ import type {
   Metadata,
   ProductCategoryDTO,
   ProductCollectionDTO,
-  UpdateCategoryRequest,
-  UpdateCollectionRequest,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { FolderTree, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
+import {
+  buildCategoryUpdatePayload,
+  buildCollectionUpdatePayload,
+  parseMetadataJson,
+} from "../-editor-payloads";
 
 export const Route = createFileRoute("/admin/categories/")({
   head: () => ({ meta: [{ title: "Catalog — EdgeCart" }] }),
@@ -28,23 +32,6 @@ interface CategoryListResponse {
 interface CollectionListResponse {
   collections: ProductCollectionDTO[];
   count: number;
-}
-
-function parseMetadataJson(value: string): Metadata {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch (cause) {
-    throw new Error(
-      `Metadata must be valid JSON: ${
-        cause instanceof Error ? cause.message : "parse failed"
-      }`
-    );
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Metadata must be a JSON object.");
-  }
-  return parsed as Metadata;
 }
 
 function CategoriesPage() {
@@ -390,21 +377,24 @@ function CategoryEditDialog({
       return;
     }
 
-    setError(null);
-    setSaving(true);
-    const payload: UpdateCategoryRequest = {
-      name: form.name.trim(),
-      ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
-      description: form.description.trim() || null,
-      parentCategoryId: form.parentCategoryId || null,
-      rank: Number(form.rank) || 0,
+    const payload = buildCategoryUpdatePayload(category, {
+      name: form.name,
+      handle: form.handle,
+      description: form.description,
+      parentCategoryId: form.parentCategoryId,
+      rank: form.rank,
       isActive: form.isActive,
       isInternal: form.isInternal,
       metadata,
-    };
+    });
+
+    setError(null);
+    setSaving(true);
 
     try {
-      await request(`/categories/${category.id}`, { body: payload });
+      if (Object.keys(payload).length > 0) {
+        await request(`/categories/${category.id}`, { body: payload });
+      }
       await onSaved();
       onClose();
     } catch (cause) {
@@ -495,22 +485,11 @@ function CategoryEditDialog({
               className="h-8 rounded-md border bg-transparent px-2"
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Metadata (JSON)</span>
-            <textarea
-              value={form.metadata}
-              onChange={(event) =>
-                updateField("metadata", event.target.value)
-              }
-              rows={6}
-              spellCheck={false}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
-            />
-            <span className="text-xs text-muted-foreground">
-              JSON object. Values merge with existing metadata; an empty string
-              removes a key.
-            </span>
-          </label>
+          <MetadataField
+            value={form.metadata}
+            onChange={(value) => updateField("metadata", value)}
+            disabled={saving}
+          />
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -619,17 +598,20 @@ function CollectionEditDialog({
       return;
     }
 
+    const payload = buildCollectionUpdatePayload(collection, {
+      title: form.title,
+      handle: form.handle,
+      externalId: form.externalId,
+      metadata,
+    });
+
     setError(null);
     setSaving(true);
-    const payload: UpdateCollectionRequest = {
-      title: form.title.trim(),
-      ...(form.handle.trim() ? { handle: form.handle.trim() } : {}),
-      externalId: form.externalId.trim() || null,
-      metadata,
-    };
 
     try {
-      await request(`/collections/${collection.id}`, { body: payload });
+      if (Object.keys(payload).length > 0) {
+        await request(`/collections/${collection.id}`, { body: payload });
+      }
       await onSaved();
       onClose();
     } catch (cause) {
@@ -692,22 +674,11 @@ function CollectionEditDialog({
               className="h-8 rounded-md border bg-transparent px-2"
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Metadata (JSON)</span>
-            <textarea
-              value={form.metadata}
-              onChange={(event) =>
-                updateField("metadata", event.target.value)
-              }
-              rows={6}
-              spellCheck={false}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
-            />
-            <span className="text-xs text-muted-foreground">
-              JSON object. Values merge with existing metadata; an empty string
-              removes a key.
-            </span>
-          </label>
+          <MetadataField
+            value={form.metadata}
+            onChange={(value) => updateField("metadata", value)}
+            disabled={saving}
+          />
 
           {error ? (
             <p role="alert" className="text-sm text-destructive">

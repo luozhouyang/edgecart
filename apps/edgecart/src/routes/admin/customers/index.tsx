@@ -1,3 +1,4 @@
+import { MetadataField } from "@/components/admin/metadata-field";
 import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -9,12 +10,15 @@ import type {
   CustomerDTO,
   CustomerGroupDTO,
   Metadata,
-  UpdateCustomerRequest,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
+import {
+  buildCustomerSavePlan,
+  parseMetadataJson,
+} from "../-editor-payloads";
 
 export const Route = createFileRoute("/admin/customers/")({
   head: () => ({ meta: [{ title: "Customers — EdgeCart" }] }),
@@ -30,29 +34,19 @@ interface GroupListResponse {
   customerGroups: CustomerGroupDTO[];
 }
 
-function parseMetadataJson(value: string): Metadata {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch (cause) {
-    throw new Error(
-      `Metadata must be valid JSON: ${
-        cause instanceof Error ? cause.message : "parse failed"
-      }`
-    );
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Metadata must be a JSON object.");
-  }
-  return parsed as Metadata;
-}
-
 function addressLabel(address: CustomerAddressDTO, index: number): string {
-  return (
-    [address.addressName, address.address1, address.city]
-      .filter(Boolean)
-      .join(" · ") || `Address ${index + 1}`
-  );
+  const name = address.addressName ?? `Address ${index + 1}`;
+  const location = [
+    address.address1,
+    address.city,
+    address.province,
+    address.postalCode,
+    address.countryCode?.toUpperCase(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return location ? `${name} — ${location}` : name;
 }
 
 function CustomersPage() {
@@ -410,70 +404,42 @@ function CustomerEditDialog({
       return;
     }
 
+    const plan = buildCustomerSavePlan(
+      customer,
+      {
+        email: form.email,
+        firstName: form.firstName,
+        lastName: form.lastName,
+        companyName: form.companyName,
+        phone: form.phone,
+        metadata,
+      },
+      { shippingId: defaultShippingId, billingId: defaultBillingId }
+    );
+
     setError(null);
     setSaving(true);
-    const payload: UpdateCustomerRequest = {
-      email: form.email.trim(),
-      firstName: form.firstName.trim(),
-      lastName: form.lastName.trim(),
-      companyName: form.companyName.trim(),
-      phone: form.phone.trim(),
-      metadata,
-    };
 
     try {
-      await request(`/customers/${customer.id}`, { body: payload });
-
-      const originalShippingId =
-        customer.addresses.find((address) => address.isDefaultShipping)?.id ??
-        "";
-      const originalBillingId =
-        customer.addresses.find((address) => address.isDefaultBilling)?.id ??
-        "";
-      const addressUpdates = new Map<
-        string,
-        { isDefaultShipping?: boolean; isDefaultBilling?: boolean }
-      >();
-
-      if (defaultShippingId !== originalShippingId) {
-        if (originalShippingId) {
-          addressUpdates.set(originalShippingId, {
-            ...addressUpdates.get(originalShippingId),
-            isDefaultShipping: false,
-          });
-        }
-        if (defaultShippingId) {
-          addressUpdates.set(defaultShippingId, {
-            ...addressUpdates.get(defaultShippingId),
-            isDefaultShipping: true,
-          });
-        }
+      if (Object.keys(plan.customer).length > 0) {
+        await request(`/customers/${customer.id}`, { body: plan.customer });
       }
 
-      if (defaultBillingId !== originalBillingId) {
-        if (originalBillingId) {
-          addressUpdates.set(originalBillingId, {
-            ...addressUpdates.get(originalBillingId),
-            isDefaultBilling: false,
-          });
-        }
-        if (defaultBillingId) {
-          addressUpdates.set(defaultBillingId, {
-            ...addressUpdates.get(defaultBillingId),
-            isDefaultBilling: true,
-          });
-        }
-      }
-
-      for (const [addressId, body] of addressUpdates) {
-        await request(`/customers/${customer.id}/addresses/${addressId}`, {
-          body,
-        });
+      for (const update of plan.addresses) {
+        await request(
+          `/customers/${customer.id}/addresses/${update.addressId}`,
+          { body: update.body }
+        );
       }
 
       await onSaved();
       onClose();
     } catch (cause) {
+      try {
+        await onSaved();
+      } catch {
+        // Keep the original save error when revalidation also fails.
+      }
       setError(adminErrorMessage(cause));
     } finally {
       setSaving(false);
@@ -498,7 +464,8 @@ function CustomerEditDialog({
             Edit customer
           </h2>
           <p className="text-sm text-muted-foreground">
-            Update the buyer record. Empty fields are cleared.
+            Update the buyer record. Only changed fields are saved; empty
+            fields are cleared.
           </p>
         </div>
 
@@ -553,32 +520,29 @@ function CustomerEditDialog({
               maxLength={32}
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Metadata (JSON)</span>
-            <textarea
-              value={form.metadata}
-              onChange={(event) =>
-                updateField("metadata", event.target.value)
-              }
-              rows={6}
-              spellCheck={false}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
-            />
-            <span className="text-xs text-muted-foreground">
-              JSON object. Values merge with existing metadata; an empty string
-              removes a key.
-            </span>
-          </label>
+          <MetadataField
+            value={form.metadata}
+            onChange={(value) => updateField("metadata", value)}
+            disabled={saving}
+          />
 
-          <div className="space-y-3 rounded-md border p-3">
-            <p className="text-sm font-medium">Default addresses</p>
-            {customer.addresses.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No saved addresses. Create addresses through the customer API
-                or the storefront account.
-              </p>
-            ) : (
-              <>
+          <fieldset
+            className="space-y-3 rounded-md border p-3"
+            aria-describedby={`${titleId}-address-help`}
+          >
+            <legend className="px-1 text-sm font-medium">
+              Default addresses
+            </legend>
+            <p
+              id={`${titleId}-address-help`}
+              className="text-xs text-muted-foreground"
+            >
+              {customer.addresses.length === 0
+                ? "No saved addresses. Create addresses through the customer API or the storefront account."
+                : "Switching a default clears the previously selected address. New orders use these defaults."}
+            </p>
+            {customer.addresses.length > 0 ? (
+              <div className="space-y-3">
                 <label className="flex flex-col gap-1 text-sm">
                   <span className="text-muted-foreground">
                     Default shipping address
@@ -617,9 +581,9 @@ function CustomerEditDialog({
                     ))}
                   </select>
                 </label>
-              </>
-            )}
-          </div>
+              </div>
+            ) : null}
+          </fieldset>
 
           <p className="text-sm">
             <span className="text-muted-foreground">

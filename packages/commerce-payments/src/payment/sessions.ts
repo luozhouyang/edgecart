@@ -53,6 +53,17 @@ export async function createPaymentCollectionForStore(
     currencyCode = existingOrder.currencyCode;
   } else {
     const cart = await getCartForStore(db, storeId, cartId!);
+
+    // Draft-order and order-edit carts are admin-only. A storefront caller
+    // must not be able to mint or authorize a payment session against them,
+    // so answer with the same not_found as a missing cart.
+    if (
+      cart.metadata.draftOrder === true ||
+      cart.metadata.orderEdit === true
+    ) {
+      throw new CommerceError("not_found", "Cart not found");
+    }
+
     amount = cart.total;
     currencyCode = cart.currencyCode;
 

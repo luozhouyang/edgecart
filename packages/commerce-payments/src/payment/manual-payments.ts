@@ -56,6 +56,29 @@ function toManualPaymentResult(
 }
 
 /**
+ * Derives stable ids from the replay key. Two concurrent requests that pass
+ * the read-side lookup still collide on the payment primary key inside the
+ * batch, so at most one of them can commit the row.
+ */
+async function deterministicManualIds(
+  collectionId: string,
+  idempotencyKey: string
+): Promise<{ paymentId: string; captureId: string }> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${collectionId}\u0000${idempotencyKey}`)
+  );
+  const hex = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+
+  return {
+    paymentId: `${ID_PREFIX.payment}_m${hex.slice(0, 24)}`,
+    captureId: `${ID_PREFIX.capture}_m${hex.slice(24, 48)}`,
+  };
+}
+
+/**
  * Finds the collection that belongs to an order. Checkout links the cart's
  * collection by cart id, so the cart lookup is required for orders whose
  * collection was created before the order existed.
@@ -125,7 +148,7 @@ async function findManualCaptureByKey(
 
 /**
  * Records money collected outside the platform (cash, bank transfer, ...) as
- * a fully captured manual payment. The order's collection is grown to cover
+ * a fully captured manual payment. The order's collection is aligned with
  * the order total first so a later edit cannot leave the paid amount short.
  *
  * Idempotent when `idempotencyKey` is supplied: a replay returns the first
@@ -138,7 +161,7 @@ export async function recordManualPaymentForStore(
   input: RecordManualPaymentInput
 ): Promise<ManualPaymentResult> {
   const amount = input.amount;
-  if (!Number.isInteger(amount) || amount <= 0) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new CommerceError(
       "invalid_data",
       "amount must be a positive integer"
@@ -160,20 +183,47 @@ export async function recordManualPaymentForStore(
 
   const orderDto = await getOrderById(db, storeId, orderId);
 
-  if (orderDto.total <= 0) {
-    throw new CommerceError(
-      "invalid_data",
-      "Order total must be greater than zero"
-    );
-  }
-
   let collectionRow = await findOrderCollectionRow(
     db,
     storeId,
     orderId,
     orderDto.cartId
   );
+
+  // A replay must win over later state checks: the retry is the same intent
+  // that already moved the money, even if the order changed since.
+  if (collectionRow && idempotencyKey) {
+    const replayed = await findManualCaptureByKey(
+      db,
+      storeId,
+      collectionRow.id,
+      idempotencyKey
+    );
+    if (replayed) {
+      return replayed;
+    }
+  }
+
+  if (orderDto.status === "canceled" || orderDto.status === "archived") {
+    throw new CommerceError("conflict", `Order is ${orderDto.status}`);
+  }
+
   if (!collectionRow) {
+    // Validate before creating a collection so a rejected request leaves no
+    // empty collection behind.
+    if (orderDto.total <= 0) {
+      throw new CommerceError(
+        "invalid_data",
+        "Order total must be greater than zero"
+      );
+    }
+    if (amount > orderDto.total) {
+      throw new CommerceError(
+        "invalid_data",
+        `amount must be between 1 and ${orderDto.total}`
+      );
+    }
+
     await createPaymentCollectionForStore(db, storeId, { orderId });
     collectionRow = await findOrderCollectionRow(
       db,
@@ -189,25 +239,10 @@ export async function recordManualPaymentForStore(
     }
   }
 
-  if (idempotencyKey) {
-    const replayed = await findManualCaptureByKey(
-      db,
-      storeId,
-      collectionRow.id,
-      idempotencyKey
-    );
-    if (replayed) {
-      return replayed;
-    }
-  }
-
-  if (
-    orderDto.status === "canceled" ||
-    orderDto.status === "archived"
-  ) {
+  if (orderDto.total <= 0) {
     throw new CommerceError(
-      "conflict",
-      `Order is ${orderDto.status}`
+      "invalid_data",
+      "Order total must be greater than zero"
     );
   }
   if (
@@ -254,14 +289,45 @@ export async function recordManualPaymentForStore(
     collectionRow.authorizedAmount,
     collectionRow.capturedAmount
   );
-  const capturedTotal = collectionRow.capturedAmount + amount;
-  const completed = capturedTotal >= nextAmount;
   const now = new Date();
+  const { paymentId, captureId } = idempotencyKey
+    ? await deterministicManualIds(collectionRow.id, idempotencyKey)
+    : {
+        paymentId: newId(ID_PREFIX.payment),
+        captureId: newId(ID_PREFIX.capture),
+      };
 
-  const paymentId = newId(ID_PREFIX.payment);
-  const captureId = newId(ID_PREFIX.capture);
-
+  // All state derives from the live row inside the batch, never from the
+  // pre-read: two partial payments that together cover the total must end
+  // completed even though neither one did on its own.
+  const capturedAfterSql = sql`${paymentCollection.capturedAmount} + ${amount}`;
   const statements: BatchItem<"sqlite">[] = [
+    // Grow/align the amount before inserting the payment: the payment amount
+    // trigger checks the collection amount as it exists at insert time.
+    db
+      .update(paymentCollection)
+      .set({
+        orderId,
+        amount: nextAmount,
+        authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${amount}`,
+        capturedAmount: capturedAfterSql,
+        status: sql`CASE
+          WHEN ${capturedAfterSql} >= ${nextAmount}
+          THEN 'completed'
+          ELSE 'partially_captured'
+        END`,
+        completedAt: sql`CASE
+          WHEN ${capturedAfterSql} >= ${nextAmount}
+          THEN ${now.getTime()}
+          ELSE ${paymentCollection.completedAt}
+        END`,
+      })
+      .where(
+        and(
+          eq(paymentCollection.id, collectionRow.id),
+          eq(paymentCollection.storeId, storeId)
+        )
+      ),
     db.insert(payment).values({
       id: paymentId,
       storeId,
@@ -287,27 +353,13 @@ export async function recordManualPaymentForStore(
       metadata: { provider: MANUAL_PAYMENT_PROVIDER_ID, source: "manual" },
     }),
     db
-      .update(paymentCollection)
-      .set({
-        orderId,
-        amount: nextAmount,
-        authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${amount}`,
-        capturedAmount: sql`${paymentCollection.capturedAmount} + ${amount}`,
-        status: completed ? "completed" : "partially_captured",
-        completedAt: completed ? now : collectionRow.completedAt,
-      })
-      .where(
-        and(
-          eq(paymentCollection.id, collectionRow.id),
-          eq(paymentCollection.storeId, storeId)
-        )
-      ),
-    db
       .update(order)
       .set({
         status: sql`CASE
           WHEN ${order.status} IN ('canceled', 'archived') THEN ${order.status}
-          WHEN ${completed ? 1 : 0} = 1 THEN 'completed'
+          WHEN (SELECT ${paymentCollection.capturedAmount} >= ${paymentCollection.amount}
+                FROM ${paymentCollection} WHERE ${paymentCollection.id} = ${collectionRow.id})
+          THEN 'completed'
           ELSE ${order.status}
         END`,
         paymentStatus: orderPaymentStatusSql(collectionRow.id),
@@ -323,14 +375,35 @@ export async function recordManualPaymentForStore(
         payment_collection_id: collectionRow.id,
         order_id: orderId,
         amount,
-        fully_captured: completed,
+        // Informational projection from the pre-read; the persisted state
+        // above is derived from live rows.
+        fully_captured:
+          collectionRow.capturedAmount + amount >= nextAmount,
       },
     }),
   ];
 
-  const [firstStatement, ...restStatements] = statements;
-  if (firstStatement) {
-    await db.batch([firstStatement, ...restStatements]);
+  try {
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
+  } catch (error) {
+    // A concurrent request with the same key can lose on the deterministic
+    // payment id (or the payment/collection amount triggers that run before
+    // the unique check). If its capture is now visible, replay it.
+    if (idempotencyKey) {
+      const replayed = await findManualCaptureByKey(
+        db,
+        storeId,
+        collectionRow.id,
+        idempotencyKey
+      );
+      if (replayed) {
+        return replayed;
+      }
+    }
+    throw error;
   }
 
   const [paymentRow] = await db
@@ -362,6 +435,10 @@ export async function recordManualPaymentForStore(
  * Call this after the confirm batch has written the new order lines, because
  * the order total is re-read from the database. Returns `null` when the order
  * has a non-positive total and no collection yet.
+ *
+ * Task 8 must call this from the HTTP layer (`server/order-edits.ts`):
+ * commerce-orders cannot import commerce-payments without creating a package
+ * cycle.
  */
 export async function growPaymentCollectionToOrderTotalForStore(
   db: CommerceDatabase,
@@ -414,13 +491,13 @@ export async function growPaymentCollectionToOrderTotalForStore(
   if (shouldGrow) {
     collectionPatch.amount = nextAmount;
     // A paid collection that grew past its capture becomes partially
-    // captured again; an unpaid one follows its authorization counters.
+    // captured again; a never-paid collection keeps the schema default.
     collectionPatch.status = sql`CASE
       WHEN ${paymentCollection.capturedAmount} >= ${nextAmount} THEN 'completed'
       WHEN ${paymentCollection.capturedAmount} > 0 THEN 'partially_captured'
       WHEN ${paymentCollection.authorizedAmount} >= ${nextAmount} THEN 'authorized'
       WHEN ${paymentCollection.authorizedAmount} > 0 THEN 'partially_authorized'
-      ELSE 'awaiting'
+      ELSE 'not_paid'
     END`;
   }
 

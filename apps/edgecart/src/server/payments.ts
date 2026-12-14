@@ -246,7 +246,10 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
-        const body = await readJsonWithSchema(c, manualPaymentSchema);
+        const body = await readJsonWithIdempotencyWithSchema(
+            c,
+            manualPaymentSchema
+        );
         const result = await recordManualPaymentForStore(
             c.get("db"),
             c.get("storeId")!,

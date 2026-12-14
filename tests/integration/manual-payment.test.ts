@@ -7,6 +7,7 @@ import app from "../../apps/edgecart/src/server/app.ts";
 import {
   capture,
   cart,
+  createPaymentCollectionForStore,
   getOrderById,
   growPaymentCollectionToOrderTotalForStore,
   order,
@@ -223,13 +224,191 @@ describe("recordManualPaymentForStore", () => {
       recordManualPaymentForStore(db, storeId, orderId, { amount: 5_001 })
     ).rejects.toMatchObject({ type: "invalid_data" });
 
+    // Rejected requests must not leave an empty collection behind.
+    const collections = await db.select().from(paymentCollection);
+    expect(collections).toHaveLength(0);
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(0);
+  });
+
+  test("rejects a collection with an outstanding authorization", async () => {
+    const { db, storeId, orderId, cartId } = await seedManualOrder();
+    await db.insert(paymentCollection).values({
+      id: "paycol_authorized",
+      storeId,
+      cartId,
+      orderId,
+      currencyCode: "usd",
+      amount: 5_000,
+      authorizedAmount: 2_000,
+      capturedAmount: 0,
+      status: "partially_authorized",
+    } as never);
+
+    await expect(
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 1_000 })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.id, "paycol_authorized"));
+    expect(collectionRow.authorizedAmount).toBe(2_000);
+    expect(collectionRow.capturedAmount).toBe(0);
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(0);
+  });
+
+  test("rejects canceled and archived orders before creating a collection", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    for (const status of ["canceled", "archived"] as const) {
+      await db.update(order).set({ status }).where(eq(order.id, orderId));
+      await expect(
+        recordManualPaymentForStore(db, storeId, orderId, { amount: 1_000 })
+      ).rejects.toMatchObject({ type: "conflict" });
+    }
+
+    const collections = await db.select().from(paymentCollection);
+    expect(collections).toHaveLength(0);
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(0);
+  });
+
+  test("rejects a second payment on a completed collection", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    await recordManualPaymentForStore(db, storeId, orderId, { amount: 5_000 });
+
+    await expect(
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 1 })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(1);
+  });
+
+  test("concurrent same-key requests create one payment", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    const results = await Promise.allSettled([
+      recordManualPaymentForStore(db, storeId, orderId, {
+        amount: 5_000,
+        idempotencyKey: "race-key",
+      }),
+      recordManualPaymentForStore(db, storeId, orderId, {
+        amount: 5_000,
+        idempotencyKey: "race-key",
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    expect(fulfilled).toHaveLength(2);
+    const paymentIds = new Set(
+      fulfilled.map((result) =>
+        result.status === "fulfilled" ? result.value.payment.id : ""
+      )
+    );
+    expect(paymentIds.size).toBe(1);
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(1);
+    const captures = await db.select().from(capture);
+    expect(captures).toHaveLength(1);
+
     const [collectionRow] = await db
       .select()
       .from(paymentCollection)
       .where(eq(paymentCollection.orderId, orderId));
-    expect(collectionRow?.capturedAmount ?? 0).toBe(0);
-    const payments = await db.select().from(payment);
-    expect(payments).toHaveLength(0);
+    expect(collectionRow.capturedAmount).toBe(5_000);
+    expect(collectionRow.status).toBe("completed");
+  });
+
+  test("concurrent partial payments complete a collection exactly covered", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    await Promise.all([
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 2_000 }),
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 3_000 }),
+    ]);
+
+    const [collectionRow] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, orderId));
+    expect(collectionRow.authorizedAmount).toBe(5_000);
+    expect(collectionRow.capturedAmount).toBe(5_000);
+    expect(collectionRow.status).toBe("completed");
+    expect(collectionRow.completedAt).not.toBeNull();
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.paymentStatus).toBe("captured");
+    expect(orderRow.status).toBe("completed");
+  });
+
+  test("creates a collection without a session when the order has none", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    const grown = await growPaymentCollectionToOrderTotalForStore(
+      db,
+      storeId,
+      orderId
+    );
+    expect(grown?.amount).toBe(5_000);
+    expect(grown?.status).toBe("not_paid");
+
+    const sessions = await db
+      .select()
+      .from(paymentSession)
+      .where(eq(paymentSession.paymentCollectionId, grown!.id));
+    expect(sessions).toHaveLength(0);
+  });
+
+  test("growing an already covering collection is a no-op", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    const first = await growPaymentCollectionToOrderTotalForStore(
+      db,
+      storeId,
+      orderId
+    );
+    const second = await growPaymentCollectionToOrderTotalForStore(
+      db,
+      storeId,
+      orderId
+    );
+
+    expect(second?.id).toBe(first?.id);
+    expect(second?.amount).toBe(5_000);
+    const collections = await db.select().from(paymentCollection);
+    expect(collections).toHaveLength(1);
+    const sessions = await db.select().from(paymentSession);
+    expect(sessions).toHaveLength(0);
+  });
+
+  test("refuses a payment collection for a hidden draft or edit cart", async () => {
+    const { db, storeId } = await seedManualOrder();
+
+    const hidden = [
+      ["cart_hidden_draft", { draftOrder: true }],
+      ["cart_hidden_edit", { orderEdit: true }],
+    ] as const;
+    for (const [id, metadata] of hidden) {
+      await db.insert(cart).values({
+        id,
+        storeId,
+        currencyCode: "usd",
+        metadata,
+      } as never);
+      await expect(
+        createPaymentCollectionForStore(db, storeId, { cartId: id })
+      ).rejects.toMatchObject({ type: "not_found" });
+    }
+
+    const collections = await db.select().from(paymentCollection);
+    expect(collections).toHaveLength(0);
   });
 
   test("grows the collection to the edited order total", async () => {
@@ -401,5 +580,88 @@ describe("POST /orders/:id/payments/manual", () => {
       env
     );
     expect(res.status).toBe(400);
+  });
+
+  test("replays the same Idempotency-Key header without a second payment", async () => {
+    const send = () =>
+      app.request(
+        `http://localhost/api/orders/${orderId}/payments/manual`,
+        {
+          method: "POST",
+          headers: {
+            cookie,
+            "x-store-id": storeId,
+            "Content-Type": "application/json",
+            "Idempotency-Key": "header-once",
+          },
+          body: JSON.stringify({ amount: 5_000 }),
+        },
+        env
+      );
+
+    const first = await send();
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as {
+      payment: { id: string; paymentCollectionId: string };
+    };
+
+    const second = await send();
+    expect(second.status).toBe(201);
+    const secondBody = (await second.json()) as { payment: { id: string } };
+    expect(secondBody.payment.id).toBe(firstBody.payment.id);
+
+    const db = testDb();
+    const payments = await db
+      .select()
+      .from(payment)
+      .where(eq(payment.paymentCollectionId, firstBody.payment.paymentCollectionId));
+    expect(payments).toHaveLength(1);
+    const captures = await db
+      .select()
+      .from(capture)
+      .where(eq(capture.paymentId, firstBody.payment.id));
+    expect(captures).toHaveLength(1);
+  });
+
+  test("hides orders from other stores", async () => {
+    const db = testDb();
+    await db.insert(store).values({
+      id: "str_other_http",
+      name: "Other store",
+      handle: "other-http-store",
+    } as never);
+    await db.insert(cart).values({
+      id: "cart_other_http",
+      storeId: "str_other_http",
+      currencyCode: "usd",
+    } as never);
+    await db.insert(order).values({
+      id: "ord_other_http",
+      storeId: "str_other_http",
+      cartId: "cart_other_http",
+      displayId: 1,
+      currencyCode: "usd",
+    } as never);
+
+    const res = await app.request(
+      "http://localhost/api/orders/ord_other_http/payments/manual",
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          "x-store-id": storeId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ amount: 100 }),
+      },
+      env
+    );
+    expect(res.status).toBe(404);
+
+    const otherPayments = await db
+      .select()
+      .from(payment)
+      .where(eq(payment.storeId, "str_other_http"));
+    expect(otherPayments).toHaveLength(0);
   });
 });

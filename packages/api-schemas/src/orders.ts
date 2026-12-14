@@ -245,6 +245,33 @@ export const receiveExchangeSchema = receiveBodySchema;
 
 export const refundExchangeSchema = refundBodySchema;
 
+// --- draft orders ----------------------------------------------------------
+
+/**
+ * Body of `POST /orders/drafts`. Drafts share the cart input shape, but the
+ * hidden cart metadata is owned by the service, never by the caller.
+ */
+export const createDraftOrderSchema = z.object({
+  regionId: optionalIdSchema,
+  customerId: optionalIdSchema,
+  salesChannelId: optionalIdSchema,
+  currencyCode: optionalString(3),
+  locale: optionalString(35),
+  email: optionalString(320),
+});
+
+/** Body of `POST /orders/drafts/:id/items`. */
+export const createDraftOrderItemSchema = z.object({
+  variantId: idSchema,
+  quantity: z.number().int().min(1).max(10_000).default(1),
+  metadata: optionalMetadataSchema,
+});
+
+/** Body of `POST /orders/drafts/:id/items/:lineId`. */
+export const updateDraftOrderItemSchema = z.object({
+  quantity: z.number().int().min(1).max(10_000),
+});
+
 export type CreateFulfillmentInput = z.output<
   typeof createFulfillmentSchema
 >;
@@ -274,3 +301,10 @@ export type RefundClaimInput = z.output<typeof refundClaimSchema>;
 export type CreateExchangeInput = z.output<typeof createExchangeSchema>;
 export type ReceiveExchangeInput = z.output<typeof receiveExchangeSchema>;
 export type RefundExchangeInput = z.output<typeof refundExchangeSchema>;
+export type CreateDraftOrderInput = z.output<typeof createDraftOrderSchema>;
+export type CreateDraftOrderItemInput = z.output<
+  typeof createDraftOrderItemSchema
+>;
+export type UpdateDraftOrderItemInput = z.output<
+  typeof updateDraftOrderItemSchema
+>;

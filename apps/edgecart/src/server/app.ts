@@ -30,6 +30,7 @@ import { router as marketplaceRouter } from "./marketplace";
 import { router as merchantRulesRouter } from "./merchant-rules";
 import { router as observabilityRouter } from "./observability";
 import { router as orderChangeRouter } from "./order-changes";
+import { router as orderDraftRouter } from "./order-drafts";
 import { router as orderRouter } from "./orders";
 import { router as paymentRouter } from "./payments";
 import { router as pluginRegistryRouter } from "./plugin-registry";
@@ -147,6 +148,9 @@ app.route("/", dashboardRouter);
 app.route("/", salesChannelRouter);
 app.route("/", apiKeyRouter);
 app.route("/", cartRouter);
+// Registered before the orders router: `/orders/drafts` must not fall through
+// to the `/orders/:id` read.
+app.route("/", orderDraftRouter);
 app.route("/", orderRouter);
 app.route("/", orderChangeRouter);
 app.route("/", observabilityRouter);

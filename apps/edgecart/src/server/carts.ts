@@ -54,6 +54,29 @@ async function cartResponse(
     return c.json(entityResponse("cart", adjusted), status);
 }
 
+/**
+ * Loads a cart for a storefront route. Draft-order and order-edit carts are
+ * admin-only; they answer with the same not_found as a missing cart so a
+ * storefront caller cannot discover (or mutate) them by id.
+ */
+async function getPublicCart(
+    c: Context<HonoRuntimeContext>,
+    cartId: string
+): Promise<CartDTO> {
+    const cart = await getCartForStore(
+        c.get("db"),
+        c.get("storeId")!,
+        cartId
+    );
+    if (
+        cart.metadata.draftOrder === true ||
+        cart.metadata.orderEdit === true
+    ) {
+        throw new CommerceError("not_found", "Cart not found");
+    }
+    return cart;
+}
+
 router.use("/store/carts/*", requirePublishableKey);
 router.use("/store/carts", requirePublishableKey);
 router.use("/store/orders/*", requirePublishableKey);
@@ -74,15 +97,12 @@ router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
 });
 
 router.get("/store/carts/:id", async (c) => {
-    const cart = await getCartForStore(
-        c.get("db"),
-        c.get("storeId")!,
-        c.req.param("id")
-    );
+    const cart = await getPublicCart(c, c.req.param("id"));
     return cartResponse(c, cart);
 });
 
 router.post("/store/carts/:id", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const body = await readJsonWithSchema(c, updateCartSchema);
     const cart = await updateCartForStore(
         c.get("db"),
@@ -94,6 +114,7 @@ router.post("/store/carts/:id", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const body = await readJsonWithSchema(c, addLineItemSchema);
     const cart = await addLineItemToCart(
         c.get("db"),
@@ -106,6 +127,7 @@ router.post("/store/carts/:id/line-items", async (c) => {
 });
 
 router.post("/store/carts/:id/line-items/:lineId", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const body = await readJsonWithSchema(c, updateLineItemSchema);
     const cart = await updateCartLineItem(
         c.get("db"),
@@ -118,6 +140,7 @@ router.post("/store/carts/:id/line-items/:lineId", async (c) => {
 });
 
 router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const id = await deleteCartLineItem(
         c.get("db"),
         c.get("storeId")!,
@@ -128,6 +151,7 @@ router.delete("/store/carts/:id/line-items/:lineId", async (c) => {
 });
 
 router.post("/store/carts/:id/shipping-methods", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const body = await readJsonWithSchema(c, shippingMethodSchema);
     const cart = await addCartShippingMethod(
         c.get("db"),
@@ -141,6 +165,7 @@ router.post("/store/carts/:id/shipping-methods", async (c) => {
 router.delete(
     "/store/carts/:id/shipping-methods/:methodId",
     async (c) => {
+        await getPublicCart(c, c.req.param("id"));
         const id = await deleteCartShippingMethod(
             c.get("db"),
             c.get("storeId")!,
@@ -152,6 +177,7 @@ router.delete(
 );
 
 router.post("/store/carts/:id/promotions", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const body = await readJsonWithSchema(c, applyPromotionSchema);
     const cart = await applyCartPromotion(
         c.get("db"),
@@ -163,6 +189,7 @@ router.post("/store/carts/:id/promotions", async (c) => {
 });
 
 router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const cart = await removeCartPromotion(
         c.get("db"),
         c.get("storeId")!,
@@ -176,6 +203,7 @@ router.post(
     "/store/carts/:id/customer",
     resolveCustomer,
     async (c) => {
+        await getPublicCart(c, c.req.param("id"));
         const customerId = c.get("customerId");
         if (!customerId) {
             throw new CommerceError(
@@ -196,6 +224,7 @@ router.post(
 );
 
 router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
+    await getPublicCart(c, c.req.param("id"));
     const storeId = c.get("storeId")!;
     const actor = (() => {
         const customerId = c.get("customerId");

@@ -22,6 +22,7 @@ import {
 import {
   BadgePercent,
   FolderTree,
+  Gift,
   HardDrive,
   KeyRound,
   LayoutDashboard,
@@ -135,6 +136,14 @@ function AdminLayout() {
           >
             <BadgePercent className="h-4 w-4" />
             Promotions
+          </Link>
+          <Link
+            to="/admin/gift-cards"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Gift className="h-4 w-4" />
+            Gift cards
           </Link>
           <Link
             to="/admin/fulfillment"

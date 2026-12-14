@@ -35,6 +35,7 @@ import { Route as StorefrontProductsHandleRouteImport } from './routes/_storefro
 import { Route as AdminCategoriesIndexRouteImport } from './routes/admin/categories/index'
 import { Route as AdminCustomersIndexRouteImport } from './routes/admin/customers/index'
 import { Route as AdminFulfillmentIndexRouteImport } from './routes/admin/fulfillment/index'
+import { Route as AdminGiftCardsIndexRouteImport } from './routes/admin/gift-cards/index'
 import { Route as AdminInventoryIndexRouteImport } from './routes/admin/inventory/index'
 import { Route as AdminOrdersIndexRouteImport } from './routes/admin/orders/index'
 import { Route as AdminOrdersIdRouteImport } from './routes/admin/orders/$id'
@@ -179,6 +180,11 @@ const AdminFulfillmentIndexRoute = AdminFulfillmentIndexRouteImport.update({
   path: '/fulfillment/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminGiftCardsIndexRoute = AdminGiftCardsIndexRouteImport.update({
+  id: '/gift-cards/',
+  path: '/gift-cards/',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminInventoryIndexRoute = AdminInventoryIndexRouteImport.update({
   id: '/inventory/',
   path: '/inventory/',
@@ -267,6 +273,7 @@ export interface FileRoutesByFullPath {
   '/admin/categories/': typeof AdminCategoriesIndexRoute
   '/admin/customers/': typeof AdminCustomersIndexRoute
   '/admin/fulfillment/': typeof AdminFulfillmentIndexRoute
+  '/admin/gift-cards/': typeof AdminGiftCardsIndexRoute
   '/admin/inventory/': typeof AdminInventoryIndexRoute
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
@@ -304,6 +311,7 @@ export interface FileRoutesByTo {
   '/admin/categories': typeof AdminCategoriesIndexRoute
   '/admin/customers': typeof AdminCustomersIndexRoute
   '/admin/fulfillment': typeof AdminFulfillmentIndexRoute
+  '/admin/gift-cards': typeof AdminGiftCardsIndexRoute
   '/admin/inventory': typeof AdminInventoryIndexRoute
   '/admin/orders': typeof AdminOrdersIndexRoute
   '/admin/products': typeof AdminProductsIndexRoute
@@ -344,6 +352,7 @@ export interface FileRoutesById {
   '/admin/categories/': typeof AdminCategoriesIndexRoute
   '/admin/customers/': typeof AdminCustomersIndexRoute
   '/admin/fulfillment/': typeof AdminFulfillmentIndexRoute
+  '/admin/gift-cards/': typeof AdminGiftCardsIndexRoute
   '/admin/inventory/': typeof AdminInventoryIndexRoute
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
@@ -384,6 +393,7 @@ export interface FileRouteTypes {
     | '/admin/categories/'
     | '/admin/customers/'
     | '/admin/fulfillment/'
+    | '/admin/gift-cards/'
     | '/admin/inventory/'
     | '/admin/orders/'
     | '/admin/products/'
@@ -421,6 +431,7 @@ export interface FileRouteTypes {
     | '/admin/categories'
     | '/admin/customers'
     | '/admin/fulfillment'
+    | '/admin/gift-cards'
     | '/admin/inventory'
     | '/admin/orders'
     | '/admin/products'
@@ -460,6 +471,7 @@ export interface FileRouteTypes {
     | '/admin/categories/'
     | '/admin/customers/'
     | '/admin/fulfillment/'
+    | '/admin/gift-cards/'
     | '/admin/inventory/'
     | '/admin/orders/'
     | '/admin/products/'
@@ -663,6 +675,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminFulfillmentIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/gift-cards/': {
+      id: '/admin/gift-cards/'
+      path: '/gift-cards'
+      fullPath: '/admin/gift-cards/'
+      preLoaderRoute: typeof AdminGiftCardsIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/inventory/': {
       id: '/admin/inventory/'
       path: '/inventory'
@@ -785,6 +804,7 @@ interface AdminRouteChildren {
   AdminCategoriesIndexRoute: typeof AdminCategoriesIndexRoute
   AdminCustomersIndexRoute: typeof AdminCustomersIndexRoute
   AdminFulfillmentIndexRoute: typeof AdminFulfillmentIndexRoute
+  AdminGiftCardsIndexRoute: typeof AdminGiftCardsIndexRoute
   AdminInventoryIndexRoute: typeof AdminInventoryIndexRoute
   AdminOrdersIndexRoute: typeof AdminOrdersIndexRoute
   AdminProductsIndexRoute: typeof AdminProductsIndexRoute
@@ -809,6 +829,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminCategoriesIndexRoute: AdminCategoriesIndexRoute,
   AdminCustomersIndexRoute: AdminCustomersIndexRoute,
   AdminFulfillmentIndexRoute: AdminFulfillmentIndexRoute,
+  AdminGiftCardsIndexRoute: AdminGiftCardsIndexRoute,
   AdminInventoryIndexRoute: AdminInventoryIndexRoute,
   AdminOrdersIndexRoute: AdminOrdersIndexRoute,
   AdminProductsIndexRoute: AdminProductsIndexRoute,

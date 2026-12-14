@@ -7,6 +7,7 @@ import type { AdminCustomerGroupsResource, AdminCustomersResource } from "./reso
 import type { AdminDashboardResource } from "./resources/dashboard";
 import type { AdminFulfillmentsResource } from "./resources/fulfillments";
 import type { AdminFulfillmentSetsResource, AdminServiceZonesResource, AdminShippingOptionsResource, AdminShippingOptionTypesResource, AdminShippingProfilesResource } from "./resources/fulfillment";
+import type { AdminGiftCardsResource } from "./resources/gift-cards";
 import type { AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource } from "./resources/inventory";
 import type { AdminMerchantRuleSetsResource } from "./resources/merchant-rules";
 import type { AdminObservabilityResource } from "./resources/observability";
@@ -52,6 +53,7 @@ export interface AdminApi {
 
   payments: AdminPaymentsResource;
   paymentCollections: AdminPaymentCollectionsResource;
+  giftCards: AdminGiftCardsResource;
   fulfillments: AdminFulfillmentsResource;
   fulfillmentSets: AdminFulfillmentSetsResource;
   serviceZones: AdminServiceZonesResource;

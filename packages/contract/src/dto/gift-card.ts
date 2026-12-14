@@ -1,0 +1,93 @@
+import type { Metadata } from "../common/metadata";
+
+/** Only active cards can be spent; disabled cards keep their balance. */
+export type GiftCardStatus = "active" | "disabled";
+
+export type GiftCardTransactionType =
+  | "issue"
+  | "redeem"
+  | "refund"
+  | "adjust"
+  | "disable";
+
+/**
+ * Admin-facing card summary. The code hash and optional ciphertext never leave
+ * the database: callers see the last four digits and must reveal the code when
+ * encryption is configured.
+ */
+export interface GiftCardDTO {
+  id: string;
+  codeLast4: string;
+  currencyCode: string;
+  initialAmount: number;
+  balance: number;
+  status: GiftCardStatus;
+  expiresAt: string | null;
+  customerId: string | null;
+  orderId: string | null;
+  metadata: Metadata;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GiftCardTransactionDTO {
+  id: string;
+  giftCardId: string;
+  orderId: string | null;
+  paymentId: string | null;
+  type: GiftCardTransactionType;
+  /** Signed minor units: negative debits, positive credits. */
+  amount: number;
+  balanceAfter: number;
+  idempotencyKey: string | null;
+  metadata: Metadata;
+  createdAt: string;
+}
+
+export interface GiftCardDetailDTO extends GiftCardDTO {
+  transactions: GiftCardTransactionDTO[];
+}
+
+/**
+ * The full code is only returned when it can be recovered: at issue time, on
+ * regeneration, or through an explicit reveal. `null` means the code was
+ * already issued and cannot be shown again without a reveal.
+ */
+export interface GiftCardIssuedDTO {
+  giftCard: GiftCardDTO;
+  code: string | null;
+}
+
+export interface GiftCardRevealedDTO {
+  giftCard: GiftCardDTO;
+  code: string;
+}
+
+export interface CreateGiftCardRequest {
+  /** Positive integer minor units. */
+  amount: number;
+  currencyCode: string;
+  customerId?: string;
+  /** ISO timestamp; omitted or null means the card never expires. */
+  expiresAt?: string | null;
+  orderId?: string;
+  lineItemId?: string;
+  /** Zero-based unit index when the card came from a purchased line item. */
+  sequence?: number;
+  idempotencyKey?: string;
+  metadata?: Metadata;
+}
+
+export interface UpdateGiftCardRequest {
+  customerId?: string | null;
+  expiresAt?: string | null;
+  metadata?: Metadata;
+}
+
+export interface GiftCardListQuery {
+  status?: GiftCardStatus;
+  customerId?: string;
+  limit?: number;
+  offset?: number;
+  order?: string;
+}

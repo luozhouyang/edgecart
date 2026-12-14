@@ -7,6 +7,7 @@ import { createCategoriesResource, createCollectionsResource, createPriceListsRe
 import { createCustomerGroupsResource, createCustomersResource } from "./resources/customers";
 import { createDashboardResource } from "./resources/dashboard";
 import { createFulfillmentsResource } from "./resources/fulfillments";
+import { createGiftCardsResource } from "./resources/gift-cards";
 import { createFulfillmentSetsResource, createServiceZonesResource, createShippingOptionsResource, createShippingOptionTypesResource, createShippingProfilesResource } from "./resources/fulfillment-setup";
 import { createInventoryItemsResource, createReservationsResource, createStockLocationsResource } from "./resources/inventory";
 import { createMerchantRuleSetsResource } from "./resources/merchant-rules";
@@ -40,6 +41,7 @@ export function createAdminApi(options: AdminApiClientOptions): AdminApi {
 
     payments: createPaymentsResource(request),
     paymentCollections: createPaymentCollectionsResource(request),
+    giftCards: createGiftCardsResource(request),
     fulfillments: createFulfillmentsResource(request),
     fulfillmentSets: createFulfillmentSetsResource(request),
     serviceZones: createServiceZonesResource(request),

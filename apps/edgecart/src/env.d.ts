@@ -32,6 +32,11 @@ interface EdgeCartEnvBindings {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   /**
+   * Optional key for the encrypted copy of a gift card code. When unset, only
+   * the hash is stored and administrative reveal is unavailable.
+   */
+  GIFT_CARD_ENCRYPTION_KEY?: string;
+  /**
    * Comma-separated Better Auth user emails allowed to operate the private
    * plugin registry. Unset means the registry API fails closed.
    */

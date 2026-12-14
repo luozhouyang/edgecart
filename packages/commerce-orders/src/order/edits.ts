@@ -13,8 +13,11 @@ import {
 import {
   CommerceError,
   ID_PREFIX,
+  campaign,
+  cartAddress,
   cart as cartTable,
   cartLineItem,
+  cartPromotion,
   cartShippingMethod,
   isUniqueViolation,
   newId,
@@ -33,6 +36,7 @@ import {
   orderSummary,
   paymentCollection,
   productVariantInventoryItem,
+  promotion,
   reservationItem,
   salesChannel,
   toOrderChangeDTO,
@@ -57,7 +61,7 @@ import type {
   OrderTotalsDTO,
 } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   orderAddressValues,
@@ -121,6 +125,8 @@ export async function createOrderEditForStore(
     }
   );
 
+  const seededAddressIds: string[] = [];
+
   try {
     for (const item of current.items.filter((item) => item.quantity > 0)) {
       await db
@@ -134,6 +140,59 @@ export async function createOrderEditForStore(
           cartShippingMethodValuesFromOrderMethod(method, cart.id, storeId)
         );
     }
+
+    // The edit cart must start from the same address/tax context as the
+    // order. Without this, tax is recalculated tax-free and confirm would
+    // wipe the order's addresses (and therefore its tax lines).
+    const addressStatements: BatchItem<"sqlite">[] = [];
+    let shippingAddressId: string | null = null;
+    let billingAddressId: string | null = null;
+
+    if (current.shippingAddress) {
+      shippingAddressId = newId(ID_PREFIX.cartAddress);
+      seededAddressIds.push(shippingAddressId);
+      addressStatements.push(
+        db.insert(cartAddress).values(
+          cartAddressValuesFromOrderAddress(
+            current.shippingAddress,
+            shippingAddressId,
+            storeId,
+            current.customerId
+          )
+        )
+      );
+    }
+    if (current.billingAddress) {
+      billingAddressId = newId(ID_PREFIX.cartAddress);
+      seededAddressIds.push(billingAddressId);
+      addressStatements.push(
+        db.insert(cartAddress).values(
+          cartAddressValuesFromOrderAddress(
+            current.billingAddress,
+            billingAddressId,
+            storeId,
+            current.customerId
+          )
+        )
+      );
+    }
+    if (addressStatements.length > 0) {
+      addressStatements.push(
+        db
+          .update(cartTable)
+          .set({ shippingAddressId, billingAddressId })
+          .where(
+            and(eq(cartTable.storeId, storeId), eq(cartTable.id, cart.id))
+          )
+      );
+      const [firstAddressStatement, ...restAddressStatements] =
+        addressStatements;
+      if (firstAddressStatement) {
+        await db.batch([firstAddressStatement, ...restAddressStatements]);
+      }
+    }
+
+    await seedOrderPromotionsForEdit(db, storeId, current, cart.id);
 
     const now = new Date();
     await db.batch([
@@ -162,8 +221,19 @@ export async function createOrderEditForStore(
     ]);
   } catch (error) {
     // A concurrent create won the partial unique index; remove the hidden
-    // cart this request created so it does not linger unreferenced.
+    // cart (and the cart-local address rows, which have no FK to the cart)
+    // so they do not linger unreferenced.
     try {
+      if (seededAddressIds.length > 0) {
+        await db
+          .delete(cartAddress)
+          .where(
+            and(
+              eq(cartAddress.storeId, storeId),
+              inArray(cartAddress.id, seededAddressIds)
+            )
+          );
+      }
       await db
         .delete(cartTable)
         .where(
@@ -222,20 +292,66 @@ export async function cancelOrderEditForStore(
     );
   }
 
-  const now = new Date();
-  const statements: BatchItem<"sqlite">[] = [
-    db
-      .update(orderChange)
-      .set({ status: "canceled", canceledAt: now })
-      .where(
-        and(
-          eq(orderChange.storeId, storeId),
-          eq(orderChange.id, changeId),
-          eq(orderChange.status, "requested")
+  // Read the address ids before the CAS; the cart disappears with the cancel.
+  const [cartRow] = row.cartId
+    ? await db
+        .select({
+          shippingAddressId: cartTable.shippingAddressId,
+          billingAddressId: cartTable.billingAddressId,
+        })
+        .from(cartTable)
+        .where(
+          and(
+            eq(cartTable.storeId, storeId),
+            eq(cartTable.id, row.cartId)
+          )
         )
-      ),
-  ];
+        .limit(1)
+    : [];
 
+  // Compare-and-swap: only one of confirm/cancel can own the transition.
+  const now = new Date();
+  const [claimed] = await db
+    .update(orderChange)
+    .set({ status: "canceled", canceledAt: now })
+    .where(
+      and(
+        eq(orderChange.storeId, storeId),
+        eq(orderChange.id, changeId),
+        eq(orderChange.status, "requested")
+      )
+    )
+    .returning({ id: orderChange.id });
+
+  if (!claimed) {
+    const updated = await getChangeRow(db, storeId, changeId);
+    if (updated.status === "canceled") {
+      return await loadChangeDTO(db, storeId, updated);
+    }
+    throw new CommerceError(
+      "conflict",
+      `Order edit is ${updated.status} and cannot be canceled`
+    );
+  }
+
+  const addressIds = [
+    cartRow?.shippingAddressId,
+    cartRow?.billingAddressId,
+  ].filter((id): id is string => Boolean(id));
+
+  const statements: BatchItem<"sqlite">[] = [];
+  if (addressIds.length > 0) {
+    statements.push(
+      db
+        .delete(cartAddress)
+        .where(
+          and(
+            eq(cartAddress.storeId, storeId),
+            inArray(cartAddress.id, addressIds)
+          )
+        )
+    );
+  }
   if (row.cartId) {
     statements.push(
       db
@@ -249,6 +365,8 @@ export async function cancelOrderEditForStore(
     );
   }
 
+  // The outbox event is only written by the CAS winner and only when the
+  // delete batch commits, so repeat cancels never re-emit it.
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,
@@ -263,19 +381,25 @@ export async function cancelOrderEditForStore(
     })
   );
 
-  await db.batch([statements[0]!, ...statements.slice(1)]);
-
-  const updated = await getChangeRow(db, storeId, changeId);
-  if (updated.status !== "canceled") {
-    // A confirm (or another transition) won the race; the status predicate
-    // above prevented this request from overwriting it.
-    throw new CommerceError(
-      "conflict",
-      `Order edit is ${updated.status} and cannot be canceled`
-    );
+  try {
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
+  } catch (error) {
+    try {
+      await revertCanceledClaim(db, storeId, changeId);
+    } catch {
+      // Preserve the delete-batch error.
+    }
+    throw error;
   }
 
-  return await loadChangeDTO(db, storeId, updated);
+  return await loadChangeDTO(
+    db,
+    storeId,
+    await getChangeRow(db, storeId, changeId)
+  );
 }
 
 export async function addOrderEditActionForStore(
@@ -315,8 +439,30 @@ export async function addOrderEditActionForStore(
       break;
     case "set_shipping_method": {
       // "set" replaces the staged methods instead of adding a second one.
+      // Add (and therefore validate) the replacement first so a bad option/
+      // price leaves the current staged methods intact.
       const cart = await getCartForStore(db, storeId, change.cartId);
-      for (const method of cart.shippingMethods) {
+      const previousMethods = cart.shippingMethods;
+      const seededOrderMethodId = previousMethods
+        .map((method) =>
+          orderShippingMethodIdFromMetadata(method.metadata)
+        )
+        .find((id): id is string => Boolean(id));
+
+      await addCartShippingMethod(db, storeId, change.cartId, {
+        shippingOptionId: input.shippingOptionId,
+        name: input.name,
+        amount: input.amount,
+        isTaxInclusive: input.isTaxInclusive ?? false,
+        // Keep the version history pointing at the same order shipping
+        // method; confirm then updates that row instead of creating a new
+        // one and cascading the old history away.
+        metadata: seededOrderMethodId
+          ? ({ orderShippingMethodId: seededOrderMethodId } as Metadata)
+          : undefined,
+      });
+
+      for (const method of previousMethods) {
         await deleteCartShippingMethod(
           db,
           storeId,
@@ -324,12 +470,6 @@ export async function addOrderEditActionForStore(
           method.id
         );
       }
-      await addCartShippingMethod(db, storeId, change.cartId, {
-        shippingOptionId: input.shippingOptionId,
-        name: input.name,
-        amount: input.amount,
-        isTaxInclusive: input.isTaxInclusive ?? false,
-      });
       break;
     }
     case "remove_shipping_method": {
@@ -464,6 +604,79 @@ export async function confirmOrderEditForStore(
     edit.email === current.email ? current.email : edit.email;
 
   statements.push(
+    ...(await buildPromotionUsageDeltaStatements(
+      db,
+      storeId,
+      current,
+      edit
+    ))
+  );
+
+  // D1 batches cannot abort on a 0-row update, so the transition is claimed
+  // with a compare-and-swap before the materialization batch. Only the CAS
+  // winner can write the new version or the outbox event; a concurrent
+  // cancel/confirm sees "not requested" and fails before writing.
+  const now = new Date();
+  const [claimed] = await db
+    .update(orderChange)
+    .set({ status: "confirmed", confirmedAt: now })
+    .where(
+      and(
+        eq(orderChange.storeId, storeId),
+        eq(orderChange.id, changeId),
+        eq(orderChange.status, "requested"),
+        eq(orderChange.version, current.version)
+      )
+    )
+    .returning({ id: orderChange.id });
+
+  if (!claimed) {
+    throw new CommerceError(
+      "conflict",
+      "Order changed since the edit was created"
+    );
+  }
+
+  // Re-check after the claim: another change may have bumped the order
+  // version between the initial read and the claim.
+  let claimedOrder: OrderDTO;
+  try {
+    claimedOrder = await getOrderById(db, storeId, current.id);
+  } catch (error) {
+    await revertConfirmedClaim(db, storeId, changeId);
+    throw error;
+  }
+  if (
+    claimedOrder.version !== input.expectedVersion ||
+    claimedOrder.status === "draft" ||
+    claimedOrder.status === "canceled" ||
+    claimedOrder.status === "archived"
+  ) {
+    await revertConfirmedClaim(db, storeId, changeId);
+    throw new CommerceError(
+      "conflict",
+      "Order changed since the edit was created"
+    );
+  }
+
+  const cartAddressIds = [
+    edit.shippingAddress?.id,
+    edit.billingAddress?.id,
+  ].filter((id): id is string => Boolean(id));
+  if (cartAddressIds.length > 0) {
+    statements.push(
+      db
+        .delete(cartAddress)
+        .where(
+          and(
+            eq(cartAddress.storeId, storeId),
+            inArray(cartAddress.id, cartAddressIds)
+          )
+        )
+    );
+  }
+
+  statements.push(
     db
       .update(order)
       .set({
@@ -472,7 +685,7 @@ export async function confirmOrderEditForStore(
         email: nextEmail,
         shippingAddressId,
         billingAddressId,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(
         and(
@@ -483,16 +696,12 @@ export async function confirmOrderEditForStore(
       ),
     db
       .update(orderChange)
-      .set({
-        status: "confirmed",
-        version: nextVersion,
-        confirmedAt: new Date(),
-      })
+      .set({ version: nextVersion })
       .where(
         and(
           eq(orderChange.storeId, storeId),
           eq(orderChange.id, changeId),
-          eq(orderChange.status, "requested")
+          eq(orderChange.status, "confirmed")
         )
       ),
     db
@@ -523,6 +732,14 @@ export async function confirmOrderEditForStore(
       await db.batch([firstStatement, ...restStatements]);
     }
   } catch (error) {
+    // The batch is atomic, so nothing was written; release the claim so the
+    // edit can be retried (or canceled) instead of being stuck confirmed.
+    // A failed revert must not hide the materialization error.
+    try {
+      await revertConfirmedClaim(db, storeId, changeId);
+    } catch {
+      // Best effort.
+    }
     if (isUniqueViolation(error)) {
       throw new CommerceError(
         "conflict",
@@ -540,13 +757,26 @@ export async function confirmOrderEditForStore(
     );
   }
 
-  return await getOrderById(db, storeId, current.id);
+  const finalOrder = await getOrderById(db, storeId, current.id);
+  if (finalOrder.version !== nextVersion) {
+    throw new CommerceError(
+      "conflict",
+      "Order changed since the edit was created"
+    );
+  }
+  return finalOrder;
 }
 
 // ---------------------------------------------------------------------------
 // new-version materialization
 // ---------------------------------------------------------------------------
 
+/**
+ * Builds the statements for the next version. Lines removed by the edit stay
+ * as zero-quantity `order_line_item` / `order_item` rows: keeping the line id
+ * preserves links from returns, claims, fulfillments and reservations and lets
+ * the order DTO expose the line as removed instead of silently dropping it.
+ */
 async function buildOrderEditStatements(
   db: CommerceDatabase,
   storeId: string,
@@ -898,9 +1128,19 @@ async function reservationReductionStatements(
     allowBackorder: boolean;
   }[] = [];
 
+  // Existing rows only cover the unfulfilled remainder (fulfillment consumes
+  // reservation rows). Reduce by the ordered-unit delta, not by the full new
+  // quantity, so a partially fulfilled line keeps the right reservation:
+  // 5 ordered with 2 fulfilled reserves 3; reducing to 3 must reserve 1.
+  const orderedDelta = Math.max(0, item.quantity - targetQuantity);
+
   for (const [inventoryItemId, group] of byInventoryItem) {
     const required = requiredByInventoryItem.get(inventoryItemId) ?? 1;
-    let remaining = targetQuantity * required;
+    const existing = group.reduce(
+      (sum, row) => sum + row.quantity,
+      0
+    );
+    let remaining = Math.max(0, existing - orderedDelta * required);
     for (const row of group) {
       if (remaining <= 0) break;
       const take = Math.min(row.quantity, remaining);
@@ -1117,8 +1357,11 @@ function resolveAddressSnapshot(input: {
 }): string | null {
   const { current, next } = input;
 
+  // A missing cart address means the edit did not touch that side (the cart
+  // is seeded from the order). Keep the current order address id instead of
+  // clearing it; there is no address-clear action in the edit contract.
   if (!next) {
-    return null;
+    return current?.id ?? null;
   }
   if (current && addressesEqual(current, next)) {
     return current.id;
@@ -1254,6 +1497,296 @@ function orderShippingMethodIdFromMetadata(
 ): string | null {
   const value = metadata?.orderShippingMethodId;
   return typeof value === "string" ? value : null;
+}
+
+function cartAddressValuesFromOrderAddress(
+  address: OrderAddressDTO,
+  id: string,
+  storeId: string,
+  customerId: string | null
+) {
+  return {
+    id,
+    storeId,
+    customerId: address.customerId ?? customerId,
+    company: address.company,
+    firstName: address.firstName,
+    lastName: address.lastName,
+    address1: address.address1,
+    address2: address.address2,
+    city: address.city,
+    countryCode: address.countryCode,
+    province: address.province,
+    postalCode: address.postalCode,
+    phone: address.phone,
+    metadata: address.metadata,
+  };
+}
+
+/**
+ * Promotion usage on the current order, derived from its materialized
+ * adjustments. Amounts are positive discount totals per promotion.
+ */
+function orderPromotionAmounts(current: OrderDTO): Map<string, number> {
+  const amounts = new Map<string, number>();
+
+  const add = (adjustment: {
+    promotionId: string | null;
+    amount: number;
+  }): void => {
+    if (!adjustment.promotionId) return;
+    amounts.set(
+      adjustment.promotionId,
+      (amounts.get(adjustment.promotionId) ?? 0) +
+        Math.abs(adjustment.amount)
+    );
+  };
+
+  for (const item of current.items) {
+    for (const adjustment of item.adjustments) add(adjustment);
+  }
+  for (const method of current.shippingMethods) {
+    for (const adjustment of method.adjustments) add(adjustment);
+  }
+
+  return amounts;
+}
+
+/**
+ * Links the order's applied promotions to the edit cart. Existing usage is
+ * not incremented again; this only makes recalculation and remove_promotion
+ * work on the original discounts. Direct inserts bypass the usage-limit check
+ * because the order already consumed those uses.
+ */
+async function seedOrderPromotionsForEdit(
+  db: CommerceDatabase,
+  storeId: string,
+  current: OrderDTO,
+  cartId: string
+): Promise<void> {
+  const promotionIds = Array.from(orderPromotionAmounts(current).keys());
+  if (promotionIds.length === 0) {
+    return;
+  }
+
+  const rows = await db
+    .select({ id: promotion.id })
+    .from(promotion)
+    .where(
+      and(
+        eq(promotion.storeId, storeId),
+        inArray(promotion.id, promotionIds)
+      )
+    );
+
+  if (rows.length === 0) {
+    return;
+  }
+
+  const statements: BatchItem<"sqlite">[] = rows.map((row) =>
+    db.insert(cartPromotion).values({
+      id: newId(ID_PREFIX.cartPromotion),
+      storeId,
+      cartId,
+      promotionId: row.id,
+    })
+  );
+
+  const [firstStatement, ...restStatements] = statements;
+  if (firstStatement) {
+    await db.batch([firstStatement, ...restStatements]);
+  }
+}
+
+/**
+ * Applies the promotion-usage delta of an edit at confirm time: increment for
+ * promotions the cart newly applies, decrement for promotions it drops, and
+ * adjust campaign spend when the applied amount changes. Unchanged promotions
+ * are not touched.
+ */
+async function buildPromotionUsageDeltaStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  current: OrderDTO,
+  edit: CartDTO
+): Promise<BatchItem<"sqlite">[]> {
+  const before = orderPromotionAmounts(current);
+  const after = new Map(
+    edit.promotions.map((entry) => [entry.id, entry.amount])
+  );
+  const ids = new Set([...before.keys(), ...after.keys()]);
+  if (ids.size === 0) {
+    return [];
+  }
+
+  const promotionRows = await db
+    .select()
+    .from(promotion)
+    .where(
+      and(
+        eq(promotion.storeId, storeId),
+        inArray(promotion.id, [...ids])
+      )
+    );
+  const promotionById = new Map(
+    promotionRows.map((row) => [row.id, row])
+  );
+
+  const campaignIds = promotionRows
+    .map((row) => row.campaignId)
+    .filter((id): id is string => Boolean(id));
+  const campaignRows =
+    campaignIds.length > 0
+      ? await db
+          .select()
+          .from(campaign)
+          .where(
+            and(
+              eq(campaign.storeId, storeId),
+              inArray(campaign.id, campaignIds)
+            )
+          )
+      : [];
+  const campaignById = new Map(
+    campaignRows.map((row) => [row.id, row])
+  );
+
+  const statements: BatchItem<"sqlite">[] = [];
+
+  for (const id of ids) {
+    const promotionRow = promotionById.get(id);
+    if (!promotionRow) {
+      continue;
+    }
+
+    const beforeAmount = before.get(id);
+    const afterAmount = after.get(id);
+    const campaignRow = promotionRow.campaignId
+      ? campaignById.get(promotionRow.campaignId)
+      : null;
+    const budgetType = campaignRow?.budgetType ?? null;
+
+    if (beforeAmount === undefined && afterAmount !== undefined) {
+      statements.push(
+        db
+          .update(promotion)
+          .set({ used: sql`${promotion.used} + 1` })
+          .where(
+            and(
+              eq(promotion.storeId, storeId),
+              eq(promotion.id, id)
+            )
+          )
+      );
+      if (campaignRow && budgetType) {
+        const increment = budgetType === "spend" ? afterAmount : 1;
+        statements.push(
+          db
+            .update(campaign)
+            .set({
+              budgetUsed: sql`MAX(0, ${campaign.budgetUsed} + ${increment})`,
+            })
+            .where(
+              and(
+                eq(campaign.storeId, storeId),
+                eq(campaign.id, campaignRow.id)
+              )
+            )
+        );
+      }
+      continue;
+    }
+
+    if (beforeAmount !== undefined && afterAmount === undefined) {
+      statements.push(
+        db
+          .update(promotion)
+          .set({ used: sql`MAX(0, ${promotion.used} - 1)` })
+          .where(
+            and(
+              eq(promotion.storeId, storeId),
+              eq(promotion.id, id)
+            )
+          )
+      );
+      if (campaignRow && budgetType) {
+        const decrement = budgetType === "spend" ? beforeAmount : 1;
+        statements.push(
+          db
+            .update(campaign)
+            .set({
+              budgetUsed: sql`MAX(0, ${campaign.budgetUsed} - ${decrement})`,
+            })
+            .where(
+              and(
+                eq(campaign.storeId, storeId),
+                eq(campaign.id, campaignRow.id)
+              )
+            )
+        );
+      }
+      continue;
+    }
+
+    if (
+      beforeAmount !== undefined &&
+      afterAmount !== undefined &&
+      beforeAmount !== afterAmount &&
+      campaignRow &&
+      budgetType === "spend"
+    ) {
+      const delta = afterAmount - beforeAmount;
+      statements.push(
+        db
+          .update(campaign)
+          .set({
+            budgetUsed: sql`MAX(0, ${campaign.budgetUsed} + ${delta})`,
+          })
+          .where(
+            and(
+              eq(campaign.storeId, storeId),
+              eq(campaign.id, campaignRow.id)
+            )
+          )
+      );
+    }
+  }
+
+  return statements;
+}
+
+async function revertConfirmedClaim(
+  db: CommerceDatabase,
+  storeId: string,
+  changeId: string
+): Promise<void> {
+  await db
+    .update(orderChange)
+    .set({ status: "requested", confirmedAt: null })
+    .where(
+      and(
+        eq(orderChange.storeId, storeId),
+        eq(orderChange.id, changeId),
+        eq(orderChange.status, "confirmed")
+      )
+    );
+}
+
+async function revertCanceledClaim(
+  db: CommerceDatabase,
+  storeId: string,
+  changeId: string
+): Promise<void> {
+  await db
+    .update(orderChange)
+    .set({ status: "requested", canceledAt: null })
+    .where(
+      and(
+        eq(orderChange.storeId, storeId),
+        eq(orderChange.id, changeId),
+        eq(orderChange.status, "canceled")
+      )
+    );
 }
 
 async function storeSalesChannelIds(

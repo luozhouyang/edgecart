@@ -14,6 +14,7 @@ import {
   convertDraftOrderForStore,
   createDraftOrderForStore,
   createOrderEditForStore,
+  createPaymentSessionForStore,
   createPromotionForStore,
   cartAddress,
   fulfillment,
@@ -29,6 +30,7 @@ import {
   orderLineItemAdjustment,
   outboxEvent,
   paymentCollection,
+  paymentSession,
   price,
   priceSet,
   productVariant,
@@ -766,6 +768,56 @@ describe("order edit confirmation", () => {
       .where(eq(paymentCollection.orderId, order.id));
     expect(collection.amount).toBe(8_000);
     expect(collection.status).toBe("partially_captured");
+  });
+
+  test("cancels an active payment session sized for the pre-edit amount", async () => {
+    const order = await seedOrder();
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(4_000);
+    await db.insert(paymentSession).values({
+      id: "payses_pre_edit",
+      storeId,
+      paymentCollectionId: collection.id,
+      currencyCode: "usd",
+      amount: 4_000,
+      providerId: "manual",
+      status: "pending",
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const [stale] = await db
+      .select()
+      .from(paymentSession)
+      .where(eq(paymentSession.id, "payses_pre_edit"));
+    expect(stale.status).toBe("canceled");
+
+    // The active-session unique index no longer pins the collection to the
+    // pre-edit amount: a replacement sized for the new total can be created.
+    const refreshed = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { providerId: "manual" }
+    );
+    const active = refreshed.sessions.filter((session) =>
+      ["pending", "requires_more", "pending_authorization"].includes(
+        session.status
+      )
+    );
+    expect(active).toHaveLength(1);
+    expect(active[0]?.amount).toBe(8_000);
   });
 
   test("snapshots changed addresses and email into the new order", async () => {

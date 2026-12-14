@@ -1,22 +1,25 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, test } from "vitest";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
   capture,
   cart,
+  CommerceError,
   createPaymentCollectionForStore,
   getOrderById,
   growPaymentCollectionToOrderTotalForStore,
   order,
   orderItem,
   orderLineItem,
+  outboxEvent,
   payment,
   paymentCollection,
   paymentSession,
   recordManualPaymentForStore,
+  refundPaymentForStore,
   store,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant, testDb } from "./helpers";
@@ -374,6 +377,155 @@ describe("recordManualPaymentForStore", () => {
 
     const payments = await db.select().from(payment);
     expect(payments).toHaveLength(1);
+  });
+
+  test("re-collects a refunded amount up to the refundable balance", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const first = await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 5_000,
+    });
+
+    await refundPaymentForStore(db, storeId, first.payment.id, {
+      amount: 1_000,
+    });
+
+    // Gross captures are 5 000 with 1 000 refunded, so 1 000 is refundable
+    // and may be collected offline again.
+    const recollected = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 1_000 }
+    );
+    expect(recollected.payment.amount).toBe(1_000);
+    expect(recollected.capture.amount).toBe(1_000);
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, orderId));
+    expect(collection.authorizedAmount).toBe(6_000);
+    expect(collection.capturedAmount).toBe(6_000);
+    expect(collection.refundedAmount).toBe(1_000);
+    // The collection amount is gross of the refund, so the counters stay
+    // valid (authorized/captured never exceed the collection amount).
+    expect(collection.amount).toBe(6_000);
+    expect(collection.status).toBe("completed");
+  });
+
+  test("rejects a manual payment above the refundable balance", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const first = await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 5_000,
+    });
+    await refundPaymentForStore(db, storeId, first.payment.id, {
+      amount: 1_000,
+    });
+
+    await expect(
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 1_001 })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, orderId));
+    expect(collection.capturedAmount).toBe(5_000);
+    expect(collection.refundedAmount).toBe(1_000);
+    expect(collection.amount).toBe(5_000);
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(1);
+  });
+
+  test("maps a different-key overpay race to a conflict", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    await createPaymentCollectionForStore(db, storeId, { orderId });
+
+    // Hold both requests after their read-side guards so both believe the
+    // full amount is outstanding and only the database trigger can decide.
+    let release!: () => void;
+    const bothArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let arrived = 0;
+    const beforeWrite = async () => {
+      arrived += 1;
+      if (arrived === 2) {
+        release();
+      }
+      await bothArrived;
+    };
+
+    const results = await Promise.allSettled([
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 5_000, idempotencyKey: "overpay-a" },
+        { beforeWrite }
+      ),
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 5_000, idempotencyKey: "overpay-b" },
+        { beforeWrite }
+      ),
+    ]);
+
+    const fulfilled = results.filter(
+      (result) => result.status === "fulfilled"
+    );
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+
+    const reason = rejected[0]?.status === "rejected" ? rejected[0].reason : null;
+    expect(reason).toBeInstanceOf(CommerceError);
+    expect(reason).toMatchObject({ type: "conflict" });
+    expect(String((reason as Error).message)).not.toMatch(
+      /payment_amount_exceeded|SQLITE/i
+    );
+
+    const payments = await db.select().from(payment);
+    expect(payments).toHaveLength(1);
+    const captures = await db.select().from(capture);
+    expect(captures).toHaveLength(1);
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, orderId));
+    expect(collection.capturedAmount).toBe(5_000);
+    expect(collection.status).toBe("completed");
+  });
+
+  test("emits a live fully_captured flag for concurrent partial payments", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+
+    await Promise.all([
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 2_000 }),
+      recordManualPaymentForStore(db, storeId, orderId, { amount: 3_000 }),
+    ]);
+
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "payment.captured")
+        )
+      );
+    expect(events).toHaveLength(2);
+    const flags = events
+      .map(
+        (event) =>
+          (event.payload as { fully_captured?: boolean }).fully_captured
+      )
+      .sort();
+    expect(flags).toEqual([false, true]);
   });
 
   test("concurrent same-key requests create one payment", async () => {

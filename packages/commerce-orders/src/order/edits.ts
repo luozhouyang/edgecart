@@ -36,6 +36,7 @@ import {
   orderShippingMethodTaxLine,
   orderSummary,
   paymentCollection,
+  paymentSession,
   productVariantInventoryItem,
   promotion,
   reservationItem,
@@ -70,6 +71,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -2044,6 +2046,46 @@ function orderAddressChanged(
   return !addressesEqual(current, next);
 }
 
+const ACTIVE_PAYMENT_SESSION_STATUSES = [
+  "pending",
+  "requires_more",
+  "pending_authorization",
+] as const;
+
+/**
+ * A session is sized for the outstanding amount when it is created. Growing
+ * the collection leaves that intent pointing at the pre-edit amount, and the
+ * active-session unique index would then block the buyer from creating a
+ * correctly sized replacement. Cancel the stale rows in the confirm batch so
+ * the new order version and the invalidation commit together.
+ */
+function cancelStalePaymentSessionStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  collection: typeof paymentCollection.$inferSelect,
+  nextAmount: number
+): BatchItem<"sqlite">[] {
+  const nextRemaining = Math.max(
+    nextAmount - collection.authorizedAmount,
+    0
+  );
+  return [
+    db
+      .update(paymentSession)
+      .set({ status: "canceled" })
+      .where(
+        and(
+          eq(paymentSession.storeId, storeId),
+          eq(paymentSession.paymentCollectionId, collection.id),
+          inArray(paymentSession.status, [
+            ...ACTIVE_PAYMENT_SESSION_STATUSES,
+          ]),
+          ne(paymentSession.amount, nextRemaining)
+        )
+      ),
+  ];
+}
+
 /**
  * Collection growth for the new order total. This is written in the confirm
  * batch: a failed growth rolls back the version instead of confirming an order
@@ -2109,7 +2151,7 @@ function collectionGrowthStatements(
     END`;
   }
 
-  return [
+  const statements: BatchItem<"sqlite">[] = [
     db
       .update(paymentCollection)
       .set(patch)
@@ -2120,6 +2162,19 @@ function collectionGrowthStatements(
         )
       ),
   ];
+
+  if (shouldGrow) {
+    statements.push(
+      ...cancelStalePaymentSessionStatements(
+        db,
+        storeId,
+        collection,
+        nextAmount
+      )
+    );
+  }
+
+  return statements;
 }
 
 async function storeSalesChannelIds(

@@ -1,6 +1,7 @@
 import {
   capture,
   CommerceError,
+  errorMatchesConstraint,
   ID_PREFIX,
   newId,
   order,
@@ -264,8 +265,10 @@ export async function recordManualPaymentForStore(
       "Order total must be greater than zero"
     );
   }
+  // A completed collection stays payable when money has since been
+  // refunded: the refund re-opens the order's refundable balance even though
+  // the gross counters still show the collection as completed offline.
   if (
-    collectionRow.status === "completed" ||
     collectionRow.status === "canceled" ||
     collectionRow.status === "failed"
   ) {
@@ -283,8 +286,12 @@ export async function recordManualPaymentForStore(
     );
   }
 
+  // Refunds reduce what has actually been collected, so the order can be
+  // collected again up to the net captured position. Without this, a refunded
+  // amount could never be re-collected offline.
   const orderRemaining = Math.max(
-    orderDto.total - collectionRow.capturedAmount,
+    orderDto.total -
+      (collectionRow.capturedAmount - collectionRow.refundedAmount),
     0
   );
   if (orderRemaining <= 0) {
@@ -300,13 +307,16 @@ export async function recordManualPaymentForStore(
     );
   }
 
-  // Align the collection with what the order actually owes. The authorized
-  // and captured floors are never reduced: the collection must not claim less
-  // money than was already taken.
+  // Align the collection with what the order actually owes, gross of past
+  // refunds: re-collecting a refunded amount adds to the captured counter, so
+  // the collection amount must cover both the order total and every refund
+  // (otherwise the counters guard rejects authorized_amount > amount). The
+  // authorized and captured increments are never reduced: the collection must
+  // not claim less money than was already taken.
   const nextAmount = Math.max(
-    orderDto.total,
-    collectionRow.authorizedAmount,
-    collectionRow.capturedAmount
+    orderDto.total + collectionRow.refundedAmount,
+    collectionRow.authorizedAmount + amount,
+    collectionRow.capturedAmount + amount
   );
   const now = new Date();
   const { paymentId, captureId } = idempotencyKey
@@ -436,15 +446,21 @@ export async function recordManualPaymentForStore(
         ${"payment.captured"},
         ${"payment"},
         ${paymentId},
-        ${JSON.stringify({
-          payment_id: paymentId,
-          payment_collection_id: collectionRow.id,
-          order_id: orderId,
-          amount,
-          // Informational projection from the pre-read; the persisted state
-          // above is derived from live rows.
-          fully_captured: collectionRow.capturedAmount + amount >= nextAmount,
-        })},
+        json_object(
+          'payment_id', ${paymentId},
+          'payment_collection_id', ${collectionRow.id},
+          'order_id', ${orderId},
+          'amount', ${amount},
+          -- Read the collection after the counter update in this same batch,
+          -- so the flag describes the committed state, not a stale pre-read.
+          'fully_captured', CASE
+            WHEN (SELECT ${paymentCollection.capturedAmount} >= ${paymentCollection.amount}
+                  FROM ${paymentCollection}
+                  WHERE ${paymentCollection.id} = ${collectionRow.id})
+            THEN json('true')
+            ELSE json('false')
+          END
+        ),
         'pending',
         0,
         ${now.getTime()},
@@ -478,6 +494,16 @@ export async function recordManualPaymentForStore(
       if (replayed) {
         return replayed;
       }
+    }
+    // Two different-key payments can pass the read-side remaining check and
+    // then collide on the collection/payment amount triggers. That is a lost
+    // optimistic race, not an internal failure: report it like the read-side
+    // overpay rejection instead of leaking a SQLite error.
+    if (errorMatchesConstraint(error, "payment_amount_exceeded")) {
+      throw new CommerceError(
+        "conflict",
+        "Payment amount exceeds the collection balance"
+      );
     }
     throw error;
   }

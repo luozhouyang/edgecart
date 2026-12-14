@@ -7,7 +7,7 @@ import type {
   PromotionRuleInput,
   UpdatePromotionInput,
 } from "@edgecart/api-schemas";
-import { eq, isNull, and, asc } from "drizzle-orm";
+import { eq, exists, isNull, and, asc } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadPromotionChildren } from "./_shared";
 import { validateBuyGetApplicationMethod } from "./buy-get";
@@ -497,7 +497,22 @@ export async function removePromotionFromCartForStore(
       and(
         eq(cartPromotion.storeId, storeId),
         eq(cartPromotion.cartId, cartId),
-        eq(cartPromotion.promotionId, promotionId)
+        eq(cartPromotion.promotionId, promotionId),
+        // Re-check the open cart inside the delete so a conversion claim that
+        // lands after the read cannot have its post-claim cart snapshot
+        // outrun by this removal.
+        exists(
+          db
+            .select({ id: cart.id })
+            .from(cart)
+            .where(
+              and(
+                eq(cart.id, cartId),
+                eq(cart.storeId, storeId),
+                isNull(cart.completedAt)
+              )
+            )
+        )
       )
     );
 }

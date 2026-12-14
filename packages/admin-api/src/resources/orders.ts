@@ -198,6 +198,9 @@ export function createOrdersResource(
         return body.orderChange;
       },
 
+      // The edit-action route has no server-side idempotency handling, so no
+      // Idempotency-Key is sent. A retried action can therefore stage twice;
+      // the UI keeps actions single-flight and refreshes on conflicts.
       async addAction(changeId: string, input: OrderEditActionRequest) {
         return await request<OrderEditDTO>(
           `${editPath(changeId)}/actions`,

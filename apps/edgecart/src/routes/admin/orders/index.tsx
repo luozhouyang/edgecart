@@ -62,13 +62,16 @@ function OrdersPage() {
   const [draftPage, setDraftPage] = useState(0);
   const [creatingDraft, setCreatingDraft] = useState(false);
 
-  const { data, error, isLoading } = useAdminOrders({
-    status: status || undefined,
-    paymentStatus: paymentStatus || undefined,
-    fulfillmentStatus: fulfillmentStatus || undefined,
-    limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
-  });
+  const { data, error, isLoading } = useAdminOrders(
+    {
+      status: status || undefined,
+      paymentStatus: paymentStatus || undefined,
+      fulfillmentStatus: fulfillmentStatus || undefined,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    },
+    activeView === "orders"
+  );
 
   const {
     data: draftData,
@@ -232,9 +235,14 @@ function OrdersPage() {
         </div>
       )}
 
-      {(error || draftError) && (
+      {activeView === "orders" && error && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {adminErrorMessage(error ?? draftError)}
+          {adminErrorMessage(error)}
+        </div>
+      )}
+      {activeView === "drafts" && draftError && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          {adminErrorMessage(draftError)}
         </div>
       )}
 
@@ -343,9 +351,7 @@ function OrdersPage() {
                   <tr>
                     <th className="px-4 py-2.5">Draft</th>
                     <th className="px-4 py-2.5">Created</th>
-                    <th className="px-4 py-2.5">Customer</th>
-                    <th className="px-4 py-2.5">Currency</th>
-                    <th className="px-4 py-2.5 text-right">Total</th>
+                    <th className="px-4 py-2.5">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -364,13 +370,7 @@ function OrdersPage() {
                         {new Date(draft.createdAt).toLocaleString()}
                       </td>
                       <td className="px-4 py-3">
-                        {draft.email ?? "No customer"}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {draft.currencyCode.toUpperCase()}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {formatMoney(draft.total, draft.currencyCode)}
+                        <StatusBadge value={draft.status} />
                       </td>
                     </tr>
                   ))}
@@ -378,6 +378,11 @@ function OrdersPage() {
               </table>
             </div>
           )}
+
+          <p className="text-xs text-muted-foreground">
+            Draft carts own their customer, currency and totals; open a draft
+            to see them.
+          </p>
 
           {draftTotalPages > 1 && (
             <div className="flex items-center justify-end gap-3 text-sm">

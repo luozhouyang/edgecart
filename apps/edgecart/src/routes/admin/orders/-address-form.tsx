@@ -42,6 +42,9 @@ export function AddressForm({
 }) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) {
+      return;
+    }
     const form = new FormData(event.currentTarget);
     const address: CartAddressRequest = {};
     for (const field of FIELDS) {
@@ -69,7 +72,8 @@ export function AddressForm({
               defaultValue={initial?.[field.name] ?? ""}
               autoComplete={field.autoComplete}
               maxLength={field.name === "countryCode" ? 2 : 255}
-              className="h-8 rounded-md border bg-transparent px-2"
+              disabled={busy}
+              className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-40"
             />
           </label>
         ))}

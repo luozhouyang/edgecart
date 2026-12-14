@@ -56,19 +56,21 @@ export function VariantPicker({
     { revalidateOnFocus: false, keepPreviousData: true }
   );
 
-  async function add(id: string) {
+  async function add(id: string): Promise<boolean> {
     const trimmed = id.trim();
     if (!trimmed) {
       setError("Enter a variant id.");
-      return;
+      return false;
     }
     setBusyVariantId(trimmed);
     setError(null);
     try {
       await onAdd(trimmed);
       setVariantId("");
+      return true;
     } catch (cause) {
       setError(adminErrorMessage(cause));
+      return false;
     } finally {
       setBusyVariantId(null);
     }

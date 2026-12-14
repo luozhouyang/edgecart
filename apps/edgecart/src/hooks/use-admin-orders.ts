@@ -10,14 +10,14 @@ export interface OrderListQuery {
   offset?: number;
 }
 
-export function useAdminOrders(query: OrderListQuery) {
+export function useAdminOrders(query: OrderListQuery, enabled = true) {
   const { storeId, api } = useAdminRequest();
   const key = JSON.stringify(query);
 
   const { data, error, isLoading, mutate } = useSWR<
     OrderListResponse
   >(
-    storeId && api ? ["admin-orders", storeId, key] : null,
+    enabled && storeId && api ? ["admin-orders", storeId, key] : null,
     () => {
       if (!api) {
         throw new Error("Select a store before loading orders");

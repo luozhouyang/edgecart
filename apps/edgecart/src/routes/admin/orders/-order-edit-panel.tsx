@@ -1,5 +1,9 @@
 import { useAdminRequest } from "@/hooks/use-admin-request";
-import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
+import {
+  adminErrorMessage,
+  AdminApiError,
+  type AdminOrdersResourceWithEdits,
+} from "@/lib/admin/api";
 import {
   currencyDecimals,
   formatMoney,
@@ -7,16 +11,11 @@ import {
   minorToMajor,
 } from "@/lib/storefront/money";
 import type {
-  AdminApi,
-  CaptureDTO,
   CartAddressRequest,
   CartLineItemDTO,
-  OrderChangeDTO,
   OrderDTO,
-  OrderEditActionRequest,
   OrderEditDTO,
   PaymentCollectionDTO,
-  PaymentDTO,
   ShippingOptionDTO,
 } from "@edgecart/contract";
 import { Link } from "@tanstack/react-router";
@@ -31,32 +30,6 @@ interface ShippingOptionListResponse {
   shippingOptions: ShippingOptionDTO[];
 }
 
-/**
- * The contract's orders resource predates the edit endpoints, so the admin
- * client's extended shape is declared here instead of edited into the frozen
- * contract package.
- */
-type AdminOrdersWithEdits = AdminApi["orders"] & {
-  edits: {
-    create(orderId: string): Promise<OrderEditDTO>;
-    getCurrent(orderId: string): Promise<OrderEditDTO>;
-    cancel(changeId: string): Promise<OrderChangeDTO>;
-    addAction(
-      changeId: string,
-      input: OrderEditActionRequest
-    ): Promise<OrderEditDTO>;
-    confirm(
-      changeId: string,
-      input: { expectedVersion: number }
-    ): Promise<OrderDTO>;
-  };
-  recordManualPayment(
-    orderId: string,
-    input: { amount: number },
-    options?: { idempotencyKey?: string }
-  ): Promise<{ payment: PaymentDTO; capture: CaptureDTO }>;
-};
-
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -66,14 +39,14 @@ function newKey(): string {
 function shippingOptionAmount(
   option: ShippingOptionDTO,
   currencyCode: string
-): number {
+): number | null {
   return (
     option.calculatedPrice?.calculatedAmount ??
     option.prices.find(
       (price) =>
         price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
     )?.amount ??
-    0
+    null
   );
 }
 
@@ -105,7 +78,7 @@ export function OrderEditPanel({
   onChanged: () => Promise<void>;
 }) {
   const { api, request, storeId } = useAdminRequest();
-  const ordersApi = api ? (api.orders as AdminOrdersWithEdits) : null;
+  const ordersApi: AdminOrdersResourceWithEdits | null = api?.orders ?? null;
 
   const {
     data: edit,
@@ -127,7 +100,11 @@ export function OrderEditPanel({
     { revalidateOnFocus: false }
   );
 
-  const { data: shippingData } = useSWR<ShippingOptionListResponse>(
+  const {
+    data: shippingData,
+    error: shippingError,
+    isLoading: shippingLoading,
+  } = useSWR<ShippingOptionListResponse>(
     storeId ? ["admin-edit-shipping-options", storeId] : null,
     () =>
       request!<ShippingOptionListResponse>("/shipping-options?limit=100"),
@@ -151,6 +128,22 @@ export function OrderEditPanel({
   );
   const currencyCode = order.currencyCode;
   const decimals = currencyDecimals(currencyCode);
+  const orderTerminal =
+    order.status === "canceled" || order.status === "archived";
+  const collectionStatus = collection?.status;
+  const collectionTerminal =
+    collectionStatus === "completed" ||
+    collectionStatus === "canceled" ||
+    collectionStatus === "failed";
+  const awaitingCapture =
+    (collection?.authorizedAmount ?? 0) > (collection?.capturedAmount ?? 0);
+  const manualPaymentBlockedReason = orderTerminal
+    ? `Order is ${order.status.replaceAll("_", " ")}; manual payments are not available.`
+    : collectionTerminal
+      ? `Payment collection is ${collectionStatus?.replaceAll("_", " ")}; no further manual payments can be recorded.`
+      : awaitingCapture
+        ? "An authorized payment is awaiting capture. Use the Payment panel to capture it instead of recording a second payment."
+        : null;
 
   useEffect(() => {
     setEmail(edit?.cart.email ?? "");
@@ -173,6 +166,18 @@ export function OrderEditPanel({
   const blockedReason = editBlockedReason(order);
   const shippingOptions = shippingData?.shippingOptions ?? [];
 
+  async function refreshAll(): Promise<void> {
+    setBusy("refresh");
+    setActionError(null);
+    try {
+      await Promise.all([mutateEdit(), onChanged()]);
+    } catch (cause) {
+      setActionError(adminErrorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function startEdit() {
     if (blockedReason) return;
     setBusy("start");
@@ -185,7 +190,15 @@ export function OrderEditPanel({
         "Edit started. Changes stay staged until you confirm; the order is unchanged."
       );
     } catch (cause) {
-      setActionError(adminErrorMessage(cause));
+      if (cause instanceof AdminApiError && cause.status === 409) {
+        // Another tab may have started an edit; load it instead of leaving
+        // the admin with a dead-end error.
+        const message = `${adminErrorMessage(cause)} Loading the current edit and order.`;
+        await refreshAll();
+        setActionError(message);
+      } else {
+        setActionError(adminErrorMessage(cause));
+      }
     } finally {
       setBusy(null);
     }
@@ -273,7 +286,13 @@ export function OrderEditPanel({
       await mutateEdit(null, { revalidate: false });
       setNotice("Edit canceled. The order was not changed.");
     } catch (cause) {
-      setActionError(adminErrorMessage(cause));
+      if (cause instanceof AdminApiError && cause.status === 409) {
+        const message = `${adminErrorMessage(cause)} The order and edit were refreshed.`;
+        await refreshAll();
+        setActionError(message);
+      } else {
+        setActionError(adminErrorMessage(cause));
+      }
     } finally {
       setBusy(null);
     }
@@ -382,45 +401,62 @@ export function OrderEditPanel({
             </p>
           )}
 
-          {manualDue > 0 && order.paymentStatus !== "captured" && (
-            <form
-              onSubmit={recordManualPayment}
-              className="space-y-2 rounded-md border p-3"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                <span className="font-medium">Balance from the last edit</span>
-                <span>{formatMoney(manualDue, currencyCode)}</span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Payment status is {order.paymentStatus.replaceAll("_", " ")}.
-                Record an offline payment for the difference when money has
-                been collected outside the platform.
-              </p>
-              <div className="flex items-end gap-2">
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="text-xs text-muted-foreground">
-                    Amount
+          {manualDue > 0 &&
+            order.paymentStatus !== "captured" &&
+            (manualPaymentBlockedReason ? (
+              <div className="space-y-1 rounded-md border p-3 text-sm">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-medium">
+                    Balance from the last edit
                   </span>
-                  <input
-                    value={manualAmount}
-                    onChange={(event) => setManualAmount(event.target.value)}
-                    inputMode="decimal"
-                    className="h-8 w-32 rounded-md border bg-transparent px-2"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  disabled={busy !== null}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
-                >
-                  {busy === "manual" && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  )}
-                  Record manual payment
-                </button>
+                  <span>{formatMoney(manualDue, currencyCode)}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {manualPaymentBlockedReason}
+                </p>
               </div>
-            </form>
-          )}
+            ) : (
+              <form
+                onSubmit={recordManualPayment}
+                className="space-y-2 rounded-md border p-3"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span className="font-medium">
+                    Balance from the last edit
+                  </span>
+                  <span>{formatMoney(manualDue, currencyCode)}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Payment status is{" "}
+                  {order.paymentStatus.replaceAll("_", " ")}. Record an offline
+                  payment for the difference when money has been collected
+                  outside the platform.
+                </p>
+                <div className="flex items-end gap-2">
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span className="text-xs text-muted-foreground">
+                      Amount
+                    </span>
+                    <input
+                      value={manualAmount}
+                      onChange={(event) => setManualAmount(event.target.value)}
+                      inputMode="decimal"
+                      className="h-8 w-32 rounded-md border bg-transparent px-2"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busy !== null}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
+                  >
+                    {busy === "manual" && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    Record manual payment
+                  </button>
+                </div>
+              </form>
+            ))}
 
           {actionError && (
             <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -439,6 +475,7 @@ export function OrderEditPanel({
     collection?.capturedAmount ?? 0
   );
   const stagedDifferenceDue = Math.max(0, edit.cart.total - alreadyPaid);
+  const stagingDisabled = busy !== null || blockedReason !== null;
   const addressBusy = busy === "shipping-address" || busy === "billing-address";
 
   async function saveAddress(
@@ -474,13 +511,35 @@ export function OrderEditPanel({
       </div>
 
       <div className="space-y-5 p-4">
+        {blockedReason && (
+          <div className="space-y-2 rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
+            <p>
+              {blockedReason} Staging and confirmation are disabled. Cancel
+              this edit to clean it up.
+            </p>
+          </div>
+        )}
+
         {versionMismatch && (
-          <p className="rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-            The order moved to version {order.version} after this edit was
-            created on version {edit.change.version}. Confirming now will be
-            rejected as a conflict; cancel and start a new edit to use the
-            latest order.
-          </p>
+          <div className="space-y-2 rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
+            <p>
+              The order moved to version {order.version} after this edit was
+              created on version {edit.change.version}. Confirmation is
+              disabled until the versions match; refresh after the other
+              change finishes, or cancel and start a new edit.
+            </p>
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={busy !== null}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-700/40 px-2.5 py-1 text-xs disabled:opacity-40"
+            >
+              {busy === "refresh" && (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+              Refresh order and edit
+            </button>
+          </div>
         )}
 
         {notice && (
@@ -528,7 +587,7 @@ export function OrderEditPanel({
                       item={item}
                       originalQuantity={original?.quantity ?? null}
                       currencyCode={currencyCode}
-                      busy={busy !== null}
+                      busy={stagingDisabled}
                       onQuantity={(quantity) =>
                         stage("line", () =>
                           ordersApi.edits.addAction(changeId, {
@@ -555,15 +614,18 @@ export function OrderEditPanel({
           <div className="border-t p-4">
             <VariantPicker
               currencyCode={currencyCode}
-              disabled={busy !== null}
+              disabled={stagingDisabled}
               onAdd={async (variantId) => {
-                await stage("line", () =>
+                const updated = await stage("line", () =>
                   ordersApi.edits.addAction(changeId, {
                     action: "add_item",
                     variantId,
                     quantity: 1,
                   })
                 );
+                if (!updated) {
+                  throw new Error("Could not add the item.");
+                }
               }}
             />
           </div>
@@ -597,7 +659,7 @@ export function OrderEditPanel({
                         })
                       )
                     }
-                    disabled={busy !== null}
+                    disabled={stagingDisabled}
                     className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
                   >
                     Remove shipping method
@@ -609,7 +671,16 @@ export function OrderEditPanel({
                 No shipping method is staged.
               </p>
             )}
-            {shippingOptions.length === 0 ? (
+            {shippingLoading ? (
+              <p className="text-sm text-muted-foreground">
+                Loading shipping options…
+              </p>
+            ) : shippingError ? (
+              <p className="text-sm text-destructive">
+                Shipping options could not be loaded:{" "}
+                {adminErrorMessage(shippingError)}
+              </p>
+            ) : shippingOptions.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No shipping options are configured.
               </p>
@@ -617,19 +688,20 @@ export function OrderEditPanel({
               <ul className="space-y-2">
                 {shippingOptions.map((option) => {
                   const amount = shippingOptionAmount(option, currencyCode);
+                  const unavailable = amount === null;
                   const selected =
                     edit.cart.shippingMethods.length === 1 &&
                     edit.cart.shippingMethods[0]?.shippingOptionId ===
                       option.id;
                   return (
                     <li key={option.id}>
-                      <label className="flex cursor-pointer items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground">
+                      <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
                         <span className="flex items-center gap-2">
                           <input
                             type="radio"
                             name="edit-shipping-option"
                             checked={selected}
-                            disabled={busy !== null}
+                            disabled={stagingDisabled || unavailable}
                             onChange={() =>
                               void stage("shipping", () =>
                                 ordersApi.edits.addAction(changeId, {
@@ -642,9 +714,11 @@ export function OrderEditPanel({
                           {option.name}
                         </span>
                         <span className="font-medium">
-                          {amount === 0
-                            ? "Free"
-                            : formatMoney(amount, currencyCode)}
+                          {unavailable
+                            ? "Unavailable"
+                            : amount === 0
+                              ? "Free"
+                              : formatMoney(amount, currencyCode)}
                         </span>
                       </label>
                     </li>
@@ -657,7 +731,7 @@ export function OrderEditPanel({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (!email.trim()) return;
+              if (stagingDisabled || !email.trim()) return;
               void stage("email", () =>
                 ordersApi.edits.addAction(changeId, {
                   action: "set_email",
@@ -675,12 +749,13 @@ export function OrderEditPanel({
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 maxLength={320}
-                className="h-8 rounded-md border bg-transparent px-2"
+                disabled={stagingDisabled}
+                className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-40"
               />
             </label>
             <button
               type="submit"
-              disabled={busy !== null || !email.trim()}
+              disabled={stagingDisabled || !email.trim()}
               className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
             >
               Stage email
@@ -697,7 +772,7 @@ export function OrderEditPanel({
             title="Staged shipping address"
             initial={edit.cart.shippingAddress}
             submitLabel="Stage shipping address"
-            busy={addressBusy || busy !== null}
+            busy={addressBusy || stagingDisabled}
             onSubmit={(address) =>
               saveAddress("set_shipping_address", address)
             }
@@ -706,7 +781,7 @@ export function OrderEditPanel({
             title="Staged billing address"
             initial={edit.cart.billingAddress}
             submitLabel="Stage billing address"
-            busy={addressBusy || busy !== null}
+            busy={addressBusy || stagingDisabled}
             onSubmit={(address) =>
               saveAddress("set_billing_address", address)
             }
@@ -739,7 +814,7 @@ export function OrderEditPanel({
                           })
                         )
                       }
-                      disabled={busy !== null}
+                      disabled={stagingDisabled}
                       className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
                     >
                       Remove
@@ -751,7 +826,7 @@ export function OrderEditPanel({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!promotionCode.trim()) return;
+                if (stagingDisabled || !promotionCode.trim()) return;
                 void stage("promotion", async () => {
                   const updated = await ordersApi.edits.addAction(changeId, {
                     action: "apply_promotion",
@@ -769,12 +844,13 @@ export function OrderEditPanel({
                   value={promotionCode}
                   onChange={(event) => setPromotionCode(event.target.value)}
                   maxLength={64}
-                  className="h-8 rounded-md border bg-transparent px-2 uppercase"
+                  disabled={stagingDisabled}
+                  className="h-8 rounded-md border bg-transparent px-2 uppercase disabled:opacity-40"
                 />
               </label>
               <button
                 type="submit"
-                disabled={busy !== null || !promotionCode.trim()}
+                disabled={stagingDisabled || !promotionCode.trim()}
                 className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
               >
                 Apply
@@ -817,7 +893,12 @@ export function OrderEditPanel({
             <button
               type="button"
               onClick={() => void confirmEdit()}
-              disabled={busy !== null}
+              disabled={busy !== null || versionMismatch || blockedReason !== null}
+              title={
+                versionMismatch
+                  ? "Refresh or cancel the edit before confirming."
+                  : blockedReason ?? undefined
+              }
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
             >
               {busy === "confirm" && (

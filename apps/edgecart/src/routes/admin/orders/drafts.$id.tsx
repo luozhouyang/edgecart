@@ -10,6 +10,7 @@ import type {
   OrderDTO,
   RegionDTO,
   SalesChannelDTO,
+  ShippingMethodRequest,
   ShippingOptionDTO,
 } from "@edgecart/contract";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -57,14 +58,14 @@ function newKey(): string {
 function shippingOptionAmount(
   option: ShippingOptionDTO,
   currencyCode: string
-): number {
+): number | null {
   return (
     option.calculatedPrice?.calculatedAmount ??
     option.prices.find(
       (price) =>
         price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
     )?.amount ??
-    0
+    null
   );
 }
 
@@ -85,17 +86,29 @@ function DraftOrderPage() {
     { revalidateOnFocus: false }
   );
 
-  const { data: regionData } = useSWR<RegionListResponse>(
+  const {
+    data: regionData,
+    error: regionError,
+    isLoading: regionLoading,
+  } = useSWR<RegionListResponse>(
     currentStoreId ? ["admin-draft-regions", currentStoreId] : null,
     () => request!<RegionListResponse>("/regions?limit=100"),
     { revalidateOnFocus: false }
   );
-  const { data: channelData } = useSWR<SalesChannelListResponse>(
+  const {
+    data: channelData,
+    error: channelError,
+    isLoading: channelLoading,
+  } = useSWR<SalesChannelListResponse>(
     currentStoreId ? ["admin-draft-channels", currentStoreId] : null,
     () => request!<SalesChannelListResponse>("/sales-channels?limit=100"),
     { revalidateOnFocus: false }
   );
-  const { data: customerData } = useSWR<CustomerListResponse>(
+  const {
+    data: customerData,
+    error: customerError,
+    isLoading: customerLoading,
+  } = useSWR<CustomerListResponse>(
     currentStoreId ? ["admin-draft-customers", currentStoreId] : null,
     () =>
       request!<CustomerListResponse>(
@@ -103,7 +116,11 @@ function DraftOrderPage() {
       ),
     { revalidateOnFocus: false }
   );
-  const { data: shippingData } = useSWR<ShippingOptionListResponse>(
+  const {
+    data: shippingData,
+    error: shippingError,
+    isLoading: shippingLoading,
+  } = useSWR<ShippingOptionListResponse>(
     currentStoreId ? ["admin-draft-shipping-options", currentStoreId] : null,
     () =>
       request!<ShippingOptionListResponse>("/shipping-options?limit=100"),
@@ -170,6 +187,23 @@ function DraftOrderPage() {
   const shippingOptions = shippingData?.shippingOptions ?? [];
   const region = regions.find((entry) => entry.id === cart.regionId);
   const channel = channels.find((entry) => entry.id === cart.salesChannelId);
+  const regionLabel = regionLoading
+    ? "Loading…"
+    : regionError
+      ? "Unavailable"
+      : (region?.name ?? "None");
+  const channelLabel = channelLoading
+    ? "Loading…"
+    : channelError
+      ? "Unavailable"
+      : (channel?.name ?? "None");
+  const auxiliaryErrors = [
+    regionError ? `Regions: ${adminErrorMessage(regionError)}` : null,
+    channelError ? `Sales channels: ${adminErrorMessage(channelError)}` : null,
+    customerError
+      ? `Customers: ${adminErrorMessage(customerError)}`
+      : null,
+  ].filter((entry): entry is string => entry !== null);
   const requiresShipping = cart.items.some(
     (item) => item.requiresShipping && !item.isGiftcard
   );
@@ -232,22 +266,36 @@ function DraftOrderPage() {
     );
   }
 
-  async function setShippingOption(optionId: string) {
+  /**
+   * Adding and removing are separate requests. Mutate after every response so
+   * a failed removal cannot leave SWR showing the pre-add cart (and a retry
+   * adding a third method). On failure, refetch the real cart.
+   */
+  async function replaceShipping(input: ShippingMethodRequest) {
+    const existingIds = cart.shippingMethods.map((method) => method.id);
     setBusy("shipping");
     setErrorMessage(null);
     try {
-      let updated = await drafts.addShippingMethod(id, {
-        shippingOptionId: optionId,
-      });
-      for (const methodId of cart.shippingMethods.map((method) => method.id)) {
-        updated = await drafts.removeShippingMethod(id, methodId);
-      }
+      let updated = await drafts.addShippingMethod(id, input);
       await mutate(updated, { revalidate: false });
+      for (const methodId of existingIds) {
+        updated = await drafts.removeShippingMethod(id, methodId);
+        await mutate(updated, { revalidate: false });
+      }
     } catch (cause) {
       fail(cause);
+      try {
+        await mutate();
+      } catch {
+        // The mutation error is already visible; keep the original message.
+      }
     } finally {
       setBusy(null);
     }
+  }
+
+  async function setShippingOption(optionId: string) {
+    await replaceShipping({ shippingOptionId: optionId });
   }
 
   async function setCustomShipping(event: FormEvent) {
@@ -257,22 +305,10 @@ function DraftOrderPage() {
       setErrorMessage("Enter a valid shipping amount.");
       return;
     }
-    setBusy("shipping");
-    setErrorMessage(null);
-    try {
-      let updated = await drafts.addShippingMethod(id, {
-        name: customShippingName.trim() || "Custom shipping",
-        amount,
-      });
-      for (const methodId of cart.shippingMethods.map((method) => method.id)) {
-        updated = await drafts.removeShippingMethod(id, methodId);
-      }
-      await mutate(updated, { revalidate: false });
-    } catch (cause) {
-      fail(cause);
-    } finally {
-      setBusy(null);
-    }
+    await replaceShipping({
+      name: customShippingName.trim() || "Custom shipping",
+      amount,
+    });
   }
 
   async function removeShippingMethod(methodId: string) {
@@ -379,12 +415,18 @@ function DraftOrderPage() {
           Currency: {currencyCode.toUpperCase()}
         </span>
         <span className="rounded-full border px-2.5 py-1">
-          Region: {region?.name ?? "None"}
+          Region: {regionLabel}
         </span>
         <span className="rounded-full border px-2.5 py-1">
-          Channel: {channel?.name ?? "None"}
+          Channel: {channelLabel}
         </span>
       </div>
+
+      {auxiliaryErrors.length > 0 && (
+        <div className="rounded-lg border border-amber-600/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+          {auxiliaryErrors.join(" · ")}
+        </div>
+      )}
 
       {errorMessage && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
@@ -396,7 +438,11 @@ function DraftOrderPage() {
         <p className="text-sm text-muted-foreground">
           {cart.items.length === 0
             ? "Add at least one item to convert this draft."
-            : "Choose a shipping method; at least one line requires shipping."}
+            : shippingLoading
+              ? "Loading shipping options before conversion can be enabled…"
+              : shippingError
+                ? `Shipping options could not be loaded: ${adminErrorMessage(shippingError)}`
+                : "Choose a shipping method; at least one line requires shipping."}
         </p>
       )}
 
@@ -449,9 +495,12 @@ function DraftOrderPage() {
             currencyCode={currencyCode}
             disabled={busy !== null}
             onAdd={async (variantId) => {
-              await runDraft("line", () =>
+              const updated = await runDraft("line", () =>
                 drafts.addItem(id, { variantId, quantity: 1 })
               );
+              if (!updated) {
+                throw new Error("Could not add the item.");
+              }
             }}
           />
 
@@ -482,7 +531,16 @@ function DraftOrderPage() {
                 ))}
               </ul>
             )}
-            {shippingOptions.length === 0 ? (
+            {shippingLoading ? (
+              <p className="text-sm text-muted-foreground">
+                Loading shipping options…
+              </p>
+            ) : shippingError ? (
+              <p className="text-sm text-destructive">
+                Shipping options could not be loaded:{" "}
+                {adminErrorMessage(shippingError)}
+              </p>
+            ) : shippingOptions.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No shipping options are configured.
               </p>
@@ -490,26 +548,29 @@ function DraftOrderPage() {
               <ul className="space-y-2">
                 {shippingOptions.map((option) => {
                   const amount = shippingOptionAmount(option, currencyCode);
+                  const unavailable = amount === null;
                   const selected =
                     cart.shippingMethods.length === 1 &&
                     cart.shippingMethods[0]?.shippingOptionId === option.id;
                   return (
                     <li key={option.id}>
-                      <label className="flex cursor-pointer items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground">
+                      <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
                         <span className="flex items-center gap-2">
                           <input
                             type="radio"
                             name="draft-shipping-option"
                             checked={selected}
-                            disabled={busy !== null}
+                            disabled={busy !== null || unavailable}
                             onChange={() => void setShippingOption(option.id)}
                           />
                           {option.name}
                         </span>
                         <span className="font-medium">
-                          {amount === 0
-                            ? "Free"
-                            : formatMoney(amount, currencyCode)}
+                          {unavailable
+                            ? "Unavailable"
+                            : amount === 0
+                              ? "Free"
+                              : formatMoney(amount, currencyCode)}
                         </span>
                       </label>
                     </li>
@@ -590,7 +651,13 @@ function DraftOrderPage() {
                 onChange={(event) => setCustomerId(event.target.value)}
                 className="h-8 rounded-md border bg-transparent px-2"
               >
-                <option value="">No linked customer</option>
+                <option value="">
+                  {customerLoading
+                    ? "Loading customers…"
+                    : customerError
+                      ? "Customer list unavailable"
+                      : "No linked customer"}
+                </option>
                 {customers.map((customer) => (
                   <option key={customer.id} value={customer.id}>
                     {customer.email ??
@@ -624,7 +691,13 @@ function DraftOrderPage() {
                 onChange={(event) => setRegionId(event.target.value)}
                 className="h-8 rounded-md border bg-transparent px-2"
               >
-                <option value="">No region</option>
+                <option value="">
+                  {regionLoading
+                    ? "Loading regions…"
+                    : regionError
+                      ? "Regions unavailable"
+                      : "No region"}
+                </option>
                 {regions.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name} · {entry.currencyCode.toUpperCase()}
@@ -813,6 +886,7 @@ function ConvertDraftDialog({
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newKey());
   const currencyCode = draft.cart.currencyCode;
+  const zeroTotal = draft.cart.total === 0;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -901,8 +975,9 @@ function ConvertDraftDialog({
               <span>
                 <span className="block font-medium">Manual payment</span>
                 <span className="block text-xs text-muted-foreground">
-                  Records the full total as captured offline and completes the
-                  order.
+                  {zeroTotal
+                    ? "The total is zero, so no money is collected; the order completes."
+                    : "Records the full total as captured offline and completes the order."}
                 </span>
               </span>
             </label>
@@ -917,8 +992,9 @@ function ConvertDraftDialog({
               <span>
                 <span className="block font-medium">Payment pending</span>
                 <span className="block text-xs text-muted-foreground">
-                  Creates a payment collection and leaves the order unpaid for
-                  a later payment.
+                  {zeroTotal
+                    ? "No payment collection is created for a zero total; the order stays unpaid."
+                    : "Creates a payment collection and leaves the order unpaid for a later payment."}
                 </span>
               </span>
             </label>

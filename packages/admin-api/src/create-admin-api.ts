@@ -3,6 +3,7 @@ import {
   createAdminRequest,
   type AdminApiClientOptions,
 } from "./client";
+import type { AdminOrdersResourceWithEdits } from "./resources/orders";
 import { createCategoriesResource, createCollectionsResource, createPriceListsResource, createPricesResource } from "./resources/catalog";
 import { createCustomerGroupsResource, createCustomersResource } from "./resources/customers";
 import { createDashboardResource } from "./resources/dashboard";
@@ -23,11 +24,21 @@ import { createTranslationsResource } from "./resources/translations";
 import { createWebhookDeliveriesResource, createWebhookEndpointsResource } from "./resources/webhooks";
 
 /**
+ * The admin client's orders resource also exposes the edit and manual-payment
+ * endpoints that are not yet part of the frozen contract `AdminApi` type.
+ */
+export type AdminApiWithOrders = Omit<AdminApi, "orders"> & {
+  orders: AdminOrdersResourceWithEdits;
+};
+
+/**
  * Resource-oriented Admin API client. The low-level `createAdminRequest`
  * remains available as an escape hatch for endpoints that do not have a
  * resource module yet.
  */
-export function createAdminApi(options: AdminApiClientOptions): AdminApi {
+export function createAdminApi(
+  options: AdminApiClientOptions
+): AdminApiWithOrders {
   const request = createAdminRequest(options);
   return {
     products: createProductsResource(request),

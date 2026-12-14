@@ -146,6 +146,8 @@ export interface OrderDTO extends OrderTotalsDTO {
 export interface DraftOrderConvertRequest {
   payment: "manual" | "pending";
   noNotification?: boolean;
+  /** Makes conversion replays return the first response. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -161,6 +163,7 @@ export type OrderEditActionRequest =
       shippingOptionId?: string;
       name?: string;
       amount?: number;
+      isTaxInclusive?: boolean;
     }
   | { action: "remove_shipping_method" }
   | { action: "set_shipping_address"; address: CartAddressRequest }

@@ -181,6 +181,10 @@ async function performCheckout(
       "Cart email is required before checkout"
     );
   }
+  // Captured before the pricing overlay so the order records the email the
+  // checkout gate actually validated.
+  const email = cart.email;
+
   const requiresShipping = cart.items.some(
     (item) => item.requiresShipping && !item.isGiftcard
   );
@@ -323,12 +327,13 @@ async function performCheckout(
       storeId,
       cart,
       orderId,
+      cartId,
       displayId,
       guestToken,
       initialPaymentStatus,
-      existingCollectionId: existingCollection?.id ?? null,
       mode: "checkout",
       lineIdByItem,
+      email,
       shippingAddressId,
       billingAddressId,
     })

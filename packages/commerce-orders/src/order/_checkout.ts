@@ -518,23 +518,35 @@ export interface OrderMaterializationInput {
   storeId: string;
   cart: CartDTO;
   orderId: string;
+  /**
+   * Cart id recorded on the order header. Defaults to `cart.id`; checkout
+   * passes the requested cart id explicitly so a pricing overlay cannot swap
+   * the cart the order points at.
+   */
+  cartId?: string;
+  /**
+   * Checkout only: the display id allocated before the order row is inserted.
+   * Draft conversion passes the draft's existing id, which is never rewritten.
+   */
   displayId: number;
   guestToken: string | null;
   initialPaymentStatus: OrderPaymentStatus;
-  /**
-   * Checkout owns the collection alignment (and any session cancellation), so
-   * this builder never touches payment collections. Kept on the input for
-   * callers that need to trace which collection an order came from.
-   */
-  existingCollectionId?: string | null;
   /**
    * `checkout` inserts the order row; `draft` turns an existing draft order
    * row into the materialized snapshot in place.
    */
   mode: "checkout" | "draft";
   lineIdByItem: Map<string, string>;
+  /**
+   * Buyer email. Checkout passes the address validated before any pricing
+   * overlay; draft conversion defaults to the cart email. Lowercased here.
+   */
+  email?: string | null;
   noNotification?: boolean;
-  /** Checkout creates the order address rows just before materializing. */
+  /**
+   * Address snapshot ids. Checkout creates the order address rows just before
+   * materializing; draft conversion must insert them the same way.
+   */
   shippingAddressId?: string | null;
   billingAddressId?: string | null;
 }
@@ -551,6 +563,10 @@ export function buildOrderMaterializationStatements(
   input: OrderMaterializationInput
 ): BatchItem<"sqlite">[] {
   const { cart, storeId, orderId } = input;
+  const orderCartId = input.cartId ?? cart.id;
+  const orderEmail =
+    (input.email !== undefined ? input.email : cart.email)?.toLowerCase() ??
+    null;
   const statements: BatchItem<"sqlite">[] = [];
 
   if (input.mode === "checkout") {
@@ -558,7 +574,7 @@ export function buildOrderMaterializationStatements(
       db.insert(order).values({
         id: orderId,
         storeId,
-        cartId: cart.id,
+        cartId: orderCartId,
         displayId: input.displayId,
         customDisplayId: null,
         regionId: cart.regionId,
@@ -568,7 +584,7 @@ export function buildOrderMaterializationStatements(
         status: "pending",
         paymentStatus: input.initialPaymentStatus,
         isDraftOrder: false,
-        email: cart.email ? cart.email.toLowerCase() : null,
+        email: orderEmail,
         currencyCode: cart.currencyCode,
         locale: cart.locale,
         noNotification: null,
@@ -579,6 +595,9 @@ export function buildOrderMaterializationStatements(
       })
     );
   } else {
+    // The status predicate is the last line of defence. Callers must load the
+    // draft and reject non-draft orders before building the batch: a 0-row
+    // update is not observable inside a D1 batch.
     statements.push(
       db
         .update(order)
@@ -587,11 +606,19 @@ export function buildOrderMaterializationStatements(
           paymentStatus: input.initialPaymentStatus,
           version: 1,
           isDraftOrder: false,
-          email: cart.email ? cart.email.toLowerCase() : null,
+          email: orderEmail,
           noNotification: input.noNotification ?? null,
+          shippingAddressId: input.shippingAddressId ?? null,
+          billingAddressId: input.billingAddressId ?? null,
           updatedAt: new Date(),
         })
-        .where(and(eq(order.storeId, storeId), eq(order.id, orderId)))
+        .where(
+          and(
+            eq(order.storeId, storeId),
+            eq(order.id, orderId),
+            eq(order.status, "draft")
+          )
+        )
     );
   }
 

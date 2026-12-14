@@ -173,3 +173,16 @@ export function computeAmountTotals(input: AmountTotalsInput): LineTotals {
     originalTaxTotal: originalTaxTotal,
   };
 }
+
+/**
+ * Snapshot totals for a non-edit order change (return, claim, exchange).
+ * `differenceDue` is only meaningful on an edit summary; dropping it keeps a
+ * stale value from leaking into later non-edit versions.
+ */
+export function totalsForChangeSnapshot(
+  totals: TotalsSnapshot
+): TotalsSnapshot {
+  const snapshot: TotalsSnapshot = { ...totals };
+  delete snapshot.differenceDue;
+  return snapshot;
+}

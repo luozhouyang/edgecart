@@ -15,6 +15,7 @@ import {
   productVariantInventoryItem,
   inventoryItem,
   computeAmountTotals,
+  totalsForChangeSnapshot,
   orderLineItem,
   orderChangeAction,
   orderLineItemTaxLine,
@@ -195,7 +196,9 @@ export async function confirmOrderChangeForStore(
     changeRow.orderId
   );
   if (latestSummary) {
-    const totals: TotalsSnapshot = { ...latestSummary.totals };
+    const totals: TotalsSnapshot = totalsForChangeSnapshot(
+      latestSummary.totals
+    );
     if (addedTotals.length > 0) {
       const sum = (pick: (line: LineTotals) => number) =>
         addedTotals.reduce((acc, line) => acc + pick(line), 0);

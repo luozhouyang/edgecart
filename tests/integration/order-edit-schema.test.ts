@@ -7,6 +7,7 @@ import {
   orderChange,
   orderChangeAction,
   orderSummary,
+  toOrderChangeDTO,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import type { TotalsSnapshot } from "../../packages/contract/src/index.ts";
@@ -68,6 +69,7 @@ test("stores the edit cart id on an order change", async () => {
     .get();
   expect(row?.type).toBe("edit");
   expect(row?.cartId).toBe("cart_edit_1");
+  expect(toOrderChangeDTO(row!).cartId).toBe("cart_edit_1");
 
   await db.insert(orderChangeAction).values({
     id: "oca_1",
@@ -157,6 +159,75 @@ test("allows one active edit per order but keeps history", async () => {
     "oc_active",
     "oc_next",
     "oc_return",
+  ]);
+});
+
+test("nulls the edit cart reference when the cart is deleted", async () => {
+  await db.insert(cart).values({
+    id: "cart_edit_delete",
+    storeId,
+    currencyCode: "usd",
+  } as never);
+  await db.insert(orderChange).values({
+    id: "oc_delete",
+    storeId,
+    orderId: ORDER_ID,
+    cartId: "cart_edit_delete",
+    type: "edit",
+    status: "requested",
+    version: 1,
+  } as never);
+
+  await db.delete(cart).where(eq(cart.id, "cart_edit_delete"));
+
+  const row = await db
+    .select()
+    .from(orderChange)
+    .where(eq(orderChange.id, "oc_delete"))
+    .get();
+  expect(row?.cartId).toBeNull();
+});
+
+test("canceled and declined edits free the active-edit slot", async () => {
+  const stage = async (id: string, cartId: string, version: number) => {
+    await db.insert(cart).values({
+      id: cartId,
+      storeId,
+      currencyCode: "usd",
+    } as never);
+    await db.insert(orderChange).values({
+      id,
+      storeId,
+      orderId: ORDER_ID,
+      cartId,
+      type: "edit",
+      status: "requested",
+      version,
+    } as never);
+  };
+
+  await stage("oc_canceled", "cart_edit_canceled", 1);
+  await db
+    .update(orderChange)
+    .set({ status: "canceled", canceledAt: new Date() })
+    .where(eq(orderChange.id, "oc_canceled"));
+
+  await stage("oc_declined", "cart_edit_declined", 2);
+  await db
+    .update(orderChange)
+    .set({ status: "declined", declinedAt: new Date() })
+    .where(eq(orderChange.id, "oc_declined"));
+
+  await stage("oc_reopened", "cart_edit_reopened", 3);
+
+  const rows = await db
+    .select()
+    .from(orderChange)
+    .where(eq(orderChange.orderId, ORDER_ID));
+  expect(rows.map((row) => row.id).sort()).toEqual([
+    "oc_canceled",
+    "oc_declined",
+    "oc_reopened",
   ]);
 });
 

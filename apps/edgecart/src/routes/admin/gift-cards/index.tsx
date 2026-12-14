@@ -8,6 +8,7 @@ import type {
   GiftCardDTO,
   GiftCardIssuedDTO,
   GiftCardStatus,
+  StoreCurrencyDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Copy, Eye, Gift, Plus, RefreshCw, Slash } from "lucide-react";
@@ -19,6 +20,8 @@ export const Route = createFileRoute("/admin/gift-cards/")({
   component: GiftCardsPage,
 });
 
+const PAGE_SIZE = 20;
+
 function formatDate(value: string | null): string {
   if (!value) {
     return "—";
@@ -27,10 +30,11 @@ function formatDate(value: string | null): string {
 }
 
 function GiftCardsPage() {
-  const { currentStoreId } = useCurrentStore();
+  const { currentStore, currentStoreId } = useCurrentStore();
   const { api } = useAdminRequest();
   const [statusFilter, setStatusFilter] = useState<"" | GiftCardStatus>("");
   const [customerFilter, setCustomerFilter] = useState("");
+  const [offset, setOffset] = useState(0);
   const [issuing, setIssuing] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [disablingId, setDisablingId] = useState<string | null>(null);
@@ -42,16 +46,25 @@ function GiftCardsPage() {
     mutate,
   } = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
     currentStoreId
-      ? ["admin-gift-cards", currentStoreId, statusFilter, customerFilter]
+      ? [
+          "admin-gift-cards",
+          currentStoreId,
+          statusFilter,
+          customerFilter,
+          offset,
+        ]
       : null,
     () =>
       api!.giftCards.list({
         status: statusFilter || undefined,
         customerId: customerFilter.trim() || undefined,
-        limit: 50,
+        limit: PAGE_SIZE,
+        offset,
       }),
     { revalidateOnFocus: false }
   );
+
+  const currencies = currentStore?.supportedCurrencies ?? [];
 
   if (!currentStoreId) {
     return (
@@ -107,9 +120,10 @@ function GiftCardsPage() {
           <span className="text-muted-foreground">Status</span>
           <select
             value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(event.target.value as "" | GiftCardStatus)
-            }
+            onChange={(event) => {
+              setStatusFilter(event.target.value as "" | GiftCardStatus);
+              setOffset(0);
+            }}
             className="h-8 rounded-md border bg-transparent px-2"
           >
             <option value="">All</option>
@@ -121,7 +135,10 @@ function GiftCardsPage() {
           <span className="text-muted-foreground">Customer ID</span>
           <input
             value={customerFilter}
-            onChange={(event) => setCustomerFilter(event.target.value)}
+            onChange={(event) => {
+              setCustomerFilter(event.target.value);
+              setOffset(0);
+            }}
             placeholder="cus_..."
             className="h-8 w-52 rounded-md border bg-transparent px-2"
           />
@@ -210,11 +227,41 @@ function GiftCardsPage() {
             </tbody>
           </table>
         )}
+
+        {data && data.count > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-sm">
+            <span className="text-muted-foreground">
+              Showing {offset + 1}–
+              {Math.min(offset + PAGE_SIZE, data.count)} of {data.count}
+            </span>
+            <span className="flex gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setOffset((current) => Math.max(0, current - PAGE_SIZE))
+                }
+                disabled={offset === 0}
+                className="h-8 rounded-md border px-3 disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => setOffset((current) => current + PAGE_SIZE)}
+                disabled={offset + PAGE_SIZE >= data.count}
+                className="h-8 rounded-md border px-3 disabled:opacity-50"
+              >
+                Next
+              </button>
+            </span>
+          </div>
+        ) : null}
       </section>
 
       {issuing ? (
         <IssueGiftCardDialog
           api={api!}
+          currencies={currencies}
           onClose={() => setIssuing(false)}
           onIssued={mutate}
         />
@@ -235,9 +282,11 @@ function GiftCardsPage() {
 function CodeOnce({
   code,
   label,
+  hint = "This is the only time the full code is shown. Store it somewhere safe before closing this dialog.",
 }: {
   code: string;
   label: string;
+  hint?: string;
 }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -257,31 +306,38 @@ function CodeOnce({
           <Copy className="h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <p className="text-xs text-muted-foreground">
-        This is the only time the full code is shown. Store it somewhere safe
-        before closing this dialog.
-      </p>
+      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
   );
 }
 
 function IssueGiftCardDialog({
   api,
+  currencies,
   onClose,
   onIssued,
 }: {
   api: AdminApi;
+  currencies: StoreCurrencyDTO[];
   onClose: () => void;
   onIssued: () => Promise<unknown>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const defaultCurrency =
+    (currencies.find((entry) => entry.isDefault)?.currencyCode ??
+      currencies[0]?.currencyCode ??
+      "usd").toLowerCase();
   const [form, setForm] = useState({
     amount: "",
-    currencyCode: "usd",
+    currencyCode: defaultCurrency,
     customerId: "",
     expiresAt: "",
   });
+  // One key per dialog attempt: retrying the same fields after a network
+  // error reuses it, while editing the fields rotates it.
+  const idempotencyKeyRef = useRef(crypto.randomUUID());
+  const submittingRef = useRef(false);
   const [issued, setIssued] = useState<GiftCardIssuedDTO | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -299,19 +355,25 @@ function IssueGiftCardDialog({
   }, []);
 
   function updateField(key: keyof typeof form, value: string) {
+    if (error) {
+      // A previous attempt failed; the edited payload is a new operation.
+      idempotencyKeyRef.current = crypto.randomUUID();
+      setError(null);
+    }
     setForm((current) => ({ ...current, [key]: value }));
   }
 
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
+    // The one-time code stays until the operator explicitly clicks Done.
+    if (!saving && !issued) {
       onClose();
     }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) {
+    if (saving || submittingRef.current) {
       return;
     }
     const currencyCode = form.currencyCode.trim().toLowerCase();
@@ -327,20 +389,25 @@ function IssueGiftCardDialog({
 
     setError(null);
     setSaving(true);
+    submittingRef.current = true;
     try {
-      const result = await api.giftCards.issue({
-        amount,
-        currencyCode,
-        customerId: form.customerId.trim() || undefined,
-        expiresAt: form.expiresAt
-          ? new Date(form.expiresAt).toISOString()
-          : undefined,
-      });
+      const result = await api.giftCards.issue(
+        {
+          amount,
+          currencyCode,
+          customerId: form.customerId.trim() || undefined,
+          expiresAt: form.expiresAt
+            ? new Date(form.expiresAt).toISOString()
+            : undefined,
+        },
+        { idempotencyKey: idempotencyKeyRef.current }
+      );
       setIssued(result);
       await onIssued();
     } catch (cause) {
       setError(adminErrorMessage(cause));
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
   }
@@ -351,7 +418,7 @@ function IssueGiftCardDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
+        if (event.target === dialogRef.current && !saving && !issued) {
           onClose();
         }
       }}
@@ -377,7 +444,11 @@ function IssueGiftCardDialog({
         {issued ? (
           <div className="space-y-4">
             {issued.code ? (
-              <CodeOnce code={issued.code} label="Gift card code" />
+              <CodeOnce
+                code={issued.code}
+                label="Gift card code"
+                hint="This is the only time the full code is shown. Copy it or write it down before clicking Done."
+              />
             ) : (
               <p className="text-sm text-muted-foreground">
                 This card was already issued. Reveal the code from the card
@@ -410,15 +481,36 @@ function IssueGiftCardDialog({
               </label>
               <label className="flex flex-col gap-1 text-sm">
                 <span className="text-muted-foreground">Currency</span>
-                <input
-                  value={form.currencyCode}
-                  onChange={(event) =>
-                    updateField("currencyCode", event.target.value)
-                  }
-                  maxLength={3}
-                  required
-                  className="h-8 rounded-md border bg-transparent px-2 uppercase"
-                />
+                {currencies.length > 0 ? (
+                  <select
+                    value={form.currencyCode}
+                    onChange={(event) =>
+                      updateField("currencyCode", event.target.value)
+                    }
+                    required
+                    className="h-8 rounded-md border bg-transparent px-2 uppercase"
+                  >
+                    {currencies.map((entry) => (
+                      <option
+                        key={entry.currencyCode}
+                        value={entry.currencyCode.toLowerCase()}
+                      >
+                        {entry.currencyCode.toUpperCase()}
+                        {entry.isDefault ? " (default)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={form.currencyCode}
+                    onChange={(event) =>
+                      updateField("currencyCode", event.target.value)
+                    }
+                    maxLength={3}
+                    required
+                    className="h-8 rounded-md border bg-transparent px-2 uppercase"
+                  />
+                )}
               </label>
             </div>
             <label className="flex flex-col gap-1 text-sm">
@@ -482,7 +574,11 @@ function GiftCardDetailDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [actionCode, setActionCode] = useState<string | null>(null);
+  const [oneTimeCode, setOneTimeCode] = useState<{
+    code: string;
+    label: string;
+    hint: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -504,10 +600,22 @@ function GiftCardDetailDialog({
     };
   }, []);
 
+  function requestClose() {
+    if (
+      oneTimeCode &&
+      !window.confirm(
+        "This code will not be shown again. Close the dialog anyway?"
+      )
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
     if (!busy) {
-      onClose();
+      requestClose();
     }
   }
 
@@ -529,10 +637,20 @@ function GiftCardDetailDialog({
         await api.giftCards.disable(giftCardId);
       } else if (action === "regenerate") {
         const result = await api.giftCards.regenerateCode(giftCardId);
-        setActionCode(result.code);
+        if (result.code) {
+          setOneTimeCode({
+            code: result.code,
+            label: "New gift card code",
+            hint: "The previous code stopped working immediately. Store this one safely.",
+          });
+        }
       } else {
         const result = await api.giftCards.revealCode(giftCardId);
-        setActionCode(result.code);
+        setOneTimeCode({
+          code: result.code,
+          label: "Gift card code",
+          hint: "This reveal was recorded in the audit log. Store the code securely.",
+        });
       }
       await Promise.all([mutate(), onChanged()]);
     } catch (cause) {
@@ -552,7 +670,7 @@ function GiftCardDetailDialog({
       onCancel={handleCancel}
       onClick={(event) => {
         if (event.target === dialogRef.current && !busy) {
-          onClose();
+          requestClose();
         }
       }}
       className="m-auto w-[min(44rem,100vw)] rounded-lg border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
@@ -572,7 +690,7 @@ function GiftCardDetailDialog({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="rounded-md border px-3 py-1.5 text-sm"
           >
             Close
@@ -585,8 +703,12 @@ function GiftCardDetailDialog({
           </div>
         )}
 
-        {actionCode ? (
-          <CodeOnce code={actionCode} label="New code" />
+        {oneTimeCode ? (
+          <CodeOnce
+            code={oneTimeCode.code}
+            label={oneTimeCode.label}
+            hint={oneTimeCode.hint}
+          />
         ) : null}
 
         {!card ? (
@@ -613,14 +735,16 @@ function GiftCardDetailDialog({
             </dl>
 
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void run("reveal")}
-                disabled={busy}
-                className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
-              >
-                <Eye className="h-3.5 w-3.5" /> Reveal code
-              </button>
+              {card.revealAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => void run("reveal")}
+                  disabled={busy}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
+                >
+                  <Eye className="h-3.5 w-3.5" /> Reveal code
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => void run("regenerate")}
@@ -640,6 +764,13 @@ function GiftCardDetailDialog({
                 </button>
               ) : null}
             </div>
+            {!card.revealAvailable ? (
+              <p className="text-xs text-muted-foreground">
+                Reveal is unavailable: the card has no encrypted code copy.
+                Set <code>GIFT_CARD_ENCRYPTION_KEY</code> before issuing or
+                regenerating a code to enable it.
+              </p>
+            ) : null}
 
             <div className="overflow-hidden rounded-md border">
               <table className="w-full text-sm">

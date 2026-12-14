@@ -1,11 +1,15 @@
 import {
+  auditLog,
   CommerceError,
+  currency,
+  customer,
   errorMatchesConstraint,
   giftCard,
   giftCardTransaction,
   ID_PREFIX,
   isUniqueViolation,
   newId,
+  storeCurrency,
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
@@ -13,7 +17,6 @@ import type {
   GiftCardTransactionRow,
   ListParams,
 } from "@edgecart/commerce-core";
-import { recordAuditLog } from "@edgecart/commerce-observability";
 import type {
   CreateGiftCardRequest,
   GiftCardDTO,
@@ -25,7 +28,7 @@ import type {
   OrderLineItemDTO,
 } from "@edgecart/contract";
 import { getOrderById } from "@edgecart/commerce-orders";
-import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
   decryptGiftCardCode,
@@ -54,7 +57,25 @@ export interface GiftCardListResult {
   count: number;
 }
 
-export function toGiftCardDTO(row: GiftCardRow): GiftCardDTO {
+export interface GiftCardRevealOptions {
+  revealAvailable?: boolean;
+}
+
+/**
+ * Administrative reveal needs both a configured key and a card whose code was
+ * encrypted when it was issued or regenerated.
+ */
+export function canRevealGiftCard(
+  row: GiftCardRow,
+  encryptionKey?: string | null
+): boolean {
+  return Boolean(encryptionKey && row.codeCiphertext);
+}
+
+export function toGiftCardDTO(
+  row: GiftCardRow,
+  options: GiftCardRevealOptions = {}
+): GiftCardDTO {
   return {
     id: row.id,
     codeLast4: row.codeLast4,
@@ -65,6 +86,7 @@ export function toGiftCardDTO(row: GiftCardRow): GiftCardDTO {
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     customerId: row.customerId ?? null,
     orderId: row.orderId ?? null,
+    revealAvailable: options.revealAvailable === true,
     metadata: row.metadata ?? {},
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -99,13 +121,159 @@ function parseExpiry(value: string | null | undefined): Date | null {
   return date;
 }
 
+/** Canonical presentation form: `XXXX-XXXX-XXXX-XXXX`. */
+function formatGiftCardCode(code: string): string {
+  const normalized = normalizeGiftCardCode(code);
+  return normalized.match(/.{4}/g)?.join("-") ?? normalized;
+}
+
 function normalizeCurrency(value: string): string {
   const currencyCode = value.trim().toLowerCase();
-  if (!currencyCode) {
-    throw new CommerceError("invalid_data", "currencyCode is required");
+  if (!/^[a-z]{3}$/.test(currencyCode)) {
+    throw new CommerceError(
+      "invalid_data",
+      "currencyCode must be a three-letter ISO code"
+    );
   }
   return currencyCode;
 }
+
+/**
+ * A gift card is only usable when its currency exists globally and is enabled
+ * for the store. Stores with no configured currencies (legacy/test fixtures)
+ * fall back to the global check so issuance keeps working until the currency
+ * settings are populated.
+ */
+async function assertGiftCardCurrency(
+  db: CommerceDatabase,
+  storeId: string,
+  currencyCode: string
+): Promise<string> {
+  const normalized = normalizeCurrency(currencyCode);
+  const [global] = await db
+    .select({ code: currency.code })
+    .from(currency)
+    .where(eq(currency.code, normalized))
+    .limit(1);
+  if (!global) {
+    throw new CommerceError(
+      "invalid_data",
+      `Unsupported currency: ${normalized}`
+    );
+  }
+
+  const enabled = await db
+    .select({ currencyCode: storeCurrency.currencyCode })
+    .from(storeCurrency)
+    .where(eq(storeCurrency.storeId, storeId));
+  if (
+    enabled.length > 0 &&
+    !enabled.some((row) => row.currencyCode === normalized)
+  ) {
+    throw new CommerceError(
+      "invalid_data",
+      `Currency ${normalized} is not enabled for this store`
+    );
+  }
+  return normalized;
+}
+
+async function assertGiftCardReferences(
+  db: CommerceDatabase,
+  storeId: string,
+  input: CreateGiftCardRequest
+): Promise<void> {
+  if (input.customerId) {
+    const [row] = await db
+      .select({ id: customer.id })
+      .from(customer)
+      .where(
+        and(
+          eq(customer.storeId, storeId),
+          eq(customer.id, input.customerId),
+          isNull(customer.deletedAt)
+        )
+      )
+      .limit(1);
+    if (!row) {
+      throw new CommerceError("not_found", "Customer not found");
+    }
+  }
+
+  if (input.lineItemId && !input.orderId) {
+    throw new CommerceError(
+      "invalid_data",
+      "orderId is required with lineItemId"
+    );
+  }
+
+  if (input.orderId) {
+    const order = await getOrderById(db, storeId, input.orderId);
+    if (
+      input.lineItemId &&
+      !order.items.some((item) => item.id === input.lineItemId)
+    ) {
+      throw new CommerceError(
+        "invalid_data",
+        "lineItemId does not belong to the order"
+      );
+    }
+  }
+}
+
+interface GiftCardIssueExpectation {
+  amount: number;
+  currencyCode: string;
+  customerId: string | null;
+  expiresAtMs: number | null;
+  orderId: string | null;
+  lineItemId: string | null;
+  sequence: number | null;
+}
+
+function issueExpectation(
+  input: CreateGiftCardRequest,
+  currencyCode: string,
+  expiresAt: Date | null
+): GiftCardIssueExpectation {
+  return {
+    amount: input.amount,
+    currencyCode,
+    customerId: input.customerId ?? null,
+    expiresAtMs: expiresAt ? expiresAt.getTime() : null,
+    orderId: input.orderId ?? null,
+    lineItemId: input.lineItemId ?? null,
+    sequence: input.sequence ?? null,
+  };
+}
+
+/**
+ * Reusing an idempotency key for a different request must not silently replay
+ * an unrelated card. The comparison mirrors the persisted issuance fields.
+ */
+function assertGiftCardReplayMatches(
+  card: GiftCardRow,
+  expected: GiftCardIssueExpectation
+): void {
+  const matches =
+    card.initialAmount === expected.amount &&
+    card.currencyCode === expected.currencyCode &&
+    (card.customerId ?? null) === expected.customerId &&
+    (card.expiresAt ? card.expiresAt.getTime() : null) === expected.expiresAtMs &&
+    (card.orderId ?? null) === expected.orderId &&
+    (card.lineItemId ?? null) === expected.lineItemId &&
+    (card.sequence ?? null) === expected.sequence;
+
+  if (!matches) {
+    throw new CommerceError(
+      "conflict",
+      "Idempotency key was already used for a different gift card request",
+      "idempotency_key_reuse"
+    );
+  }
+}
+
+const INTERNAL_IDEMPOTENCY_PREFIX = "internal:";
 
 async function findIssueByKey(
   db: CommerceDatabase,
@@ -134,20 +302,27 @@ async function replayIssuedCard(
   db: CommerceDatabase,
   storeId: string,
   row: GiftCardTransactionRow,
+  expected: GiftCardIssueExpectation,
   options: GiftCardIssueOptions
 ): Promise<GiftCardIssuedDTO> {
   if (row.type !== "issue") {
     throw new CommerceError(
       "conflict",
-      "Idempotency key was already used for a different gift card operation"
+      "Idempotency key was already used for a different gift card operation",
+      "idempotency_key_reuse"
     );
   }
   const card = await getGiftCardRow(db, storeId, row.giftCardId);
+  assertGiftCardReplayMatches(card, expected);
+  const revealAvailable = canRevealGiftCard(card, options.encryptionKey);
   const code =
     card.codeCiphertext && options.encryptionKey
       ? await decryptGiftCardCode(card.codeCiphertext, options.encryptionKey)
       : null;
-  return { giftCard: toGiftCardDTO(card), code };
+  return {
+    giftCard: toGiftCardDTO(card, { revealAvailable }),
+    code,
+  };
 }
 
 /**
@@ -171,6 +346,13 @@ export async function createGiftCardForStore(
   const expiresAt = parseExpiry(input.expiresAt);
   const idempotencyKey = input.idempotencyKey?.trim() || null;
 
+  if (idempotencyKey?.startsWith(INTERNAL_IDEMPOTENCY_PREFIX)) {
+    throw new CommerceError(
+      "invalid_data",
+      "idempotencyKey uses a reserved prefix"
+    );
+  }
+
   if (input.sequence !== undefined) {
     if (!Number.isInteger(input.sequence) || input.sequence < 0) {
       throw new CommerceError(
@@ -186,12 +368,23 @@ export async function createGiftCardForStore(
     }
   }
 
+  const expected = issueExpectation(input, currencyCode, expiresAt);
+
   if (idempotencyKey) {
     const existing = await findIssueByKey(db, storeId, idempotencyKey);
     if (existing) {
-      return await replayIssuedCard(db, storeId, existing, options);
+      return await replayIssuedCard(
+        db,
+        storeId,
+        existing,
+        expected,
+        options
+      );
     }
   }
+
+  await assertGiftCardCurrency(db, storeId, currencyCode);
+  await assertGiftCardReferences(db, storeId, input);
 
   const code = generateGiftCardCode();
   const codeHash = await hashGiftCardCode(code, storeId);
@@ -237,7 +430,13 @@ export async function createGiftCardForStore(
       if (idempotencyKey) {
         const existing = await findIssueByKey(db, storeId, idempotencyKey);
         if (existing) {
-          return await replayIssuedCard(db, storeId, existing, options);
+          return await replayIssuedCard(
+            db,
+            storeId,
+            existing,
+            expected,
+            options
+          );
         }
       }
       if (input.orderId && input.lineItemId && input.sequence !== undefined) {
@@ -255,21 +454,34 @@ export async function createGiftCardForStore(
           )
           .limit(1);
         if (existing) {
-          return { giftCard: toGiftCardDTO(existing), code: null };
+          assertGiftCardReplayMatches(existing, expected);
+          return {
+            giftCard: toGiftCardDTO(existing, {
+              revealAvailable: canRevealGiftCard(
+                existing,
+                options.encryptionKey
+              ),
+            }),
+            code: null,
+          };
         }
       }
-      if (errorMatchesConstraint(error, "uq_gift_card_code")) {
-        throw new CommerceError(
-          "conflict",
-          "Gift card code collision; retry the request"
-        );
-      }
+      throw new CommerceError(
+        "conflict",
+        "Gift card could not be issued; retry the request",
+        "gift_card_conflict"
+      );
     }
     throw error;
   }
 
   const card = await getGiftCardRow(db, storeId, id);
-  return { giftCard: toGiftCardDTO(card), code };
+  return {
+    giftCard: toGiftCardDTO(card, {
+      revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+    }),
+    code,
+  };
 }
 
 /**
@@ -410,7 +622,8 @@ export async function listGiftCardsForStore(
   db: CommerceDatabase,
   storeId: string,
   params: ListParams,
-  filters: { status?: GiftCardStatus; customerId?: string } = {}
+  filters: { status?: GiftCardStatus; customerId?: string } = {},
+  options: GiftCardIssueOptions = {}
 ): Promise<GiftCardListResult> {
   const conditions: SQL[] = [
     eq(giftCard.storeId, storeId),
@@ -445,7 +658,14 @@ export async function listGiftCardsForStore(
     .limit(params.limit)
     .offset(params.offset);
 
-  return { giftCards: rows.map(toGiftCardDTO), count: Number(value) };
+  return {
+    giftCards: rows.map((row) =>
+      toGiftCardDTO(row, {
+        revealAvailable: canRevealGiftCard(row, options.encryptionKey),
+      })
+    ),
+    count: Number(value),
+  };
 }
 
 /**
@@ -470,13 +690,14 @@ export async function listGiftCardsForOrder(
     )
     .orderBy(asc(giftCard.createdAt), asc(giftCard.sequence));
 
-  return rows.map(toGiftCardDTO);
+  return rows.map((row) => toGiftCardDTO(row));
 }
 
 export async function getGiftCardForStore(
   db: CommerceDatabase,
   storeId: string,
-  id: string
+  id: string,
+  options: GiftCardIssueOptions = {}
 ): Promise<GiftCardDetailDTO> {
   const card = await getGiftCardRow(db, storeId, id);
   const transactions = await db
@@ -491,89 +712,144 @@ export async function getGiftCardForStore(
     .orderBy(asc(giftCardTransaction.createdAt));
 
   return {
-    ...toGiftCardDTO(card),
+    ...toGiftCardDTO(card, {
+      revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+    }),
     transactions: transactions.map(toGiftCardTransactionDTO),
   };
 }
 
+const DISABLE_ATTEMPTS = 3;
+
 /**
  * Disables a card without touching its balance. The zero-amount `disable`
- * ledger row is written once; repeated calls return the already-disabled card.
+ * ledger row is written once; a concurrent balance movement aborts the batch
+ * through the ledger trigger and the whole attempt is retried from a fresh
+ * read. The internal ledger key cannot collide with caller-supplied keys
+ * because issuance rejects the reserved prefix.
  */
 export async function disableGiftCardForStore(
   db: CommerceDatabase,
   storeId: string,
-  id: string
+  id: string,
+  options: GiftCardIssueOptions = {}
 ): Promise<GiftCardDTO> {
-  const card = await getGiftCardRow(db, storeId, id);
-  if (card.status === "disabled") {
-    return toGiftCardDTO(card);
-  }
+  const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-disable:${storeId}:${id}`;
 
-  const now = new Date();
-  try {
-    await db.batch([
-      db
-        .update(giftCard)
-        .set({ status: "disabled", updatedAt: now })
-        .where(
-          and(
-            eq(giftCard.storeId, storeId),
-            eq(giftCard.id, id),
-            isNull(giftCard.deletedAt)
+  for (let attempt = 0; attempt < DISABLE_ATTEMPTS; attempt += 1) {
+    const card = await getGiftCardRow(db, storeId, id);
+    if (card.status === "disabled") {
+      return toGiftCardDTO(card, {
+        revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+      });
+    }
+
+    const now = new Date();
+    const ledgerId = newId(ID_PREFIX.giftCardTransaction);
+    try {
+      const results = await db.batch([
+        db
+          .update(giftCard)
+          .set({ status: "disabled", updatedAt: now })
+          .where(
+            and(
+              eq(giftCard.storeId, storeId),
+              eq(giftCard.id, id),
+              eq(giftCard.status, "active"),
+              sql`${giftCard.balance} = ${card.balance}`,
+              isNull(giftCard.deletedAt)
+            )
           )
-        ),
-      db.insert(giftCardTransaction).values({
-        id: newId(ID_PREFIX.giftCardTransaction),
-        storeId,
-        giftCardId: id,
-        type: "disable",
-        amount: 0,
-        balanceAfter: card.balance,
-        idempotencyKey: `disable:${id}`,
-      }),
-    ]);
-  } catch (error) {
-    const duplicateDisable =
-      isUniqueViolation(error) &&
-      (errorMatchesConstraint(error, "uq_gift_card_tx_idem") ||
-        errorMatchesConstraint(
-          error,
-          "gift_card_transaction.idempotency_key"
-        ));
-    if (!duplicateDisable) {
+          .returning({ id: giftCard.id }),
+        db.insert(giftCardTransaction).values({
+          id: ledgerId,
+          storeId,
+          giftCardId: id,
+          type: "disable",
+          amount: 0,
+          balanceAfter: card.balance,
+          idempotencyKey: ledgerKey,
+        }),
+      ]);
+
+      const updatedRows =
+        (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
+      if (updatedRows.length === 0) {
+        // The card changed between the read and the batch. Remove the ledger
+        // row this attempt inserted (a no-op if it never landed) and retry.
+        await db
+          .delete(giftCardTransaction)
+          .where(eq(giftCardTransaction.id, ledgerId));
+        continue;
+      }
+
+      const updated = await getGiftCardRow(db, storeId, id);
+      return toGiftCardDTO(updated, {
+        revealAvailable: canRevealGiftCard(updated, options.encryptionKey),
+      });
+    } catch (error) {
+      if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
+        continue;
+      }
+      const duplicateDisable =
+        isUniqueViolation(error) &&
+        (errorMatchesConstraint(error, "uq_gift_card_tx_idem") ||
+          errorMatchesConstraint(
+            error,
+            "gift_card_transaction.idempotency_key"
+          ));
+      if (duplicateDisable) {
+        const current = await getGiftCardRow(db, storeId, id);
+        if (current.status === "disabled") {
+          return toGiftCardDTO(current, {
+            revealAvailable: canRevealGiftCard(
+              current,
+              options.encryptionKey
+            ),
+          });
+        }
+        throw new CommerceError(
+          "conflict",
+          "Gift card could not be disabled; retry the operation",
+          "gift_card_conflict"
+        );
+      }
       throw error;
     }
-    // Another request disabled the card between the read and the batch.
   }
 
-  const updated = await getGiftCardRow(db, storeId, id);
-  return toGiftCardDTO(updated);
+  throw new CommerceError(
+    "conflict",
+    "Gift card changed concurrently; retry the operation",
+    "gift_card_conflict"
+  );
 }
 
-async function auditGiftCardCodeAction(
-  db: CommerceDatabase,
+function giftCardAuditValues(
+  auditId: string,
   storeId: string,
   id: string,
-  action: "regenerate_code" | "reveal_code",
+  action: "regenerate-code" | "reveal",
   actorId?: string | null
-): Promise<void> {
-  await recordAuditLog(db, {
+) {
+  return {
+    id: auditId,
     storeId,
     actorId: actorId ?? null,
     actorType: actorId ? "user" : "system",
     method: "POST",
-    path: `/api/gift-cards/${id}/${action === "reveal_code" ? "reveal" : "regenerate-code"}`,
-    resource: "gift_card",
+    path: `/api/gift-cards/${id}/${action}`,
+    resource: "gift-cards",
     resourceId: id,
     statusCode: 200,
     metadata: { action },
-  });
+  };
 }
 
 /**
  * Rotates the code immediately: the old code stops resolving because only the
- * new hash is stored. The new plaintext is returned once.
+ * new hash is stored. The update is compare-and-set on the observed hash and
+ * `updatedAt`, and the audit row lands in the same batch.
  */
 export async function regenerateGiftCardCodeForStore(
   db: CommerceDatabase,
@@ -590,33 +866,57 @@ export async function regenerateGiftCardCodeForStore(
     options.encryptionKey
   );
   const now = new Date();
+  const auditId = newId(ID_PREFIX.auditLog);
 
-  await db
-    .update(giftCard)
-    .set({ codeHash, codeLast4, codeCiphertext, updatedAt: now })
-    .where(
-      and(
-        eq(giftCard.storeId, storeId),
-        eq(giftCard.id, id),
-        isNull(giftCard.deletedAt)
+  const results = await db.batch([
+    db
+      .update(giftCard)
+      .set({ codeHash, codeLast4, codeCiphertext, updatedAt: now })
+      .where(
+        and(
+          eq(giftCard.storeId, storeId),
+          eq(giftCard.id, id),
+          eq(giftCard.codeHash, card.codeHash),
+          eq(giftCard.updatedAt, card.updatedAt),
+          isNull(giftCard.deletedAt)
+        )
       )
+      .returning({ id: giftCard.id }),
+    db
+      .insert(auditLog)
+      .values(
+        giftCardAuditValues(
+          auditId,
+          storeId,
+          id,
+          "regenerate-code",
+          options.actorId
+        )
+      ),
+  ]);
+
+  const updatedRows =
+    (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
+  if (updatedRows.length === 0) {
+    try {
+      await db.delete(auditLog).where(eq(auditLog.id, auditId));
+    } catch (cleanupError) {
+      console.error("Failed to clean up stale gift card audit row", cleanupError);
+    }
+    throw new CommerceError(
+      "conflict",
+      "Gift card changed concurrently; retry the operation",
+      "gift_card_conflict"
     );
+  }
 
-  await auditGiftCardCodeAction(
-    db,
-    storeId,
-    id,
-    "regenerate_code",
-    options.actorId
-  );
-
+  const updatedCard = { ...card, codeHash, codeLast4, codeCiphertext, updatedAt: now };
   return {
-    giftCard: toGiftCardDTO({
-      ...card,
-      codeHash,
-      codeLast4,
-      codeCiphertext,
-      updatedAt: now,
+    giftCard: toGiftCardDTO(updatedCard, {
+      revealAvailable: canRevealGiftCard(
+        updatedCard,
+        options.encryptionKey
+      ),
     }),
     code,
   };
@@ -648,10 +948,23 @@ export async function revealGiftCardCodeForStore(
     );
   }
 
-  const code = await decryptGiftCardCode(
+  const normalized = await decryptGiftCardCode(
     card.codeCiphertext,
     options.encryptionKey
   );
-  await auditGiftCardCodeAction(db, storeId, id, "reveal_code", options.actorId);
-  return { giftCard: toGiftCardDTO(card), code };
+  await db.insert(auditLog).values(
+    giftCardAuditValues(
+      newId(ID_PREFIX.auditLog),
+      storeId,
+      id,
+      "reveal",
+      options.actorId
+    )
+  );
+
+  return {
+    giftCard: toGiftCardDTO(card, { revealAvailable: true }),
+    // Present the canonical dashed form at the response boundary.
+    code: formatGiftCardCode(normalized),
+  };
 }

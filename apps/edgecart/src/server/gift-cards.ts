@@ -59,7 +59,8 @@ router.get(
       {
         status: readStatus(c.req.query("status")),
         customerId: c.req.query("customerId") || undefined,
-      }
+      },
+      { encryptionKey: encryptionKey(c) }
     );
     return c.json(
       listResponse("giftCards", result.giftCards, result.count, params)
@@ -72,6 +73,7 @@ router.post(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
+    noStore(c);
     const body = await readJsonWithIdempotencyWithSchema(
       c,
       createGiftCardSchema
@@ -82,7 +84,6 @@ router.post(
       body,
       { encryptionKey: encryptionKey(c) }
     );
-    noStore(c);
     return c.json(issued, 201);
   }
 );
@@ -95,7 +96,8 @@ router.get(
     const giftCard = await getGiftCardForStore(
       c.get("db"),
       c.get("storeId")!,
-      c.req.param("id")
+      c.req.param("id"),
+      { encryptionKey: encryptionKey(c) }
     );
     return c.json(entityResponse("giftCard", giftCard));
   }
@@ -109,7 +111,8 @@ router.post(
     const giftCard = await disableGiftCardForStore(
       c.get("db"),
       c.get("storeId")!,
-      c.req.param("id")
+      c.req.param("id"),
+      { encryptionKey: encryptionKey(c) }
     );
     return c.json(entityResponse("giftCard", giftCard));
   }
@@ -120,6 +123,7 @@ router.post(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
+    noStore(c);
     const issued = await regenerateGiftCardCodeForStore(
       c.get("db"),
       c.get("storeId")!,
@@ -129,7 +133,6 @@ router.post(
         actorId: c.get("session")?.user.id ?? null,
       }
     );
-    noStore(c);
     return c.json(issued);
   }
 );
@@ -139,6 +142,7 @@ router.post(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
+    noStore(c);
     const revealed = await revealGiftCardCodeForStore(
       c.get("db"),
       c.get("storeId")!,
@@ -148,7 +152,6 @@ router.post(
         actorId: c.get("session")?.user.id ?? null,
       }
     );
-    noStore(c);
     return c.json(revealed);
   }
 );

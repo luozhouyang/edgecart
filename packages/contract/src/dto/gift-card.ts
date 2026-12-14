@@ -25,6 +25,11 @@ export interface GiftCardDTO {
   expiresAt: string | null;
   customerId: string | null;
   orderId: string | null;
+  /**
+   * True when the server has a decryption key and this card stored an
+   * encrypted copy, so the reveal action can succeed.
+   */
+  revealAvailable: boolean;
   metadata: Metadata;
   createdAt: string;
   updatedAt: string;
@@ -75,12 +80,6 @@ export interface CreateGiftCardRequest {
   /** Zero-based unit index when the card came from a purchased line item. */
   sequence?: number;
   idempotencyKey?: string;
-  metadata?: Metadata;
-}
-
-export interface UpdateGiftCardRequest {
-  customerId?: string | null;
-  expiresAt?: string | null;
   metadata?: Metadata;
 }
 

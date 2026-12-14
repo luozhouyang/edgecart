@@ -32,6 +32,15 @@ export async function cancelOrderForStore(
   if (orderRow.status === "archived") {
     throw new CommerceError("conflict", "Order is archived");
   }
+  if (orderRow.status === "draft") {
+    // A draft's hidden cart must be removed together with the order row;
+    // cancellation would leave the cart orphaned and the draft endpoints
+    // would then 404 on the canceled order.
+    throw new CommerceError(
+      "conflict",
+      "Draft orders cannot be canceled; delete the draft with DELETE /orders/drafts/:id"
+    );
+  }
 
   const now = new Date();
   const statements: BatchItem<"sqlite">[] = [];

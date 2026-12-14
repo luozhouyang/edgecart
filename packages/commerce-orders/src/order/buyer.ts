@@ -64,6 +64,12 @@ export async function getOrderForBuyer(
     throw new CommerceError("not_found", "Order not found");
   }
 
+  // Drafts are admin-only until converted. Hide them even from the customer
+  // they are assigned to, matching the draft service's not_found contract.
+  if (row.status === "draft" || row.isDraftOrder) {
+    throw new CommerceError("not_found", "Order not found");
+  }
+
   const customerMatches =
     row.customerId !== null &&
     access.customerId !== null &&

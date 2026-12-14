@@ -22,7 +22,7 @@ import {
 import {
   formatRule,
   parseRules,
-} from "../../apps/edgecart/src/routes/admin/promotions/rule-editor.ts";
+} from "../../apps/edgecart/src/routes/admin/promotions/-rule-editor.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 let db: any;

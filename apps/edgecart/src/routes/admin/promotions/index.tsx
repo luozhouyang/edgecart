@@ -14,8 +14,11 @@ import type {
   UpdateCampaignRequest,
   UpdatePromotionRequest,
 } from "@edgecart/contract";
-import { formatRule, parseRules, ruleKey } from "./rule-editor";
-import type { EditableRule } from "./rule-editor";
+import {
+  diffPromotionRules,
+  formatRule,
+  parseRules,
+} from "./-rule-editor";
 import { createFileRoute } from "@tanstack/react-router";
 import { BadgePercent, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -437,37 +440,16 @@ function PromotionEditDialog({
 
       await request(`/promotions/${promotion.id}`, { body: payload });
 
-      // The API has no bulk rule replacement or rule update endpoint. Create
-      // replacements before deleting old rules so a rejected create leaves the
-      // existing rules intact. A failure after some deletes can still leave a
-      // partial set; the dialog keeps the JSON and reports the error. Known
-      // limitation until rules get an atomic replace endpoint.
-      const existingById = new Map(
-        promotion.rules.map((rule) => [rule.id, rule])
+      // The API has no bulk rule replacement or rule update endpoint. The
+      // helper keeps changed ids in both lists, and create runs before delete
+      // so a rejected create leaves the existing rules intact. A failure after
+      // some creates but before the deletes can still leave a partial set; the
+      // dialog keeps the JSON and reports the error. Known limitation until
+      // rules get an atomic replace endpoint.
+      const { toCreate, toDelete } = diffPromotionRules(
+        promotion.rules,
+        desiredRules
       );
-      const existingByKey = new Map(
-        promotion.rules.map((rule) => [ruleKey(rule), rule])
-      );
-      const toDelete = new Set(promotion.rules.map((rule) => rule.id));
-      const toCreate: EditableRule[] = [];
-
-      for (const rule of desiredRules) {
-        const match =
-          (rule.id ? existingById.get(rule.id) : undefined) ??
-          existingByKey.get(ruleKey(rule));
-
-        if (!match) {
-          toCreate.push(rule);
-          continue;
-        }
-
-        toDelete.delete(match.id);
-        // A changed rule keeps its metadata but needs a new server row: reuse
-        // is not possible without an update endpoint.
-        if (ruleKey(match) !== ruleKey(rule)) {
-          toCreate.push(rule);
-        }
-      }
 
       for (const rule of toCreate) {
         const { id: _id, ...body } = rule;

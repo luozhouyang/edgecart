@@ -1,8 +1,39 @@
-import { paymentCollection, CommerceError, inChunks, productVariant, productVariantInventoryItem, inventoryItem, inventoryLevel, newId, ID_PREFIX, storeSequence, order, idempotencyKey } from "@edgecart/commerce-core";
+import {
+  paymentCollection,
+  CommerceError,
+  inChunks,
+  productVariant,
+  productVariantInventoryItem,
+  inventoryItem,
+  inventoryLevel,
+  newId,
+  ID_PREFIX,
+  storeSequence,
+  order,
+  idempotencyKey,
+  orderLineItem,
+  orderItem,
+  orderLineItemAdjustment,
+  orderLineItemTaxLine,
+  orderSummary,
+  orderShippingMethod,
+  orderShipping,
+  orderShippingMethodAdjustment,
+  orderShippingMethodTaxLine,
+} from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { OrderPaymentStatus } from "@edgecart/contract";
-import type { Metadata, MetadataValue, CartLineItemDTO, OrderDTO, CartAddressDTO, CartShippingMethodDTO } from "@edgecart/contract";
+import type { OrderPaymentStatus, OrderTotalsDTO } from "@edgecart/contract";
+import type {
+  Metadata,
+  MetadataValue,
+  CartLineItemDTO,
+  CartDTO,
+  OrderDTO,
+  CartAddressDTO,
+  CartShippingMethodDTO,
+} from "@edgecart/contract";
 import { and, eq, inArray, isNull, desc, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { loadOrderDTOs } from "./reads";
 
 const DISPLAY_ID_SEQUENCE = "order_display_id";
@@ -308,7 +339,14 @@ export async function planReservations(
   return plans;
 }
 
-export async function nextDisplayId(
+/**
+ * Allocates the next store-scoped order `display_id`.
+ *
+ * The increment happens in the insert itself, so concurrent checkouts and
+ * draft conversions cannot read the same value and collide on
+ * `uq_order_store_display_id`.
+ */
+export async function allocateOrderDisplayId(
   db: CommerceDatabase,
   storeId: string
 ): Promise<number> {
@@ -470,4 +508,229 @@ export function orderShippingMethodValues(
     data: method.data,
     metadata: method.metadata,
   };
+}
+
+// ---------------------------------------------------------------------------
+// order materialization
+// ---------------------------------------------------------------------------
+
+export interface OrderMaterializationInput {
+  storeId: string;
+  cart: CartDTO;
+  orderId: string;
+  displayId: number;
+  guestToken: string | null;
+  initialPaymentStatus: OrderPaymentStatus;
+  /**
+   * Checkout owns the collection alignment (and any session cancellation), so
+   * this builder never touches payment collections. Kept on the input for
+   * callers that need to trace which collection an order came from.
+   */
+  existingCollectionId?: string | null;
+  /**
+   * `checkout` inserts the order row; `draft` turns an existing draft order
+   * row into the materialized snapshot in place.
+   */
+  mode: "checkout" | "draft";
+  lineIdByItem: Map<string, string>;
+  noNotification?: boolean;
+  /** Checkout creates the order address rows just before materializing. */
+  shippingAddressId?: string | null;
+  billingAddressId?: string | null;
+}
+
+/**
+ * Statements that turn a priced cart into an order snapshot: header, line
+ * items and their versions, adjustments, tax lines, totals and shipping
+ * methods. Draft conversion and checkout share this so both produce the same
+ * shape. The caller owns the surrounding batch (cart completion, payment
+ * collection, promotions, reservations, outbox).
+ */
+export function buildOrderMaterializationStatements(
+  db: CommerceDatabase,
+  input: OrderMaterializationInput
+): BatchItem<"sqlite">[] {
+  const { cart, storeId, orderId } = input;
+  const statements: BatchItem<"sqlite">[] = [];
+
+  if (input.mode === "checkout") {
+    statements.push(
+      db.insert(order).values({
+        id: orderId,
+        storeId,
+        cartId: cart.id,
+        displayId: input.displayId,
+        customDisplayId: null,
+        regionId: cart.regionId,
+        customerId: cart.customerId,
+        salesChannelId: cart.salesChannelId,
+        version: 1,
+        status: "pending",
+        paymentStatus: input.initialPaymentStatus,
+        isDraftOrder: false,
+        email: cart.email ? cart.email.toLowerCase() : null,
+        currencyCode: cart.currencyCode,
+        locale: cart.locale,
+        noNotification: null,
+        metadata: cart.metadata,
+        guestToken: input.guestToken,
+        shippingAddressId: input.shippingAddressId ?? null,
+        billingAddressId: input.billingAddressId ?? null,
+      })
+    );
+  } else {
+    statements.push(
+      db
+        .update(order)
+        .set({
+          status: "pending",
+          paymentStatus: input.initialPaymentStatus,
+          version: 1,
+          isDraftOrder: false,
+          email: cart.email ? cart.email.toLowerCase() : null,
+          noNotification: input.noNotification ?? null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(order.storeId, storeId), eq(order.id, orderId)))
+    );
+  }
+
+  for (const item of cart.items) {
+    const lineId = input.lineIdByItem.get(item.id)!;
+
+    statements.push(
+      db.insert(orderLineItem).values(
+        orderLineItemValues(lineId, orderId, storeId, item)
+      )
+    );
+    statements.push(
+      db.insert(orderItem).values({
+        id: newId(ID_PREFIX.orderItem),
+        storeId,
+        orderId,
+        itemId: lineId,
+        version: 1,
+        unitPrice: item.unitPrice,
+        compareAtUnitPrice: item.compareAtUnitPrice,
+        quantity: item.quantity,
+      })
+    );
+
+    for (const adjustment of item.adjustments) {
+      statements.push(
+        db.insert(orderLineItemAdjustment).values({
+          id: newId(ID_PREFIX.orderLineItemAdjustment),
+          storeId,
+          orderId,
+          itemId: lineId,
+          code: adjustment.code,
+          promotionId: adjustment.promotionId,
+          amount: adjustment.amount,
+          isTaxInclusive: adjustment.isTaxInclusive,
+          description: adjustment.description,
+          providerId: adjustment.providerId,
+        })
+      );
+    }
+    for (const taxLine of item.taxLines) {
+      statements.push(
+        db.insert(orderLineItemTaxLine).values({
+          id: newId(ID_PREFIX.orderLineItemTaxLine),
+          storeId,
+          orderId,
+          itemId: lineId,
+          description: taxLine.description,
+          code: taxLine.code,
+          rate: taxLine.rate,
+          providerId: taxLine.providerId,
+          taxRateId: taxLine.taxRateId,
+        })
+      );
+    }
+  }
+
+  const totals: OrderTotalsDTO = {
+    itemTotal: cart.itemTotal,
+    itemSubtotal: cart.itemSubtotal,
+    itemTaxTotal: cart.itemTaxTotal,
+    originalItemTotal: cart.originalItemTotal,
+    originalItemSubtotal: cart.originalItemSubtotal,
+    originalItemTaxTotal: cart.originalItemTaxTotal,
+    shippingTotal: cart.shippingTotal,
+    shippingSubtotal: cart.shippingSubtotal,
+    shippingTaxTotal: cart.shippingTaxTotal,
+    originalShippingTotal: cart.originalShippingTotal,
+    originalShippingSubtotal: cart.originalShippingSubtotal,
+    originalShippingTaxTotal: cart.originalShippingTaxTotal,
+    discountTotal: cart.discountTotal,
+    discountTaxTotal: cart.discountTaxTotal,
+    giftCardTotal: cart.giftCardTotal,
+    giftCardTaxTotal: cart.giftCardTaxTotal,
+    total: cart.total,
+    subtotal: cart.subtotal,
+    taxTotal: cart.taxTotal,
+  };
+
+  statements.push(
+    db.insert(orderSummary).values({
+      id: newId(ID_PREFIX.orderSummary),
+      storeId,
+      orderId,
+      version: 1,
+      totals,
+    })
+  );
+
+  for (const method of cart.shippingMethods) {
+    const methodId = newId(ID_PREFIX.orderShippingMethod);
+
+    statements.push(
+      db.insert(orderShippingMethod).values(
+        orderShippingMethodValues(methodId, orderId, storeId, method)
+      )
+    );
+    statements.push(
+      db.insert(orderShipping).values({
+        id: newId(ID_PREFIX.orderShipping),
+        storeId,
+        orderId,
+        version: 1,
+        shippingMethodId: methodId,
+      })
+    );
+
+    for (const adjustment of method.adjustments) {
+      statements.push(
+        db.insert(orderShippingMethodAdjustment).values({
+          id: newId(ID_PREFIX.orderShippingMethodAdjustment),
+          storeId,
+          orderId,
+          shippingMethodId: methodId,
+          code: adjustment.code,
+          promotionId: adjustment.promotionId,
+          amount: adjustment.amount,
+          isTaxInclusive: adjustment.isTaxInclusive,
+          description: adjustment.description,
+          providerId: adjustment.providerId,
+        })
+      );
+    }
+    for (const taxLine of method.taxLines) {
+      statements.push(
+        db.insert(orderShippingMethodTaxLine).values({
+          id: newId(ID_PREFIX.orderShippingMethodTaxLine),
+          storeId,
+          orderId,
+          shippingMethodId: methodId,
+          description: taxLine.description,
+          code: taxLine.code,
+          rate: taxLine.rate,
+          providerId: taxLine.providerId,
+          taxRateId: taxLine.taxRateId,
+        })
+      );
+    }
+  }
+
+  return statements;
 }

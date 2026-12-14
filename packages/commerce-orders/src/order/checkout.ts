@@ -9,24 +9,14 @@ import {
   cancelActivePaymentSessionsForAmountChange,
   cart as cartTable,
   orderAddress,
-  order,
   inChunks,
   promotion,
   campaign,
-  orderLineItem,
-  orderItem,
-  orderLineItemAdjustment,
-  orderLineItemTaxLine,
-  orderSummary,
-  orderShippingMethod,
-  orderShipping,
-  orderShippingMethodAdjustment,
-  orderShippingMethodTaxLine,
   reservationItem,
   errorMatchesConstraint,
 } from "@edgecart/commerce-core";
 import type { PaymentProviderOptions, CommerceDatabase } from "@edgecart/commerce-core";
-import type { CartDTO, OrderDTO, OrderTotalsDTO } from "@edgecart/contract";
+import type { CartDTO, OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { eq, and, isNull, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -36,12 +26,11 @@ import {
   getOrderByCartId,
   assertPaymentReadyForCheckout,
   planReservations,
-  nextDisplayId,
+  allocateOrderDisplayId,
   newGuestToken,
   resolveInitialPaymentStatus,
   orderAddressValues,
-  orderLineItemValues,
-  orderShippingMethodValues,
+  buildOrderMaterializationStatements,
 } from "./_checkout";
 import { getOrderById } from "./reads";
 
@@ -192,8 +181,6 @@ async function performCheckout(
       "Cart email is required before checkout"
     );
   }
-  const email = cart.email;
-
   const requiresShipping = cart.items.some(
     (item) => item.requiresShipping && !item.isGiftcard
   );
@@ -253,7 +240,7 @@ async function performCheckout(
     options.actorId
   );
 
-  const displayId = await nextDisplayId(db, storeId);
+  const displayId = await allocateOrderDisplayId(db, storeId);
   const now = new Date();
 
   const orderId = newId(ID_PREFIX.order);
@@ -332,25 +319,16 @@ async function performCheckout(
   }
 
   statements.push(
-    db.insert(order).values({
-      id: orderId,
+    ...buildOrderMaterializationStatements(db, {
       storeId,
-      cartId,
+      cart,
+      orderId,
       displayId,
-      customDisplayId: null,
-      regionId: cart.regionId,
-      customerId: cart.customerId,
-      salesChannelId: cart.salesChannelId,
-      version: 1,
-      status: "pending",
-      paymentStatus: initialPaymentStatus,
-      isDraftOrder: false,
-      email: email.toLowerCase(),
-      currencyCode: cart.currencyCode,
-      locale: cart.locale,
-      noNotification: null,
-      metadata: cart.metadata,
       guestToken,
+      initialPaymentStatus,
+      existingCollectionId: existingCollection?.id ?? null,
+      mode: "checkout",
+      lineIdByItem,
       shippingAddressId,
       billingAddressId,
     })
@@ -470,148 +448,6 @@ async function performCheckout(
             )
         );
       }
-    }
-  }
-
-  for (const item of cart.items) {
-    const lineId = lineIdByItem.get(item.id)!;
-
-    statements.push(
-      db.insert(orderLineItem).values(
-        orderLineItemValues(lineId, orderId, storeId, item)
-      )
-    );
-    statements.push(
-      db.insert(orderItem).values({
-        id: newId(ID_PREFIX.orderItem),
-        storeId,
-        orderId,
-        itemId: lineId,
-        version: 1,
-        unitPrice: item.unitPrice,
-        compareAtUnitPrice: item.compareAtUnitPrice,
-        quantity: item.quantity,
-      })
-    );
-
-    for (const adjustment of item.adjustments) {
-      statements.push(
-        db.insert(orderLineItemAdjustment).values({
-          id: newId(ID_PREFIX.orderLineItemAdjustment),
-          storeId,
-          orderId,
-          itemId: lineId,
-          code: adjustment.code,
-          promotionId: adjustment.promotionId,
-          amount: adjustment.amount,
-          isTaxInclusive: adjustment.isTaxInclusive,
-          description: adjustment.description,
-          providerId: adjustment.providerId,
-        })
-      );
-    }
-    for (const taxLine of item.taxLines) {
-      statements.push(
-        db.insert(orderLineItemTaxLine).values({
-          id: newId(ID_PREFIX.orderLineItemTaxLine),
-          storeId,
-          orderId,
-          itemId: lineId,
-          description: taxLine.description,
-          code: taxLine.code,
-          rate: taxLine.rate,
-          providerId: taxLine.providerId,
-          taxRateId: taxLine.taxRateId,
-        })
-      );
-    }
-  }
-
-  const totals: OrderTotalsDTO = {
-    itemTotal: cart.itemTotal,
-    itemSubtotal: cart.itemSubtotal,
-    itemTaxTotal: cart.itemTaxTotal,
-    originalItemTotal: cart.originalItemTotal,
-    originalItemSubtotal: cart.originalItemSubtotal,
-    originalItemTaxTotal: cart.originalItemTaxTotal,
-    shippingTotal: cart.shippingTotal,
-    shippingSubtotal: cart.shippingSubtotal,
-    shippingTaxTotal: cart.shippingTaxTotal,
-    originalShippingTotal: cart.originalShippingTotal,
-    originalShippingSubtotal: cart.originalShippingSubtotal,
-    originalShippingTaxTotal: cart.originalShippingTaxTotal,
-    discountTotal: cart.discountTotal,
-    discountTaxTotal: cart.discountTaxTotal,
-    giftCardTotal: cart.giftCardTotal,
-    giftCardTaxTotal: cart.giftCardTaxTotal,
-    total: cart.total,
-    subtotal: cart.subtotal,
-    taxTotal: cart.taxTotal,
-  };
-
-  statements.push(
-    db.insert(orderSummary).values({
-      id: newId(ID_PREFIX.orderSummary),
-      storeId,
-      orderId,
-      version: 1,
-      totals,
-    })
-  );
-
-  for (const method of cart.shippingMethods) {
-    const methodId = newId(ID_PREFIX.orderShippingMethod);
-
-    statements.push(
-      db.insert(orderShippingMethod).values(
-        orderShippingMethodValues(
-          methodId,
-          orderId,
-          storeId,
-          method
-        )
-      )
-    );
-    statements.push(
-      db.insert(orderShipping).values({
-        id: newId(ID_PREFIX.orderShipping),
-        storeId,
-        orderId,
-        version: 1,
-        shippingMethodId: methodId,
-      })
-    );
-
-    for (const adjustment of method.adjustments) {
-      statements.push(
-        db.insert(orderShippingMethodAdjustment).values({
-          id: newId(ID_PREFIX.orderShippingMethodAdjustment),
-          storeId,
-          orderId,
-          shippingMethodId: methodId,
-          code: adjustment.code,
-          promotionId: adjustment.promotionId,
-          amount: adjustment.amount,
-          isTaxInclusive: adjustment.isTaxInclusive,
-          description: adjustment.description,
-          providerId: adjustment.providerId,
-        })
-      );
-    }
-    for (const taxLine of method.taxLines) {
-      statements.push(
-        db.insert(orderShippingMethodTaxLine).values({
-          id: newId(ID_PREFIX.orderShippingMethodTaxLine),
-          storeId,
-          orderId,
-          shippingMethodId: methodId,
-          description: taxLine.description,
-          code: taxLine.code,
-          rate: taxLine.rate,
-          providerId: taxLine.providerId,
-          taxRateId: taxLine.taxRateId,
-        })
-      );
     }
   }
 

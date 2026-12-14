@@ -41,6 +41,7 @@ import { Route as AdminOrdersIdRouteImport } from './routes/admin/orders/$id'
 import { Route as AdminProductsIndexRouteImport } from './routes/admin/products/index'
 import { Route as AdminProductsIdRouteImport } from './routes/admin/products/$id'
 import { Route as AdminPromotionsIndexRouteImport } from './routes/admin/promotions/index'
+import { Route as AdminSettingsStorageRouteImport } from './routes/admin/settings/storage'
 import { Route as AdminSettingsStoreRouteImport } from './routes/admin/settings/store'
 import { Route as AdminThemesInstallIdRouteImport } from './routes/admin/themes_.$installId'
 import { Route as AdminPluginsInstallIdPageRouteImport } from './routes/admin/plugins_.$installId.$page'
@@ -207,6 +208,11 @@ const AdminPromotionsIndexRoute = AdminPromotionsIndexRouteImport.update({
   path: '/promotions/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminSettingsStorageRoute = AdminSettingsStorageRouteImport.update({
+  id: '/settings/storage',
+  path: '/settings/storage',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminSettingsStoreRoute = AdminSettingsStoreRouteImport.update({
   id: '/settings/store',
   path: '/settings/store',
@@ -249,6 +255,7 @@ export interface FileRoutesByFullPath {
   '/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes/$installId': typeof AdminThemesInstallIdRoute
   '/admin/categories/': typeof AdminCategoriesIndexRoute
@@ -284,6 +291,7 @@ export interface FileRoutesByTo {
   '/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes/$installId': typeof AdminThemesInstallIdRoute
   '/admin/categories': typeof AdminCategoriesIndexRoute
@@ -322,6 +330,7 @@ export interface FileRoutesById {
   '/_storefront/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes_/$installId': typeof AdminThemesInstallIdRoute
   '/admin/categories/': typeof AdminCategoriesIndexRoute
@@ -360,6 +369,7 @@ export interface FileRouteTypes {
     | '/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes/$installId'
     | '/admin/categories/'
@@ -395,6 +405,7 @@ export interface FileRouteTypes {
     | '/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes/$installId'
     | '/admin/categories'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/_storefront/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes_/$installId'
     | '/admin/categories/'
@@ -681,6 +693,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminPromotionsIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/settings/storage': {
+      id: '/admin/settings/storage'
+      path: '/settings/storage'
+      fullPath: '/admin/settings/storage'
+      preLoaderRoute: typeof AdminSettingsStorageRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/settings/store': {
       id: '/admin/settings/store'
       path: '/settings/store'
@@ -741,6 +760,7 @@ interface AdminRouteChildren {
   AdminIndexRoute: typeof AdminIndexRoute
   AdminOrdersIdRoute: typeof AdminOrdersIdRoute
   AdminProductsIdRoute: typeof AdminProductsIdRoute
+  AdminSettingsStorageRoute: typeof AdminSettingsStorageRoute
   AdminSettingsStoreRoute: typeof AdminSettingsStoreRoute
   AdminThemesInstallIdRoute: typeof AdminThemesInstallIdRoute
   AdminCategoriesIndexRoute: typeof AdminCategoriesIndexRoute
@@ -763,6 +783,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminIndexRoute: AdminIndexRoute,
   AdminOrdersIdRoute: AdminOrdersIdRoute,
   AdminProductsIdRoute: AdminProductsIdRoute,
+  AdminSettingsStorageRoute: AdminSettingsStorageRoute,
   AdminSettingsStoreRoute: AdminSettingsStoreRoute,
   AdminThemesInstallIdRoute: AdminThemesInstallIdRoute,
   AdminCategoriesIndexRoute: AdminCategoriesIndexRoute,
@@ -790,12 +811,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

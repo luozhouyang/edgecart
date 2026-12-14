@@ -267,6 +267,53 @@ test("scheduled handler drains pending outbox events into processed rows", async
   expect(errors).toEqual([]);
 });
 
+test("scheduled handler deletes orphaned uploads older than 24 hours", async () => {
+  const now = Date.now();
+  const key = "stores/store_cleanup/old.png";
+  await env.UPLOADS.put(key, new Uint8Array([1, 2, 3]), {
+    httpMetadata: { contentType: "image/png" },
+  });
+  await env.DB.batch([
+    env.DB.prepare(
+      "insert into store (id, name, handle) values (?, ?, ?)"
+    ).bind("store_cleanup", "Cleanup store", "cleanup-store"),
+    env.DB.prepare(
+      `insert into upload_object
+         (id, store_id, r2_key, content_type, size, sha256, created_at)
+       values (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      "upl_cleanup_1",
+      "store_cleanup",
+      key,
+      "image/png",
+      3,
+      "abc",
+      now - 25 * 3600_000
+    ),
+  ]);
+
+  const ctx = createExecutionContext();
+  const controller = createScheduledController({ cron: "* * * * *" });
+  const { logs, errors } = await captureConsole(() =>
+    worker.scheduled(controller, workerEnv, ctx)
+  );
+  await waitOnExecutionContext(ctx);
+
+  expect(errors).toEqual([]);
+  const cleanupLog = logs
+    .map((line): Metadata => JSON.parse(line))
+    .find((line) => line.event === "upload.cleanup");
+  expect(cleanupLog).toMatchObject({ scanned: 1, deleted: 1, kept: 0 });
+
+  const row = await env.DB.prepare(
+    "select deleted_at from upload_object where id = ?"
+  )
+    .bind("upl_cleanup_1")
+    .first<{ deleted_at: number | null }>();
+  expect(row?.deleted_at).not.toBeNull();
+  expect(await env.UPLOADS.get(key)).toBeNull();
+});
+
 test("scheduled handler queues and sends the order confirmation email", async () => {
   const now = Date.now();
   await env.DB.batch([

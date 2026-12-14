@@ -1,4 +1,4 @@
-import { CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
+import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
 import type { EmailDeliveryDTO, EmailDeliveryOutcome, OrderDTO, OutboxEventDTO, StoreDTO, Metadata, MetadataValue } from "@edgecart/contract";
 import {
   deliverPendingPluginDeliveries,
@@ -62,6 +62,12 @@ export type OutboxWorkerEnv = Omit<Env, "PLUGIN_KERNEL"> &
      */
     STOREFRONT_URL?: string;
     PLUGIN_KERNEL?: PluginKernelClient;
+    /**
+     * Product-image bucket swept for orphaned objects. Declared here (rather
+     * than relying on generated types) so the worker also typechecks before
+     * `wrangler types` is rerun after adding the binding.
+     */
+    UPLOADS?: R2Bucket;
   };
 
 type ValidatedOutboxMessage = OutboxEventDTO;
@@ -418,6 +424,42 @@ export default {
           error: error instanceof Error ? error.message : String(error),
         })
       );
+    }
+
+    if (!env.UPLOADS) {
+      // Without the bucket binding the sweep cannot do anything; uploads stay
+      // registered and are cleaned once the binding is configured.
+      console.log(
+        JSON.stringify({
+          event: "upload.cleanup.skipped",
+          reason: "UPLOADS binding is not configured",
+        })
+      );
+    } else {
+      try {
+        const cleanup = await cleanupOrphanUploads(
+          db,
+          env.UPLOADS,
+          new Date(),
+          50
+        );
+        console.log(
+          JSON.stringify({
+            event: "upload.cleanup",
+            scanned: cleanup.scanned,
+            deleted: cleanup.deleted,
+            kept: cleanup.kept,
+          })
+        );
+      } catch (error) {
+        // Cleanup is bookkeeping: a failed sweep must not fail delivery.
+        console.error(
+          JSON.stringify({
+            event: "upload.cleanup.error",
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+      }
     }
   },
 

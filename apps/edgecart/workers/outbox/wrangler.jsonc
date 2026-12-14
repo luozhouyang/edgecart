@@ -19,6 +19,14 @@
       "migrations_dir": "../../drizzle/migrations"
     }
   ],
+  // Orphaned product-image uploads are removed by the scheduled sweep. Same
+  // bucket as the app's UPLOADS binding.
+  "r2_buckets": [
+    {
+      "binding": "UPLOADS",
+      "bucket_name": "edgecart-uploads"
+    }
+  ],
   "queues": {
     "producers": [
       {

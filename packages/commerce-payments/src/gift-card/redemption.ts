@@ -137,9 +137,9 @@ function assertRedemptionReplay(
 }
 
 /**
- * Redemption-specific error mapping. The CAS sentinel writes a negative
- * `balance_after` only when the guarded card update matched no row, so both
- * ledger trigger messages mean a lost balance race, not an overdraft.
+ * Redemption-specific error mapping. The guard sentinel writes a negative
+ * `balance_after` only when the guarded write matched no row, so both ledger
+ * trigger messages mean a concurrent state change, not an overdraft.
  */
 function giftCardRedemptionError(error: unknown): CommerceError | null {
   if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
@@ -223,7 +223,8 @@ function giftCardRefundError(error: unknown): CommerceError | null {
     errorMatchesConstraint(error, "gift_card_balance_negative")
   ) {
     // A refund only credits the card, so both trigger messages mean the
-    // guarded update missed (concurrent disable/delete), not an overdraft.
+    // guarded update missed (concurrent disable/delete/removal), not an
+    // overdraft.
     return new CommerceError(
       "conflict",
       "Gift card balance changed concurrently; retry the operation",
@@ -260,10 +261,10 @@ function guardedBalanceAfter(
  *
  * The card is charged immediately (payment + capture) and the collection's
  * authorized/captured counters move in the same D1 batch as the guarded
- * balance decrement and its ledger row. The ledger insert immediately follows
- * the compare-and-set and forces a negative `balance_after` unless
- * `changes() = 1`, so a lost balance race aborts the whole batch instead of
- * committing a payment without moving money. Provider tenders are rejected
+ * relative balance decrement and its ledger row. The ledger insert
+ * immediately follows the decrement and forces a negative `balance_after`
+ * unless `changes() = 1`, so a missed guard aborts the whole batch instead
+ * of committing a payment without moving money. Provider tenders are rejected
  * (a card cannot be layered on authorized/captured money) and the amount is
  * capped by the collection's effective remaining amount. `CartDTO.total`
  * keeps its merchandise/shipping meaning; callers subtract `giftCardTotal`
@@ -494,10 +495,10 @@ export async function applyGiftCardToCart(
  *
  * The card is credited back and a `refund` ledger row is written in the same
  * batch that cancels the payment and rolls the collection counters back. The
- * ledger insert immediately follows the guarded increment and aborts the
- * batch when the compare-and-set missed. A pending provider session is
- * rejected (the amount due would change under it); repeating the call is a
- * no-op.
+ * ledger insert immediately follows the guarded relative increment and aborts
+ * the batch when the payment cancel or credit guard missed (concurrent
+ * removal, refund, disable or delete). A pending provider session is rejected
+ * (the amount due would change under it); repeating the call is a no-op.
  */
 export async function removeGiftCardFromCart(
   db: CommerceDatabase,
@@ -605,7 +606,14 @@ export async function removeGiftCardFromCart(
           and(
             eq(payment.id, row.id),
             eq(payment.storeId, storeId),
-            isNull(payment.canceledAt)
+            isNull(payment.canceledAt),
+            // A refund that lands after the pre-read must invalidate this
+            // cancel; otherwise both sides would credit the refunded portion.
+            sql`not exists (
+              select 1 from ${refund}
+              where ${refund.paymentId} = ${payment.id}
+                and ${refund.status} = 'succeeded'
+            )`
           )
         ),
       // Relative credit, gated on the cancel above actually applying:
@@ -884,6 +892,9 @@ export async function refundGiftCardPayment(
   );
   const orderId = await resolveOrderId(db, storeId, collection);
   const refundId = newId(ID_PREFIX.refund);
+  // Intent-time total: concurrent refunds may each report their own pre-read
+  // plus amount. The collection row is authoritative for the final running
+  // total; this field correlates this single refund event.
   const nextRefunded = refunded + amount;
   const now = new Date();
 
@@ -916,7 +927,10 @@ export async function refundGiftCardPayment(
           eq(giftCard.storeId, storeId),
           eq(giftCard.id, cardId),
           eq(giftCard.status, "active"),
-          isNull(giftCard.deletedAt)
+          isNull(giftCard.deletedAt),
+          // A concurrent removal cancels the payment first; this guard then
+          // matches zero rows and the ledger sentinel aborts the refund.
+          sql`(select ${payment.canceledAt} from ${payment} where ${payment.id} = ${paymentId} and ${payment.storeId} = ${storeId}) is null`
         )
       ),
     // Must stay immediately after the credit: `changes()` is its result and

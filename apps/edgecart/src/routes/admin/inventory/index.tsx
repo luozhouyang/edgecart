@@ -4,6 +4,7 @@ import { adminErrorMessage } from "@/lib/admin/api";
 import type {
   InventoryItemDTO,
   InventoryLevelDTO,
+  ProductListResponse,
   StockLocationDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
@@ -58,6 +59,16 @@ function InventoryPage() {
     () => request!<InventoryItemListResponse>("/inventory-items?limit=100"),
     { revalidateOnFocus: false }
   );
+  // There is no reverse inventory-item -> variant endpoint, so the page reads
+  // the product list the admin API already exposes and inverts the links.
+  const { data: productData } = useSWR<ProductListResponse>(
+    currentStoreId ? ["admin-inventory-products", currentStoreId] : null,
+    () =>
+      request!<ProductListResponse>(
+        "/products?limit=100&fields=id,title,variants.id,variants.title,variants.sku,variants.inventoryItems"
+      ),
+    { revalidateOnFocus: false }
+  );
 
   if (!currentStoreId) {
     return (
@@ -69,6 +80,22 @@ function InventoryPage() {
 
   const locations = locationData?.stockLocations ?? [];
   const items = itemData?.inventoryItems ?? [];
+  const products = productData?.products ?? [];
+  const variantLinks = new Map<string, string[]>();
+  for (const product of products) {
+    for (const variant of product.variants) {
+      const label = `${product.title} · ${variant.title}${
+        variant.sku ? ` (${variant.sku})` : ""
+      }`;
+      for (const link of variant.inventoryItems) {
+        const list = variantLinks.get(link.inventoryItemId) ?? [];
+        list.push(label);
+        variantLinks.set(link.inventoryItemId, list);
+      }
+    }
+  }
+  const productsCapped =
+    (productData?.count ?? 0) > products.length;
 
   return (
     <div className="space-y-6 p-8">
@@ -121,6 +148,8 @@ function InventoryPage() {
         <InventoryItemsTab
           request={request}
           items={items}
+          variantLinks={variantLinks}
+          productsCapped={productsCapped}
           onChanged={mutateItems}
           onError={setError}
         />
@@ -305,11 +334,29 @@ function StockLocationsTab({
 function InventoryItemsTab({
   request,
   items,
+  variantLinks,
+  productsCapped,
   onChanged,
   onError,
-}: TabProps & { items: InventoryItemDTO[] }) {
+}: TabProps & {
+  items: InventoryItemDTO[];
+  variantLinks: Map<string, string[]>;
+  productsCapped: boolean;
+}) {
   const [sku, setSku] = useState("");
   const [title, setTitle] = useState("");
+  const [requiresShipping, setRequiresShipping] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editSku, setEditSku] = useState("");
+  const [editRequiresShipping, setEditRequiresShipping] = useState(true);
+
+  function startEditing(item: InventoryItemDTO) {
+    setEditingId(item.id);
+    setEditTitle(item.title ?? "");
+    setEditSku(item.sku ?? "");
+    setEditRequiresShipping(item.requiresShipping);
+  }
 
   async function addItem(event: FormEvent) {
     event.preventDefault();
@@ -323,11 +370,30 @@ function InventoryItemsTab({
         body: {
           ...(sku.trim() ? { sku: sku.trim() } : {}),
           ...(title.trim() ? { title: title.trim() } : {}),
-          requiresShipping: true,
+          requiresShipping,
         },
       });
       setSku("");
       setTitle("");
+      setRequiresShipping(true);
+      await onChanged();
+    } catch (cause) {
+      onError(adminErrorMessage(cause));
+    }
+  }
+
+  async function saveItem(event: FormEvent, item: InventoryItemDTO) {
+    event.preventDefault();
+    onError(null);
+    try {
+      await request!(`/inventory-items/${item.id}`, {
+        body: {
+          title: editTitle.trim(),
+          sku: editSku.trim(),
+          requiresShipping: editRequiresShipping,
+        },
+      });
+      setEditingId(null);
       await onChanged();
     } catch (cause) {
       onError(adminErrorMessage(cause));
@@ -370,6 +436,14 @@ function InventoryItemsTab({
             className="h-8 w-56 rounded-md border bg-transparent px-2"
           />
         </label>
+        <label className="flex h-8 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={requiresShipping}
+            onChange={(event) => setRequiresShipping(event.target.checked)}
+          />
+          Requires shipping
+        </label>
         <button
           type="submit"
           className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
@@ -383,37 +457,110 @@ function InventoryItemsTab({
             No inventory items yet.
           </p>
         ) : (
-          items.map((item) => (
-            <div
-              key={item.id}
-              className="flex items-center justify-between px-3 py-2 text-sm"
-            >
-              <span>
-                <span className="font-medium">
-                  {item.title ?? item.sku ?? item.id}
-                </span>
-                {item.sku ? (
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    {item.sku}
-                  </span>
-                ) : null}
-                <span className="ml-2 text-xs text-muted-foreground">
-                  {item.locationLevels.length} location
-                  {item.locationLevels.length === 1 ? "" : "s"}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => removeItem(item)}
-                className="text-muted-foreground hover:text-destructive"
-                aria-label={`Delete ${item.title ?? item.sku ?? item.id}`}
+          items.map((item) =>
+            editingId === item.id ? (
+              <form
+                key={item.id}
+                onSubmit={(event) => saveItem(event, item)}
+                className="flex flex-wrap items-end gap-2 px-3 py-3 text-sm"
               >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            </div>
-          ))
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Title</span>
+                  <input
+                    value={editTitle}
+                    onChange={(event) => setEditTitle(event.target.value)}
+                    className="h-8 w-56 rounded-md border bg-transparent px-2"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">SKU</span>
+                  <input
+                    value={editSku}
+                    onChange={(event) => setEditSku(event.target.value)}
+                    className="h-8 w-44 rounded-md border bg-transparent px-2"
+                  />
+                </label>
+                <label className="flex h-8 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={editRequiresShipping}
+                    onChange={(event) =>
+                      setEditRequiresShipping(event.target.checked)
+                    }
+                  />
+                  Requires shipping
+                </label>
+                <button
+                  type="submit"
+                  className="inline-flex h-8 items-center rounded-md border px-3"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(null)}
+                  className="inline-flex h-8 items-center rounded-md px-2 text-muted-foreground hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-start justify-between gap-3 px-3 py-2 text-sm"
+              >
+                <div className="min-w-0">
+                  <span className="font-medium">
+                    {item.title ?? item.sku ?? item.id}
+                  </span>
+                  {item.sku ? (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {item.sku}
+                    </span>
+                  ) : null}
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {item.locationLevels.length} location
+                    {item.locationLevels.length === 1 ? "" : "s"} ·{" "}
+                    {item.requiresShipping
+                      ? "requires shipping"
+                      : "no shipping required"}
+                  </span>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {(variantLinks.get(item.id) ?? []).length > 0
+                      ? `Linked variants: ${(
+                          variantLinks.get(item.id) ?? []
+                        ).join(", ")}`
+                      : "No linked variants"}
+                  </div>
+                </div>
+                <span className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => startEditing(item)}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeItem(item)}
+                    className="text-muted-foreground hover:text-destructive"
+                    aria-label={`Delete ${item.title ?? item.sku ?? item.id}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </span>
+              </div>
+            )
+          )
         )}
       </div>
+      <p className="text-xs text-muted-foreground">
+        Variant links are managed from the product editor.
+        {productsCapped
+          ? " Linked variants here come from the first 100 products."
+          : ""}
+      </p>
     </section>
   );
 }

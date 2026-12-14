@@ -185,11 +185,18 @@ export async function resolveStorefrontConfig(
     regions.regions[0] ??
     null;
 
+  // The storefront treats the first supported locale as its default, so the
+  // store's explicit default must lead. Creation order and code keep the list
+  // stable when no row is marked default (legacy data).
   const locales = await db
     .select({ localeCode: storeLocale.localeCode })
     .from(storeLocale)
     .where(eq(storeLocale.storeId, row.id))
-    .orderBy(asc(storeLocale.createdAt), asc(storeLocale.localeCode));
+    .orderBy(
+      desc(storeLocale.isDefault),
+      asc(storeLocale.createdAt),
+      asc(storeLocale.localeCode)
+    );
 
   return {
     store: {

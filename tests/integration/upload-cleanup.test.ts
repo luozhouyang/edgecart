@@ -8,7 +8,9 @@ import {
   UPLOAD_CLEANUP_BATCH,
 } from "../../packages/commerce-observability/src/index.ts";
 import {
+  product,
   productImage,
+  store,
   uploadObject,
 } from "../../packages/commerce-core/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
@@ -85,6 +87,112 @@ test("deletes unreferenced objects older than 24h and keeps fresh ones", async (
     .from(uploadObject)
     .where(eq(uploadObject.id, fresh.id));
   expect(freshRow[0]?.deletedAt).toBeNull();
+});
+
+test("keeps an old upload referenced by the store logo", async () => {
+  const row = await recordOld("logo.png");
+  await db
+    .update(store)
+    .set({ logoUrl: row.url })
+    .where(eq(store.id, storeId));
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+
+  const kept = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, row.id));
+  expect(kept[0]?.deletedAt).toBeNull();
+});
+
+test("keeps an old upload referenced by a product thumbnail", async () => {
+  const row = await recordOld("thumbnail.png");
+  await db
+    .update(product)
+    .set({ thumbnail: row.url })
+    .where(eq(product.id, productId));
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+
+  const kept = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, row.id));
+  expect(kept[0]?.deletedAt).toBeNull();
+});
+
+test("keeps a referenced old upload whose stored url is empty", async () => {
+  // Rows written around the 0041 url backfill can have url = ''; the sweep
+  // must derive the serving URL from the key in both the query and the guard.
+  const row = await recordOld("legacy.png");
+  await db
+    .update(uploadObject)
+    .set({ url: "" })
+    .where(eq(uploadObject.id, row.id));
+  await db.insert(productImage).values({
+    id: "img_legacy_empty_url",
+    storeId,
+    productId,
+    url: row.url,
+  });
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+
+  const kept = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, row.id));
+  expect(kept[0]?.deletedAt).toBeNull();
+});
+
+test("a store-scoped cleanup leaves another store's orphan alone", async () => {
+  await db.insert(store).values({
+    id: "str_cleanup_other",
+    name: "Other store",
+    handle: "cleanup-other-store",
+  } as never);
+  const other = await recordUploadedObject(db, {
+    storeId: "str_cleanup_other",
+    r2Key: "stores/str_cleanup_other/other.png",
+    contentType: "image/png",
+    size: 1,
+    sha256: "other",
+  });
+  await db
+    .update(uploadObject)
+    .set({ createdAt: new Date(Date.now() - 25 * 3600_000) })
+    .where(eq(uploadObject.id, other.id));
+  const own = await recordOld("own.png");
+
+  const bucket = fakeBucket();
+  const scoped = await cleanupOrphanUploads(db, bucket, new Date(), 50, storeId);
+  expect(scoped).toEqual({ scanned: 1, deleted: 1, kept: 0 });
+  expect(bucket.delete).toHaveBeenCalledWith(own.r2Key);
+  expect(bucket.delete).not.toHaveBeenCalledWith(other.r2Key);
+
+  const otherRow = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, other.id));
+  expect(otherRow[0]?.deletedAt).toBeNull();
+
+  // The cron path omits the filter and still drains every store.
+  const global = await cleanupOrphanUploads(db, fakeBucket(), new Date(), 50);
+  expect(global).toEqual({ scanned: 1, deleted: 1, kept: 0 });
+  const sweptOther = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, other.id));
+  expect(sweptOther[0]?.deletedAt).toBeInstanceOf(Date);
 });
 
 test("excludes old objects that a product image still references", async () => {

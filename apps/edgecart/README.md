@@ -281,14 +281,18 @@ description and handle. D1 applies the FTS5 migration; existing products are
 backfilled and the triggers maintain the index for inserts, updates, soft
 deletes and restores.
 
-Product images can be uploaded through `POST /api/uploads` (admin session and
+Images can be uploaded through `POST /api/uploads` (admin session and
 `x-store-id`, raw binary body, PNG/JPEG/GIF/WebP/AVIF, 5 MiB maximum). The
 route checks the declared content type against the file signature, stores the
 object in the `UPLOADS` R2 bucket and returns a public
 `/api/uploads/:storeId/:file` URL with immutable caching. A deployment without
 the R2 binding returns `uploads_unavailable` instead of failing the product
 editor. Create the bucket once per account with
-`wrangler r2 bucket create edgecart-uploads`.
+`wrangler r2 bucket create edgecart-uploads`. Uploads are bookkeeping rows in
+`upload_object`; the orphan sweep keeps any object still referenced by a live
+`product_image.url`, `product.thumbnail` or `store.logo_url` in the same
+store, and removes the rest 24 hours after upload. “Clean up now” is scoped to
+the current store; the scheduled outbox sweep is global.
 
 GET responses support a Medusa-style `fields` selector:
 `fields=id,title`, `fields=id,variants.prices`, `fields=*variants`, or
@@ -300,9 +304,12 @@ and repeated `field[]` values). Storefront product reads apply translations
 when `x-medusa-locale` or `locale` is present; create them with
 `POST /api/translations` (`product` title/subtitle/description/handle or
 `product_variant` title). `/api/storefront-config` also returns the store's
-`supportedLocales` (from `store_locale`), and the storefront renders a
-switcher that sends `x-medusa-locale` on catalog requests when more than one
-locale is configured.
+`supportedLocales` (from `store_locale`) default-first, following
+`store_locale.is_default`: the locale marked default at
+`/admin/settings/store` is the storefront fallback, and the remaining locales
+follow creation order. The storefront renders a switcher that sends
+`x-medusa-locale` on catalog requests when more than one locale is
+configured.
 
 Inventory reservations are guarded in SQLite: `reservation_item` triggers
 reject inserts when `stocked_quantity - reserved_quantity` is insufficient
@@ -679,8 +686,9 @@ Admin pages:
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
   upload, variants and variant prices.
 - `/admin/categories` — categories and collections.
-- `/admin/inventory` — stock locations, inventory items and per-location
-  stock levels.
+- `/admin/inventory` — stock locations, inventory items (create and edit
+  title/SKU/requiresShipping, with linked variants) and per-location stock
+  levels.
 - `/admin/customers` — customers and customer groups.
 - `/admin/promotions` — promotions and campaigns.
 - `/admin/fulfillment` — fulfillment sets, service zones, shipping options,
@@ -1035,13 +1043,24 @@ are maintained as local operator notes.
   are excluded from that revenue number, so it is never a mixed-currency sum.
 - Customer groups are list/create/delete only in the admin; membership is
   managed through `/api/customer-groups/:id/customers`.
+- Customer metadata and default addresses, and category/collection metadata,
+  remain API-only in the admin. Inventory items can be created and edited
+  (title, SKU, `requiresShipping`) at `/admin/inventory`; variant links are
+  still made from the product editor, and the inventory page shows links from
+  the first 100 products because the API has no reverse variant endpoint.
+- A promotion code cannot be cleared once set: the update schema treats an
+  omitted code as "no change" and rejects an empty string. Deactivate or
+  delete the promotion, or create a new one with the wanted code.
+- Locale codes are stored as entered (2–35 characters) without BCP-47
+  normalization; use a canonical tag such as `fr-FR` or `en-US`.
 - The admin product editor creates prices and links existing inventory items;
   create stock locations and inventory items first at `/admin/inventory`.
-- Product images uploaded to R2 use a random UUID key and are served with
-  immutable caching. Replacing a product image does not delete the old object
-  immediately: the outbox cron and “Clean up now” at
-  `/admin/settings/storage` delete uploads that are still unreferenced after
-  24 hours, in bounded batches.
+- Uploads use a random UUID key and are served with immutable caching. The
+  sweep keeps objects referenced by a live product image, product thumbnail or
+  store logo; everything else is deleted 24 hours after upload. Replacing an
+  image or logo does not delete the old object immediately: the outbox cron
+  and the store-scoped “Clean up now” at `/admin/settings/storage` delete
+  uploads that are still unreferenced after 24 hours, in bounded batches.
 - Draft orders and arbitrary admin order editing are not implemented. Orders
   are created by checkout; returns, claims and exchanges are managed as staged
   order changes from the order page.

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
   createStoreForUser,
+  createStoreLocaleForStore,
+  getStoreById,
   listStoreLocalesForStore,
+  setDefaultStoreLocaleForStore,
   storeLocale,
 } from "../../packages/commerce/src/index.ts";
 import { createStoreSchema } from "../../packages/api-schemas/src/index.ts";
@@ -76,6 +79,18 @@ describe("store locales", () => {
     const locales = await listStoreLocalesForStore(db, created.id);
     expect(locales).toHaveLength(1);
     expect(locales[0]?.isDefault).toBe(true);
+  });
+
+  test("getStoreById lists the default locale first", async () => {
+    const fr = await createStoreLocaleForStore(db, storeId, "fr");
+    await setDefaultStoreLocaleForStore(db, storeId, fr.id);
+
+    const store = await getStoreById(db, storeId);
+    expect(store.supportedLocales.map((locale) => locale.localeCode)).toEqual([
+      "fr",
+      "en",
+    ]);
+    expect(store.supportedLocales[0]?.isDefault).toBe(true);
   });
 
   test("refuses to delete the default locale", async () => {

@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, isNull, lt, notExists } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, notExists, sql } from "drizzle-orm";
 import {
   appliedRowCount,
   CommerceError,
   ID_PREFIX,
   newId,
+  product,
   productImage,
+  store,
   uploadObject,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase, UploadObjectRow } from "@edgecart/commerce-core";
@@ -131,8 +133,72 @@ export interface CleanupOrphanUploadsResult {
 }
 
 /**
+ * SQL for a row's public URL. Rows written before the `url` column existed
+ * have `url = ''`; the migration backfilled most of them, but deriving the
+ * same value the upload route returns keeps every boundary row comparable.
+ */
+function uploadUrlExpression() {
+  return sql<string>`case when ${uploadObject.url} <> '' then ${uploadObject.url} else '/api/uploads/' || ${uploadObject.storeId} || '/' || substr(${uploadObject.r2Key}, length('stores/' || ${uploadObject.storeId} || '/') + 1) end`;
+}
+
+/**
+ * Whether a live row still points at this upload. `product_image.url`,
+ * `product.thumbnail` and `store.logo_url` are the supported references;
+ * store and product rows must be live in the upload's own store.
+ */
+async function hasLiveReference(
+  db: CommerceDatabase,
+  candidate: UploadObjectRow
+): Promise<boolean> {
+  const url =
+    candidate.url || uploadObjectUrl(candidate.storeId, candidate.r2Key);
+
+  const [image] = await db
+    .select({ id: productImage.id })
+    .from(productImage)
+    .where(
+      and(
+        eq(productImage.storeId, candidate.storeId),
+        eq(productImage.url, url),
+        isNull(productImage.deletedAt)
+      )
+    )
+    .limit(1);
+  if (image) return true;
+
+  const [logo] = await db
+    .select({ id: store.id })
+    .from(store)
+    .where(
+      and(
+        eq(store.id, candidate.storeId),
+        eq(store.logoUrl, url),
+        isNull(store.deletedAt)
+      )
+    )
+    .limit(1);
+  if (logo) return true;
+
+  const [thumbnail] = await db
+    .select({ id: product.id })
+    .from(product)
+    .where(
+      and(
+        eq(product.storeId, candidate.storeId),
+        eq(product.thumbnail, url),
+        isNull(product.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return Boolean(thumbnail);
+}
+
+/**
  * Deletes R2 objects that were uploaded more than 24 hours ago and are not
- * referenced by a live `product_image.url`, at most `limit` per run.
+ * referenced by a live `product_image.url`, `product.thumbnail` or
+ * `store.logo_url`, at most `limit` per run. Pass `storeId` to restrict a
+ * manual run to one store; the scheduled sweep omits it and runs globally.
  *
  * Candidate selection excludes referenced rows in SQL. Without that filter,
  * 50 old attached uploads would fill every batch and starve newer orphans
@@ -148,10 +214,15 @@ export async function cleanupOrphanUploads(
   db: CommerceDatabase,
   bucket: R2Bucket,
   now: Date,
-  limit = UPLOAD_CLEANUP_BATCH
+  limit = UPLOAD_CLEANUP_BATCH,
+  storeId?: string
 ): Promise<CleanupOrphanUploadsResult> {
   const bounded = Math.min(Math.max(limit, 1), UPLOAD_CLEANUP_BATCH);
   const cutoff = new Date(now.getTime() - UPLOAD_ORPHAN_MAX_AGE_MS);
+  const candidateUrl = uploadUrlExpression();
+  const storeFilter = storeId
+    ? eq(uploadObject.storeId, storeId)
+    : undefined;
 
   const candidates = await db
     .select()
@@ -160,6 +231,7 @@ export async function cleanupOrphanUploads(
       and(
         isNull(uploadObject.deletedAt),
         lt(uploadObject.createdAt, cutoff),
+        storeFilter,
         notExists(
           db
             .select({ id: productImage.id })
@@ -167,8 +239,32 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(productImage.storeId, uploadObject.storeId),
-                eq(productImage.url, uploadObject.url),
+                eq(productImage.url, candidateUrl),
                 isNull(productImage.deletedAt)
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: store.id })
+            .from(store)
+            .where(
+              and(
+                eq(store.id, uploadObject.storeId),
+                eq(store.logoUrl, candidateUrl),
+                isNull(store.deletedAt)
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: product.id })
+            .from(product)
+            .where(
+              and(
+                eq(product.storeId, uploadObject.storeId),
+                eq(product.thumbnail, candidateUrl),
+                isNull(product.deletedAt)
               )
             )
         )
@@ -179,20 +275,9 @@ export async function cleanupOrphanUploads(
 
   let deleted = 0;
   for (const candidate of candidates) {
-    // Second guard: a product image may have been attached after the
-    // candidate query ran.
-    const [reference] = await db
-      .select({ id: productImage.id })
-      .from(productImage)
-      .where(
-        and(
-          eq(productImage.storeId, candidate.storeId),
-          eq(productImage.url, candidate.url),
-          isNull(productImage.deletedAt)
-        )
-      )
-      .limit(1);
-    if (reference) {
+    // Second guard: a reference may have been created after the candidate
+    // query ran.
+    if (await hasLiveReference(db, candidate)) {
       continue;
     }
 

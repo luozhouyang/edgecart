@@ -461,7 +461,10 @@ export async function adjustInventoryLevelForStore(
         eq(inventoryLevel.locationId, locationId),
         isNull(inventoryLevel.deletedAt),
         sql`${inventoryLevel.stockedQuantity} + ${delta} >= 0`,
-        sql`${inventoryLevel.stockedQuantity} + ${delta} >= ${inventoryLevel.reservedQuantity}`
+        // The reservation floor only constrains decreases. A backorderable
+        // level can hold reserved > stocked, so a positive adjustment must
+        // still be allowed to replenish it.
+        sql`(${delta} > 0 OR ${inventoryLevel.stockedQuantity} + ${delta} >= ${inventoryLevel.reservedQuantity})`
       )
     )
     .returning();
@@ -498,7 +501,10 @@ export async function adjustInventoryLevelForStore(
     throw new CommerceError("conflict", "Stock cannot go below zero");
   }
 
-  if (nextStockedQuantity < level.reservedQuantity) {
+  // Only a decrease can violate the reservation floor; a positive delta that
+  // matched no row is a concurrent change or storage conflict, not a stock
+  // policy violation.
+  if (delta < 0 && nextStockedQuantity < level.reservedQuantity) {
     throw new CommerceError(
       "conflict",
       "Stock cannot go below reserved quantity"

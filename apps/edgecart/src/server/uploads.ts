@@ -221,7 +221,8 @@ router.post(
             c.get("db"),
             bucket(c.env),
             new Date(),
-            UPLOAD_CLEANUP_BATCH
+            UPLOAD_CLEANUP_BATCH,
+            c.get("storeId")!
         );
         return c.json({ cleanup });
     }

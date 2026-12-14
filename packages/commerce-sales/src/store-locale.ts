@@ -34,7 +34,11 @@ export async function listStoreLocalesForStore(
     .select()
     .from(storeLocale)
     .where(eq(storeLocale.storeId, storeId))
-    .orderBy(desc(storeLocale.isDefault), asc(storeLocale.createdAt));
+    .orderBy(
+      desc(storeLocale.isDefault),
+      asc(storeLocale.createdAt),
+      asc(storeLocale.localeCode)
+    );
 
   return rows.map(toStoreLocaleDTO);
 }
@@ -153,11 +157,22 @@ export async function deleteStoreLocaleForStore(
     throw new CommerceError("conflict", "Set another default locale first");
   }
 
-  await db
+  // Re-check `is_default` in the DELETE itself: another request may have
+  // promoted this locale between the read above and the delete.
+  const removed = await db
     .delete(storeLocale)
     .where(
-      and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
-    );
+      and(
+        eq(storeLocale.storeId, storeId),
+        eq(storeLocale.id, id),
+        eq(storeLocale.isDefault, false)
+      )
+    )
+    .returning({ id: storeLocale.id });
+
+  if (removed.length !== 1) {
+    throw new CommerceError("conflict", "Set another default locale first");
+  }
 
   return id;
 }

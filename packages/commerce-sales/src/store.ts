@@ -335,6 +335,14 @@ async function loadStoreRelations(
         .select()
         .from(storeLocale)
         .where(inArray(storeLocale.storeId, part))
+        // The storefront uses the first locale as its default; keep the
+        // explicit default first everywhere locales are assembled.
+        .orderBy(
+          asc(storeLocale.storeId),
+          desc(storeLocale.isDefault),
+          asc(storeLocale.createdAt),
+          asc(storeLocale.localeCode)
+        )
     ),
   ]);
 

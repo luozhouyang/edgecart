@@ -64,7 +64,7 @@ describe("resolveStorefrontConfig", () => {
 
   test("returns the store's configured locales for the switcher", async () => {
     const { db, storeId } = await seedStorefront();
-    // Primary locale first: creation order must win over alphabetical order.
+    // No default is marked: creation order must win over alphabetical order.
     await db.insert(storeLocale).values([
       {
         id: "sloc_fr",
@@ -82,6 +82,30 @@ describe("resolveStorefrontConfig", () => {
 
     const config = await resolveStorefrontConfig(db);
     expect(config.supportedLocales).toEqual(["fr-FR", "en-US"]);
+  });
+
+  test("makes the store's default locale the storefront default", async () => {
+    const { db, storeId } = await seedStorefront();
+    await db.insert(storeLocale).values([
+      {
+        id: "sloc_en",
+        storeId,
+        localeCode: "en-US",
+        isDefault: false,
+        createdAt: new Date("2024-01-01T00:00:00Z"),
+      },
+      {
+        id: "sloc_fr",
+        storeId,
+        localeCode: "fr-FR",
+        isDefault: true,
+        createdAt: new Date("2024-02-01T00:00:00Z"),
+      },
+    ]);
+
+    const config = await resolveStorefrontConfig(db);
+    expect(config.supportedLocales).toEqual(["fr-FR", "en-US"]);
+    expect(config.supportedLocales[0]).toBe("fr-FR");
   });
 
   test("reports the store's default currency when no region exists", async () => {

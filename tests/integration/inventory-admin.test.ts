@@ -50,6 +50,33 @@ test("adds and removes stock with relative deltas", async () => {
   ).toBe(6);
 });
 
+test("replenishes a backordered level without tripping the reservation floor", async () => {
+  await db
+    .update(inventoryLevel)
+    .set({ stockedQuantity: 0, reservedQuantity: 6 })
+    .where(eq(inventoryLevel.id, "lvl_1"));
+
+  const first = await adjustInventoryLevelForStore(
+    db,
+    storeId,
+    "inv_1",
+    "loc_1",
+    3
+  );
+  expect(first.stockedQuantity).toBe(3);
+  expect(first.reservedQuantity).toBe(6);
+
+  const second = await adjustInventoryLevelForStore(
+    db,
+    storeId,
+    "inv_1",
+    "loc_1",
+    3
+  );
+  expect(second.stockedQuantity).toBe(6);
+  expect(second.reservedQuantity).toBe(6);
+});
+
 test("rejects an adjustment below zero", async () => {
   await expect(
     adjustInventoryLevelForStore(db, storeId, "inv_1", "loc_1", -99)

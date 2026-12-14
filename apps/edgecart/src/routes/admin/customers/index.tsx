@@ -332,7 +332,6 @@ function CustomerEditDialog({
     lastName: customer.lastName ?? "",
     companyName: customer.companyName ?? "",
     phone: customer.phone ?? "",
-    hasAccount: customer.hasAccount,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -377,7 +376,6 @@ function CustomerEditDialog({
       lastName: form.lastName.trim(),
       companyName: form.companyName.trim(),
       phone: form.phone.trim(),
-      hasAccount: form.hasAccount,
     };
 
     try {
@@ -464,16 +462,15 @@ function CustomerEditDialog({
               maxLength={32}
             />
           </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.hasAccount}
-              onChange={(event) =>
-                updateField("hasAccount", event.target.checked)
-              }
-            />
-            Has a storefront account
-          </label>
+          <p className="text-sm">
+            <span className="text-muted-foreground">
+              Storefront account:{" "}
+            </span>
+            {customer.hasAccount ? "Yes" : "No"}
+            <span className="ml-1 text-xs text-muted-foreground">
+              (set by authentication, read-only here)
+            </span>
+          </p>
 
           {error ? (
             <p role="alert" className="text-sm text-destructive">

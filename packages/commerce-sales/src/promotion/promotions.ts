@@ -486,7 +486,11 @@ export async function removePromotionFromCartForStore(
   cartId: string,
   promotionId: string
 ): Promise<void> {
-  await getCartRow(db, storeId, cartId);
+  const cartRow = await getCartRow(db, storeId, cartId);
+  if (cartRow.completedAt) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
+
   await db
     .delete(cartPromotion)
     .where(

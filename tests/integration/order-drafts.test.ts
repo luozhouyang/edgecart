@@ -1239,6 +1239,79 @@ describe("draft order conversion", () => {
     expect(still.order.items).toHaveLength(0);
   });
 
+  test("blocks promotion removal while a conversion claim closes the cart", async () => {
+    const draft = await seedConvertibleDraft();
+    const promotionRow = await createPromotionForStore(
+      db,
+      storeId,
+      createPromotionSchema.parse({
+        code: "CLAIM10",
+        status: "active",
+        applicationMethod: {
+          type: "percentage",
+          targetType: "order",
+          value: 10,
+        },
+      })
+    );
+    await applyDraftPromotionForStore(db, storeId, draft.order.id, {
+      code: "CLAIM10",
+    });
+
+    const claim = { at: Date.now(), token: "cartclaim_promo" };
+    await db
+      .update(cartTable)
+      .set({
+        completedAt: new Date(claim.at),
+        metadata: { ...draft.cart.metadata, conversionClaim: claim },
+      })
+      .where(eq(cartTable.id, draft.cart.id));
+
+    const removed = await adminRequest(
+      `/orders/drafts/${draft.order.id}/promotions/${promotionRow.id}`,
+      { method: "DELETE" }
+    );
+    expect(removed.status).toBe(409);
+    expect(((await removed.json()) as { type: string }).type).toBe("conflict");
+
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.cart.promotions.map((entry) => entry.id)).toContain(
+      promotionRow.id
+    );
+    expect(still.order.status).toBe("draft");
+    expect(still.order.items).toHaveLength(0);
+  });
+
+  test("refuses to delete a draft while a conversion claim closes the cart", async () => {
+    const draft = await seedConvertibleDraft();
+    const claim = { at: Date.now(), token: "cartclaim_delete" };
+    await db
+      .update(cartTable)
+      .set({
+        completedAt: new Date(claim.at),
+        metadata: { ...draft.cart.metadata, conversionClaim: claim },
+      })
+      .where(eq(cartTable.id, draft.cart.id));
+
+    const deleted = await adminRequest(`/orders/drafts/${draft.order.id}`, {
+      method: "DELETE",
+    });
+    expect(deleted.status).toBe(409);
+    expect(((await deleted.json()) as { type: string }).type).toBe("conflict");
+
+    const orderRow = await getOrderById(db, storeId, draft.order.id);
+    expect(orderRow.status).toBe("draft");
+    const [cartRow] = await db
+      .select({
+        completedAt: cartTable.completedAt,
+        metadata: cartTable.metadata,
+      })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(cartRow.completedAt).not.toBeNull();
+    expect(cartRow.metadata?.conversionClaim).toMatchObject(claim);
+  });
+
   test("does not reopen a completed cart without a claim marker", async () => {
     const draft = await seedConvertibleDraft();
     const legacyCompletedAt = new Date(Date.now() - 30 * 60 * 1000);

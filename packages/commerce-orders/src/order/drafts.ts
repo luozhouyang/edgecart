@@ -210,6 +210,18 @@ export async function deleteDraftOrderForStore(
 ): Promise<void> {
   const draft = await getDraftOrderForStore(db, storeId, draftId);
 
+  // A conversion claim closes the cart before its snapshot batch. The order
+  // delete is guarded separately from the cart delete, so deleting the order
+  // while the cart is closed would orphan the hidden cart (the cart delete
+  // requires `completed_at IS NULL`). Refuse while claimed; the claim either
+  // completes into an order or expires for a retry.
+  if (draft.cart.completedAt) {
+    throw new CommerceError(
+      "conflict",
+      "Draft cart is completed or being converted; retry after conversion or repair the claim"
+    );
+  }
+
   const [collection] = await db
     .select({ id: paymentCollection.id })
     .from(paymentCollection)
@@ -253,6 +265,22 @@ export async function deleteDraftOrderForStore(
       )
   );
 
+  // The order and cart deletes must agree: an order delete that commits after
+  // a claim closes the cart would leave the cart orphaned because the cart
+  // delete requires an open cart. Re-check the open cart inside the batch.
+  const cartIsOpen = exists(
+    db
+      .select({ id: cartTable.id })
+      .from(cartTable)
+      .where(
+        and(
+          eq(cartTable.storeId, storeId),
+          eq(cartTable.id, draft.cart.id),
+          isNull(cartTable.completedAt)
+        )
+      )
+  );
+
   const statements: BatchItem<"sqlite">[] = [];
 
   statements.push(
@@ -263,7 +291,8 @@ export async function deleteDraftOrderForStore(
           eq(order.storeId, storeId),
           eq(order.id, draftId),
           eq(order.status, "draft"),
-          noCollection
+          noCollection,
+          cartIsOpen
         )
       )
   );
@@ -276,18 +305,7 @@ export async function deleteDraftOrderForStore(
           and(
             eq(cartAddress.storeId, storeId),
             inArray(cartAddress.id, addressIds),
-            exists(
-              db
-                .select({ id: cartTable.id })
-                .from(cartTable)
-                .where(
-                  and(
-                    eq(cartTable.storeId, storeId),
-                    eq(cartTable.id, draft.cart.id),
-                    isNull(cartTable.completedAt)
-                  )
-                )
-            ),
+            cartIsOpen,
             noCollection
           )
         )
@@ -502,8 +520,8 @@ export interface ConvertDraftOrderOptions {
  * The whole conversion (order snapshot, addresses, reservations, payment
  * collection, manual payment, cart completion and the outbox event) commits in
  * one D1 batch. Attempts are serialized by a short-lived cart metadata claim
- * that also closes the cart (the same `completed_at` gate every cart mutation
- * path checks), so no edit can land after the claim. The claim is recoverable
+ * that also closes the cart through the cart's `completed_at` mutation gate,
+ * so edits started after the claim are rejected. The claim is recoverable
  * after a crash: a stale claim closes the cart with its own timestamp and can
  * be reclaimed after the TTL, and a failed attempt restores `completed_at`.
  * The draft was created by the admin, so no storefront email notification is

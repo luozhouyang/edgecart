@@ -31,6 +31,7 @@ import { router as merchantRulesRouter } from "./merchant-rules";
 import { router as observabilityRouter } from "./observability";
 import { router as orderChangeRouter } from "./order-changes";
 import { router as orderDraftRouter } from "./order-drafts";
+import { router as orderEditRouter } from "./order-edits";
 import { router as orderRouter } from "./orders";
 import { router as paymentRouter } from "./payments";
 import { router as pluginRegistryRouter } from "./plugin-registry";
@@ -151,6 +152,9 @@ app.route("/", cartRouter);
 // Registered before the orders router: `/orders/drafts` must not fall through
 // to the `/orders/:id` read.
 app.route("/", orderDraftRouter);
+// Registered before the orders router for the same reason: the edit routes
+// live under `/orders/:id/edits` and `/order-edits`.
+app.route("/", orderEditRouter);
 app.route("/", orderRouter);
 app.route("/", orderChangeRouter);
 app.route("/", observabilityRouter);

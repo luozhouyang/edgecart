@@ -15,13 +15,14 @@ import {
 } from "@edgecart/commerce-core";
 import type {
   CommerceDatabase,
+  GiftCardTransactionRow,
   PaymentCollectionRow,
 } from "@edgecart/commerce-core";
 import { getCartForStore } from "@edgecart/commerce-cart";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import type { CartDTO, Metadata } from "@edgecart/contract";
 import type { BatchItem } from "drizzle-orm/batch";
-import { and, asc, eq, isNull, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, inArray, ne, sql } from "drizzle-orm";
 import {
   getCollectionRow,
   getPaymentRow,
@@ -38,6 +39,9 @@ import { findGiftCardByCode, getGiftCardRow } from "./ledger";
  * `/store/payment-providers`: no session is ever created for it.
  */
 export const GIFT_CARD_PAYMENT_PROVIDER_ID = "gift_card";
+
+/** Internal idempotency namespace for removals; client keys may not use it. */
+const INTERNAL_IDEMPOTENCY_PREFIX = "gift-card-remove:";
 
 /** Payment sessions that reserve the collection's remaining amount. */
 const ACTIVE_PAYMENT_SESSION_STATUSES = [
@@ -105,6 +109,113 @@ async function findTransactionByIdempotencyKey(
   return row ?? null;
 }
 
+/**
+ * A key may only ever replay the exact redemption it created. Any difference
+ * in card, cart or requested amount is a caller error (409), not a replay.
+ */
+function assertRedemptionReplay(
+  row: GiftCardTransactionRow,
+  input: {
+    giftCardId: string;
+    cartId: string;
+    requestedAmount: number | undefined;
+  }
+): void {
+  const requested = input.requestedAmount ?? null;
+  if (
+    row.type !== "redeem" ||
+    row.giftCardId !== input.giftCardId ||
+    row.metadata?.cartId !== input.cartId ||
+    row.metadata?.requestedAmount !== requested
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Idempotency key was already used for a different gift card operation"
+    );
+  }
+}
+
+/**
+ * Redemption-specific error mapping. The CAS sentinel writes a negative
+ * `balance_after` only when the guarded card update matched no row, so both
+ * ledger trigger messages mean a lost balance race, not an overdraft.
+ */
+function giftCardRedemptionError(error: unknown): CommerceError | null {
+  if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
+    return new CommerceError(
+      "conflict",
+      "Gift card balance changed concurrently; retry the operation",
+      "gift_card_conflict"
+    );
+  }
+  if (errorMatchesConstraint(error, "gift_card_balance_negative")) {
+    return new CommerceError(
+      "conflict",
+      "Gift card balance changed concurrently; retry the operation",
+      "gift_card_conflict"
+    );
+  }
+  if (errorMatchesConstraint(error, "payment_amount_exceeded")) {
+    return new CommerceError(
+      "conflict",
+      "Payment collection cannot accept this gift card amount",
+      "payment_amount_exceeded"
+    );
+  }
+  return null;
+}
+
+async function hasActivePaymentSession(
+  db: CommerceDatabase,
+  storeId: string,
+  collectionId: string
+): Promise<boolean> {
+  const [session] = await db
+    .select({ id: paymentSession.id })
+    .from(paymentSession)
+    .where(
+      and(
+        eq(paymentSession.storeId, storeId),
+        eq(paymentSession.paymentCollectionId, collectionId),
+        inArray(paymentSession.status, [
+          ...ACTIVE_PAYMENT_SESSION_STATUSES,
+        ])
+      )
+    )
+    .limit(1);
+  return Boolean(session);
+}
+
+async function assertRedemptionCommitted(
+  db: CommerceDatabase,
+  storeId: string,
+  paymentId: string,
+  transactionId: string
+): Promise<void> {
+  const [paid] = await db
+    .select({ id: payment.id })
+    .from(payment)
+    .where(and(eq(payment.storeId, storeId), eq(payment.id, paymentId)))
+    .limit(1);
+  const [ledger] = await db
+    .select({ id: giftCardTransaction.id })
+    .from(giftCardTransaction)
+    .where(
+      and(
+        eq(giftCardTransaction.storeId, storeId),
+        eq(giftCardTransaction.id, transactionId)
+      )
+    )
+    .limit(1);
+  if (!paid || !ledger) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card redemption was not applied; retry the operation",
+      "gift_card_conflict"
+    );
+  }
+}
+
 function giftCardConstraintError(error: unknown): CommerceError | null {
   if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
     return new CommerceError(
@@ -128,9 +239,14 @@ function giftCardConstraintError(error: unknown): CommerceError | null {
  *
  * The card is charged immediately (payment + capture) and the collection's
  * authorized/captured counters move in the same D1 batch as the guarded
- * balance decrement and its ledger row, so the card and the cart can never
- * disagree. `CartDTO.total` keeps its merchandise/shipping meaning; callers
- * subtract `giftCardTotal` to get the amount still due.
+ * balance decrement and its ledger row. The ledger insert immediately follows
+ * the compare-and-set and forces a negative `balance_after` unless
+ * `changes() = 1`, so a lost balance race aborts the whole batch instead of
+ * committing a payment without moving money. Provider tenders are rejected
+ * (a card cannot be layered on authorized/captured money) and the amount is
+ * capped by the collection's effective remaining amount. `CartDTO.total`
+ * keeps its merchandise/shipping meaning; callers subtract `giftCardTotal`
+ * for amount due.
  */
 export async function applyGiftCardToCart(
   db: CommerceDatabase,
@@ -143,9 +259,16 @@ export async function applyGiftCardToCart(
   assertCartOpen(cart);
 
   const requestedAmount = normalizeRequestedAmount(input.amount);
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
+  if (idempotencyKey?.startsWith(INTERNAL_IDEMPOTENCY_PREFIX)) {
+    throw new CommerceError(
+      "invalid_data",
+      "Idempotency key uses a reserved gift card prefix"
+    );
+  }
+
   const card = await findGiftCardByCode(db, storeId, input.code);
 
-  const idempotencyKey = input.idempotencyKey?.trim() || null;
   if (idempotencyKey) {
     const existing = await findTransactionByIdempotencyKey(
       db,
@@ -153,33 +276,17 @@ export async function applyGiftCardToCart(
       idempotencyKey
     );
     if (existing) {
-      if (existing.type !== "redeem" || existing.giftCardId !== card.id) {
-        throw new CommerceError(
-          "conflict",
-          "Idempotency key was already used for a different gift card operation"
-        );
-      }
+      assertRedemptionReplay(existing, {
+        giftCardId: card.id,
+        cartId,
+        requestedAmount,
+      });
       return await getCartForStore(db, storeId, cartId);
     }
   }
 
   if (card.currencyCode !== cart.currencyCode) {
     throw new CommerceError("invalid_data", "Gift card currency mismatch");
-  }
-
-  const remaining = cart.total - cart.giftCardTotal;
-  const amount = Math.min(
-    requestedAmount ?? remaining,
-    card.balance,
-    remaining
-  );
-  if (amount <= 0) {
-    throw new CommerceError(
-      "invalid_data",
-      remaining <= 0
-        ? "Nothing left to apply"
-        : "Gift card balance is insufficient"
-    );
   }
 
   const collection = await createPaymentCollectionForStore(db, storeId, {
@@ -192,23 +299,37 @@ export async function applyGiftCardToCart(
     );
   }
 
-  // v1 keeps provider sessions and gift cards mutually exclusive for a
-  // checkout: a pending intent was minted for the full remaining amount and
-  // would now overcharge. The storefront clears/rebuilds the session first.
-  const [activeSession] = await db
-    .select({ id: paymentSession.id })
-    .from(paymentSession)
+  // A gift card is layered only on an empty collection. Provider money that
+  // is already authorized or captured cannot be re-priced here, and adding a
+  // tender on top would exceed the collection amount or overcharge the buyer.
+  const [providerPayment] = await db
+    .select({ id: payment.id })
+    .from(payment)
     .where(
       and(
-        eq(paymentSession.storeId, storeId),
-        eq(paymentSession.paymentCollectionId, collection.id),
-        inArray(paymentSession.status, [
-          ...ACTIVE_PAYMENT_SESSION_STATUSES,
-        ])
+        eq(payment.storeId, storeId),
+        eq(payment.paymentCollectionId, collection.id),
+        ne(payment.providerId, GIFT_CARD_PAYMENT_PROVIDER_ID),
+        isNull(payment.canceledAt)
       )
     )
     .limit(1);
-  if (activeSession) {
+  if (
+    providerPayment ||
+    collection.authorizedAmount > cart.giftCardTotal ||
+    collection.capturedAmount > cart.giftCardTotal
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "A provider payment already exists for this cart; clear it before applying a gift card",
+      "payment_already_authorized"
+    );
+  }
+
+  // v1 keeps provider sessions and gift cards mutually exclusive for a
+  // checkout: a pending intent was minted for the full remaining amount and
+  // would now overcharge. The storefront clears/rebuilds the session first.
+  if (await hasActivePaymentSession(db, storeId, collection.id)) {
     throw new CommerceError(
       "conflict",
       "Clear the active payment session before applying a gift card",
@@ -216,7 +337,29 @@ export async function applyGiftCardToCart(
     );
   }
 
+  // Cap against the same effective total checkout enforces: the smaller of
+  // the cart total and the collection amount, less everything already
+  // authorized (gift cards only, after the guard above).
+  const effectiveTotal = Math.min(cart.total, collection.amount);
+  const remaining = effectiveTotal - collection.authorizedAmount;
+  const amount = Math.min(
+    requestedAmount ?? remaining,
+    card.balance,
+    remaining
+  );
+  if (amount <= 0) {
+    throw new CommerceError(
+      "invalid_data",
+      remaining <= 0
+        ? cart.giftCardTotal > cart.total
+          ? "Applied gift cards exceed the cart total"
+          : "Nothing left to apply"
+        : "Gift card balance is insufficient"
+    );
+  }
+
   const paymentId = newId(ID_PREFIX.payment);
+  const transactionId = newId(ID_PREFIX.giftCardTransaction);
   const now = new Date();
   const balanceAfter = card.balance - amount;
 
@@ -231,35 +374,8 @@ export async function applyGiftCardToCart(
       metadata: { giftCardId: card.id },
       capturedAt: now,
     }),
-    db.insert(capture).values({
-      id: newId(ID_PREFIX.capture),
-      storeId,
-      paymentId,
-      amount,
-      metadata: { provider: GIFT_CARD_PAYMENT_PROVIDER_ID, source: "redemption" },
-    }),
-    db
-      .update(paymentCollection)
-      .set({
-        authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${amount}`,
-        capturedAmount: sql`${paymentCollection.capturedAmount} + ${amount}`,
-        completedAt: sql`CASE
-          WHEN ${paymentCollection.capturedAmount} + ${amount} >= ${paymentCollection.amount}
-          THEN ${now.getTime()}
-          ELSE ${paymentCollection.completedAt}
-        END`,
-        status: sql`CASE
-          WHEN ${paymentCollection.capturedAmount} + ${amount} >= ${paymentCollection.amount}
-          THEN 'completed'
-          ELSE 'partially_captured'
-        END`,
-      })
-      .where(
-        and(
-          eq(paymentCollection.id, collection.id),
-          eq(paymentCollection.storeId, storeId)
-        )
-      ),
+    // The CAS is the only balance write. A concurrent redemption leaves this
+    // matching zero rows.
     db
       .update(giftCard)
       .set({
@@ -272,23 +388,55 @@ export async function applyGiftCardToCart(
           eq(giftCard.id, card.id),
           eq(giftCard.status, "active"),
           isNull(giftCard.deletedAt),
-          // Compare-and-set: a concurrent redemption makes this match zero
-          // rows and the ledger trigger aborts the whole batch.
           sql`${giftCard.balance} = ${card.balance}`,
           sql`(${giftCard.expiresAt} is null or ${giftCard.expiresAt} > ${now.getTime()})`
         )
       ),
+    // Must stay immediately after the CAS: `changes()` is the CAS result.
+    // When it is not exactly one, the trigger aborts the whole batch instead
+    // of letting the payment/capture/counters commit without the balance
+    // movement. A plain insert with the computed `balance_after` would pass
+    // the consistency trigger whenever the loser's value equals the winner's
+    // post-state.
     db.insert(giftCardTransaction).values({
-      id: newId(ID_PREFIX.giftCardTransaction),
+      id: transactionId,
       storeId,
       giftCardId: card.id,
       paymentId,
       type: "redeem",
       amount: -amount,
-      balanceAfter,
+      balanceAfter: sql`CASE WHEN changes() = 1 THEN ${balanceAfter} ELSE -1 END`,
       idempotencyKey,
-      metadata: { paymentCollectionId: collection.id },
+      metadata: {
+        cartId,
+        paymentCollectionId: collection.id,
+        requestedAmount: requestedAmount ?? null,
+      },
     }),
+    db.insert(capture).values({
+      id: newId(ID_PREFIX.capture),
+      storeId,
+      paymentId,
+      amount,
+      metadata: { provider: GIFT_CARD_PAYMENT_PROVIDER_ID, source: "redemption" },
+    }),
+    db
+      .update(paymentCollection)
+      .set({
+        authorizedAmount: sql`${paymentCollection.authorizedAmount} + ${amount}`,
+        capturedAmount: sql`${paymentCollection.capturedAmount} + ${amount}`,
+        // Pre-order collections must stay reopenable: finalizing them here
+        // locks the cart after a line/shipping change. Checkout derives the
+        // order payment status from the counters, not this flag.
+        status: "partially_captured",
+        completedAt: null,
+      })
+      .where(
+        and(
+          eq(paymentCollection.id, collection.id),
+          eq(paymentCollection.storeId, storeId)
+        )
+      ),
   ];
 
   try {
@@ -303,21 +451,22 @@ export async function applyGiftCardToCart(
         idempotencyKey
       );
       if (existing) {
-        if (existing.type !== "redeem" || existing.giftCardId !== card.id) {
-          throw new CommerceError(
-            "conflict",
-            "Idempotency key was already used for a different gift card operation"
-          );
-        }
+        assertRedemptionReplay(existing, {
+          giftCardId: card.id,
+          cartId,
+          requestedAmount,
+        });
         return await getCartForStore(db, storeId, cartId);
       }
     }
-    const constraint = giftCardConstraintError(error);
+    const constraint = giftCardRedemptionError(error);
     if (constraint) {
       throw constraint;
     }
     throw error;
   }
+
+  await assertRedemptionCommitted(db, storeId, paymentId, transactionId);
 
   return await getCartForStore(db, storeId, cartId);
 }
@@ -326,8 +475,11 @@ export async function applyGiftCardToCart(
  * Removes every active gift-card tender for `giftCardId` from the cart.
  *
  * The card is credited back and a `refund` ledger row is written in the same
- * batch that cancels the payment and rolls the collection counters back;
- * repeating the call is a no-op.
+ * batch that cancels the payment and rolls the collection counters back. The
+ * ledger insert immediately follows the guarded increment and aborts the
+ * batch when the compare-and-set missed. A pending provider session is
+ * rejected (the amount due would change under it); repeating the call is a
+ * no-op.
  */
 export async function removeGiftCardFromCart(
   db: CommerceDatabase,
@@ -353,6 +505,16 @@ export async function removeGiftCardFromCart(
     throw new CommerceError(
       "not_found",
       "Gift card is not applied to this cart"
+    );
+  }
+
+  // Removal increases the amount due; a pending intent minted for the old
+  // remaining amount would undercharge, so require it to be cleared first.
+  if (await hasActivePaymentSession(db, storeId, collection.id)) {
+    throw new CommerceError(
+      "conflict",
+      "Clear the active payment session before removing a gift card",
+      "active_payment_session"
     );
   }
 
@@ -388,10 +550,13 @@ export async function removeGiftCardFromCart(
   const total = active.reduce((sum, row) => sum + row.amount, 0);
   const now = new Date();
   const statements: BatchItem<"sqlite">[] = [];
+  const transactionIds: string[] = [];
   let balance = card.balance;
 
   for (const row of active) {
     const nextBalance = balance + row.amount;
+    const transactionId = newId(ID_PREFIX.giftCardTransaction);
+    transactionIds.push(transactionId);
     statements.push(
       db
         .update(payment)
@@ -417,17 +582,20 @@ export async function removeGiftCardFromCart(
             sql`${giftCard.balance} = ${balance}`
           )
         ),
+      // Must stay immediately after the guarded increment: a lost CAS race
+      // makes `changes()` zero and the trigger aborts the whole batch rather
+      // than cancelling the payment without crediting the card.
       db.insert(giftCardTransaction).values({
-        id: newId(ID_PREFIX.giftCardTransaction),
+        id: transactionId,
         storeId,
         giftCardId,
         paymentId: row.id,
         type: "refund",
         amount: row.amount,
-        balanceAfter: nextBalance,
+        balanceAfter: sql`CASE WHEN changes() = 1 THEN ${nextBalance} ELSE -1 END`,
         // One stable key per tender makes concurrent removals serialize: the
         // loser hits the unique index and its whole batch rolls back.
-        idempotencyKey: `gift-card-remove:${row.id}`,
+        idempotencyKey: `${INTERNAL_IDEMPOTENCY_PREFIX}${row.id}`,
         metadata: { paymentCollectionId: collection.id },
       })
     );
@@ -473,11 +641,42 @@ export async function removeGiftCardFromCart(
       // A concurrent removal already credited the card.
       return await getCartForStore(db, storeId, cartId);
     }
-    const constraint = giftCardConstraintError(error);
+    const constraint = giftCardRedemptionError(error);
     if (constraint) {
       throw constraint;
     }
     throw error;
+  }
+
+  const settledPayments = await db
+    .select({ id: payment.id, canceledAt: payment.canceledAt })
+    .from(payment)
+    .where(
+      and(
+        eq(payment.storeId, storeId),
+        inArray(payment.id, active.map((row) => row.id))
+      )
+    );
+  const settledLedger = await db
+    .select({ id: giftCardTransaction.id })
+    .from(giftCardTransaction)
+    .where(
+      and(
+        eq(giftCardTransaction.storeId, storeId),
+        inArray(giftCardTransaction.id, transactionIds)
+      )
+    );
+  const allCanceled = active.every((row) =>
+    settledPayments.some(
+      (settled) => settled.id === row.id && settled.canceledAt !== null
+    )
+  );
+  if (!allCanceled || settledLedger.length !== transactionIds.length) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card removal was not applied; retry the operation",
+      "gift_card_conflict"
+    );
   }
 
   return await getCartForStore(db, storeId, cartId);

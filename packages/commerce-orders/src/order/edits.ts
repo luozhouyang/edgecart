@@ -1092,7 +1092,7 @@ async function buildOrderEditStatements(
       storeId,
       orderId: current.id,
       version: nextVersion,
-      totals: pickTotals(edit, differenceDue),
+      totals: pickTotals(edit, differenceDue, current.giftCardTotal),
     })
   );
 
@@ -1540,7 +1540,17 @@ function addressesEqual(
   );
 }
 
-function pickTotals(cart: CartDTO, differenceDue: number): OrderTotalsDTO {
+/**
+ * Builds the next order-version totals from the edit cart. Edit carts are
+ * seeded from order lines only: the gift-card tenders already settled on the
+ * order's collection do not exist on the hidden cart, so the order's own
+ * gift-card total must be carried forward explicitly.
+ */
+function pickTotals(
+  cart: CartDTO,
+  differenceDue: number,
+  giftCardTotal?: number
+): OrderTotalsDTO {
   return {
     itemTotal: cart.itemTotal,
     itemSubtotal: cart.itemSubtotal,
@@ -1556,7 +1566,7 @@ function pickTotals(cart: CartDTO, differenceDue: number): OrderTotalsDTO {
     originalShippingTaxTotal: cart.originalShippingTaxTotal,
     discountTotal: cart.discountTotal,
     discountTaxTotal: cart.discountTaxTotal,
-    giftCardTotal: cart.giftCardTotal,
+    giftCardTotal: giftCardTotal ?? cart.giftCardTotal,
     giftCardTaxTotal: cart.giftCardTaxTotal,
     total: cart.total,
     subtotal: cart.subtotal,

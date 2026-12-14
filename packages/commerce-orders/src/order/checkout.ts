@@ -221,6 +221,18 @@ async function performCheckout(
     await options.validateCheckout({ cart });
   }
 
+  // Gift-card tenders are settled against the payment collection as soon as
+  // they are applied, so a later line/shipping removal or a merchant overlay
+  // can leave more tendered than the cart total. Fail closed instead of
+  // materializing an order whose amount due is negative.
+  if (cart.giftCardTotal > cart.total) {
+    throw new CommerceError(
+      "conflict",
+      "Applied gift cards exceed the cart total; remove a gift card before checkout",
+      "gift_card_total_exceeded"
+    );
+  }
+
   const [existingCollection] = await db
     .select()
     .from(paymentCollection)

@@ -517,13 +517,22 @@ built-in tender, not as a payment provider, so it never appears in
 `GET /api/store/payment-providers`. Products with `isGiftcard` issue one card
 per purchased unit after the order is fully captured, through checkout,
 manual payment, draft manual conversion or the Stripe
-`payment_intent.succeeded` webhook.
+`payment_intent.succeeded` webhook. Admins can disable and re-enable cards
+with `POST /api/gift-cards/:id/disable` and
+`POST /api/gift-cards/:id/enable` (re-enabling keeps the balance, writes a
+zero-amount ledger entry and audit row, and is idempotent) and extend expiry
+with `POST /api/gift-cards/:id/extend-expiry` using a future `expiresAt`
+later than the current expiry (already-expired cards are eligible).
 
 `GIFT_CARD_ENCRYPTION_KEY` is **required** when selling gift-card products.
 Without it issuance fails closed with `gift_card_encryption_required` and no
 card is written, because a hash-only card can never be revealed to its buyer.
-With the key set, codes are stored as AES-GCM ciphertext and
-`POST /api/gift-cards/:id/reveal` returns them. The confirmation email shows
+With the key set, codes are stored as AES-GCM ciphertext in a versioned
+envelope that carries a key id, and `POST /api/gift-cards/:id/reveal` returns
+them. To rotate keys, keep old codes decryptable by setting
+`GIFT_CARD_ENCRYPTION_KEY_PREVIOUS` to a comma-separated list of predecessor
+keys until old cards are regenerated with the new key; decrypting with an
+unknown key fails with `gift_card_key_mismatch`. The confirmation email shows
 only the amount and last four digits; the buyer's order page reveals the code.
 The confirmation email is queued when the order is created, so a later Stripe
 capture can complete after that email was sent: the order page, not the email,
@@ -533,7 +542,9 @@ ever includes a card code.
 Storefront buyers apply or remove cards on the cart and checkout pages
 (`POST /api/store/gift-cards/redeem`,
 `DELETE /api/store/carts/:id/gift-cards/:giftCardId`); the cart exposes
-`giftCardTotal` and the UI shows the remaining amount due. Gift-card changes
+`giftCardTotal` and the UI shows the remaining amount due. A cart can carry
+at most 5 active gift-card tenders (`gift_card_limit`), and the same card
+cannot be applied twice (`gift_card_already_applied`). Gift-card changes
 must be made before a Stripe session is created: while an active session
 exists, tender edits are locked, and the checkout's reset-payment control
 calls `POST /api/store/carts/:id/gift-cards/clear-payment-sessions` to cancel
@@ -554,8 +565,13 @@ budget; codes and raw IP addresses are never logged, and failure logs carry
 only the hashed IP and error type/code. Because the per-IP bucket is shared,
 buyers behind the same NAT or egress IP can exhaust each other's budget.
 
-A canceled order or a fully refunded order disables its active purchased
-cards. An order edit that lowers a gift-card line quantity disables the
+Gift-card refunds require a completed order; cart-level or still-open
+collection refunds are rejected with `gift_card_refund_requires_order`. A
+full refund or cancel of an order whose purchased cards have already been
+redeemed (balance below face value or a negative `redeem`/`adjust` ledger
+entry) is rejected with `gift_card_already_redeemed`. A canceled order or a
+fully refunded order disables its active purchased cards. An order edit that
+lowers a gift-card line quantity disables the
 highest sequences; removing the line disables all of its cards. An edit that
 would drop the order total below the gift-card tender already carried by the
 order is rejected with `gift_card_total_exceeded`, so a shrink cannot leave
@@ -572,9 +588,14 @@ lower the quantity through an order edit instead. The same
 `order.canceled`, `order.edited`, `payment.captured` and `order.created`
 events also drive issuance/reconciliation from the outbox worker, so a crash
 after the inline route write is retried durably. Bulk purchases are capped at
-100 units per line and 250 units per order before payment (checkout/draft
-conversion) and again at issuance, so a single run cannot exceed the
-Worker/D1 request budget. There is no browser end-to-end test covering the
+100 units per line, 250 units per order and `MAX_GIFT_CARD_AMOUNT` (minor
+units) per card. Checkout and draft conversion run this preflight before
+writing an order or payment: they also reject a gift-card line when
+`GIFT_CARD_ENCRYPTION_KEY` is unset (`gift_card_encryption_required`), and
+reject cap violations with `gift_card_quantity_exceeded` or
+`gift_card_amount_exceeded`. The post-payment issuance path keeps the same
+limits as defense in depth, so a single run cannot exceed the Worker/D1
+request budget. There is no browser end-to-end test covering the
 storefront gift-card flow; coverage is unit and HTTP integration tests.
 
 ### Storefront checkout
@@ -1194,11 +1215,6 @@ are maintained as local operator notes.
   (title, SKU, `requiresShipping`) at `/admin/inventory`; variant links are
   still made from the product editor, and the inventory page reads every link
   through the store-scoped reverse variant endpoint.
-- The admin promotion editor omits a blank code when saving, so an existing
-  promotion code cannot be cleared from the UI. Deactivate or delete the
-  promotion, or create a new one with the wanted code.
-- Locale codes are stored as entered (2–35 characters) without BCP-47
-  normalization; use a canonical tag such as `fr-FR` or `en-US`.
 - The admin product editor creates prices and links existing inventory items;
   create stock locations and inventory items first at `/admin/inventory`.
 - Uploads use a random UUID key and are served with immutable caching. The

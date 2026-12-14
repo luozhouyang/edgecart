@@ -2,6 +2,8 @@ import {
   paymentCollection,
   CommerceError,
   inChunks,
+  promotion,
+  campaign,
   productVariant,
   productVariantInventoryItem,
   inventoryItem,
@@ -536,6 +538,12 @@ export interface OrderMaterializationInput {
    * row into the materialized snapshot in place.
    */
   mode: "checkout" | "draft";
+  /**
+   * Draft only: the status the materialized order starts in. Manual payment
+   * conversion starts completed; pending conversion starts pending. Setting
+   * it here keeps the only status write inside the draft-guarded update.
+   */
+  draftFinalStatus?: "completed" | "pending";
   lineIdByItem: Map<string, string>;
   /**
    * Buyer email. Checkout passes the address validated before any pricing
@@ -602,9 +610,16 @@ export function buildOrderMaterializationStatements(
       db
         .update(order)
         .set({
-          status: "pending",
+          status: input.draftFinalStatus ?? "pending",
           paymentStatus: input.initialPaymentStatus,
-          version: 1,
+          // The draft stays at version 1. The version trigger only fires on
+          // `UPDATE OF version`, so leaving the column out lets drafts made
+          // before this materialization path existed convert unchanged.
+          regionId: cart.regionId,
+          customerId: cart.customerId,
+          salesChannelId: cart.salesChannelId,
+          currencyCode: cart.currencyCode,
+          locale: cart.locale,
           isDraftOrder: false,
           email: orderEmail,
           noNotification: input.noNotification ?? null,
@@ -755,6 +770,101 @@ export function buildOrderMaterializationStatements(
           providerId: taxLine.providerId,
           taxRateId: taxLine.taxRateId,
         })
+      );
+    }
+  }
+
+  return statements;
+}
+
+/**
+ * Statements that consume promotion usage and campaign budget for a cart.
+ *
+ * Checkout and draft conversion share this so an order created either way is
+ * counted exactly once; cancellation reverses the same counters from the
+ * materialized adjustments.
+ */
+export async function buildPromotionUsageStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  cart: CartDTO
+): Promise<BatchItem<"sqlite">[]> {
+  const statements: BatchItem<"sqlite">[] = [];
+
+  if (cart.promotions.length === 0) {
+    return statements;
+  }
+
+  const promotionRows = await inChunks(
+    cart.promotions.map((entry) => entry.id),
+    (part) =>
+      db
+        .select()
+        .from(promotion)
+        .where(
+          and(
+            eq(promotion.storeId, storeId),
+            inArray(promotion.id, part)
+          )
+        )
+  );
+  const promotionById = new Map(promotionRows.map((row) => [row.id, row]));
+
+  const campaignIds = promotionRows
+    .map((row) => row.campaignId)
+    .filter((id): id is string => Boolean(id));
+  const campaignRows =
+    campaignIds.length > 0
+      ? await inChunks(campaignIds, (part) =>
+          db
+            .select()
+            .from(campaign)
+            .where(
+              and(
+                eq(campaign.storeId, storeId),
+                inArray(campaign.id, part)
+              )
+            )
+        )
+      : [];
+  const campaignById = new Map(campaignRows.map((row) => [row.id, row]));
+
+  for (const applied of cart.promotions) {
+    const promotionRow = promotionById.get(applied.id);
+    if (!promotionRow) {
+      continue;
+    }
+
+    statements.push(
+      db
+        .update(promotion)
+        .set({ used: sql`${promotion.used} + 1` })
+        .where(
+          and(
+            eq(promotion.id, promotionRow.id),
+            eq(promotion.storeId, storeId)
+          )
+        )
+    );
+
+    const campaignRow = promotionRow.campaignId
+      ? campaignById.get(promotionRow.campaignId)
+      : null;
+    if (campaignRow?.budgetType) {
+      const increment =
+        campaignRow.budgetType === "spend" ? applied.amount : 1;
+      statements.push(
+        db
+          .update(campaign)
+          .set({
+            budgetUsed: sql`${campaign.budgetUsed} + ${increment}`,
+          })
+          .where(
+            and(
+              eq(campaign.id, campaignRow.id),
+              eq(campaign.storeId, storeId)
+            )
+          )
       );
     }
   }

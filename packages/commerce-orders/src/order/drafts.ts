@@ -38,17 +38,28 @@ import type {
   UpdateDraftOrderRegionInput,
   UpdateLineItemInput,
 } from "@edgecart/api-schemas";
-import type { CartDTO, OrderDTO } from "@edgecart/contract";
+import type { CartDTO, Metadata, OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
-import { and, asc, eq, exists, inArray, isNull, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  notExists,
+  or,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   IDEMPOTENCY_LOCK_MS,
   allocateOrderDisplayId,
   buildOrderMaterializationStatements,
+  buildPromotionUsageStatements,
   findIdempotency,
   orderAddressValues,
   planReservations,
+  resolveInitialPaymentStatus,
 } from "./_checkout";
 import { getOrderById, listOrdersForStore } from "./reads";
 import type { OrderListResult } from "./reads";
@@ -98,9 +109,11 @@ export async function createDraftOrderForStore(
       regionId: cart.regionId,
       customerId: cart.customerId,
       salesChannelId: cart.salesChannelId,
-      // Drafts are unversioned staging rows. Conversion materializes version
-      // 1, which is what the order-version trigger and order_item rows expect.
-      version: 0,
+      // A draft keeps version 1. The shared materializer's draft branch leaves
+      // the version column untouched, so conversion keeps the same version
+      // and the version trigger (which fires on UPDATE OF version) stays out
+      // of the draft path.
+      version: 1,
       status: "draft",
       isDraftOrder: true,
       email: cart.email,
@@ -166,7 +179,12 @@ export async function listDraftOrdersForStore(
  * Every statement is conditional on the draft still being deletable when the
  * batch runs: a conversion that commits between the read and the batch leaves
  * a completed cart (and a non-draft order) behind, so it deletes and emits
- * nothing instead of destroying the converted order's cart.
+ * nothing instead of destroying the converted order's cart. A collection that
+ * appears after the pre-check is also caught by the NOT EXISTS guard.
+ *
+ * `draft_order.deleted` has at-most-once delivery: it is written only after
+ * the delete batch reports a real delete, so a crash between the two loses the
+ * event but the event is never emitted for a no-op delete.
  */
 export async function deleteDraftOrderForStore(
   db: CommerceDatabase,
@@ -201,6 +219,23 @@ export async function deleteDraftOrderForStore(
     draft.cart.billingAddress?.id,
   ].filter((id): id is string => Boolean(id));
 
+  // The pre-check above is advisory; this guard makes the delete itself
+  // refuse when a collection appears between the check and the batch.
+  const noCollection = notExists(
+    db
+      .select({ id: paymentCollection.id })
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          or(
+            eq(paymentCollection.cartId, draft.cart.id),
+            eq(paymentCollection.orderId, draftId)
+          )
+        )
+      )
+  );
+
   const statements: BatchItem<"sqlite">[] = [];
 
   statements.push(
@@ -210,7 +245,8 @@ export async function deleteDraftOrderForStore(
         and(
           eq(order.storeId, storeId),
           eq(order.id, draftId),
-          eq(order.status, "draft")
+          eq(order.status, "draft"),
+          noCollection
         )
       )
   );
@@ -234,7 +270,8 @@ export async function deleteDraftOrderForStore(
                     isNull(cartTable.completedAt)
                   )
                 )
-            )
+            ),
+            noCollection
           )
         )
     );
@@ -247,7 +284,8 @@ export async function deleteDraftOrderForStore(
         and(
           eq(cartTable.storeId, storeId),
           eq(cartTable.id, draft.cart.id),
-          isNull(cartTable.completedAt)
+          isNull(cartTable.completedAt),
+          noCollection
         )
       )
   );
@@ -325,8 +363,27 @@ export async function updateDraftOrderForStore(
   input: UpdateCartInput
 ): Promise<DraftOrderDTO> {
   const draft = await getDraftOrderForStore(db, storeId, draftId);
-  await updateCartForStore(db, storeId, draft.cart.id, input);
+  const { metadata, ...rest } = input;
+
+  await updateCartForStore(db, storeId, draft.cart.id, {
+    ...rest,
+    ...(metadata !== undefined
+      ? { metadata: sanitizeDraftCartMetadata(metadata) }
+      : {}),
+  });
   return await getDraftOrderForStore(db, storeId, draftId);
+}
+
+/**
+ * Draft and order-edit carts are hidden from storefront routes by metadata
+ * flags. Metadata patches must never clear those flags, otherwise a caller
+ * could un-hide the cart through the generic draft update route.
+ */
+function sanitizeDraftCartMetadata(metadata: Metadata): Metadata {
+  const safe = { ...metadata };
+  delete safe.draftOrder;
+  delete safe.orderEdit;
+  return { ...safe, draftOrder: true };
 }
 
 export async function updateDraftCustomerForStore(
@@ -561,9 +618,6 @@ async function performDraftConversion(
     lineIdByItem
   );
 
-  const initialPaymentStatus =
-    input.payment === "manual" ? "captured" : "not_paid";
-
   const shippingAddressId = cart.shippingAddress
     ? newId(ID_PREFIX.orderAddress)
     : null;
@@ -587,19 +641,41 @@ async function performDraftConversion(
     )
     .limit(1);
 
-  if (
-    input.payment === "manual" &&
-    existingCollection &&
-    (existingCollection.authorizedAmount > 0 ||
-      existingCollection.capturedAmount > 0)
-  ) {
-    // Money already held for the draft must be captured/refunded through the
-    // payment flow; recording the full total again would double-charge it.
-    throw new CommerceError(
-      "conflict",
-      "Draft already has payments; settle them before manual conversion"
-    );
+  if (existingCollection) {
+    // A captured or terminal collection means the draft already holds money.
+    // Reusing it would either double-capture (manual) or report the order as
+    // unpaid while funds exist (pending), so settle it through the payment
+    // flow first.
+    if (
+      existingCollection.capturedAmount > 0 ||
+      existingCollection.status === "completed" ||
+      existingCollection.status === "canceled" ||
+      existingCollection.status === "failed"
+    ) {
+      throw new CommerceError(
+        "conflict",
+        `Draft payment collection is ${existingCollection.status}; refund or cancel it before converting`
+      );
+    }
+    if (
+      input.payment === "manual" &&
+      existingCollection.authorizedAmount > 0
+    ) {
+      // Money already held for the draft must be captured/refunded through
+      // the payment flow; recording the full total again would double-charge.
+      throw new CommerceError(
+        "conflict",
+        "Draft already has an authorized payment; capture or cancel it before manual conversion"
+      );
+    }
   }
+
+  // Pending conversion keeps an existing authorization on the order; only a
+  // fresh draft starts unpaid. Manual conversion records the full capture.
+  const initialPaymentStatus =
+    input.payment === "manual"
+      ? "captured"
+      : resolveInitialPaymentStatus(existingCollection, cart.total);
 
   let collectionId: string | null = null;
   if (cart.total > 0) {
@@ -674,6 +750,7 @@ async function performDraftConversion(
       guestToken: null,
       initialPaymentStatus,
       mode: "draft",
+      draftFinalStatus: input.payment === "manual" ? "completed" : "pending",
       lineIdByItem,
       noNotification: input.noNotification ?? true,
       shippingAddressId,
@@ -706,6 +783,10 @@ async function performDraftConversion(
     );
   }
 
+  statements.push(
+    ...(await buildPromotionUsageStatements(db, storeId, cart))
+  );
+
   for (const plan of reservationPlans) {
     statements.push(
       db.insert(reservationItem).values({
@@ -720,16 +801,6 @@ async function performDraftConversion(
       })
     );
   }
-
-  statements.push(
-    db
-      .update(order)
-      .set({
-        status: input.payment === "manual" ? "completed" : "pending",
-        paymentStatus: initialPaymentStatus,
-      })
-      .where(and(eq(order.storeId, storeId), eq(order.id, draft.id)))
-  );
 
   statements.push(
     db

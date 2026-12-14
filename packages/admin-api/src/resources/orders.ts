@@ -25,6 +25,12 @@ import type {
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
+/**
+ * Backwards-compatible alias: `AdminOrdersResource` now declares `drafts`
+ * itself, but callers importing the old intersection type keep working.
+ */
+export type AdminOrdersResourceWithDrafts = AdminOrdersResource;
+
 function orderPath(id: string): string {
   return `/orders/${segment(id)}`;
 }

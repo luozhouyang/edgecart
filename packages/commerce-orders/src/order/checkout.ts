@@ -9,16 +9,13 @@ import {
   cancelActivePaymentSessionsForAmountChange,
   cart as cartTable,
   orderAddress,
-  inChunks,
-  promotion,
-  campaign,
   reservationItem,
   errorMatchesConstraint,
 } from "@edgecart/commerce-core";
 import type { PaymentProviderOptions, CommerceDatabase } from "@edgecart/commerce-core";
 import type { CartDTO, OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
-import { eq, and, isNull, inArray, sql } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   findIdempotency,
@@ -31,6 +28,7 @@ import {
   resolveInitialPaymentStatus,
   orderAddressValues,
   buildOrderMaterializationStatements,
+  buildPromotionUsageStatements,
 } from "./_checkout";
 import { getOrderById } from "./reads";
 
@@ -378,83 +376,9 @@ async function performCheckout(
     })
   );
 
-  if (cart.promotions.length > 0) {
-    const promotionRows = await inChunks(
-      cart.promotions.map((entry) => entry.id),
-      (part) =>
-        db
-          .select()
-          .from(promotion)
-          .where(
-            and(
-              eq(promotion.storeId, storeId),
-              inArray(promotion.id, part)
-            )
-          )
-    );
-    const promotionById = new Map(
-      promotionRows.map((row) => [row.id, row])
-    );
-
-    const campaignIds = promotionRows
-      .map((row) => row.campaignId)
-      .filter((id): id is string => Boolean(id));
-    const campaignRows =
-      campaignIds.length > 0
-        ? await inChunks(campaignIds, (part) =>
-            db
-              .select()
-              .from(campaign)
-              .where(
-                and(
-                  eq(campaign.storeId, storeId),
-                  inArray(campaign.id, part)
-                )
-              )
-          )
-        : [];
-    const campaignById = new Map(campaignRows.map((row) => [row.id, row]));
-
-    for (const applied of cart.promotions) {
-      const promotionRow = promotionById.get(applied.id);
-      if (!promotionRow) {
-        continue;
-      }
-
-      statements.push(
-        db
-          .update(promotion)
-          .set({ used: sql`${promotion.used} + 1` })
-          .where(
-            and(
-              eq(promotion.id, promotionRow.id),
-              eq(promotion.storeId, storeId)
-            )
-          )
-      );
-
-      const campaignRow = promotionRow.campaignId
-        ? campaignById.get(promotionRow.campaignId)
-        : null;
-      if (campaignRow?.budgetType) {
-        const increment =
-          campaignRow.budgetType === "spend" ? applied.amount : 1;
-        statements.push(
-          db
-            .update(campaign)
-            .set({
-              budgetUsed: sql`${campaign.budgetUsed} + ${increment}`,
-            })
-            .where(
-              and(
-                eq(campaign.id, campaignRow.id),
-                eq(campaign.storeId, storeId)
-              )
-            )
-        );
-      }
-    }
-  }
+  statements.push(
+    ...(await buildPromotionUsageStatements(db, storeId, cart))
+  );
 
   for (const plan of reservationPlans) {
     statements.push(

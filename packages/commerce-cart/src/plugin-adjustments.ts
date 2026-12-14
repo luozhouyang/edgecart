@@ -249,5 +249,8 @@ export function applyCartAdjustments(
     items,
     shippingMethods: shippingMethods,
     ...computeAggregateTotals(items, shippingMethods),
+    // Aggregate totals reset this to zero; gift-card tenders are settled on
+    // the payment collection and are unaffected by plugin adjustments.
+    giftCardTotal: cart.giftCardTotal,
   };
 }

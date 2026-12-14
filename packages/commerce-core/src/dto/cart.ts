@@ -3,6 +3,7 @@ import type {
   CartAdjustmentDTO,
   CartAddressDTO,
   CartDTO,
+  CartGiftCardDTO,
   CartLineItemDTO,
   CartLineItemTotals,
   CartPromotionDTO,
@@ -167,7 +168,8 @@ export function toCartDTO(
   totals: CartTotalsDTO,
   shippingAddress: CartAddressRow | null,
   billingAddress: CartAddressRow | null,
-  promotions: CartPromotionDTO[] = []
+  promotions: CartPromotionDTO[] = [],
+  giftCards: CartGiftCardDTO[] = []
 ): CartDTO {
   return {
     id: row.id,
@@ -188,6 +190,10 @@ export function toCartDTO(
     shippingMethods: shippingMethods,
     promotions,
     ...totals,
+    // The pricing engine always zeroes this field; the tenders applied to the
+    // payment collection are the source of truth.
+    giftCardTotal: giftCards.reduce((sum, card) => sum + card.amount, 0),
+    giftCards,
     metadata: row.metadata ?? {},
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

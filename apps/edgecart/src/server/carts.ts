@@ -1,5 +1,5 @@
 import { readJsonWithSchema } from "@/server/http";
-import { addLineItemSchema, applyPromotionSchema, createCartSchema, shippingMethodSchema, updateCartSchema, updateLineItemSchema } from "@edgecart/api-schemas";
+import { addLineItemSchema, applyPromotionSchema, createCartSchema, redeemGiftCardSchema, shippingMethodSchema, updateCartSchema, updateLineItemSchema } from "@edgecart/api-schemas";
 import {
     resolveCustomer,
     resolveOrCreateCustomer,
@@ -12,7 +12,7 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, removeCartPromotion, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, removeCartPromotion, removeGiftCardFromCart, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -79,7 +79,23 @@ async function getPublicCart(
 
 router.use("/store/carts/*", requirePublishableKey);
 router.use("/store/carts", requirePublishableKey);
+router.use("/store/gift-cards/*", requirePublishableKey);
 router.use("/store/orders/*", requirePublishableKey);
+
+router.post("/store/gift-cards/redeem", async (c) => {
+    const body = await readJsonWithSchema(c, redeemGiftCardSchema);
+    const cart = await applyGiftCardToCart(
+        c.get("db"),
+        c.get("storeId")!,
+        body.cartId,
+        {
+            code: body.code,
+            amount: body.amount,
+            idempotencyKey: body.idempotencyKey,
+        }
+    );
+    return cartResponse(c, cart);
+});
 
 router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
     const body = await readJsonWithSchema(c, createCartSchema);
@@ -195,6 +211,17 @@ router.delete("/store/carts/:id/promotions/:promotionId", async (c) => {
         c.get("storeId")!,
         c.req.param("id"),
         c.req.param("promotionId")
+    );
+    return cartResponse(c, cart);
+});
+
+router.delete("/store/carts/:id/gift-cards/:giftCardId", async (c) => {
+    await getPublicCart(c, c.req.param("id"));
+    const cart = await removeGiftCardFromCart(
+        c.get("db"),
+        c.get("storeId")!,
+        c.req.param("id"),
+        c.req.param("giftCardId")
     );
     return cartResponse(c, cart);
 });

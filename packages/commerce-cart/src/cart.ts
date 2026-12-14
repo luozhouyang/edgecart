@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   CommerceError,
@@ -28,6 +28,9 @@ import {
   shippingOptionPrice,
   inventoryItem,
   productVariantInventoryItem,
+  payment,
+  paymentCollection,
+  giftCard,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
 import type {
@@ -40,6 +43,7 @@ import type {
 import type {
   CartAdjustmentDTO,
   CartDTO,
+  CartGiftCardDTO,
   CartTaxLineDTO,
   Metadata,
   ShippingMethodData,
@@ -133,6 +137,7 @@ export async function getCartForStore(
     billingAddress,
     automaticTaxes,
     linkedPromotionRows,
+    giftCards,
   ] = await Promise.all([
     db
       .select()
@@ -181,6 +186,7 @@ export async function getCartForStore(
             )
           )
       : Promise.resolve([]),
+    loadCartGiftCards(db, storeId, cartId),
   ]);
 
   const linkedPromotionIds = new Set(
@@ -298,7 +304,8 @@ export async function getCartForStore(
     totals,
     shippingAddress,
     billingAddress,
-    promotions
+    promotions,
+    giftCards
   );
 }
 
@@ -971,6 +978,86 @@ async function repriceCartLinesForStore(
 // ---------------------------------------------------------------------------
 // internals
 // ---------------------------------------------------------------------------
+
+/**
+ * Reads the gift-card tenders applied to the cart's payment collection.
+ *
+ * A gift card is an immediately captured payment (provider `gift_card`) on
+ * the cart collection. Canceled tenders are excluded, so the reported total
+ * follows removals without deleting history.
+ */
+async function loadCartGiftCards(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<CartGiftCardDTO[]> {
+  const [collection] = await db
+    .select({ id: paymentCollection.id })
+    .from(paymentCollection)
+    .where(
+      and(
+        eq(paymentCollection.storeId, storeId),
+        eq(paymentCollection.cartId, cartId)
+      )
+    )
+    .limit(1);
+
+  if (!collection) {
+    return [];
+  }
+
+  const rows = await db
+    .select({
+      paymentId: payment.id,
+      amount: payment.amount,
+      metadata: payment.metadata,
+    })
+    .from(payment)
+    .where(
+      and(
+        eq(payment.storeId, storeId),
+        eq(payment.paymentCollectionId, collection.id),
+        eq(payment.providerId, "gift_card"),
+        isNull(payment.canceledAt)
+      )
+    )
+    .orderBy(asc(payment.createdAt));
+
+  const entries = rows.flatMap((row) => {
+    const giftCardId = row.metadata?.giftCardId;
+    return typeof giftCardId === "string"
+      ? [{ ...row, giftCardId }]
+      : [];
+  });
+  if (entries.length === 0) {
+    return [];
+  }
+
+  const cardRows = await db
+    .select({ id: giftCard.id, codeLast4: giftCard.codeLast4 })
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        inArray(
+          giftCard.id,
+          entries.map((entry) => entry.giftCardId)
+        )
+      )
+    );
+  const last4ById = new Map(
+    cardRows.map((row) => [row.id, row.codeLast4])
+  );
+
+  return entries.map((entry) => ({
+    giftCardId: entry.giftCardId,
+    paymentId: entry.paymentId,
+    // A deleted card drops out of the join; keep the tender visible so the
+    // amount due stays correct.
+    last4: last4ById.get(entry.giftCardId) ?? "",
+    amount: entry.amount,
+  }));
+}
 
 async function getCartRow(
   db: CommerceDatabase,

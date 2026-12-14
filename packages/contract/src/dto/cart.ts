@@ -115,6 +115,17 @@ export interface CartPromotionDTO {
   amount: number;
 }
 
+export interface CartGiftCardDTO {
+  /** Gift card row id, used to remove the tender from the cart. */
+  giftCardId: string;
+  /** Payment row recording this gift-card tender. */
+  paymentId: string;
+  /** Last four characters of the card code, for display only. */
+  last4: string;
+  /** Amount of this tender in minor units. */
+  amount: number;
+}
+
 export interface CartDTO extends CartTotalsDTO {
   id: string;
   regionId: string | null;
@@ -131,6 +142,15 @@ export interface CartDTO extends CartTotalsDTO {
   items: CartLineItemDTO[];
   shippingMethods: CartShippingMethodDTO[];
   promotions: CartPromotionDTO[];
+  /**
+   * Sum of the gift-card tenders applied to the cart's payment collection.
+   * `total` remains the merchandise and shipping total (it is not reduced by
+   * gift cards); callers compute the amount still due as
+   * `total - giftCardTotal`.
+   */
+  giftCardTotal: number;
+  /** Applied gift cards; canceled tenders are excluded. */
+  giftCards: CartGiftCardDTO[];
   metadata: Metadata;
   createdAt: string;
   updatedAt: string;

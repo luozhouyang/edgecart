@@ -82,6 +82,14 @@ export const applyPromotionSchema = z.object({
   code: requiredString(64),
 });
 
+export const redeemGiftCardSchema = z.object({
+  cartId: requiredString(64),
+  code: requiredString(64),
+  /** Defaults to everything left on the cart; capped by balance and total. */
+  amount: z.number().int().positive().optional(),
+  idempotencyKey: optionalString(255),
+});
+
 export type CartAddressInput = z.output<typeof cartAddressInputSchema>;
 export type CreateCartInput = z.output<typeof createCartSchema>;
 export type UpdateCartInput = z.output<typeof updateCartSchema>;
@@ -91,3 +99,5 @@ export type ShippingMethodInput = z.output<typeof shippingMethodSchema>;
 export type CartCustomerInput = z.output<typeof cartCustomerSchema>;
 
 export type ApplyPromotionInput = z.output<typeof applyPromotionSchema>;
+
+export type RedeemGiftCardInput = z.output<typeof redeemGiftCardSchema>;

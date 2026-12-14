@@ -119,6 +119,7 @@ function cart(overrides: Partial<CartDTO> = {}): CartDTO {
     items,
     shippingMethods: methods,
     promotions: [],
+    giftCards: [],
     metadata: {},
     itemTotal: 2_000,
     itemSubtotal: 2_000,

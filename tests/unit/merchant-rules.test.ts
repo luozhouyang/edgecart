@@ -83,6 +83,7 @@ function cartWith(
     items,
     shippingMethods: [],
     promotions: [],
+    giftCards: [],
     metadata: {},
     itemTotal: itemSubtotal,
     itemSubtotal: itemSubtotal,

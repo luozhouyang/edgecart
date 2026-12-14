@@ -44,6 +44,7 @@ import { Route as AdminPromotionsIndexRouteImport } from './routes/admin/promoti
 import { Route as AdminSettingsStorageRouteImport } from './routes/admin/settings/storage'
 import { Route as AdminSettingsStoreRouteImport } from './routes/admin/settings/store'
 import { Route as AdminThemesInstallIdRouteImport } from './routes/admin/themes_.$installId'
+import { Route as AdminOrdersDraftsIdRouteImport } from './routes/admin/orders/drafts.$id'
 import { Route as AdminPluginsInstallIdPageRouteImport } from './routes/admin/plugins_.$installId.$page'
 
 const StorefrontRoute = StorefrontRouteImport.update({
@@ -223,6 +224,11 @@ const AdminThemesInstallIdRoute = AdminThemesInstallIdRouteImport.update({
   path: '/themes/$installId',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminOrdersDraftsIdRoute = AdminOrdersDraftsIdRouteImport.update({
+  id: '/orders/drafts/$id',
+  path: '/orders/drafts/$id',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminPluginsInstallIdPageRoute =
   AdminPluginsInstallIdPageRouteImport.update({
     id: '/plugins_/$installId/$page',
@@ -265,6 +271,7 @@ export interface FileRoutesByFullPath {
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
   '/admin/promotions/': typeof AdminPromotionsIndexRoute
+  '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
 export interface FileRoutesByTo {
@@ -301,6 +308,7 @@ export interface FileRoutesByTo {
   '/admin/orders': typeof AdminOrdersIndexRoute
   '/admin/products': typeof AdminProductsIndexRoute
   '/admin/promotions': typeof AdminPromotionsIndexRoute
+  '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
 export interface FileRoutesById {
@@ -340,6 +348,7 @@ export interface FileRoutesById {
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
   '/admin/promotions/': typeof AdminPromotionsIndexRoute
+  '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins_/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
 export interface FileRouteTypes {
@@ -379,6 +388,7 @@ export interface FileRouteTypes {
     | '/admin/orders/'
     | '/admin/products/'
     | '/admin/promotions/'
+    | '/admin/orders/drafts/$id'
     | '/admin/plugins/$installId/$page'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -415,6 +425,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/products'
     | '/admin/promotions'
+    | '/admin/orders/drafts/$id'
     | '/admin/plugins/$installId/$page'
   id:
     | '__root__'
@@ -453,6 +464,7 @@ export interface FileRouteTypes {
     | '/admin/orders/'
     | '/admin/products/'
     | '/admin/promotions/'
+    | '/admin/orders/drafts/$id'
     | '/admin/plugins_/$installId/$page'
   fileRoutesById: FileRoutesById
 }
@@ -714,6 +726,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminThemesInstallIdRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/orders/drafts/$id': {
+      id: '/admin/orders/drafts/$id'
+      path: '/orders/drafts/$id'
+      fullPath: '/admin/orders/drafts/$id'
+      preLoaderRoute: typeof AdminOrdersDraftsIdRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/plugins_/$installId/$page': {
       id: '/admin/plugins_/$installId/$page'
       path: '/plugins/$installId/$page'
@@ -770,6 +789,7 @@ interface AdminRouteChildren {
   AdminOrdersIndexRoute: typeof AdminOrdersIndexRoute
   AdminProductsIndexRoute: typeof AdminProductsIndexRoute
   AdminPromotionsIndexRoute: typeof AdminPromotionsIndexRoute
+  AdminOrdersDraftsIdRoute: typeof AdminOrdersDraftsIdRoute
   AdminPluginsInstallIdPageRoute: typeof AdminPluginsInstallIdPageRoute
 }
 
@@ -793,6 +813,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminOrdersIndexRoute: AdminOrdersIndexRoute,
   AdminProductsIndexRoute: AdminProductsIndexRoute,
   AdminPromotionsIndexRoute: AdminPromotionsIndexRoute,
+  AdminOrdersDraftsIdRoute: AdminOrdersDraftsIdRoute,
   AdminPluginsInstallIdPageRoute: AdminPluginsInstallIdPageRoute,
 }
 

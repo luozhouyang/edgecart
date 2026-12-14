@@ -1,5 +1,6 @@
 import { FulfillmentPanel } from "@/components/admin/fulfillment-panel";
 import { OrderChangesPanel } from "@/components/admin/order-changes-panel";
+import { OrderEditPanel } from "./-order-edit-panel";
 import {
   PluginBlocks,
   readPluginAdmin,
@@ -112,6 +113,9 @@ function OrderDetailPage() {
             {order.status.replaceAll("_", " ")}
           </span>
           <span className="rounded-full border px-2.5 py-1">
+            Version {order.version}
+          </span>
+          <span className="rounded-full border px-2.5 py-1">
             Payment: {order.paymentStatus.replaceAll("_", " ")}
           </span>
           <span className="rounded-full border px-2.5 py-1">
@@ -119,6 +123,12 @@ function OrderDetailPage() {
           </span>
         </div>
       </div>
+
+      <OrderEditPanel
+        order={order}
+        collection={collection}
+        onChanged={refresh}
+      />
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <section className="space-y-4">

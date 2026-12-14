@@ -1,7 +1,9 @@
 import type {
   AddDraftOrderItemRequest,
+  AdminMutationOptions,
   AdminOrdersResource,
   ApplyPromotionRequest,
+  CaptureDTO,
   CartCustomerRequest,
   CreateFulfillmentRequest,
   DeletedResponse,
@@ -14,10 +16,14 @@ import type {
   FulfillmentDTO,
   FulfillmentEntityResponse,
   ListResponse,
+  OrderChangeDTO,
   OrderDTO,
+  OrderEditActionRequest,
+  OrderEditDTO,
   OrderEntityResponse,
   OrderGetOptions,
   OrderListQuery,
+  PaymentDTO,
   ShippingMethodRequest,
   UpdateCartRequest,
   UpdateDraftOrderItemRequest,
@@ -31,8 +37,59 @@ import { segment, withQuery } from "./_query";
  */
 export type AdminOrdersResourceWithDrafts = AdminOrdersResource;
 
+/** Result of `POST /orders/:id/payments/manual`. */
+export interface ManualPaymentResult {
+  payment: PaymentDTO;
+  capture: CaptureDTO;
+}
+
+/** Body of `POST /orders/:id/payments/manual`. */
+export interface RecordManualPaymentRequest {
+  amount: number;
+}
+
+export interface OrderEditConfirmRequest {
+  expectedVersion: number;
+}
+
+/**
+ * Staged order editing. The working cart is seeded from the current order
+ * version; confirming applies it as a new version and returns the order.
+ *
+ * These methods are declared here (rather than in the contract's
+ * `AdminOrdersResource`) because the contract resource predates the edit
+ * endpoints. `AdminOrdersResourceWithEdits` is the typed view the admin UI
+ * uses.
+ */
+export interface AdminOrderEditsResource {
+  create(orderId: string): Promise<OrderEditDTO>;
+  getCurrent(orderId: string): Promise<OrderEditDTO>;
+  cancel(changeId: string): Promise<OrderChangeDTO>;
+  addAction(
+    changeId: string,
+    input: OrderEditActionRequest
+  ): Promise<OrderEditDTO>;
+  confirm(
+    changeId: string,
+    input: OrderEditConfirmRequest
+  ): Promise<OrderDTO>;
+}
+
+export type AdminOrdersResourceWithEdits = AdminOrdersResource & {
+  edits: AdminOrderEditsResource;
+  recordManualPayment(
+    orderId: string,
+    input: RecordManualPaymentRequest,
+    options?: AdminMutationOptions
+  ): Promise<ManualPaymentResult>;
+};
+
 function orderPath(id: string): string {
   return `/orders/${segment(id)}`;
+}
+
+function editPath(changeId: string): string {
+  return `/order-edits/${segment(changeId)}`;
 }
 
 function draftPath(id?: string): string {
@@ -67,7 +124,7 @@ function listQuery(query: OrderListQuery | undefined): string {
 
 export function createOrdersResource(
   request: AdminRequest
-): AdminOrdersResource {
+): AdminOrdersResourceWithEdits {
   return {
     async list(query?: OrderListQuery) {
       const search = listQuery(query);
@@ -104,6 +161,57 @@ export function createOrdersResource(
       return await request<DeletedResponse>(orderPath(id), {
         method: "DELETE",
       });
+    },
+
+    async recordManualPayment(
+      orderId: string,
+      input: RecordManualPaymentRequest,
+      options?: AdminMutationOptions
+    ) {
+      return await request<ManualPaymentResult>(
+        `${orderPath(orderId)}/payments/manual`,
+        {
+          method: "POST",
+          body: input,
+          idempotencyKey: options?.idempotencyKey,
+        }
+      );
+    },
+
+    edits: {
+      async create(orderId: string) {
+        return await request<OrderEditDTO>(`${orderPath(orderId)}/edits`, {
+          method: "POST",
+        });
+      },
+
+      async getCurrent(orderId: string) {
+        return await request<OrderEditDTO>(
+          `${orderPath(orderId)}/edits/current`
+        );
+      },
+
+      async cancel(changeId: string) {
+        const body = await request<
+          EntityResponse<"orderChange", OrderChangeDTO>
+        >(`${editPath(changeId)}/cancel`, { method: "POST" });
+        return body.orderChange;
+      },
+
+      async addAction(changeId: string, input: OrderEditActionRequest) {
+        return await request<OrderEditDTO>(
+          `${editPath(changeId)}/actions`,
+          { method: "POST", body: input }
+        );
+      },
+
+      async confirm(changeId: string, input: OrderEditConfirmRequest) {
+        const body = await request<OrderEntityResponse>(
+          `${editPath(changeId)}/confirm`,
+          { method: "POST", body: input }
+        );
+        return body.order;
+      },
     },
 
     fulfillments: {

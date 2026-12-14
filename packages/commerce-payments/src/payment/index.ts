@@ -6,6 +6,15 @@ export {
   authorizePaymentSessionForStore,
 } from "./sessions";
 export { capturePaymentForStore } from "./capture";
+export {
+  growPaymentCollectionToOrderTotalForStore,
+  MANUAL_PAYMENT_PROVIDER_ID,
+  recordManualPaymentForStore,
+} from "./manual-payments";
+export type {
+  ManualPaymentResult,
+  RecordManualPaymentInput,
+} from "./manual-payments";
 export { refundPaymentForStore } from "./refunds";
 export type { RefundPaymentOptions } from "./refunds";
 export {

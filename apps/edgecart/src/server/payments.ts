@@ -1,12 +1,12 @@
 import { getDb } from "@/server/db";
 import { readJsonWithSchema, readJsonWithIdempotencyWithSchema } from "@/server/http";
-import { capturePaymentSchema, createPaymentCollectionSchema, createPaymentSessionSchema, refundPaymentSchema, webhookPayloadSchema } from "@edgecart/api-schemas";
+import { capturePaymentSchema, createPaymentCollectionSchema, createPaymentSessionSchema, manualPaymentSchema, refundPaymentSchema, webhookPayloadSchema } from "@edgecart/api-schemas";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseListParams, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
+import { authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseListParams, recordManualPaymentForStore, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
 import type { CreatePaymentCollectionRequest, CreatePaymentSessionRequest, AmountRequest, CapturePaymentRequest, Metadata, RefundPaymentRequest, WebhookPayload } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -232,6 +232,28 @@ router.post(
         return c.json(
             entityResponse("paymentCollection", collection)
         );
+    }
+);
+
+/**
+ * Records an offline (cash, transfer, ...) payment against an order. The
+ * admin supplies the exact amount; the platform never guesses it. Replaying
+ * the same idempotency key returns the original payment instead of charging
+ * twice.
+ */
+router.post(
+    "/orders/:id/payments/manual",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const body = await readJsonWithSchema(c, manualPaymentSchema);
+        const result = await recordManualPaymentForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id"),
+            body
+        );
+        return c.json(result, 201);
     }
 );
 

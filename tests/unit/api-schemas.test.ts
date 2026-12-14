@@ -79,6 +79,12 @@ describe("api-schemas", () => {
     expect(
       createStoreLocaleSchema.parse({ localeCode: "de-de-1996" })
     ).toEqual({ localeCode: "de-DE-1996" });
+    expect(
+      createStoreLocaleSchema.parse({ localeCode: "zh-hant-tw" })
+    ).toEqual({ localeCode: "zh-Hant-TW" });
+    expect(
+      createStoreLocaleSchema.parse({ localeCode: "sr-latn-rs" })
+    ).toEqual({ localeCode: "sr-Latn-RS" });
 
     for (const localeCode of ["en_US", "not a locale", "x", "en-US-u-ca"]) {
       expect(

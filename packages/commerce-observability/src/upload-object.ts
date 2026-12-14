@@ -145,28 +145,54 @@ function uploadUrlExpression() {
 }
 
 /**
+ * SQL twin of `uploadUrlPath`. Query and fragment are stripped first, so a
+ * `/api/uploads/` marker that only appears in a query string is inert. Upload
+ * URLs always contain the marker in their pathname; when it is absent both
+ * twins return the query/fragment-stripped raw value (not a parsed pathname),
+ * which keeps them identical for absolute URLs without scheme parsing.
+ *
+ * The CASE expression cannot use the plain `url` / `logo_url` indexes. A
+ * future migration should add expression indexes on the normalized path (or
+ * store references as paths) if these tables grow; no schema change now.
+ */
+function stripUrlSuffixExpression(
+  expression: SQLWrapper,
+  marker: "?" | "#"
+) {
+  // Inline the one-character markers: binding them would multiply parameters
+  // across the five reference subqueries and hit D1's variable limit.
+  const literal = sql.raw(marker === "?" ? "'?'" : "'#'");
+  return sql<string>`case when instr(${expression}, ${literal}) > 0 then substr(${expression}, 1, instr(${expression}, ${literal}) - 1) else ${expression} end`;
+}
+
+/**
  * Compares upload references by path. A reference may be stored as an
- * absolute URL (`https://host/api/uploads/...`), while upload rows carry the
- * path the app serves, so the marker and everything after it is the identity.
+ * absolute URL (`https://host/api/uploads/...?v=1#frag`), while upload rows
+ * carry the path the app serves. Both sides are reduced to the
+ * `/api/uploads/...` part when present, so query strings and fragments
+ * neither hide a real reference nor protect an unrelated URL that merely
+ * mentions the marker in its query.
  */
 function uploadUrlPathExpression(expression: SQLWrapper) {
-  return sql<string>`case when instr(${expression}, '/api/uploads/') > 0 then substr(${expression}, instr(${expression}, '/api/uploads/')) else ${expression} end`;
+  const withoutQuery = stripUrlSuffixExpression(expression, "?");
+  const withoutFragment = stripUrlSuffixExpression(withoutQuery, "#");
+  const uploadMarker = sql.raw("'/api/uploads/'");
+  return sql<string>`case when instr(${withoutFragment}, ${uploadMarker}) > 0 then substr(${withoutFragment}, instr(${withoutFragment}, ${uploadMarker})) else ${withoutFragment} end`;
 }
 
 /** JS twin of `uploadUrlPathExpression` for the per-candidate guard. */
 function uploadUrlPath(value: string): string {
-  const marker = value.indexOf("/api/uploads/");
-  if (marker >= 0) {
-    return value.slice(marker);
+  let path = value;
+  const query = path.indexOf("?");
+  if (query >= 0) {
+    path = path.slice(0, query);
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-    try {
-      return new URL(value).pathname;
-    } catch {
-      return value;
-    }
+  const fragment = path.indexOf("#");
+  if (fragment >= 0) {
+    path = path.slice(0, fragment);
   }
-  return value;
+  const marker = path.indexOf("/api/uploads/");
+  return marker >= 0 ? path.slice(marker) : path;
 }
 
 /**

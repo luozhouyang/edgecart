@@ -217,7 +217,8 @@ function PromotionsPage() {
                   {promotionData.promotions.map((promotion) => (
                     <tr key={promotion.id}>
                       <td className="px-3 py-2 font-medium">
-                        {promotion.code ?? "Automatic"}
+                        {promotion.code ??
+                          (promotion.isAutomatic ? "Automatic" : "No code")}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">
                         {promotion.type}
@@ -501,7 +502,7 @@ function PromotionEditDialog({
               <input
                 value={form.code}
                 onChange={(event) => updateField("code", event.target.value)}
-                placeholder="Automatic"
+                placeholder={form.isAutomatic ? "Automatic" : "No code"}
                 maxLength={64}
                 className="h-8 rounded-md border bg-transparent px-2 uppercase"
               />

@@ -35,34 +35,44 @@ function localeEventStatement(
     storeId: string;
     localeId: string;
     localeCode: string;
+    isDefault: boolean;
     eventType: "store_locale.deleted" | "store_locale.default_changed";
   }
 ) {
   const now = Date.now();
-  // Gated on the preceding mutation in the same D1 batch: a lost
-  // check-then-write race inserts no event row.
-  return db.insert(outboxEvent).select(sql`
-    SELECT
-      ${newId(ID_PREFIX.outboxEvent)},
-      ${input.storeId},
-      ${input.eventType},
-      ${"store_locale"},
-      ${input.localeId},
-      json_object(
-        'store_id', ${input.storeId},
-        'id', ${input.localeId},
-        'locale_code', ${input.localeCode}
-      ),
-      'pending',
-      0,
-      ${now},
-      NULL,
-      NULL,
-      NULL,
-      ${now},
-      ${now}
-    WHERE changes() = 1
-  `);
+  const isDefaultJson = input.isDefault
+    ? sql`json('true')`
+    : sql`json('false')`;
+  // Drizzle renders the INSERT column list from `outboxEvent` and rejects a
+  // select whose keys differ, so adding a schema column fails loudly instead
+  // of silently shifting values. Gated on the preceding mutation in the same
+  // D1 batch: a lost check-then-write race inserts no event row.
+  return db.insert(outboxEvent).select(
+    db
+      .select({
+        id: sql`${newId(ID_PREFIX.outboxEvent)}`.as("id"),
+        storeId: sql`${input.storeId}`.as("storeId"),
+        eventType: sql`${input.eventType}`.as("eventType"),
+        aggregateType: sql`${"store_locale"}`.as("aggregateType"),
+        aggregateId: sql`${input.localeId}`.as("aggregateId"),
+        payload: sql`json_object(
+          'store_id', ${input.storeId},
+          'id', ${input.localeId},
+          'locale_code', ${input.localeCode},
+          'is_default', ${isDefaultJson}
+        )`.as("payload"),
+        status: sql`'pending'`.as("status"),
+        attempts: sql`0`.as("attempts"),
+        availableAt: sql`${now}`.as("availableAt"),
+        processedAt: sql`NULL`.as("processedAt"),
+        error: sql`NULL`.as("error"),
+        metadata: sql`NULL`.as("metadata"),
+        createdAt: sql`${now}`.as("createdAt"),
+        updatedAt: sql`${now}`.as("updatedAt"),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 1`)
+  );
 }
 
 export async function listStoreLocalesForStore(
@@ -112,13 +122,18 @@ export async function createStoreLocaleForStore(
     throw new CommerceError("invalid_data", "Invalid locale code");
   }
 
+  // The unique index is case-sensitive. Legacy rows may still hold a
+  // non-canonical code (for example `fr-fr`), so compare case-insensitively
+  // and reject a new canonical `fr-FR` instead of creating a semantic
+  // duplicate. Collapsing duplicates that already exist would need a data
+  // backfill; this change intentionally adds no migration.
   const [existing] = await db
     .select({ id: storeLocale.id })
     .from(storeLocale)
     .where(
       and(
         eq(storeLocale.storeId, storeId),
-        eq(storeLocale.localeCode, normalized)
+        eq(sql`lower(${storeLocale.localeCode})`, normalized.toLowerCase())
       )
     )
     .limit(1);
@@ -174,6 +189,9 @@ export async function setDefaultStoreLocaleForStore(
   id: string
 ): Promise<StoreLocaleDTO> {
   const row = await getStoreLocaleForStore(db, storeId, id);
+  if (row.isDefault) {
+    return row;
+  }
 
   try {
     await db.batch([
@@ -196,6 +214,7 @@ export async function setDefaultStoreLocaleForStore(
         storeId,
         localeId: id,
         localeCode: row.localeCode,
+        isDefault: true,
         eventType: "store_locale.default_changed",
       }),
     ]);
@@ -241,6 +260,7 @@ export async function deleteStoreLocaleForStore(
       storeId,
       localeId: id,
       localeCode: row.localeCode,
+      isDefault: false,
       eventType: "store_locale.deleted",
     }),
   ]);

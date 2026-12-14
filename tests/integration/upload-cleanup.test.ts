@@ -151,6 +151,51 @@ test("matches absolute upload URLs by pathname", async () => {
   }
 });
 
+test("strips query strings and fragments before matching upload URLs", async () => {
+  const absoluteQuery = await recordOld("absolute-query.png");
+  await db
+    .update(store)
+    .set({ logoUrl: `https://shop.example.com${absoluteQuery.url}?v=1` })
+    .where(eq(store.id, storeId));
+
+  const relativeFragment = await recordOld("relative-fragment.png");
+  await db
+    .update(product)
+    .set({ thumbnail: `${relativeFragment.url}#frag` })
+    .where(eq(product.id, productId));
+
+  const relativeQuery = await recordOld("relative-query.png");
+  await db.insert(productImage).values({
+    id: "img_relative_query",
+    storeId,
+    productId,
+    url: `${relativeQuery.url}?v=2`,
+  });
+
+  // A non-upload URL that merely mentions the marker in its query must not
+  // protect an orphan.
+  const orphan = await recordOld("marker-in-query.png");
+  await db
+    .update(productVariant)
+    .set({
+      thumbnail: `https://shop.example.com/search?next=${orphan.url}`,
+    })
+    .where(eq(productVariant.id, variantId));
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 1, deleted: 1, kept: 0 });
+  expect(bucket.delete).toHaveBeenCalledWith(orphan.r2Key);
+  for (const row of [absoluteQuery, relativeFragment, relativeQuery]) {
+    expect(bucket.delete).not.toHaveBeenCalledWith(row.r2Key);
+    const [kept] = await db
+      .select()
+      .from(uploadObject)
+      .where(eq(uploadObject.id, row.id));
+    expect(kept?.deletedAt).toBeNull();
+  }
+});
+
 test("keeps an old upload referenced by a product thumbnail", async () => {
   const row = await recordOld("thumbnail.png");
   await db

@@ -437,8 +437,8 @@ export const createPromotionSchema = z
   });
 
 export const updatePromotionSchema = z.object({
-  // An explicit null or empty string clears the code, so an automatic
-  // promotion can be made manual and vice versa.
+  // An explicit null or empty string clears the code. Whether the promotion
+  // is automatic is controlled separately by `isAutomatic`.
   code: z
     .string()
     .trim()

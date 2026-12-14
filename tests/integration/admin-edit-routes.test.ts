@@ -345,6 +345,8 @@ describe("admin edit services", () => {
     );
     expect(updated.status).toBe("active");
     expect(updated.limit).toBe(5);
+    // Status/limit-only edits leave the existing code untouched.
+    expect(updated.code).toBe("SAVE10");
   });
 
   test("clears a promotion code with an explicit null", async () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
   createStoreForUser,
@@ -82,6 +82,24 @@ describe("store locales", () => {
     const locales = await listStoreLocalesForStore(db, created.id);
     expect(locales).toHaveLength(1);
     expect(locales[0]?.isDefault).toBe(true);
+
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, created.id),
+          eq(outboxEvent.eventType, "store_locale.created")
+        )
+      );
+    expect(events).toHaveLength(1);
+    expect(events[0]?.aggregateId).toBe(locales[0]?.id);
+    expect(events[0]?.payload).toMatchObject({
+      store_id: created.id,
+      id: locales[0]?.id,
+      locale_code: "en-US",
+      is_default: true,
+    });
   });
 
   test("getStoreById lists the default locale first", async () => {
@@ -158,6 +176,7 @@ describe("store locales", () => {
       store_id: storeId,
       id: fr.id,
       locale_code: "fr-FR",
+      is_default: true,
     });
 
     const deleted = events.filter(
@@ -170,6 +189,50 @@ describe("store locales", () => {
       id: de.id,
       locale_code: "de-DE",
     });
+  });
+
+  test("setting the already-default locale is a no-op", async () => {
+    const en = await db
+      .select()
+      .from(storeLocale)
+      .where(
+        and(eq(storeLocale.storeId, storeId), eq(storeLocale.isDefault, true))
+      )
+      .limit(1);
+
+    const res = await req(`/api/store-locales/${en[0]!.id}/default`, {
+      method: "POST",
+    });
+    expect(res.status).toBe(200);
+
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(eq(outboxEvent.storeId, storeId));
+    expect(events).toHaveLength(0);
+  });
+
+  test("rejects a locale that differs only by case", async () => {
+    await db.insert(storeLocale).values({
+      id: "loc_legacy_fr",
+      storeId,
+      localeCode: "fr-fr",
+      isDefault: false,
+    });
+
+    await expect(
+      createStoreLocaleForStore(db, storeId, "fr-FR")
+    ).rejects.toMatchObject({ type: "conflict", status: 409 });
+
+    const rows = await db
+      .select()
+      .from(storeLocale)
+      .where(eq(storeLocale.storeId, storeId));
+    expect(
+      rows.filter(
+        (row: any) => row.localeCode.toLowerCase() === "fr-fr"
+      )
+    ).toHaveLength(1);
   });
 
   test("refuses to delete the default locale", async () => {

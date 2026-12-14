@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, inArray, like, isNull, ne, or, } from "drizz
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
-  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, mergeMetadata, normalizeLocaleCode, slugify, toStoreDTO, store, storeCurrency, storeLocale, storeMember, currency } from "@edgecart/commerce-core";
+  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, mergeMetadata, normalizeLocaleCode, outboxEvent, slugify, toStoreDTO, store, storeCurrency, storeLocale, storeMember, currency } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase, StoreCurrencyRow, StoreLocaleRow } from "@edgecart/commerce-core";
 import type { StoreRole, StoreDTO } from "@edgecart/contract";
 import type { CreateStoreInput, UpdateStoreInput } from "@edgecart/api-schemas";
@@ -151,6 +151,7 @@ export async function createStoreForUser(
   }
 
   const storeId = newId(ID_PREFIX.store);
+  const localeId = newId(ID_PREFIX.storeLocale);
 
   try {
     // D1 does not support interactive transactions. batch() is atomic.
@@ -179,10 +180,23 @@ export async function createStoreForUser(
         isDefault: true,
       }),
       db.insert(storeLocale).values({
-        id: newId(ID_PREFIX.storeLocale),
+        id: localeId,
         storeId,
         localeCode,
         isDefault: true,
+      }),
+      db.insert(outboxEvent).values({
+        id: newId(ID_PREFIX.outboxEvent),
+        storeId,
+        eventType: "store_locale.created",
+        aggregateType: "store_locale",
+        aggregateId: localeId,
+        payload: {
+          store_id: storeId,
+          id: localeId,
+          locale_code: localeCode,
+          is_default: true,
+        },
       }),
     ];
 

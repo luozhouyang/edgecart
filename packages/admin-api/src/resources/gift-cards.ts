@@ -2,6 +2,7 @@ import type {
   AdminGiftCardsResource,
   AdminMutationOptions,
   CreateGiftCardRequest,
+  ExtendGiftCardExpiryRequest,
   GiftCardDetailEntityResponse,
   GiftCardEntityResponse,
   GiftCardIssuedDTO,
@@ -50,6 +51,22 @@ export function createGiftCardsResource(
       const body = await request<GiftCardEntityResponse>(
         `${giftCardPath(id)}/disable`,
         { method: "POST" }
+      );
+      return body.giftCard;
+    },
+
+    async enable(id: string) {
+      const body = await request<GiftCardEntityResponse>(
+        `${giftCardPath(id)}/enable`,
+        { method: "POST" }
+      );
+      return body.giftCard;
+    },
+
+    async extendExpiry(id: string, input: ExtendGiftCardExpiryRequest) {
+      const body = await request<GiftCardEntityResponse>(
+        `${giftCardPath(id)}/extend-expiry`,
+        { method: "POST", body: input }
       );
       return body.giftCard;
     },

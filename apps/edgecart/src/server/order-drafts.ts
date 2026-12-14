@@ -18,6 +18,7 @@ import {
     addDraftShippingMethodForStore,
     applyDraftPromotionForStore,
     convertDraftOrderForStore,
+    CommerceError,
     createDraftOrderForStore,
     deletedResponse,
     deleteDraftLineItemForStore,
@@ -29,6 +30,7 @@ import {
     issueGiftCardsForOrder,
     listDraftOrdersForStore,
     listResponse,
+    parseGiftCardPreviousKeys,
     parseListParams,
     removeDraftPromotionForStore,
     updateDraftCustomerForStore,
@@ -253,10 +255,33 @@ router.post(
     requireStore("header", "admin"),
     async (c) => {
         const body = await readJsonWithSchema(c, convertDraftOrderSchema);
+        const draftId = c.req.param("id");
+        const storeId = c.get("storeId")!;
+        let requiresEncryption = false;
+        try {
+            const draft = await getDraftOrderForStore(
+                c.get("db"),
+                storeId,
+                draftId
+            );
+            requiresEncryption = draft.cart.items.some(
+                (item) => item.isGiftcard
+            );
+        } catch {
+            // Missing/not-convertible drafts and idempotent replays are
+            // resolved by convertDraftOrderForStore itself.
+        }
+        if (requiresEncryption && !c.env.GIFT_CARD_ENCRYPTION_KEY) {
+            throw new CommerceError(
+                "unexpected_state",
+                "GIFT_CARD_ENCRYPTION_KEY is required to sell gift cards",
+                "gift_card_encryption_required"
+            );
+        }
         const order = await convertDraftOrderForStore(
             c.get("db"),
-            c.get("storeId")!,
-            c.req.param("id"),
+            storeId,
+            draftId,
             body
         );
         // A manual conversion captures the full order in the same batch, so
@@ -267,7 +292,12 @@ router.post(
                 c.get("db"),
                 c.get("storeId")!,
                 order.id,
-                { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+                {
+                    encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                    previousEncryptionKeys: parseGiftCardPreviousKeys(
+                        c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                    ),
+                }
             );
         } catch (error) {
             if (isGiftCardOrderMissingError(error)) {

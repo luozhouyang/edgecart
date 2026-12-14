@@ -11,7 +11,7 @@ import type {
   StoreCurrencyDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
-import { Copy, Eye, Gift, Plus, RefreshCw, Slash } from "lucide-react";
+import { Check, Clock, Copy, Eye, Gift, Plus, RefreshCw, Slash } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
@@ -581,6 +581,8 @@ function GiftCardDetailDialog({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showExtend, setShowExtend] = useState(false);
+  const [expiresAtInput, setExpiresAtInput] = useState("");
 
   const { data, error: loadError, mutate } = useSWR<GiftCardDetailDTO>(
     ["admin-gift-card", giftCardId],
@@ -619,22 +621,63 @@ function GiftCardDetailDialog({
     }
   }
 
-  async function run(action: "disable" | "regenerate" | "reveal") {
-    if (
-      action !== "reveal" &&
-      !window.confirm(
+  function toLocalInputValue(value: string): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    const offset = date.getTimezoneOffset() * 60_000;
+    return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+  }
+
+  function openExtendForm() {
+    const current = data?.expiresAt ? new Date(data.expiresAt).getTime() : 0;
+    const base = new Date(Math.max(current, Date.now()) + 30 * 86_400_000);
+    setExpiresAtInput(toLocalInputValue(base.toISOString()));
+    setShowExtend(true);
+  }
+
+  async function submitExtendExpiry(event: FormEvent) {
+    event.preventDefault();
+    const timestamp = new Date(expiresAtInput).getTime();
+    if (!Number.isFinite(timestamp)) {
+      setError("Enter a valid expiry date.");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      await api.giftCards.extendExpiry(giftCardId, {
+        expiresAt: new Date(timestamp).toISOString(),
+      });
+      setShowExtend(false);
+      await Promise.all([mutate(), onChanged()]);
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: "disable" | "enable" | "regenerate" | "reveal") {
+    if (action !== "reveal") {
+      const promptText =
         action === "disable"
           ? "Disable this card? Its balance is kept but it cannot be spent."
-          : "Regenerate the code? The old code stops working immediately."
-      )
-    ) {
-      return;
+          : action === "enable"
+            ? "Enable this card? It can be spent again."
+            : "Regenerate the code? The old code stops working immediately.";
+      if (!window.confirm(promptText)) {
+        return;
+      }
     }
     setError(null);
     setBusy(true);
     try {
       if (action === "disable") {
         await api.giftCards.disable(giftCardId);
+      } else if (action === "enable") {
+        await api.giftCards.enable(giftCardId);
       } else if (action === "regenerate") {
         const result = await api.giftCards.regenerateCode(giftCardId);
         if (result.code) {
@@ -762,8 +805,59 @@ function GiftCardDetailDialog({
                 >
                   <Slash className="h-3.5 w-3.5" /> Disable card
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void run("enable")}
+                  disabled={busy}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" /> Enable card
+                </button>
+              )}
+              {card.expiresAt ? (
+                <button
+                  type="button"
+                  onClick={openExtendForm}
+                  disabled={busy}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
+                >
+                  <Clock className="h-3.5 w-3.5" /> Extend expiry
+                </button>
               ) : null}
             </div>
+            {showExtend && card.expiresAt ? (
+              <form
+                onSubmit={(event) => void submitExtendExpiry(event)}
+                className="flex flex-wrap items-end gap-2 rounded-md border p-3"
+              >
+                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  New expiry
+                  <input
+                    type="datetime-local"
+                    value={expiresAtInput}
+                    onChange={(event) => setExpiresAtInput(event.target.value)}
+                    required
+                    className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
+                >
+                  Save expiry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowExtend(false)}
+                  disabled={busy}
+                  className="h-8 rounded-md px-3 text-sm text-muted-foreground disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : null}
             {!card.revealAvailable ? (
               <p className="text-xs text-muted-foreground">
                 Reveal is unavailable: the card has no encrypted code copy.

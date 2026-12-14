@@ -120,7 +120,57 @@ async function importGiftCardEncryptionKey(secret: string): Promise<CryptoKey> {
   ]);
 }
 
-/** Encrypts a normalized code as `v1.<iv>.<ciphertext>` (AES-GCM, base64). */
+/**
+ * Synchronous fingerprint of a secret used as the key id in the v2 ciphertext
+ * envelope. It is not key material; it lets decryption pick the right key
+ * after rotation and lets reads predict revealability without deriving AES.
+ */
+export function giftCardKeyId(secret: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < secret.length; index += 1) {
+    const code = secret.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return (
+    h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")
+  );
+}
+
+/** Parses the comma-separated `GIFT_CARD_ENCRYPTION_KEY_PREVIOUS` value. */
+export function parseGiftCardPreviousKeys(
+  value: string | null | undefined
+): string[] {
+  if (!value) {
+    return [];
+  }
+  return Array.from(
+    new Set(
+      value
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0)
+    )
+  );
+}
+
+function giftCardDecryptionSecrets(
+  secret: string | null | undefined,
+  previousKeys: readonly string[] = []
+): string[] {
+  return Array.from(
+    new Set(
+      [secret ?? "", ...previousKeys].filter((entry) => entry.length > 0)
+    )
+  );
+}
+
+/**
+ * Encrypts a normalized code as `v2.<keyId>.<iv>.<ciphertext>` (AES-GCM,
+ * base64). The key id lets decryption select the current or a previous key
+ * after rotation.
+ */
 export async function encryptGiftCardCode(
   code: string,
   secret: string
@@ -134,20 +184,18 @@ export async function encryptGiftCardCode(
     key,
     new TextEncoder().encode(normalizeGiftCardCode(code))
   );
-  return `v1.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
+  return `v2.${giftCardKeyId(secret)}.${bytesToBase64(iv)}.${bytesToBase64(
+    new Uint8Array(ciphertext)
+  )}`;
 }
 
-/** Decrypts a value produced by {@link encryptGiftCardCode}. */
-export async function decryptGiftCardCode(
-  payload: string,
+async function decryptWithSecret(
+  ivPart: string,
+  ciphertextPart: string,
   secret: string
-): Promise<string> {
-  const [version, ivPart, ciphertextPart] = payload.split(".");
-  if (version !== "v1" || !ivPart || !ciphertextPart) {
-    throw new CommerceError("invalid_data", "Unsupported gift card ciphertext");
-  }
-  const key = await importGiftCardEncryptionKey(secret);
+): Promise<string | null> {
   try {
+    const key = await importGiftCardEncryptionKey(secret);
     const plaintext = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: base64ToBytes(ivPart) },
       key,
@@ -155,8 +203,104 @@ export async function decryptGiftCardCode(
     );
     return new TextDecoder().decode(plaintext);
   } catch {
-    throw new CommerceError("invalid_data", "Unable to decrypt gift card code");
+    return null;
   }
+}
+
+/**
+ * Decrypts a v2 (key-id envelope) or legacy v1 ciphertext. v2 selects the
+ * matching key id from the current/previous keyring; v1 tries each configured
+ * key in order because it carries no key id.
+ */
+export async function decryptGiftCardCode(
+  payload: string,
+  secret: string,
+  previousKeys: readonly string[] = []
+): Promise<string> {
+  const parts = payload.split(".");
+  const secrets = giftCardDecryptionSecrets(secret, previousKeys);
+
+  if (parts[0] === "v2") {
+    const [, keyId, ivPart, ciphertextPart] = parts;
+    if (!keyId || !ivPart || !ciphertextPart) {
+      throw new CommerceError(
+        "invalid_data",
+        "Unsupported gift card ciphertext"
+      );
+    }
+    const matching = secrets.find((entry) => giftCardKeyId(entry) === keyId);
+    if (!matching) {
+      throw new CommerceError(
+        "invalid_data",
+        "Gift card code was encrypted with an unknown key; configure GIFT_CARD_ENCRYPTION_KEY_PREVIOUS",
+        "gift_card_key_mismatch"
+      );
+    }
+    const plaintext = await decryptWithSecret(ivPart, ciphertextPart, matching);
+    if (plaintext === null) {
+      throw new CommerceError(
+        "invalid_data",
+        "Unable to decrypt gift card code",
+        "gift_card_key_mismatch"
+      );
+    }
+    return plaintext;
+  }
+
+  if (parts[0] === "v1") {
+    const [, ivPart, ciphertextPart] = parts;
+    if (!ivPart || !ciphertextPart) {
+      throw new CommerceError(
+        "invalid_data",
+        "Unsupported gift card ciphertext"
+      );
+    }
+    for (const candidate of secrets) {
+      const plaintext = await decryptWithSecret(
+        ivPart,
+        ciphertextPart,
+        candidate
+      );
+      if (plaintext !== null) {
+        return plaintext;
+      }
+    }
+    throw new CommerceError(
+      "invalid_data",
+      "Unable to decrypt gift card code with the configured key",
+      "gift_card_key_mismatch"
+    );
+  }
+
+  throw new CommerceError("invalid_data", "Unsupported gift card ciphertext");
+}
+
+/**
+ * Synchronous revealability check for a stored ciphertext envelope against a
+ * keyring (current key plus rotation predecessors). Legacy v1 ciphertexts are
+ * revealable whenever any key is configured.
+ */
+export function canDecryptGiftCardCiphertext(
+  ciphertext: string | null | undefined,
+  secret: string | null | undefined,
+  previousKeys: readonly string[] = []
+): boolean {
+  if (!ciphertext) {
+    return false;
+  }
+  const secrets = giftCardDecryptionSecrets(secret, previousKeys);
+  if (secrets.length === 0) {
+    return false;
+  }
+  const parts = ciphertext.split(".");
+  if (parts[0] === "v1") {
+    return true;
+  }
+  if (parts[0] === "v2" && parts.length === 4 && parts[1]) {
+    const keyId = parts[1];
+    return secrets.some((entry) => giftCardKeyId(entry) === keyId);
+  }
+  return false;
 }
 
 /**
@@ -282,6 +426,12 @@ function assertLedgerAmount(
   }
   if (type === "disable" && amount !== 0) {
     throw new CommerceError("invalid_data", "Disable entries must have a zero amount");
+  }
+  if ((type === "enable" || type === "extend_expiry") && amount !== 0) {
+    throw new CommerceError(
+      "invalid_data",
+      "Enable and expiry entries must have a zero amount"
+    );
   }
 }
 

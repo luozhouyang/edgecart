@@ -8,7 +8,9 @@ export type GiftCardTransactionType =
   | "redeem"
   | "refund"
   | "adjust"
-  | "disable";
+  | "disable"
+  | "enable"
+  | "extend_expiry";
 
 /**
  * Admin-facing card summary. The code hash and optional ciphertext never leave
@@ -89,6 +91,11 @@ export interface CreateGiftCardRequest {
   sequence?: number;
   idempotencyKey?: string;
   metadata?: Metadata;
+}
+
+export interface ExtendGiftCardExpiryRequest {
+  /** New expiry timestamp; must be in the future and later than the current one. */
+  expiresAt: string;
 }
 
 export interface GiftCardListQuery {

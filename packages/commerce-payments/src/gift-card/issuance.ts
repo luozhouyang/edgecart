@@ -8,6 +8,7 @@ import {
   giftCardTransaction,
   ID_PREFIX,
   isUniqueViolation,
+  MAX_GIFT_CARD_AMOUNT,
   MAX_GIFT_CARD_UNITS_PER_LINE,
   MAX_GIFT_CARD_UNITS_PER_ORDER,
   newId,
@@ -21,6 +22,7 @@ import type {
 } from "@edgecart/commerce-core";
 import type {
   CreateGiftCardRequest,
+  ExtendGiftCardExpiryRequest,
   GiftCardDTO,
   GiftCardDetailDTO,
   GiftCardIssuedDTO,
@@ -30,9 +32,10 @@ import type {
   OrderLineItemDTO,
 } from "@edgecart/contract";
 import { getOrderById } from "@edgecart/commerce-orders";
-import { and, asc, count, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
+  canDecryptGiftCardCiphertext,
   decryptGiftCardCode,
   encryptGiftCardCodeIfConfigured,
   generateGiftCardCode,
@@ -47,6 +50,12 @@ export interface GiftCardIssueOptions {
    * stores the hash only and a reveal is impossible by design.
    */
   encryptionKey?: string | null;
+  /**
+   * Rotation predecessors (for example `GIFT_CARD_ENCRYPTION_KEY_PREVIOUS`).
+   * Decryption and revealability accept ciphertexts encrypted with any of
+   * these keys while new writes always use `encryptionKey`.
+   */
+  previousEncryptionKeys?: string[] | null;
 }
 
 export interface GiftCardMutationOptions extends GiftCardIssueOptions {
@@ -69,9 +78,25 @@ export interface GiftCardRevealOptions {
  */
 export function canRevealGiftCard(
   row: GiftCardRow,
-  encryptionKey?: string | null
+  encryptionKey?: string | null,
+  previousEncryptionKeys: readonly string[] = []
 ): boolean {
-  return Boolean(encryptionKey && row.codeCiphertext);
+  return canDecryptGiftCardCiphertext(
+    row.codeCiphertext,
+    encryptionKey,
+    previousEncryptionKeys
+  );
+}
+
+function isRevealable(
+  row: GiftCardRow,
+  options: GiftCardIssueOptions
+): boolean {
+  return canRevealGiftCard(
+    row,
+    options.encryptionKey,
+    options.previousEncryptionKeys ?? []
+  );
 }
 
 export function toGiftCardDTO(
@@ -316,11 +341,14 @@ async function replayIssuedCard(
   }
   const card = await getGiftCardRow(db, storeId, row.giftCardId);
   assertGiftCardReplayMatches(card, expected);
-  const revealAvailable = canRevealGiftCard(card, options.encryptionKey);
-  const code =
-    card.codeCiphertext && options.encryptionKey
-      ? await decryptGiftCardCode(card.codeCiphertext, options.encryptionKey)
-      : null;
+  const revealAvailable = isRevealable(card, options);
+  const code = revealAvailable && card.codeCiphertext
+    ? await decryptGiftCardCode(
+        card.codeCiphertext,
+        options.encryptionKey ?? "",
+        options.previousEncryptionKeys ?? []
+      )
+    : null;
   return {
     giftCard: toGiftCardDTO(card, { revealAvailable }),
     code,
@@ -343,6 +371,12 @@ export async function createGiftCardForStore(
 ): Promise<GiftCardIssuedDTO> {
   if (!Number.isInteger(input.amount) || input.amount <= 0) {
     throw new CommerceError("invalid_data", "amount must be a positive integer");
+  }
+  if (input.amount > MAX_GIFT_CARD_AMOUNT) {
+    throw new CommerceError(
+      "invalid_data",
+      `amount cannot exceed ${MAX_GIFT_CARD_AMOUNT}`
+    );
   }
   const currencyCode = normalizeCurrency(input.currencyCode);
   const expiresAt = parseExpiry(input.expiresAt);
@@ -383,6 +417,13 @@ export async function createGiftCardForStore(
         options
       );
     }
+  }
+
+  if (expiresAt && expiresAt.getTime() <= Date.now()) {
+    throw new CommerceError(
+      "invalid_data",
+      "expiresAt must be in the future"
+    );
   }
 
   await assertGiftCardCurrency(db, storeId, currencyCode);
@@ -459,10 +500,7 @@ export async function createGiftCardForStore(
           assertGiftCardReplayMatches(existing, expected);
           return {
             giftCard: toGiftCardDTO(existing, {
-              revealAvailable: canRevealGiftCard(
-                existing,
-                options.encryptionKey
-              ),
+              revealAvailable: isRevealable(existing, options),
             }),
             code: null,
           };
@@ -480,7 +518,7 @@ export async function createGiftCardForStore(
   const card = await getGiftCardRow(db, storeId, id);
   return {
     giftCard: toGiftCardDTO(card, {
-      revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+      revealAvailable: isRevealable(card, options),
     }),
     code,
   };
@@ -489,8 +527,8 @@ export async function createGiftCardForStore(
 /**
  * Splits an integer amount across `units` cards with the largest-remainder
  * method: every card gets the floor share and the leftover minor units are
- * handed out one at a time to the leading cards, so the parts sum exactly to
- * the total.
+ * handed out one at a time to the last cards, matching the plan convention
+ * (remainder to the last unit), so the parts sum exactly to the total.
  */
 export function allocateLargestRemainder(
   total: number,
@@ -509,7 +547,7 @@ export function allocateLargestRemainder(
   const share = Math.floor(total / units);
   const remainder = total - share * units;
   return Array.from({ length: units }, (_, index) =>
-    index < remainder ? share + 1 : share
+    index >= units - remainder ? share + 1 : share
   );
 }
 
@@ -777,7 +815,7 @@ export async function listGiftCardsForStore(
   return {
     giftCards: rows.map((row) =>
       toGiftCardDTO(row, {
-        revealAvailable: canRevealGiftCard(row, options.encryptionKey),
+        revealAvailable: isRevealable(row, options),
       })
     ),
     count: Number(value),
@@ -921,7 +959,7 @@ export async function getGiftCardForStore(
 
   return {
     ...toGiftCardDTO(card, {
-      revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+      revealAvailable: isRevealable(card, options),
     }),
     transactions: transactions.map(toGiftCardTransactionDTO),
   };
@@ -948,7 +986,7 @@ export async function disableGiftCardForStore(
     const card = await getGiftCardRow(db, storeId, id);
     if (card.status === "disabled") {
       return toGiftCardDTO(card, {
-        revealAvailable: canRevealGiftCard(card, options.encryptionKey),
+        revealAvailable: isRevealable(card, options),
       });
     }
 
@@ -993,7 +1031,7 @@ export async function disableGiftCardForStore(
 
       const updated = await getGiftCardRow(db, storeId, id);
       return toGiftCardDTO(updated, {
-        revealAvailable: canRevealGiftCard(updated, options.encryptionKey),
+        revealAvailable: isRevealable(updated, options),
       });
     } catch (error) {
       if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
@@ -1010,10 +1048,7 @@ export async function disableGiftCardForStore(
         const current = await getGiftCardRow(db, storeId, id);
         if (current.status === "disabled") {
           return toGiftCardDTO(current, {
-            revealAvailable: canRevealGiftCard(
-              current,
-              options.encryptionKey
-            ),
+            revealAvailable: isRevealable(current, options),
           });
         }
         throw new CommerceError(
@@ -1037,8 +1072,9 @@ function giftCardAuditValues(
   auditId: string,
   storeId: string,
   id: string,
-  action: "regenerate-code" | "reveal",
-  actorId?: string | null
+  action: "regenerate-code" | "reveal" | "enable" | "extend-expiry",
+  actorId?: string | null,
+  extra?: Record<string, string>
 ) {
   return {
     id: auditId,
@@ -1050,8 +1086,305 @@ function giftCardAuditValues(
     resource: "gift-cards",
     resourceId: id,
     statusCode: 200,
-    metadata: { action },
+    metadata: { action, ...(extra ?? {}) },
   };
+}
+
+const STATE_CHANGE_ATTEMPTS = 3;
+
+/**
+ * Re-enables a disabled card without touching its balance. Writes one
+ * `enable` ledger row and one audit row in the same batch; repeated calls are
+ * an idempotent no-op.
+ */
+export async function enableGiftCardForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  id: string,
+  options: GiftCardMutationOptions = {}
+): Promise<GiftCardDTO> {
+  const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-enable:${storeId}:${id}`;
+
+  for (let attempt = 0; attempt < STATE_CHANGE_ATTEMPTS; attempt += 1) {
+    const card = await getGiftCardRow(db, storeId, id);
+    if (card.status === "active") {
+      return toGiftCardDTO(card, { revealAvailable: isRevealable(card, options) });
+    }
+
+    const now = new Date();
+    const ledgerId = newId(ID_PREFIX.giftCardTransaction);
+    const auditId = newId(ID_PREFIX.auditLog);
+    try {
+      const results = await db.batch([
+        db
+          .update(giftCard)
+          .set({ status: "active", updatedAt: now })
+          .where(
+            and(
+              eq(giftCard.storeId, storeId),
+              eq(giftCard.id, id),
+              eq(giftCard.status, "disabled"),
+              eq(giftCard.balance, card.balance),
+              isNull(giftCard.deletedAt)
+            )
+          )
+          .returning({ id: giftCard.id }),
+        db.insert(giftCardTransaction).values({
+          id: ledgerId,
+          storeId,
+          giftCardId: id,
+          type: "enable",
+          amount: 0,
+          balanceAfter: card.balance,
+          idempotencyKey: ledgerKey,
+          metadata: { previousStatus: "disabled" },
+        }),
+        db
+          .insert(auditLog)
+          .values(
+            giftCardAuditValues(
+              auditId,
+              storeId,
+              id,
+              "enable",
+              options.actorId
+            )
+          ),
+      ]);
+
+      const updatedRows =
+        (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
+      if (updatedRows.length === 0) {
+        await db
+          .delete(giftCardTransaction)
+          .where(eq(giftCardTransaction.id, ledgerId));
+        await db.delete(auditLog).where(eq(auditLog.id, auditId));
+        continue;
+      }
+
+      const updated = await getGiftCardRow(db, storeId, id);
+      return toGiftCardDTO(updated, {
+        revealAvailable: isRevealable(updated, options),
+      });
+    } catch (error) {
+      if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
+        continue;
+      }
+      const duplicateEnable =
+        isUniqueViolation(error) &&
+        (errorMatchesConstraint(error, "uq_gift_card_tx_idem") ||
+          errorMatchesConstraint(
+            error,
+            "gift_card_transaction.idempotency_key"
+          ));
+      if (duplicateEnable) {
+        const current = await getGiftCardRow(db, storeId, id);
+        if (current.status === "active") {
+          return toGiftCardDTO(current, {
+            revealAvailable: isRevealable(current, options),
+          });
+        }
+        throw new CommerceError(
+          "conflict",
+          "Gift card could not be enabled; retry the operation",
+          "gift_card_conflict"
+        );
+      }
+      throw error;
+    }
+  }
+
+  throw new CommerceError(
+    "conflict",
+    "Gift card changed concurrently; retry the operation",
+    "gift_card_conflict"
+  );
+}
+
+/**
+ * Extends a card's expiry to a future date later than its current expiry.
+ * Works for already-expired cards, writes one `extend_expiry` ledger row and
+ * one audit row in the same batch, and replays the same target as a no-op.
+ */
+export async function extendGiftCardExpiryForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  id: string,
+  input: ExtendGiftCardExpiryRequest,
+  options: GiftCardMutationOptions = {}
+): Promise<GiftCardDTO> {
+  const card = await getGiftCardRow(db, storeId, id);
+  const nextExpiry = parseExpiry(input.expiresAt);
+  if (!nextExpiry) {
+    throw new CommerceError("invalid_data", "expiresAt is required");
+  }
+  if (nextExpiry.getTime() <= Date.now()) {
+    throw new CommerceError(
+      "invalid_data",
+      "expiresAt must be in the future"
+    );
+  }
+  if (!card.expiresAt) {
+    throw new CommerceError(
+      "invalid_data",
+      "Gift card has no expiry to extend"
+    );
+  }
+  if (nextExpiry.getTime() < card.expiresAt.getTime()) {
+    throw new CommerceError(
+      "invalid_data",
+      "expiresAt must be later than the current expiry"
+    );
+  }
+  if (nextExpiry.getTime() === card.expiresAt.getTime()) {
+    return toGiftCardDTO(card, { revealAvailable: isRevealable(card, options) });
+  }
+
+  const previousExpiresAt = card.expiresAt.toISOString();
+  const nextExpiresAt = nextExpiry.toISOString();
+  const ledgerKey = `${INTERNAL_IDEMPOTENCY_PREFIX}gift-card-extend-expiry:${storeId}:${id}:${nextExpiry.getTime()}`;
+  const ledgerId = newId(ID_PREFIX.giftCardTransaction);
+  const auditId = newId(ID_PREFIX.auditLog);
+  const now = new Date();
+
+  try {
+    const results = await db.batch([
+      db
+        .update(giftCard)
+        .set({ expiresAt: nextExpiry, updatedAt: now })
+        .where(
+          and(
+            eq(giftCard.storeId, storeId),
+            eq(giftCard.id, id),
+            eq(giftCard.expiresAt, card.expiresAt),
+            eq(giftCard.balance, card.balance),
+            isNull(giftCard.deletedAt)
+          )
+        )
+        .returning({ id: giftCard.id }),
+      db.insert(giftCardTransaction).values({
+        id: ledgerId,
+        storeId,
+        giftCardId: id,
+        type: "extend_expiry",
+        amount: 0,
+        balanceAfter: card.balance,
+        idempotencyKey: ledgerKey,
+        metadata: { previousExpiresAt, expiresAt: nextExpiresAt },
+      }),
+      db.insert(auditLog).values(
+        giftCardAuditValues(
+          auditId,
+          storeId,
+          id,
+          "extend-expiry",
+          options.actorId,
+          { previousExpiresAt, expiresAt: nextExpiresAt }
+        )
+      ),
+    ]);
+
+    const updatedRows =
+      (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
+    if (updatedRows.length === 0) {
+      await db
+        .delete(giftCardTransaction)
+        .where(eq(giftCardTransaction.id, ledgerId));
+      await db.delete(auditLog).where(eq(auditLog.id, auditId));
+      throw new CommerceError(
+        "conflict",
+        "Gift card changed concurrently; retry the operation",
+        "gift_card_conflict"
+      );
+    }
+
+    const updated = await getGiftCardRow(db, storeId, id);
+    return toGiftCardDTO(updated, {
+      revealAvailable: isRevealable(updated, options),
+    });
+  } catch (error) {
+    if (
+      isUniqueViolation(error) &&
+      (errorMatchesConstraint(error, "uq_gift_card_tx_idem") ||
+        errorMatchesConstraint(error, "gift_card_transaction.idempotency_key"))
+    ) {
+      const current = await getGiftCardRow(db, storeId, id);
+      if (current.expiresAt?.getTime() === nextExpiry.getTime()) {
+        return toGiftCardDTO(current, {
+          revealAvailable: isRevealable(current, options),
+        });
+      }
+      throw new CommerceError(
+        "conflict",
+        "Gift card expiry changed concurrently; retry the operation",
+        "gift_card_conflict"
+      );
+    }
+    if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
+      throw new CommerceError(
+        "conflict",
+        "Gift card changed concurrently; retry the operation",
+        "gift_card_conflict"
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Guards full refund/cancel of an order that sold gift cards. If any
+ * purchased card was consumed (balance below face value or a redeem/adjust
+ * debit in the ledger), reversing the order would make the redeemed value
+ * free, so reject with `gift_card_already_redeemed`.
+ */
+export async function assertPurchasedGiftCardsUnusedForOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<void> {
+  const cards = await db
+    .select()
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        eq(giftCard.orderId, orderId),
+        isNotNull(giftCard.lineItemId),
+        isNotNull(giftCard.sequence),
+        isNull(giftCard.deletedAt)
+      )
+    );
+  if (cards.length === 0) {
+    return;
+  }
+
+  let consumed = cards.some((card) => card.balance < card.initialAmount);
+  if (!consumed) {
+    const [debit] = await db
+      .select({ id: giftCardTransaction.id })
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          inArray(
+            giftCardTransaction.giftCardId,
+            cards.map((card) => card.id)
+          ),
+          inArray(giftCardTransaction.type, ["redeem", "adjust"]),
+          sql`${giftCardTransaction.amount} < 0`
+        )
+      )
+      .limit(1);
+    consumed = Boolean(debit);
+  }
+
+  if (consumed) {
+    throw new CommerceError(
+      "conflict",
+      "Purchased gift cards have already been redeemed; spent cards block full refund or cancellation",
+      "gift_card_already_redeemed"
+    );
+  }
 }
 
 /**
@@ -1121,10 +1454,7 @@ export async function regenerateGiftCardCodeForStore(
   const updatedCard = { ...card, codeHash, codeLast4, codeCiphertext, updatedAt: now };
   return {
     giftCard: toGiftCardDTO(updatedCard, {
-      revealAvailable: canRevealGiftCard(
-        updatedCard,
-        options.encryptionKey
-      ),
+      revealAvailable: isRevealable(updatedCard, options),
     }),
     code,
   };
@@ -1140,7 +1470,8 @@ export async function revealGiftCardCodeForStore(
   id: string,
   options: GiftCardMutationOptions = {}
 ): Promise<GiftCardRevealedDTO> {
-  if (!options.encryptionKey) {
+  const previousEncryptionKeys = options.previousEncryptionKeys ?? [];
+  if (!options.encryptionKey && previousEncryptionKeys.length === 0) {
     throw new CommerceError(
       "not_allowed",
       "GIFT_CARD_ENCRYPTION_KEY is not configured",
@@ -1158,7 +1489,8 @@ export async function revealGiftCardCodeForStore(
 
   const normalized = await decryptGiftCardCode(
     card.codeCiphertext,
-    options.encryptionKey
+    options.encryptionKey ?? "",
+    previousEncryptionKeys
   );
   await db.insert(auditLog).values(
     giftCardAuditValues(

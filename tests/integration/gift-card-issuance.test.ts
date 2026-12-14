@@ -13,6 +13,8 @@ import worker, {
 import {
   addLineItemToCart,
   addOrderEditActionForStore,
+  applyGiftCardLedger,
+  assertPurchasedGiftCardsUnusedForOrder,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   cart,
@@ -37,11 +39,13 @@ import {
   orderLineItem,
   orderLineItemAdjustment,
   orderLineItemTaxLine,
+  payment,
   paymentCollection,
   paymentSession,
   product,
   reconcileGiftCardsForOrder,
   recordManualPaymentForStore,
+  refund,
   refundPaymentForStore,
   revealGiftCardCodeForStore,
   store,
@@ -277,6 +281,16 @@ async function stripeSignature(
   return `t=${timestamp},v1=${hex(signature)}`;
 }
 
+async function adminHeaders(email: string) {
+  const cookie = await signUpAndSignIn(email);
+  await addStoreMember(storeId, email, "owner");
+  return {
+    cookie,
+    "x-store-id": storeId,
+    "Content-Type": "application/json",
+  };
+}
+
 async function storefrontToken(): Promise<string> {
   const key = await createApiKeyForStore(
     db,
@@ -379,9 +393,9 @@ describe("issueGiftCardsForOrder", () => {
     const cards = await issue(orderId);
 
     // 3 x 2500 = 7500, minus a 5000 discount = 2500 across three cards.
-    // The largest-remainder method gives the extra minor unit to sequence 0.
+    // The largest-remainder method gives the extra minor unit to the last unit.
     expect(cards.map((card) => card.initialAmount)).toEqual([
-      834, 833, 833,
+      833, 833, 834,
     ]);
     expect(
       cards.reduce((sum, card) => sum + card.initialAmount, 0)
@@ -809,7 +823,7 @@ describe("issueGiftCardsForOrder", () => {
     expect(rows[0].initialAmount).toBe(total);
   });
 
-  test("the checkout route fails closed when the encryption key is missing", async () => {
+  test("the checkout route rejects before order creation when the encryption key is missing", async () => {
     const { cartId } = await seedCheckoutCart();
     const publishableKey = await storefrontToken();
 
@@ -825,14 +839,14 @@ describe("issueGiftCardsForOrder", () => {
       { ...env, GIFT_CARD_ENCRYPTION_KEY: undefined }
     );
     expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      type: "unexpected_state",
+      code: "gift_card_encryption_required",
+    });
 
-    const [createdOrder] = await db
-      .select()
-      .from(order)
-      .where(eq(order.storeId, storeId))
-      .limit(1);
-    expect(createdOrder).toBeTruthy();
-    expect(await cardsForOrder(createdOrder.id)).toHaveLength(0);
+    expect(await db.select().from(order)).toHaveLength(0);
+    expect(await db.select().from(payment)).toHaveLength(0);
+    expect(await db.select().from(giftCard)).toHaveLength(0);
   });
 
   test("issues after the capture API marks the order paid", async () => {
@@ -1078,5 +1092,177 @@ describe("issueGiftCardsForOrder", () => {
     expect(sent[0].html).not.toContain(issued[1].codeLast4);
     expect(sent[0].text).toContain(issued[0].codeLast4);
     expect(sent[0].text).not.toContain(issued[1].codeLast4);
+  });
+
+  test("assertPurchasedGiftCardsUnusedForOrder allows unused cards and rejects spent ones", async () => {
+    const { orderId } = await seedOrderWithLine({ quantity: 1 });
+    const [card] = await issue(orderId);
+
+    await expect(
+      assertPurchasedGiftCardsUnusedForOrder(db, storeId, orderId)
+    ).resolves.toBeUndefined();
+
+    await applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: card.id,
+      type: "redeem",
+      amount: -500,
+      idempotencyKey: "guard-redeem",
+    });
+    // Even restoring the balance leaves a redeem ledger row, so the card
+    // still counts as consumed for refund/cancel purposes.
+    await applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: card.id,
+      type: "refund",
+      amount: 500,
+      idempotencyKey: "guard-refund",
+    });
+
+    await expect(
+      assertPurchasedGiftCardsUnusedForOrder(db, storeId, orderId)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_redeemed",
+    });
+  });
+
+  test("HTTP full refund rejects a spent gift card without refunding or disabling", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      unitPrice: 2_500,
+      paymentStatus: "not_paid",
+      status: "pending",
+    });
+    const manual = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 2_500, idempotencyKey: "guard-refund-spent" },
+      { giftCardEncryptionKey: ENCRYPTION_KEY }
+    );
+    const [card] = await cardsForOrder(orderId);
+    await applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: card.id,
+      type: "redeem",
+      amount: -500,
+      idempotencyKey: "guard-http-refund-spent",
+    });
+    const headers = await adminHeaders("refund-guard-spent@example.com");
+
+    const response = await app.request(
+      `http://localhost/api/payments/${manual.payment.id}/refund`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({}),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY }
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_redeemed",
+    });
+    expect(
+      await db
+        .select()
+        .from(refund)
+        .where(eq(refund.paymentId, manual.payment.id))
+    ).toHaveLength(0);
+    expect((await cardsForOrder(orderId))[0].status).toBe("active");
+  });
+
+  test("HTTP full refund allows an unused gift card purchase and disables its cards", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      unitPrice: 2_500,
+      paymentStatus: "not_paid",
+      status: "pending",
+    });
+    const manual = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 2_500, idempotencyKey: "guard-refund-unused" },
+      { giftCardEncryptionKey: ENCRYPTION_KEY }
+    );
+    expect(await cardsForOrder(orderId)).toHaveLength(1);
+    const headers = await adminHeaders("refund-guard-unused@example.com");
+
+    const response = await app.request(
+      `http://localhost/api/payments/${manual.payment.id}/refund`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({}),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY }
+    );
+    expect(response.status).toBe(200);
+    expect(
+      await db
+        .select()
+        .from(refund)
+        .where(eq(refund.paymentId, manual.payment.id))
+    ).toHaveLength(1);
+    expect((await cardsForOrder(orderId))[0].status).toBe("disabled");
+  });
+
+  test("HTTP cancel rejects a spent gift card without canceling or disabling", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      status: "pending",
+    });
+    const [card] = await issue(orderId);
+    await applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: card.id,
+      type: "redeem",
+      amount: -500,
+      idempotencyKey: "guard-http-cancel-spent",
+    });
+    const headers = await adminHeaders("cancel-guard-spent@example.com");
+
+    const response = await app.request(
+      `http://localhost/api/orders/${orderId}/cancel`,
+      { method: "POST", headers },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY }
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_redeemed",
+    });
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.status).toBe("pending");
+    expect(orderRow.canceledAt).toBeNull();
+    expect((await cardsForOrder(orderId))[0].status).toBe("active");
+  });
+
+  test("HTTP cancel allows an unused gift card purchase and disables its cards", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      status: "pending",
+    });
+    expect(await issue(orderId)).toHaveLength(1);
+    const headers = await adminHeaders("cancel-guard-unused@example.com");
+
+    const response = await app.request(
+      `http://localhost/api/orders/${orderId}/cancel`,
+      { method: "POST", headers },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: ENCRYPTION_KEY }
+    );
+    expect(response.status).toBe(200);
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.status).toBe("canceled");
+    expect((await cardsForOrder(orderId))[0].status).toBe("disabled");
   });
 });

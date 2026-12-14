@@ -1,6 +1,7 @@
 import type { EntityResponse, ListResponse } from "../common/pagination";
 import type {
   CreateGiftCardRequest,
+  ExtendGiftCardExpiryRequest,
   GiftCardDTO,
   GiftCardDetailDTO,
   GiftCardIssuedDTO,
@@ -24,6 +25,11 @@ export interface AdminGiftCardsResource {
     options?: AdminMutationOptions
   ): Promise<GiftCardIssuedDTO>;
   disable(id: string): Promise<GiftCardDTO>;
+  enable(id: string): Promise<GiftCardDTO>;
+  extendExpiry(
+    id: string,
+    input: ExtendGiftCardExpiryRequest
+  ): Promise<GiftCardDTO>;
   regenerateCode(id: string): Promise<GiftCardIssuedDTO>;
   revealCode(id: string): Promise<GiftCardRevealedDTO>;
 }

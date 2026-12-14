@@ -5,3 +5,6 @@
  */
 export const MAX_GIFT_CARD_UNITS_PER_LINE = 100;
 export const MAX_GIFT_CARD_UNITS_PER_ORDER = 250;
+
+/** Upper bound for a single gift card's face value (minor units). */
+export const MAX_GIFT_CARD_AMOUNT = 100_000_000;

@@ -820,6 +820,65 @@ describe("draft order conversion", () => {
     ).toHaveLength(1);
   });
 
+  test("rejects a gift card draft conversion without the encryption key before any writes", async () => {
+    await db
+      .update(product)
+      .set({ isGiftcard: true })
+      .where(eq(product.storeId, storeId));
+
+    const draft = await createDraftOrderForStore(db, storeId, {
+      regionId,
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    });
+    await addLineItemToCart(db, storeId, draft.order.cartId, {
+      variantId,
+      quantity: 1,
+    });
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+
+    const response = await app.request(
+      `http://localhost/api/orders/drafts/${draft.order.id}/convert`,
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          "x-store-id": storeId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          payment: "manual",
+          idempotencyKey: "convert-gift-card-missing-key",
+        }),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: undefined }
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      type: "unexpected_state",
+      code: "gift_card_encryption_required",
+    });
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, draft.order.id));
+    expect(orderRow.status).toBe("draft");
+    expect(orderRow.isDraftOrder).toBe(true);
+    expect(
+      await db
+        .select()
+        .from(paymentCollection)
+        .where(eq(paymentCollection.orderId, draft.order.id))
+    ).toHaveLength(0);
+    expect(await db.select().from(payment)).toHaveLength(0);
+    expect(await db.select().from(giftCard)).toHaveLength(0);
+  });
+
   test("pending conversion leaves the order unpaid and creates a collection", async () => {
     const draft = await seedDraftWithItem();
     await addDraftShippingMethodForStore(db, storeId, draft.order.id, {

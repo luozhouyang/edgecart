@@ -36,6 +36,8 @@ interface EdgeCartEnvBindings {
    * the hash is stored and administrative reveal is unavailable.
    */
   GIFT_CARD_ENCRYPTION_KEY?: string;
+  /** Comma-separated predecessor keys accepted for decrypt/reveal during rotation. */
+  GIFT_CARD_ENCRYPTION_KEY_PREVIOUS?: string;
   /**
    * Comma-separated Better Auth user emails allowed to operate the private
    * plugin registry. Unset means the registry API fails closed.

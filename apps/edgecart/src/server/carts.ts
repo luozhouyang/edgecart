@@ -13,7 +13,7 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, canDecryptGiftCardCiphertext, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, parseGiftCardPreviousKeys, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import { env } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
@@ -322,8 +322,20 @@ router.post(
 );
 
 router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
-    await getPublicCart(c, c.req.param("id"));
+    const cart = await getPublicCart(c, c.req.param("id"));
     const storeId = c.get("storeId")!;
+    // Fail before the order/payment commit when the deployment cannot store
+    // a revealable code for a gift-card product line.
+    if (
+        cart.items.some((item) => item.isGiftcard) &&
+        !(c.env ?? env).GIFT_CARD_ENCRYPTION_KEY
+    ) {
+        throw new CommerceError(
+            "unexpected_state",
+            "GIFT_CARD_ENCRYPTION_KEY is required to sell gift cards",
+            "gift_card_encryption_required"
+        );
+    }
     const actor = (() => {
         const customerId = c.get("customerId");
         if (customerId) {
@@ -394,6 +406,11 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                             encryptionKey:
                                 (c.env ?? env).GIFT_CARD_ENCRYPTION_KEY ||
                                 undefined,
+                            previousEncryptionKeys:
+                                parseGiftCardPreviousKeys(
+                                    (c.env ?? env)
+                                        .GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                                ),
                         }
                     );
                 } catch (error) {
@@ -460,7 +477,11 @@ router.get("/store/orders/:id/gift-cards", resolveCustomer, async (c) => {
         storeId,
         order.id
     );
-    const encryptionKey = env.GIFT_CARD_ENCRYPTION_KEY || undefined;
+    const runtimeEnv = c.env ?? env;
+    const encryptionKey = runtimeEnv.GIFT_CARD_ENCRYPTION_KEY || undefined;
+    const previousEncryptionKeys = parseGiftCardPreviousKeys(
+        runtimeEnv.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+    );
     // One extra query instead of loading every card's transaction ledger just
     // to know whether its encrypted code is present.
     const ciphertextRows =
@@ -484,8 +505,12 @@ router.get("/store/orders/:id/gift-cards", resolveCustomer, async (c) => {
             : [];
     const revealableIds = new Set(
         ciphertextRows
-            .filter(
-                (row) => Boolean(encryptionKey && row.codeCiphertext)
+            .filter((row) =>
+                canDecryptGiftCardCiphertext(
+                    row.codeCiphertext,
+                    encryptionKey,
+                    previousEncryptionKeys
+                )
             )
             .map((row) => row.id)
     );
@@ -524,7 +549,11 @@ router.post(
                 storeId,
                 giftCardId,
                 {
-                    encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY || undefined,
+                    encryptionKey:
+                        (c.env ?? env).GIFT_CARD_ENCRYPTION_KEY || undefined,
+                    previousEncryptionKeys: parseGiftCardPreviousKeys(
+                        (c.env ?? env).GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                    ),
                     actorId: c.get("customerId") ?? null,
                 }
             )

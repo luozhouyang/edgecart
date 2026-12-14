@@ -1,21 +1,32 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
+  applyGiftCardLedger,
   auditLog,
+  canDecryptGiftCardCiphertext,
   cart,
   createGiftCardForStore,
   currency,
   customer,
+  decryptGiftCardCode,
   disableGiftCardForStore,
+  enableGiftCardForStore,
+  encryptGiftCardCode,
+  extendGiftCardExpiryForStore,
   findGiftCardByCode,
+  generateGiftCardCode,
   getGiftCardForStore,
   giftCard,
+  giftCardKeyId,
   giftCardTransaction,
   listGiftCardsForStore,
+  MAX_GIFT_CARD_AMOUNT,
   normalizeGiftCardCode,
   order,
   orderLineItem,
+  parseGiftCardPreviousKeys,
   parseListParams,
   regenerateGiftCardCodeForStore,
   revealGiftCardCodeForStore,
@@ -39,6 +50,25 @@ beforeEach(async () => {
 
 function last4(code: string): string {
   return normalizeGiftCardCode(code).slice(-4);
+}
+
+async function encryptLegacyV1(code: string, secret: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(secret)
+  );
+  const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, [
+    "encrypt",
+  ]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(normalizeGiftCardCode(code))
+  );
+  const toBase64 = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes));
+  return `v1.${toBase64(iv)}.${toBase64(new Uint8Array(ciphertext))}`;
 }
 
 test("issues a card, returns the code once, and records the opening ledger row", async () => {
@@ -90,6 +120,19 @@ test("rejects non-positive and non-integer amounts", async () => {
     createGiftCardForStore(db, storeId, {
       amount: 100.5,
       currencyCode: "usd",
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createGiftCardForStore(db, storeId, {
+      amount: MAX_GIFT_CARD_AMOUNT + 1,
+      currencyCode: "usd",
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createGiftCardForStore(db, storeId, {
+      amount: 100,
+      currencyCode: "usd",
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
 });
@@ -412,6 +455,219 @@ test("reveals the code only when encryption is configured, and audits it", async
   });
 });
 
+test("enables a disabled card with ledger and audit entries and allows redeeming again", async () => {
+  const created = await createGiftCardForStore(db, storeId, {
+    amount: 5_000,
+    currencyCode: "usd",
+  });
+  await disableGiftCardForStore(db, storeId, created.giftCard.id);
+
+  await expect(
+    findGiftCardByCode(db, storeId, created.code!)
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: created.giftCard.id,
+      type: "redeem",
+      amount: -100,
+      idempotencyKey: "disabled-redeem",
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const enabled = await enableGiftCardForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { actorId: "usr_enable" }
+  );
+  expect(enabled.status).toBe("active");
+  expect(enabled.balance).toBe(5_000);
+
+  // Repeated enable is an idempotent no-op.
+  await enableGiftCardForStore(db, storeId, created.giftCard.id, {
+    actorId: "usr_enable",
+  });
+
+  const read = await getGiftCardForStore(db, storeId, created.giftCard.id);
+  expect(
+    read.transactions.filter((row) => row.type === "enable")
+  ).toHaveLength(1);
+  const audits = await db.select().from(auditLog);
+  expect(
+    audits.some(
+      (row) =>
+        row.resource === "gift-cards" &&
+        row.resourceId === created.giftCard.id &&
+        row.metadata?.action === "enable" &&
+        row.actorId === "usr_enable"
+    )
+  ).toBe(true);
+
+  const found = await findGiftCardByCode(db, storeId, created.code!);
+  expect(found.id).toBe(created.giftCard.id);
+  const redeemed = await applyGiftCardLedger(db, {
+    storeId,
+    giftCardId: created.giftCard.id,
+    type: "redeem",
+    amount: -100,
+    idempotencyKey: "enabled-redeem",
+  });
+  expect(redeemed.balanceAfter).toBe(4_900);
+});
+
+test("extends an expired card expiry with ledger and audit entries and allows redeeming", async () => {
+  const created = await createGiftCardForStore(db, storeId, {
+    amount: 5_000,
+    currencyCode: "usd",
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  });
+  const expiredAt = new Date(Date.now() - 60_000);
+  await db
+    .update(giftCard)
+    .set({ expiresAt: expiredAt })
+    .where(eq(giftCard.id, created.giftCard.id));
+
+  await expect(
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: created.giftCard.id,
+      type: "redeem",
+      amount: -100,
+      idempotencyKey: "expired-before-extend",
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const nextExpiry = new Date(Date.now() + 30 * 86_400_000);
+  const extended = await extendGiftCardExpiryForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { expiresAt: nextExpiry.toISOString() },
+    { actorId: "usr_extend" }
+  );
+  expect(extended.expiresAt).toBe(nextExpiry.toISOString());
+
+  // Replaying the same target is idempotent and writes no second ledger row.
+  await extendGiftCardExpiryForStore(db, storeId, created.giftCard.id, {
+    expiresAt: nextExpiry.toISOString(),
+  });
+
+  const read = await getGiftCardForStore(db, storeId, created.giftCard.id);
+  expect(
+    read.transactions.filter((row) => row.type === "extend_expiry")
+  ).toHaveLength(1);
+  const audits = await db.select().from(auditLog);
+  expect(
+    audits.some(
+      (row) =>
+        row.resource === "gift-cards" &&
+        row.resourceId === created.giftCard.id &&
+        row.metadata?.action === "extend-expiry" &&
+        row.actorId === "usr_extend"
+    )
+  ).toBe(true);
+
+  const redeemed = await applyGiftCardLedger(db, {
+    storeId,
+    giftCardId: created.giftCard.id,
+    type: "redeem",
+    amount: -100,
+    idempotencyKey: "after-extend-redeem",
+  });
+  expect(redeemed.balanceAfter).toBe(4_900);
+});
+
+test("rotates encryption keys with a v2 key-id envelope and rejects an unknown key", async () => {
+  const keyA = "{{SECRET_rotation_key_a}}";
+  const keyB = "{{SECRET_rotation_key_b}}";
+  const created = await createGiftCardForStore(
+    db,
+    storeId,
+    { amount: 1_000, currencyCode: "usd" },
+    { encryptionKey: keyA }
+  );
+  const [row] = await db
+    .select()
+    .from(giftCard)
+    .where(eq(giftCard.id, created.giftCard.id));
+  expect(row.codeCiphertext).toMatch(
+    new RegExp(`^v2\\.${giftCardKeyId(keyA)}\\.`)
+  );
+  expect(
+    await decryptGiftCardCode(row.codeCiphertext!, keyA)
+  ).toBe(normalizeGiftCardCode(created.code!));
+
+  // Rotating to B with A as predecessor keeps reveal available.
+  const rotated = await getGiftCardForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { encryptionKey: keyB, previousEncryptionKeys: [keyA] }
+  );
+  expect(rotated.revealAvailable).toBe(true);
+  const revealed = await revealGiftCardCodeForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { encryptionKey: keyB, previousEncryptionKeys: [keyA] }
+  );
+  expect(normalizeGiftCardCode(revealed.code)).toBe(
+    normalizeGiftCardCode(created.code!)
+  );
+  expect(
+    canDecryptGiftCardCiphertext(row.codeCiphertext, keyB, [keyA])
+  ).toBe(true);
+
+  // Without the previous key the card is not revealable and reveal fails
+  // with a clear key-mismatch error.
+  const missing = await getGiftCardForStore(
+    db,
+    storeId,
+    created.giftCard.id,
+    { encryptionKey: keyB }
+  );
+  expect(missing.revealAvailable).toBe(false);
+  expect(canDecryptGiftCardCiphertext(row.codeCiphertext, keyB)).toBe(false);
+  await expect(
+    revealGiftCardCodeForStore(db, storeId, created.giftCard.id, {
+      encryptionKey: keyB,
+    })
+  ).rejects.toMatchObject({
+    type: "invalid_data",
+    code: "gift_card_key_mismatch",
+    message: expect.stringContaining("GIFT_CARD_ENCRYPTION_KEY_PREVIOUS"),
+  });
+
+  expect(parseGiftCardPreviousKeys(" key-a, key-b ,, key-a ")).toEqual([
+    "key-a",
+    "key-b",
+  ]);
+  const extraCode = generateGiftCardCode();
+  const extraPayload = await encryptGiftCardCode(extraCode, keyA);
+  expect(extraPayload.startsWith(`v2.${giftCardKeyId(keyA)}.`)).toBe(true);
+});
+
+test("decrypts legacy v1 ciphertext with the current or a previous key", async () => {
+  const secret = "{{SECRET_legacy_key_a}}";
+  const nextSecret = "{{SECRET_legacy_key_b}}";
+  const legacyCode = generateGiftCardCode();
+  const legacy = await encryptLegacyV1(legacyCode, secret);
+  expect(legacy.startsWith("v1.")).toBe(true);
+  expect(await decryptGiftCardCode(legacy, secret)).toBe(
+    normalizeGiftCardCode(legacyCode)
+  );
+  expect(
+    await decryptGiftCardCode(legacy, nextSecret, [secret])
+  ).toBe(normalizeGiftCardCode(legacyCode));
+  await expect(
+    decryptGiftCardCode(legacy, nextSecret)
+  ).rejects.toMatchObject({
+    type: "invalid_data",
+    code: "gift_card_key_mismatch",
+  });
+});
+
 test("rejects cross-store customer, order and line item references", async () => {
   await db.insert(store).values({
     id: "str_ref_other",
@@ -613,7 +869,8 @@ async function signUpAndSignIn(email: string): Promise<string> {
 async function adminRequest(
   path: string,
   init: RequestInit,
-  cookie: string
+  cookie: string,
+  runtimeEnv: unknown = env
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("cookie", cookie);
@@ -624,7 +881,7 @@ async function adminRequest(
   return await app.request(
     `http://localhost/api${path}`,
     { ...init, headers },
-    env
+    runtimeEnv as never
   );
 }
 
@@ -801,5 +1058,182 @@ describe("gift card admin HTTP API", () => {
       cookie
     );
     expect(disable.status).toBe(404);
+  });
+
+  test("enables and extends expiry over HTTP and validates expiry input", async () => {
+    const currentExpiry = new Date(Date.now() + 10 * 86_400_000);
+    const created = await createGiftCardForStore(db, storeId, {
+      amount: 2_000,
+      currencyCode: "usd",
+      expiresAt: currentExpiry.toISOString(),
+    });
+
+    const disabled = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/disable`,
+      { method: "POST" },
+      cookie
+    );
+    expect(disabled.status).toBe(200);
+
+    const enabled = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/enable`,
+      { method: "POST" },
+      cookie
+    );
+    expect(enabled.status).toBe(200);
+    const enabledBody = (await enabled.json()) as {
+      giftCard: { status: string };
+    };
+    expect(enabledBody.giftCard.status).toBe("active");
+
+    const past = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/extend-expiry`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        }),
+      },
+      cookie
+    );
+    expect(past.status).toBe(400);
+
+    const earlier = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/extend-expiry`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+        }),
+      },
+      cookie
+    );
+    expect(earlier.status).toBe(400);
+
+    const nextExpiry = new Date(Date.now() + 20 * 86_400_000);
+    const extended = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/extend-expiry`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expiresAt: nextExpiry.toISOString() }),
+      },
+      cookie
+    );
+    expect(extended.status).toBe(200);
+    const extendedBody = (await extended.json()) as {
+      giftCard: { expiresAt: string; status: string };
+    };
+    expect(extendedBody.giftCard.expiresAt).toBe(nextExpiry.toISOString());
+    expect(extendedBody.giftCard.status).toBe("active");
+
+    const detail = await adminRequest(
+      `/gift-cards/${created.giftCard.id}`,
+      {},
+      cookie
+    );
+    const detailBody = (await detail.json()) as {
+      giftCard: { transactions: Array<{ type: string }> };
+    };
+    expect(detailBody.giftCard.transactions.map((row) => row.type)).toEqual(
+      expect.arrayContaining(["disable", "enable", "extend_expiry"])
+    );
+  });
+
+  test("validates the admin issuance amount bound and future expiry over HTTP", async () => {
+    const tooLarge = await adminRequest(
+      "/gift-cards",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          amount: MAX_GIFT_CARD_AMOUNT + 1,
+          currencyCode: "usd",
+        }),
+      },
+      cookie
+    );
+    expect(tooLarge.status).toBe(400);
+
+    const pastExpiry = await adminRequest(
+      "/gift-cards",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          amount: 1_000,
+          currencyCode: "usd",
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        }),
+      },
+      cookie
+    );
+    expect(pastExpiry.status).toBe(400);
+    expect(await db.select().from(giftCard)).toHaveLength(0);
+  });
+
+  test("reveals with a rotated key when the previous key is configured in the env", async () => {
+    const keyA = "{{SECRET_http_rotation_a}}";
+    const keyB = "{{SECRET_http_rotation_b}}";
+    const created = await createGiftCardForStore(
+      db,
+      storeId,
+      { amount: 1_500, currencyCode: "usd" },
+      { encryptionKey: keyA }
+    );
+    const rotatedEnv = {
+      ...env,
+      GIFT_CARD_ENCRYPTION_KEY: keyB,
+      GIFT_CARD_ENCRYPTION_KEY_PREVIOUS: ` ${keyA} , obsolete-ignored `,
+    };
+
+    const detail = await adminRequest(
+      `/gift-cards/${created.giftCard.id}`,
+      {},
+      cookie,
+      rotatedEnv
+    );
+    expect(detail.status).toBe(200);
+    expect(
+      ((await detail.json()) as { giftCard: { revealAvailable: boolean } })
+        .giftCard.revealAvailable
+    ).toBe(true);
+
+    const revealed = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/reveal`,
+      { method: "POST" },
+      cookie,
+      rotatedEnv
+    );
+    expect(revealed.status).toBe(200);
+    const revealedBody = (await revealed.json()) as { code: string };
+    expect(normalizeGiftCardCode(revealedBody.code)).toBe(
+      normalizeGiftCardCode(created.code!)
+    );
+
+    const withoutPrevious = {
+      ...env,
+      GIFT_CARD_ENCRYPTION_KEY: keyB,
+      GIFT_CARD_ENCRYPTION_KEY_PREVIOUS: undefined,
+    };
+    const hidden = await adminRequest(
+      `/gift-cards/${created.giftCard.id}`,
+      {},
+      cookie,
+      withoutPrevious
+    );
+    expect(
+      ((await hidden.json()) as { giftCard: { revealAvailable: boolean } })
+        .giftCard.revealAvailable
+    ).toBe(false);
+
+    const failed = await adminRequest(
+      `/gift-cards/${created.giftCard.id}/reveal`,
+      { method: "POST" },
+      cookie,
+      withoutPrevious
+    );
+    expect(failed.status).toBe(400);
+    expect(await failed.json()).toMatchObject({
+      type: "invalid_data",
+      code: "gift_card_key_mismatch",
+    });
   });
 });

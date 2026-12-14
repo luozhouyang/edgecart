@@ -6,7 +6,7 @@ import { requirePublishableKey } from "@/server/middlewares/publishable-key";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, isGiftCardOrderMissingError, issueGiftCardsForOrder, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseListParams, reconcileGiftCardsForOrder, recordManualPaymentForStore, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
+import { assertPurchasedGiftCardsUnusedForOrder, authorizePaymentSessionForStore, capturePaymentForStore, CommerceError, createPaymentCollectionForStore, createPaymentSessionForStore, entityResponse, getPaymentCollectionForStore, getPaymentForStore, handlePaymentWebhookEvent, isGiftCardOrderMissingError, issueGiftCardsForOrder, listPaymentCollectionsForStore, listPaymentsForStore, listResponse, parseGiftCardPreviousKeys, parseListParams, reconcileGiftCardsForOrder, recordManualPaymentForStore, recordPaymentWebhookEvent, refundPaymentForStore } from "@edgecart/commerce";
 import type { CreatePaymentCollectionRequest, CreatePaymentSessionRequest, AmountRequest, CapturePaymentRequest, Metadata, RefundPaymentRequest, WebhookPayload } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -34,6 +34,15 @@ function providerOptions(c: {
     return {
         resolveProvider: (providerId: string) =>
             resolvePaymentProvider(providerId, c.env),
+    };
+}
+
+function encryptionOptions(c: { env: Env }) {
+    return {
+        encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY || undefined,
+        previousEncryptionKeys: parseGiftCardPreviousKeys(
+            c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+        ),
     };
 }
 
@@ -238,7 +247,7 @@ router.post(
                     c.get("db"),
                     c.get("storeId")!,
                     collection.orderId,
-                    { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+                    encryptionOptions(c)
                 );
             } catch (error) {
                 if (isGiftCardOrderMissingError(error)) {
@@ -276,7 +285,12 @@ router.post(
             c.get("storeId")!,
             c.req.param("id"),
             body,
-            { giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                giftCardPreviousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(result, 201);
     }
@@ -287,11 +301,48 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
+        const db = c.get("db");
+        const storeId = c.get("storeId")!;
+        const paymentId = c.req.param("id");
         const body = await readJsonWithIdempotencyWithSchema(c, refundPaymentSchema);
+        const payment = await getPaymentForStore(db, storeId, paymentId);
+        const currentCollection = await getPaymentCollectionForStore(
+            db,
+            storeId,
+            payment.paymentCollectionId
+        );
+        const captured = payment.captures.reduce(
+            (sum, row) => sum + row.amount,
+            0
+        );
+        const refunded = payment.refunds
+            .filter((row) => row.status === "succeeded")
+            .reduce((sum, row) => sum + row.amount, 0);
+        const refundable = captured - refunded;
+        const existingReplay = Boolean(
+            body.idempotencyKey &&
+                payment.refunds.some(
+                    (row) => row.idempotencyKey === body.idempotencyKey
+                )
+        );
+        const isFullRefund =
+            body.amount === undefined || body.amount === refundable;
+        if (
+            !existingReplay &&
+            currentCollection.orderId &&
+            refundable > 0 &&
+            isFullRefund
+        ) {
+            await assertPurchasedGiftCardsUnusedForOrder(
+                db,
+                storeId,
+                currentCollection.orderId
+            );
+        }
         const collection = await refundPaymentForStore(
-            c.get("db"),
-            c.get("storeId")!,
-            c.req.param("id"),
+            db,
+            storeId,
+            paymentId,
             body,
             providerOptions(c)
         );
@@ -299,10 +350,10 @@ router.post(
         // cards purchased by this order; a partial refund leaves them active.
         if (collection.orderId) {
             await reconcileGiftCardsForOrder(
-                c.get("db"),
-                c.get("storeId")!,
+                db,
+                storeId,
                 collection.orderId,
-                { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+                encryptionOptions(c)
             );
         }
         return c.json(
@@ -334,7 +385,12 @@ router.post("/payments/webhooks/:provider", async (c) => {
             c.get("db"),
             "stripe",
             event,
-            { giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                giftCardPreviousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(
             {

@@ -13,6 +13,7 @@ import {
     createOrderEditForStore,
     entityResponse,
     getOrderEditForStore,
+    parseGiftCardPreviousKeys,
     reconcileGiftCardsForOrder,
 } from "@edgecart/commerce";
 import type { OrderEditActionRequest } from "@edgecart/contract";
@@ -107,7 +108,12 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             order.id,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                previousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(entityResponse("order", order));
     }

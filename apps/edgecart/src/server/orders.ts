@@ -2,7 +2,7 @@ import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, archiveOrderForStore, buildFilterConditions, cancelOrderForStore, deletedResponse, deleteOrderForStore, entityResponse, getOrderById, hasStoreRole, listOrdersForStore, listResponse, order as orderTable, parseListParams, reconcileGiftCardsForOrder } from "@edgecart/commerce";
+import { CommerceError, archiveOrderForStore, assertPurchasedGiftCardsUnusedForOrder, buildFilterConditions, cancelOrderForStore, deletedResponse, deleteOrderForStore, entityResponse, getOrderById, hasStoreRole, listOrdersForStore, listResponse, order as orderTable, parseGiftCardPreviousKeys, parseListParams, reconcileGiftCardsForOrder } from "@edgecart/commerce";
 import { ORDER_STATUSES } from "@edgecart/contract";
 import type { StoreRole } from "@edgecart/contract";
 import type { OrderStatus } from "@edgecart/contract";
@@ -129,10 +129,26 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
+        const storeId = c.get("storeId")!;
+        const orderId = c.req.param("id");
+        const existing = await getOrderById(c.get("db"), storeId, orderId);
+        // Cancel/refund reverses the payment that bought the gift cards. If
+        // any purchased card was already spent, blocking here prevents the
+        // buyer from keeping redeemed value for free.
+        if (
+            existing.paymentStatus === "captured" ||
+            existing.paymentStatus === "partially_captured"
+        ) {
+            await assertPurchasedGiftCardsUnusedForOrder(
+                c.get("db"),
+                storeId,
+                orderId
+            );
+        }
         const order = await cancelOrderForStore(
             c.get("db"),
-            c.get("storeId")!,
-            c.req.param("id"),
+            storeId,
+            orderId,
             {
                 resolveProvider: (providerId) =>
                     resolvePaymentProvider(providerId, c.env),
@@ -140,9 +156,14 @@ router.post(
         );
         await reconcileGiftCardsForOrder(
             c.get("db"),
-            c.get("storeId")!,
+            storeId,
             order.id,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                previousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(entityResponse("order", order));
     }

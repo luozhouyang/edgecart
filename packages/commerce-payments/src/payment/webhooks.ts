@@ -239,6 +239,8 @@ async function processStripeAuthorizationEvent(
 export interface PaymentWebhookProcessOptions {
   /** Enables recoverable codes on gift cards issued by the captured order. */
   giftCardEncryptionKey?: string | null;
+  /** Rotation predecessors accepted for decrypt/reveal (never used to write). */
+  giftCardPreviousEncryptionKeys?: string[] | null;
 }
 
 /**
@@ -291,6 +293,7 @@ async function issueGiftCardsForCapturedEvent(
   try {
     await issueGiftCardsForOrder(db, session.storeId, orderId, {
       encryptionKey: options.giftCardEncryptionKey ?? null,
+      previousEncryptionKeys: options.giftCardPreviousEncryptionKeys ?? [],
     });
   } catch (error) {
     if (isGiftCardOrderMissingError(error)) {

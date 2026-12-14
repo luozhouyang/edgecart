@@ -62,6 +62,8 @@ export interface RecordManualPaymentOptions {
    * this payment completes. Without it the cards keep the hash-only form.
    */
   giftCardEncryptionKey?: string | null;
+  /** Rotation predecessors accepted for decrypt/reveal (never used to write). */
+  giftCardPreviousEncryptionKeys?: string[] | null;
 }
 
 export interface ManualPaymentResult {
@@ -243,6 +245,7 @@ export async function recordManualPaymentForStore(
     try {
       await issueGiftCardsForOrder(db, storeId, orderId, {
         encryptionKey: options.giftCardEncryptionKey ?? null,
+        previousEncryptionKeys: options.giftCardPreviousEncryptionKeys ?? [],
       });
     } catch (error) {
       if (isGiftCardOrderMissingError(error)) {

@@ -93,7 +93,9 @@ export const giftCardTransaction = sqliteTable(
       onDelete: "set null",
     }),
     type: text("type")
-      .$type<"issue" | "redeem" | "refund" | "adjust" | "disable">()
+      .$type<
+        "issue" | "redeem" | "refund" | "adjust" | "disable" | "enable" | "extend_expiry"
+      >()
       .notNull(),
     /** Signed minor units: negative debits, positive credits. */
     amount: integer("amount").notNull(),

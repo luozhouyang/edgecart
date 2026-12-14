@@ -4,7 +4,7 @@ import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { cancelOrderChangeForStore, cancelReturnForStore, confirmOrderChangeForStore, createClaimForStore, createExchangeForStore, createReturnForStore, declineOrderChangeForStore, entityResponse, getClaimForStore, getExchangeForStore, getOrderChangeForStore, getReturnForStore, listClaimsForStore, listExchangesForStore, listOrderChangesForStore, listReturnsForStore, receiveClaimForStore, receiveExchangeForStore, receiveReturnForStore, reconcileGiftCardsForOrder, refundClaimForStore, refundExchangeForStore, refundReturnForStore } from "@edgecart/commerce";
+import { cancelOrderChangeForStore, cancelReturnForStore, confirmOrderChangeForStore, createClaimForStore, createExchangeForStore, createReturnForStore, declineOrderChangeForStore, entityResponse, getClaimForStore, getExchangeForStore, getOrderChangeForStore, getReturnForStore, listClaimsForStore, listExchangesForStore, listOrderChangesForStore, listReturnsForStore, parseGiftCardPreviousKeys, receiveClaimForStore, receiveExchangeForStore, receiveReturnForStore, reconcileGiftCardsForOrder, refundClaimForStore, refundExchangeForStore, refundReturnForStore } from "@edgecart/commerce";
 import type { CreateClaimRequest, ReceiveClaimRequest, AdditionalItemRequest, ChangeItemRequest, CreateExchangeRequest, CreateReturnRequest, ReceiveExchangeRequest, ReceiveItemRequest, ReceiveReturnRequest, RefundClaimRequest, RefundExchangeRequest, RefundReturnRequest, Metadata } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -88,7 +88,12 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             orderReturn.orderId,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                previousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(entityResponse("return", orderReturn));
     }
@@ -187,7 +192,12 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             claim.orderId,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                previousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(entityResponse("claim", claim));
     }
@@ -271,7 +281,12 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             exchange.orderId,
-            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
+            {
+                encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY,
+                previousEncryptionKeys: parseGiftCardPreviousKeys(
+                    c.env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+                ),
+            }
         );
         return c.json(entityResponse("exchange", exchange));
     }

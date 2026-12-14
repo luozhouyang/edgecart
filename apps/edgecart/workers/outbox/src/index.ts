@@ -1,4 +1,4 @@
-import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, reconcileGiftCardsForOrder, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
+import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, parseGiftCardPreviousKeys, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, reconcileGiftCardsForOrder, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
 import type { EmailDeliveryDTO, EmailDeliveryOutcome, OrderDTO, OutboxEventDTO, StoreDTO, Metadata, MetadataValue } from "@edgecart/contract";
 import {
   deliverPendingPluginDeliveries,
@@ -158,18 +158,20 @@ async function processGiftCardOutboxEvent(
     return;
   }
 
+  const keyring = {
+    encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY,
+    previousEncryptionKeys: parseGiftCardPreviousKeys(
+      env.GIFT_CARD_ENCRYPTION_KEY_PREVIOUS
+    ),
+  };
   try {
     if (isReconcileEvent) {
-      await reconcileGiftCardsForOrder(db, event.storeId, orderId, {
-        encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY,
-      });
+      await reconcileGiftCardsForOrder(db, event.storeId, orderId, keyring);
     }
     // A captured order.created/payment.captured issues fresh units; an edit
     // that added units without new money due also catches up here.
     if (isIssuanceEvent || event.eventType === "order.edited") {
-      await issueGiftCardsForOrder(db, event.storeId, orderId, {
-        encryptionKey: env.GIFT_CARD_ENCRYPTION_KEY,
-      });
+      await issueGiftCardsForOrder(db, event.storeId, orderId, keyring);
     }
   } catch (error) {
     if (isGiftCardOrderMissingError(error)) {

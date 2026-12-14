@@ -1,4 +1,4 @@
-import type { AdminApiKeysResource, AdminCurrenciesResource, AdminRegionsResource, AdminSalesChannelsResource, AdminStoresResource, CreateApiKeyRequest, CreateRegionRequest, CreateSalesChannelRequest, CreateStoreRequest, DeletedResponse, StoreBootstrapResponse, UpdateRegionRequest, UpdateStoreRequest, SalesChannelEntityResponse, StoreEntityResponse, StoreListResponse, RegionListResponse, ApiKeyCreatedEntityResponse, ApiKeyListResponse, CurrencyListResponse, SalesChannelListResponse, RegionEntityResponse } from "@edgecart/contract";
+import type { AdminApiKeysResource, AdminCurrenciesResource, AdminRegionsResource, AdminSalesChannelsResource, AdminStoreLocalesResource, AdminStoresResource, CreateApiKeyRequest, CreateRegionRequest, CreateSalesChannelRequest, CreateStoreLocaleRequest, CreateStoreRequest, DeletedResponse, StoreBootstrapResponse, UpdateRegionRequest, UpdateStoreRequest, SalesChannelEntityResponse, StoreEntityResponse, StoreListResponse, StoreLocaleEntityResponse, StoreLocaleListResponse, RegionListResponse, ApiKeyCreatedEntityResponse, ApiKeyListResponse, CurrencyListResponse, SalesChannelListResponse, RegionEntityResponse } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -49,6 +49,41 @@ export function createStoresResource(request: AdminRequest): AdminStoresResource
       return await request<StoreBootstrapResponse>("/stores/bootstrap", {
         method: "POST",
       });
+    },
+
+    locales: createStoreLocalesResource(request),
+  };
+}
+
+export function createStoreLocalesResource(
+  request: AdminRequest
+): AdminStoreLocalesResource {
+  return {
+    async list() {
+      return await request<StoreLocaleListResponse>("/store-locales");
+    },
+
+    async create(input: CreateStoreLocaleRequest) {
+      const body = await request<StoreLocaleEntityResponse>(
+        "/store-locales",
+        { method: "POST", body: input }
+      );
+      return body.locale;
+    },
+
+    async delete(id: string) {
+      return await request<DeletedResponse>(
+        `/store-locales/${segment(id)}`,
+        { method: "DELETE" }
+      );
+    },
+
+    async setDefault(id: string) {
+      const body = await request<StoreLocaleEntityResponse>(
+        `/store-locales/${segment(id)}/default`,
+        { method: "POST" }
+      );
+      return body.locale;
     },
   };
 }

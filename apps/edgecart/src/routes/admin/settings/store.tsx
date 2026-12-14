@@ -8,13 +8,19 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore, useUpdateStore } from "@/hooks/use-stores";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
 import type { Store } from "@/types/store";
-import type { UpdateStoreRequest, StoreStatus } from "@edgecart/contract";
+import type {
+  StoreLocaleDTO,
+  StoreStatus,
+  UpdateStoreRequest,
+} from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
-import { ImagePlus, Loader2 } from "lucide-react";
+import { ImagePlus, Loader2, Star } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/settings/store")({
   head: () => ({ meta: [{ title: "Store settings — EdgeCart" }] }),
@@ -47,11 +53,24 @@ function formFromStore(store: Store): StoreSettingsForm {
 
 function StoreSettingsPage() {
   const { currentStore, currentStoreId, currentRole } = useCurrentStore();
+  const { request } = useAdminRequest();
   const { updateStore, isUpdating } = useUpdateStore();
+  const {
+    data: localeData,
+    error: localeLoadError,
+    mutate: mutateLocales,
+  } = useSWR<{ locales: StoreLocaleDTO[] }>(
+    currentStoreId ? ["admin-store-locales", currentStoreId] : null,
+    () => request!<{ locales: StoreLocaleDTO[] }>("/store-locales"),
+    { revalidateOnFocus: false }
+  );
   const [form, setForm] = useState<StoreSettingsForm | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [newLocale, setNewLocale] = useState("");
+  const [localeError, setLocaleError] = useState<string | null>(null);
+  const [localeBusy, setLocaleBusy] = useState(false);
 
   const canEdit = currentRole === "owner" || currentRole === "admin";
 
@@ -75,7 +94,9 @@ function StoreSettingsPage() {
       ?.currencyCode ??
     currentStore.supportedCurrencies[0]?.currencyCode ??
     "—";
-  const locale = currentStore.supportedLocales[0]?.localeCode ?? "—";
+  const locales = localeData?.locales ?? currentStore.supportedLocales;
+  const locale =
+    locales.find((entry) => entry.isDefault)?.localeCode ?? "—";
 
   function updateField<K extends keyof StoreSettingsForm>(
     key: K,
@@ -141,6 +162,60 @@ function StoreSettingsPage() {
     setForm(formFromStore(currentStore!));
     setError(null);
     setMessage(null);
+  }
+
+  async function addLocale(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const localeCode = newLocale.trim();
+    if (!localeCode || localeBusy) {
+      return;
+    }
+
+    setLocaleError(null);
+    setLocaleBusy(true);
+    try {
+      await request!("/store-locales", { body: { localeCode } });
+      setNewLocale("");
+      await mutateLocales();
+    } catch (cause) {
+      setLocaleError(adminErrorMessage(cause));
+    } finally {
+      setLocaleBusy(false);
+    }
+  }
+
+  async function setDefaultLocale(id: string) {
+    if (localeBusy) {
+      return;
+    }
+
+    setLocaleError(null);
+    setLocaleBusy(true);
+    try {
+      await request!(`/store-locales/${id}/default`, { method: "POST" });
+      await mutateLocales();
+    } catch (cause) {
+      setLocaleError(adminErrorMessage(cause));
+    } finally {
+      setLocaleBusy(false);
+    }
+  }
+
+  async function removeLocale(id: string) {
+    if (!window.confirm("Remove this locale from the store?")) {
+      return;
+    }
+
+    setLocaleError(null);
+    setLocaleBusy(true);
+    try {
+      await request!(`/store-locales/${id}`, { method: "DELETE" });
+      await mutateLocales();
+    } catch (cause) {
+      setLocaleError(adminErrorMessage(cause));
+    } finally {
+      setLocaleBusy(false);
+    }
   }
 
   return (
@@ -312,8 +387,8 @@ function StoreSettingsPage() {
           <CardHeader>
             <CardTitle>Store defaults</CardTitle>
             <CardDescription>
-              Currency and locale are set when the store is created. Editing
-              them after products and regions exist is not supported yet.
+              The default currency and locale identify the storefront's primary
+              language and pricing currency.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
@@ -322,7 +397,7 @@ function StoreSettingsPage() {
               <div className="mt-1 font-medium uppercase">{currency}</div>
             </div>
             <div>
-              <div className="text-muted-foreground">Locale</div>
+              <div className="text-muted-foreground">Default locale</div>
               <div className="mt-1 font-medium">{locale}</div>
             </div>
             <div>
@@ -334,9 +409,92 @@ function StoreSettingsPage() {
           </CardContent>
         </Card>
 
-        {error ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Locales</CardTitle>
+            <CardDescription>
+              Storefront locale choices. One locale is the default for new
+              visitors.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {!localeData ? (
+              <div className="h-16 animate-pulse rounded-md bg-muted" />
+            ) : locales.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No locales yet. Add one below.
+              </p>
+            ) : (
+              <ul className="divide-y rounded-md border text-sm">
+                {locales.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2"
+                  >
+                    <span className="font-medium">{entry.localeCode}</span>
+                    <span className="flex items-center gap-2">
+                      {entry.isDefault ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                          <Star className="h-3 w-3" /> Default
+                        </span>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!canEdit || localeBusy}
+                          onClick={() => {
+                            void setDefaultLocale(entry.id);
+                          }}
+                        >
+                          Set default
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={!canEdit || localeBusy || entry.isDefault}
+                        onClick={() => {
+                          void removeLocale(entry.id);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form onSubmit={addLocale} className="flex items-end gap-2">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground">Add locale</span>
+                <Input
+                  value={newLocale}
+                  onChange={(event) => setNewLocale(event.target.value)}
+                  placeholder="fr-FR"
+                  maxLength={35}
+                  disabled={!canEdit || localeBusy}
+                  className="w-40"
+                />
+              </label>
+              <Button type="submit" disabled={!canEdit || localeBusy}>
+                {localeBusy ? "Saving…" : "Add locale"}
+              </Button>
+            </form>
+
+            {localeError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {localeError}
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+
+        {error || localeLoadError ? (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {error ?? adminErrorMessage(localeLoadError)}
           </p>
         ) : null}
         {message ? (

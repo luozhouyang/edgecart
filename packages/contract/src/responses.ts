@@ -26,7 +26,7 @@ import type { CampaignDTO, PromotionDTO, PromotionRuleDTO } from "./dto/promotio
 import type { MerchantRuleSetDTO } from "./dto/plugin";
 import type { RegionDTO } from "./dto/region";
 import type { SalesChannelDTO } from "./dto/sales-channel";
-import type { StoreDTO } from "./dto/store";
+import type { StoreDTO, StoreLocaleDTO } from "./dto/store";
 import type { TaxRateDTO, TaxRateRuleDTO, TaxRegionDTO } from "./dto/tax";
 import type { TranslationDTO } from "./dto/translation";
 import type {
@@ -58,6 +58,10 @@ export type CollectionEntityResponse = EntityResponse<
   ProductCollectionDTO
 >;
 export type StoreEntityResponse = EntityResponse<"store", StoreDTO>;
+export type StoreLocaleEntityResponse = EntityResponse<
+  "locale",
+  StoreLocaleDTO
+>;
 export type RegionEntityResponse = EntityResponse<"region", RegionDTO>;
 export type SalesChannelEntityResponse = EntityResponse<
   "salesChannel",
@@ -180,6 +184,7 @@ export type StorefrontShippingOptionsResponse = {
 export type ProductListResponse = ListResponse<"products", ProductDTO>;
 export type OrderListResponse = ListResponse<"orders", OrderDTO>;
 export type StoreListResponse = ListResponse<"stores", StoreDTO>;
+export type StoreLocaleListResponse = { locales: StoreLocaleDTO[] };
 export type CurrencyListResponse = ListResponse<"currencies", CurrencyDTO>;
 export type RegionListResponse = ListResponse<"regions", RegionDTO>;
 export type CategoryListResponse = ListResponse<

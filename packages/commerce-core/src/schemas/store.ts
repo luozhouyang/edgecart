@@ -87,6 +87,9 @@ export const storeLocale = sqliteTable(
       .notNull()
       .references(() => store.id, { onDelete: "cascade" }),
     localeCode: text("locale_code").notNull(),
+    isDefault: integer("is_default", { mode: "boolean" })
+      .default(false)
+      .notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(unixepoch() * 1000)`)
       .notNull(),
@@ -97,6 +100,9 @@ export const storeLocale = sqliteTable(
   },
   (table) => [
     uniqueIndex("uq_store_locale").on(table.storeId, table.localeCode),
+    uniqueIndex("uq_store_locale_default")
+      .on(table.storeId)
+      .where(sql`is_default = 1`),
     index("ix_store_locale_store_id").on(table.storeId),
   ]
 );

@@ -31,6 +31,7 @@ export function toStoreDTO(
     supportedLocales: locales.map((locale) => ({
       id: locale.id,
       localeCode: locale.localeCode,
+      isDefault: locale.isDefault,
     })),
     metadata: row.metadata ?? {},
     createdAt: row.createdAt.toISOString(),

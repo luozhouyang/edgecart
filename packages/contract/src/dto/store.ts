@@ -19,6 +19,12 @@ export interface StoreCurrencyDTO {
 export interface StoreLocaleDTO {
   id: string;
   localeCode: string;
+  isDefault: boolean;
+}
+
+/** Raw store-locale create payload; untrusted, so the field is optional. */
+export interface CreateStoreLocaleRequest {
+  localeCode?: string;
 }
 
 export interface StoreDTO {

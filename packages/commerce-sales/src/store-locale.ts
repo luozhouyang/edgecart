@@ -1,0 +1,145 @@
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+} from "drizzle-orm";
+import {
+  CommerceError,
+  ID_PREFIX,
+  newId,
+  storeLocale,
+} from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  StoreLocaleRow,
+} from "@edgecart/commerce-core";
+import type { StoreLocaleDTO } from "@edgecart/contract";
+
+function toStoreLocaleDTO(row: StoreLocaleRow): StoreLocaleDTO {
+  return {
+    id: row.id,
+    localeCode: row.localeCode,
+    isDefault: row.isDefault,
+  };
+}
+
+export async function listStoreLocalesForStore(
+  db: CommerceDatabase,
+  storeId: string
+): Promise<StoreLocaleDTO[]> {
+  const rows = await db
+    .select()
+    .from(storeLocale)
+    .where(eq(storeLocale.storeId, storeId))
+    .orderBy(desc(storeLocale.isDefault), asc(storeLocale.createdAt));
+
+  return rows.map(toStoreLocaleDTO);
+}
+
+export async function getStoreLocaleForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  id: string
+): Promise<StoreLocaleDTO> {
+  const [row] = await db
+    .select()
+    .from(storeLocale)
+    .where(
+      and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new CommerceError("not_found", "Store locale not found");
+  }
+
+  return toStoreLocaleDTO(row);
+}
+
+export async function createStoreLocaleForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  localeCode: string
+): Promise<StoreLocaleDTO> {
+  const normalized = localeCode.trim();
+
+  const [existing] = await db
+    .select({ id: storeLocale.id })
+    .from(storeLocale)
+    .where(
+      and(
+        eq(storeLocale.storeId, storeId),
+        eq(storeLocale.localeCode, normalized)
+      )
+    )
+    .limit(1);
+
+  if (existing) {
+    throw new CommerceError("conflict", "Locale already exists");
+  }
+
+  const [{ value }] = await db
+    .select({ value: count() })
+    .from(storeLocale)
+    .where(eq(storeLocale.storeId, storeId));
+
+  const id = newId(ID_PREFIX.storeLocale);
+  await db.insert(storeLocale).values({
+    id,
+    storeId,
+    localeCode: normalized,
+    isDefault: Number(value) === 0,
+  });
+
+  return await getStoreLocaleForStore(db, storeId, id);
+}
+
+export async function setDefaultStoreLocaleForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  id: string
+): Promise<StoreLocaleDTO> {
+  await getStoreLocaleForStore(db, storeId, id);
+
+  await db.batch([
+    db
+      .update(storeLocale)
+      .set({ isDefault: false })
+      .where(
+        and(
+          eq(storeLocale.storeId, storeId),
+          eq(storeLocale.isDefault, true)
+        )
+      ),
+    db
+      .update(storeLocale)
+      .set({ isDefault: true })
+      .where(
+        and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
+      ),
+  ]);
+
+  return await getStoreLocaleForStore(db, storeId, id);
+}
+
+export async function deleteStoreLocaleForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  id: string
+): Promise<string> {
+  const row = await getStoreLocaleForStore(db, storeId, id);
+
+  if (row.isDefault) {
+    throw new CommerceError("conflict", "Set another default locale first");
+  }
+
+  await db
+    .delete(storeLocale)
+    .where(
+      and(eq(storeLocale.storeId, storeId), eq(storeLocale.id, id))
+    );
+
+  return id;
+}

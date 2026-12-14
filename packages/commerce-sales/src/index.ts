@@ -5,4 +5,5 @@ export * from "./promotion/index";
 export * from "./region";
 export * from "./sales-channels";
 export * from "./store";
+export * from "./store-locale";
 export * from "./tax";

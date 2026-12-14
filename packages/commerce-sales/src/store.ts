@@ -178,6 +178,7 @@ export async function createStoreForUser(
         id: newId(ID_PREFIX.storeLocale),
         storeId,
         localeCode: input.localeCode,
+        isDefault: true,
       }),
     ];
 

@@ -45,6 +45,7 @@ import { router as storefrontPluginsRouter } from "./storefront-plugins";
 import { router as storefrontConfigRouter } from "./storefront-config";
 import { router as storefrontThemeRouter } from "./storefront-theme";
 import { router as storeRouter } from "./stores";
+import { router as storeLocaleRouter } from "./store-locales";
 import { router as storeCustomerRouter } from "./store-customer";
 import { router as taxRouter } from "./tax";
 import { router as themeRouter } from "./themes";
@@ -126,6 +127,7 @@ app.use("*", fieldSelection);
 
 app.route("/", authRouter);
 app.route("/", storeRouter);
+app.route("/", storeLocaleRouter);
 app.route("/", regionRouter);
 app.route("/", currencyRouter);
 app.route("/", productRouter);

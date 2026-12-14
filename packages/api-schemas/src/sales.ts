@@ -257,6 +257,10 @@ export const updateStoreSchema = z.object({
   metadata: optionalMetadataSchema,
 });
 
+export const createStoreLocaleSchema = z.object({
+  localeCode: z.string().trim().min(2).max(35),
+});
+
 const taxRateRuleReferenceSchema = z.enum(TAX_RATE_RULE_REFERENCES);
 
 export const createTaxRegionSchema = z.object({
@@ -315,6 +319,18 @@ export const createCampaignSchema = z
       });
     }
   });
+
+export const updateCampaignSchema = z.object({
+  name: optionalNonEmptyString(120),
+  description: clearableString(500),
+  campaignIdentifier: clearableString(120),
+  startsAt: z.union([isoDateSchema, z.null()]).optional(),
+  endsAt: z.union([isoDateSchema, z.null()]).optional(),
+  budgetType: z.enum(CAMPAIGN_BUDGET_TYPES).nullable().optional(),
+  budgetLimit: z.number().int().positive().nullable().optional(),
+  budgetUsed: z.number().int().min(0).optional(),
+  metadata: optionalMetadataSchema,
+});
 
 const applicationMethodTypeSchema = z.enum(APPLICATION_METHOD_TYPES);
 const applicationTargetTypeSchema = z.enum(APPLICATION_TARGET_TYPES);
@@ -445,10 +461,14 @@ export type CreateRegionInput = z.output<typeof createRegionSchema>;
 export type UpdateRegionInput = z.output<typeof updateRegionSchema>;
 export type CreateStoreInput = z.output<typeof createStoreSchema>;
 export type UpdateStoreInput = z.output<typeof updateStoreSchema>;
+export type CreateStoreLocaleInput = z.output<
+  typeof createStoreLocaleSchema
+>;
 export type CreateTaxRegionInput = z.output<typeof createTaxRegionSchema>;
 export type CreateTaxRateInput = z.output<typeof createTaxRateSchema>;
 export type CreateTaxRateRuleInput = z.output<typeof createTaxRateRuleSchema>;
 export type CreateCampaignInput = z.output<typeof createCampaignSchema>;
+export type UpdateCampaignInput = z.output<typeof updateCampaignSchema>;
 export type CreatePromotionInput = z.output<typeof createPromotionSchema>;
 export type UpdatePromotionInput = z.output<typeof updatePromotionSchema>;
 export type PromotionRuleInput = z.output<typeof promotionRuleCreateSchema>;

@@ -37,7 +37,7 @@ const TABS: { id: InventoryTab; label: string; icon: typeof Warehouse }[] = [
 
 function InventoryPage() {
   const { currentStoreId } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { request, api } = useAdminRequest();
   const [tab, setTab] = useState<InventoryTab>("locations");
   const [error, setError] = useState<string | null>(null);
 
@@ -120,6 +120,8 @@ function InventoryPage() {
       {tab === "items" && (
         <InventoryItemsTab
           request={request}
+          api={api}
+          storeId={currentStoreId}
           items={items}
           onChanged={mutateItems}
           onError={setError}
@@ -142,6 +144,8 @@ function InventoryPage() {
 type AdminRequest = NonNullable<
   ReturnType<typeof useAdminRequest>["request"]
 >;
+
+type AdminApiClient = NonNullable<ReturnType<typeof useAdminRequest>["api"]>;
 
 interface TabProps {
   request: AdminRequest | null;
@@ -304,10 +308,14 @@ function StockLocationsTab({
 
 function InventoryItemsTab({
   request,
+  api,
+  storeId,
   items,
   onChanged,
   onError,
 }: TabProps & {
+  api: AdminApiClient | null;
+  storeId: string;
   items: InventoryItemDTO[];
 }) {
   const [sku, setSku] = useState("");
@@ -492,7 +500,11 @@ function InventoryItemsTab({
                       ? "requires shipping"
                       : "no shipping required"}
                   </span>
-                  <LinkedVariants itemId={item.id} />
+                  <LinkedVariants
+                    api={api}
+                    storeId={storeId}
+                    itemId={item.id}
+                  />
                 </div>
                 <span className="flex items-center gap-3">
                   <button
@@ -523,8 +535,45 @@ function InventoryItemsTab({
   );
 }
 
-function LinkedVariants({ itemId }: { itemId: string }) {
-  const { storeId, api } = useAdminRequest();
+function LinkedVariants({
+  api,
+  storeId,
+  itemId,
+}: {
+  api: AdminApiClient | null;
+  storeId: string;
+  itemId: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="mt-1 text-xs text-muted-foreground">
+      <button
+        type="button"
+        onClick={() => setExpanded((current) => !current)}
+        aria-expanded={expanded}
+        className="underline-offset-2 hover:text-foreground hover:underline"
+      >
+        {expanded ? "Hide linked variants" : "Show linked variants"}
+      </button>
+      {expanded ? (
+        <div className="mt-1">
+          <LinkedVariantList api={api} storeId={storeId} itemId={itemId} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LinkedVariantList({
+  api,
+  storeId,
+  itemId,
+}: {
+  api: AdminApiClient | null;
+  storeId: string;
+  itemId: string;
+}) {
   const { data, error } = useSWR<InventoryItemVariantDTO[]>(
     storeId && api
       ? ["admin-inventory-item-variants", storeId, itemId]
@@ -535,22 +584,18 @@ function LinkedVariants({ itemId }: { itemId: string }) {
 
   if (error) {
     return (
-      <div className="mt-1 text-xs text-destructive">
+      <span className="text-destructive">
         Linked variants could not be loaded.
-      </div>
+      </span>
     );
   }
 
   if (!data) {
-    return (
-      <div className="mt-1 text-xs text-muted-foreground">
-        Loading linked variants…
-      </div>
-    );
+    return <span>Loading linked variants…</span>;
   }
 
   return (
-    <div className="mt-1 text-xs text-muted-foreground">
+    <span>
       {data.length > 0
         ? `Linked variants: ${data
             .map(
@@ -561,7 +606,7 @@ function LinkedVariants({ itemId }: { itemId: string }) {
             )
             .join(", ")}`
         : "No linked variants"}
-    </div>
+    </span>
   );
 }
 

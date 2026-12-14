@@ -7,6 +7,12 @@ import { paymentSession } from "../schemas/payment";
 import type { PaymentSessionStatus } from "@edgecart/contract";
 import type { PaymentProviderOptions } from "./payment-provider";
 
+/** Minimal collection shape needed to compare and cancel sessions. */
+export type PaymentCollectionAmountRef = Pick<
+  PaymentCollectionRow,
+  "id" | "amount" | "authorizedAmount"
+>;
+
 const ACTIVE_SESSION_STATUSES: PaymentSessionStatus[] = [
   "pending",
   "requires_more",
@@ -31,7 +37,7 @@ const ACTIVE_SESSION_STATUSES: PaymentSessionStatus[] = [
 export async function cancelActivePaymentSessionsForAmountChange(
   db: CommerceDatabase,
   storeId: string,
-  collection: PaymentCollectionRow,
+  collection: PaymentCollectionAmountRef,
   nextAmount: number,
   options: PaymentProviderOptions = {}
 ): Promise<number> {
@@ -47,6 +53,47 @@ export async function cancelActivePaymentSessionsForAmountChange(
     return 0;
   }
 
+  return await cancelActivePaymentSessionsWhere(
+    db,
+    storeId,
+    collection,
+    options,
+    nextRemaining
+  );
+}
+
+/**
+ * Cancels every active provider session for a collection regardless of its
+ * amount. The storefront uses this before re-pricing a payment collection for
+ * a gift-card tender: v1 keeps provider sessions and gift cards mutually
+ * exclusive, so the old intent must be voided before the card can be applied.
+ * Sessions that already moved on (authorized at the provider) are skipped by
+ * the shared cancellation loop, exactly like an amount change.
+ */
+export async function cancelActivePaymentSessions(
+  db: CommerceDatabase,
+  storeId: string,
+  collection: PaymentCollectionAmountRef,
+  options: PaymentProviderOptions = {}
+): Promise<number> {
+  return await cancelActivePaymentSessionsWhere(
+    db,
+    storeId,
+    collection,
+    options
+  );
+}
+
+async function cancelActivePaymentSessionsWhere(
+  db: CommerceDatabase,
+  storeId: string,
+  collection: PaymentCollectionAmountRef,
+  options: PaymentProviderOptions,
+  keepAmount?: number
+): Promise<number> {
+  const amountFilter = keepAmount === undefined
+    ? []
+    : [ne(paymentSession.amount, keepAmount)];
   const sessions = await db
     .select()
     .from(paymentSession)
@@ -55,7 +102,7 @@ export async function cancelActivePaymentSessionsForAmountChange(
         eq(paymentSession.storeId, storeId),
         eq(paymentSession.paymentCollectionId, collection.id),
         inArray(paymentSession.status, ACTIVE_SESSION_STATUSES),
-        ne(paymentSession.amount, nextRemaining)
+        ...amountFilter
       )
     );
 

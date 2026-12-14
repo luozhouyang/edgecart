@@ -8,6 +8,7 @@ import {
   giftCardAmountDue,
   giftCardErrorMessage,
   giftCardLast4Label,
+  isGiftCardRecoverableError,
 } from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
@@ -15,9 +16,14 @@ import { Link } from "@tanstack/react-router";
 import { Gift, ImageOff, ShoppingBag, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+type GiftAction =
+  | { type: "apply"; code: string }
+  | { type: "remove"; giftCardId: string };
+
 export function CartPage(_props: ThemeSectionProps) {
   const {
     cart,
+    cartId,
     isLoading,
     updateItem,
     removeItem,
@@ -26,7 +32,7 @@ export function CartPage(_props: ThemeSectionProps) {
     applyGiftCard,
     removeGiftCard,
   } = useStorefrontCart();
-  const { currencyCode, locale } = useStorefront();
+  const { api, currencyCode, locale } = useStorefront();
   const money = (amount: number) =>
     formatMoney(amount, currencyCode, locale ?? undefined);
   const [pendingLine, setPendingLine] = useState<string | null>(null);
@@ -35,6 +41,8 @@ export function CartPage(_props: ThemeSectionProps) {
   const [promoPending, setPromoPending] = useState(false);
   const [giftCode, setGiftCode] = useState("");
   const [giftPending, setGiftPending] = useState(false);
+  const [pendingGiftAction, setPendingGiftAction] =
+    useState<GiftAction | null>(null);
 
   async function run<T>(action: () => Promise<T>, lineId?: string) {
     setError("");
@@ -64,27 +72,55 @@ export function CartPage(_props: ThemeSectionProps) {
     }
   }
 
-  async function handleGiftCard(event: FormEvent) {
-    event.preventDefault();
-    const code = giftCode.trim();
-    if (!code || giftPending) return;
+  async function executeGiftAction(action: GiftAction, clearSessions: boolean) {
+    if (giftPending || pendingLine !== null) return;
     setGiftPending(true);
     setError("");
     try {
-      await applyGiftCard(code);
-      setGiftCode("");
+      if (clearSessions) {
+        if (!cartId) {
+          throw new Error("Cart is empty");
+        }
+        await api.carts.giftCards.clearPaymentSessions(cartId);
+      }
+      if (action.type === "apply") {
+        await applyGiftCard(action.code);
+        setGiftCode("");
+      } else {
+        await removeGiftCard(action.giftCardId);
+      }
+      setPendingGiftAction(null);
     } catch (err) {
       setError(giftCardErrorMessage(err) ?? errorMessage(err));
+      if (!isGiftCardRecoverableError(err)) {
+        setPendingGiftAction(null);
+      }
     } finally {
       setGiftPending(false);
     }
+  }
+
+  async function handleGiftCard(event: FormEvent) {
+    event.preventDefault();
+    const code = giftCode.trim();
+    if (!code || giftPending || pendingLine !== null) return;
+    const action: GiftAction = { type: "apply", code };
+    setPendingGiftAction(action);
+    await executeGiftAction(action, false);
+  }
+
+  async function handleRemoveGiftCard(giftCardId: string) {
+    if (giftPending || pendingLine !== null) return;
+    const action: GiftAction = { type: "remove", giftCardId };
+    setPendingGiftAction(action);
+    await executeGiftAction(action, false);
   }
 
   if (isLoading) {
     return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
   }
 
-  if (!cart || cart.items.length === 0) {
+  if (!cart || (cart.items.length === 0 && cart.giftCards.length === 0)) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed py-20 text-muted-foreground">
         <ShoppingBag className="h-8 w-8" />
@@ -110,12 +146,39 @@ export function CartPage(_props: ThemeSectionProps) {
           <h1 className="text-2xl font-semibold tracking-tight">Your cart</h1>
 
           {error && (
-            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-              {error}
-            </p>
+            <div className="space-y-2">
+              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                {error}
+              </p>
+              {pendingGiftAction && (
+                <button
+                  type="button"
+                  disabled={giftPending}
+                  onClick={() =>
+                    executeGiftAction(pendingGiftAction, true)
+                  }
+                  className="text-sm font-medium underline underline-offset-4 disabled:opacity-50"
+                >
+                  Cancel card payment and retry
+                </button>
+              )}
+            </div>
           )}
 
-          <ul className="divide-y rounded-xl border">
+          {cart.items.length === 0 && (
+            <div className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
+              Your cart is empty. The gift cards below are still reserved for
+              this cart and can be removed.
+            </div>
+          )}
+
+          <ul
+            className={
+              cart.items.length === 0
+                ? "hidden"
+                : "divide-y rounded-xl border"
+            }
+          >
             {cart.items.map((item) => {
               const busy = pendingLine === item.id;
               return (
@@ -247,23 +310,25 @@ export function CartPage(_props: ThemeSectionProps) {
               <Gift className="h-4 w-4" />
               Gift card
             </h2>
-            <form onSubmit={handleGiftCard} className="flex gap-2">
-              <input
-                value={giftCode}
-                onChange={(event) => setGiftCode(event.target.value)}
-                placeholder="Gift card code"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
-              />
-              <button
-                type="submit"
-                disabled={giftPending || !giftCode.trim()}
-                className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
-              >
-                {giftPending ? "Applying..." : "Apply"}
-              </button>
-            </form>
+            {cart.items.length > 0 && (
+              <form onSubmit={handleGiftCard} className="flex gap-2">
+                <input
+                  value={giftCode}
+                  onChange={(event) => setGiftCode(event.target.value)}
+                  placeholder="Gift card code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={giftPending || !giftCode.trim()}
+                  className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
+                >
+                  {giftPending ? "Applying..." : "Apply"}
+                </button>
+              </form>
+            )}
             {cart.giftCards.length > 0 && (
               <ul className="space-y-1.5">
                 {cart.giftCards.map((card) => (
@@ -283,12 +348,9 @@ export function CartPage(_props: ThemeSectionProps) {
                       </span>
                       <button
                         type="button"
-                        disabled={pendingLine === "cart"}
+                        disabled={giftPending || pendingLine !== null}
                         onClick={() =>
-                          run(
-                            () => removeGiftCard(card.giftCardId),
-                            "cart"
-                          )
+                          handleRemoveGiftCard(card.giftCardId)
                         }
                         className="text-muted-foreground hover:text-destructive disabled:opacity-40"
                         aria-label="Remove gift card"
@@ -350,12 +412,14 @@ export function CartPage(_props: ThemeSectionProps) {
             )}
           </dl>
 
-          <Link
-            to="/checkout"
-            className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-          >
-            Checkout
-          </Link>
+          {cart.items.length > 0 && (
+            <Link
+              to="/checkout"
+              className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              Checkout
+            </Link>
+          )}
           <Link
             to="/"
             className="block text-center text-sm text-muted-foreground hover:text-foreground"

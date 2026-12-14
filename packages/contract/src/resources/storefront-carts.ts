@@ -32,11 +32,23 @@ export interface StorefrontCartPromotionsResource {
   remove(cartId: string, promotionId: string): Promise<CartDTO>;
 }
 
+export interface StorefrontGiftCardSessionResetResponse {
+  /** Provider intents voided for the cart's collection. */
+  canceledSessions: number;
+}
+
 export interface StorefrontCartGiftCardsResource {
   /** Applies a gift card to the cart and returns the updated cart. */
   apply(cartId: string, input: RedeemGiftCardRequest): Promise<CartDTO>;
   /** Removes every tender of the card from the cart. */
   remove(cartId: string, giftCardId: string): Promise<CartDTO>;
+  /**
+   * Voids active provider sessions so a gift card can be applied/re-priced.
+   * Checkout rebuilds a session for the new remaining amount afterwards.
+   */
+  clearPaymentSessions(
+    cartId: string
+  ): Promise<StorefrontGiftCardSessionResetResponse>;
 }
 
 export interface StorefrontCartsResource {

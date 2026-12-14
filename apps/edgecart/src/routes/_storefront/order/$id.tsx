@@ -3,8 +3,8 @@ import {
   useStorefront,
 } from "@/components/storefront/storefront-provider";
 import {
-  giftCardErrorMessage,
   giftCardLast4Label,
+  giftCardRevealErrorMessage,
 } from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import {
@@ -67,9 +67,9 @@ interface PurchasedGiftCard {
   codeError: string | null;
 }
 
-const GIFT_CARD_UNAVAILABLE =
-  giftCardErrorMessage({ code: "gift_card_reveal_unavailable" }) ??
-  "The full code cannot be shown for this card.";
+const GIFT_CARD_UNAVAILABLE = giftCardRevealErrorMessage({
+  code: "gift_card_reveal_unavailable",
+});
 
 function OrderPage() {
   const { id } = Route.useParams();
@@ -124,8 +124,7 @@ function OrderPage() {
             return {
               card,
               code: null,
-              codeError:
-                giftCardErrorMessage(revealError) ?? GIFT_CARD_UNAVAILABLE,
+              codeError: giftCardRevealErrorMessage(revealError),
             };
           }
         })

@@ -81,6 +81,9 @@ function AccountPage() {
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="rounded-xl border bg-card p-5">
             <h2 className="text-base font-semibold">Orders</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Open an order to view purchased gift cards and their codes.
+            </p>
             {!data || data.orders.orders.length === 0 ? (
               <p className="mt-3 text-sm text-muted-foreground">
                 No orders yet.{" "}

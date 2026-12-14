@@ -16,6 +16,7 @@ import {
   giftCardAmountDue,
   giftCardErrorMessage,
   giftCardLast4Label,
+  isGiftCardRecoverableError,
 } from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import {
@@ -79,6 +80,10 @@ function shippingOptionAmount(
   );
 }
 
+type GiftAction =
+  | { type: "apply"; code: string }
+  | { type: "remove"; giftCardId: string };
+
 function CheckoutPage() {
   const {
     cart,
@@ -111,6 +116,8 @@ function CheckoutPage() {
   const [giftCode, setGiftCode] = useState("");
   const [giftPending, setGiftPending] = useState(false);
   const [giftError, setGiftError] = useState("");
+  const [pendingGiftAction, setPendingGiftAction] =
+    useState<GiftAction | null>(null);
   const [storedSession, setStoredSession] = useState(false);
   const resumed = useRef(false);
 
@@ -278,28 +285,104 @@ function CheckoutPage() {
       });
   }, [cart, cartId, finalizeOrder, storeHandle]);
 
-  async function handleGiftCardApply(event: React.FormEvent) {
-    event.preventDefault();
-    const code = giftCode.trim();
-    if (!code || giftPending || !cartId) return;
+  function clearLocalPaymentState() {
+    if (cartId) {
+      clearCheckoutState(cartId);
+    }
+    setStoredSession(false);
+    setClientSecret(null);
+    setSessionId(null);
+    setCollection(null);
+    setStatusText("");
+  }
+
+  /**
+   * Applies/removes the tender and, when the buyer is already on the payment
+   * step, rebuilds the Stripe session for the new remaining amount. A
+   * successful gift-card change must never leave a session at the old price.
+   */
+  async function performGiftAction(action: GiftAction) {
+    const updated =
+      action.type === "apply"
+        ? await applyGiftCard(action.code)
+        : await removeGiftCard(action.giftCardId);
+    if (action.type === "apply") {
+      setGiftCode("");
+    }
+    setPendingGiftAction(null);
+    if (step === "payment") {
+      await preparePayment(updated);
+    }
+  }
+
+  async function runGiftAction(action: GiftAction) {
     setGiftPending(true);
     setGiftError("");
     try {
-      await applyGiftCard(code);
-      setGiftCode("");
+      await performGiftAction(action);
     } catch (err) {
       setGiftError(giftCardErrorMessage(err) ?? errorMessage(err));
+      if (!isGiftCardRecoverableError(err)) {
+        setPendingGiftAction(null);
+      }
     } finally {
       setGiftPending(false);
     }
   }
 
+  async function handleGiftCardApply(event: React.FormEvent) {
+    event.preventDefault();
+    const code = giftCode.trim();
+    // Enter on the input, a stale callback, or another checkout write must not
+    // create a tender the buyer cannot remove while a session is live.
+    if (!code || giftPending || busy || giftCardsLocked || !cartId) return;
+    const action: GiftAction = { type: "apply", code };
+    setPendingGiftAction(action);
+    await runGiftAction(action);
+  }
+
   async function handleGiftCardRemove(giftCardId: string) {
-    if (giftPending) return;
+    if (giftPending || busy || giftCardsLocked) return;
+    const action: GiftAction = { type: "remove", giftCardId };
+    setPendingGiftAction(action);
+    await runGiftAction(action);
+  }
+
+  /**
+   * Voids the provider session and retries the exact tender change that was
+   * blocked. Checkout then rebuilds the session at the remaining amount.
+   */
+  async function handleGiftCardRecovery() {
+    if (!cartId || !pendingGiftAction || giftPending || busy) return;
+    const action = pendingGiftAction;
     setGiftPending(true);
     setGiftError("");
     try {
-      await removeGiftCard(giftCardId);
+      await api.carts.giftCards.clearPaymentSessions(cartId);
+      clearLocalPaymentState();
+      await performGiftAction(action);
+    } catch (err) {
+      setGiftError(giftCardErrorMessage(err) ?? errorMessage(err));
+      if (!isGiftCardRecoverableError(err)) {
+        setPendingGiftAction(null);
+      }
+    } finally {
+      setGiftPending(false);
+    }
+  }
+
+  /** Unlocks tender editing without retrying an action (e.g. after reload). */
+  async function handleResetPaymentSession() {
+    if (!cartId || giftPending || busy) return;
+    setGiftPending(true);
+    setGiftError("");
+    try {
+      await api.carts.giftCards.clearPaymentSessions(cartId);
+      clearLocalPaymentState();
+      setPendingGiftAction(null);
+      // The payment form was bound to the voided client secret. Return to the
+      // details step; continuing rebuilds a session for the new amount.
+      setStep("details");
     } catch (err) {
       setGiftError(giftCardErrorMessage(err) ?? errorMessage(err));
     } finally {
@@ -938,16 +1021,45 @@ function CheckoutPage() {
           )}
 
           {giftCardsLocked && (
-            <p className="text-xs text-muted-foreground">
-              Gift cards cannot be changed once card payment has started.
-              Apply them before continuing to payment.
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                Gift cards cannot be changed once card payment has started.
+              </p>
+              <button
+                type="button"
+                disabled={giftPending || busy}
+                onClick={
+                  pendingGiftAction
+                    ? handleGiftCardRecovery
+                    : handleResetPaymentSession
+                }
+                className="text-xs font-medium underline underline-offset-4 disabled:opacity-50"
+              >
+                {giftPending
+                  ? "Resetting payment…"
+                  : pendingGiftAction
+                    ? "Cancel card payment and retry"
+                    : "Reset payment session"}
+              </button>
+            </div>
           )}
 
           {giftError && (
-            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              {giftError}
-            </p>
+            <div className="space-y-2">
+              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                {giftError}
+              </p>
+              {pendingGiftAction && !giftCardsLocked && (
+                <button
+                  type="button"
+                  disabled={giftPending || busy}
+                  onClick={handleGiftCardRecovery}
+                  className="text-xs font-medium underline underline-offset-4 disabled:opacity-50"
+                >
+                  Cancel card payment and retry
+                </button>
+              )}
+            </div>
           )}
 
           {cart.giftCards.length > 0 && (

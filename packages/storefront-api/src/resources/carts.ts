@@ -9,6 +9,7 @@ import type {
   RedeemGiftCardRequest,
   ShippingMethodRequest,
   StorefrontCartsResource,
+  StorefrontGiftCardSessionResetResponse,
   UpdateCartRequest,
   UpdateLineItemRequest,
 } from "@edgecart/contract";
@@ -143,6 +144,13 @@ export function createStorefrontCartsResource(
           request,
           `${cartPath(cartId)}/gift-cards/${segment(giftCardId)}`,
           { method: "DELETE" }
+        );
+      },
+
+      async clearPaymentSessions(cartId: string) {
+        return await request<StorefrontGiftCardSessionResetResponse>(
+          `${cartPath(cartId)}/gift-cards/clear-payment-sessions`,
+          { method: "POST" }
         );
       },
     },

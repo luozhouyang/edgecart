@@ -5,7 +5,7 @@ import {
     resolveOrCreateCustomer,
 } from "@/server/middlewares/customer";
 import { requirePublishableKey } from "@/server/middlewares/publishable-key";
-import { enforceGiftCardAttemptLimit, recordGiftCardFailure } from "@/server/middlewares/ratelimit";
+import { enforceGiftCardAttemptLimit, releaseGiftCardAttempt } from "@/server/middlewares/ratelimit";
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import {
     applyPluginCartHooks,
@@ -13,9 +13,10 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getGiftCardForStore, getOrderForBuyer, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import { env } from "cloudflare:workers";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 
@@ -86,8 +87,17 @@ router.use("/store/orders/*", requirePublishableKey);
 
 router.post("/store/gift-cards/redeem", async (c) => {
     const body = await readJsonWithSchema(c, redeemGiftCardSchema);
-    const attempt = await enforceGiftCardAttemptLimit(c, body.cartId);
+    // Verify store ownership before consuming any limiter budget. Unknown or
+    // cross-store cart ids must not be able to create limiter rows.
+    const ownedCart = await getPublicCart(c, body.cartId);
+    const attempt = await enforceGiftCardAttemptLimit(c, ownedCart.id);
     if (!attempt.allowed) {
+        console.warn("Gift card attempt rate limited", {
+            cartId: ownedCart.id,
+            storeId: c.get("storeId"),
+            ipHash: attempt.ipHash,
+            blockedBy: attempt.blockedBy,
+        });
         return c.json(
             errorBody(
                 "not_allowed",
@@ -101,19 +111,21 @@ router.post("/store/gift-cards/redeem", async (c) => {
         const cart = await applyGiftCardToCart(
             c.get("db"),
             c.get("storeId")!,
-            body.cartId,
+            ownedCart.id,
             {
                 code: body.code,
                 amount: body.amount,
                 idempotencyKey: body.idempotencyKey,
             }
         );
+        // A success must not consume the failure budget.
+        await releaseGiftCardAttempt(attempt);
         return cartResponse(c, cart);
     } catch (error) {
-        await recordGiftCardFailure(attempt);
+        // The claimed slots stay consumed: this was a failed attempt.
         // Diagnostics only: never log the submitted code or its last four.
         console.warn("Gift card redemption failed", {
-            cartId: body.cartId,
+            cartId: ownedCart.id,
             storeId: c.get("storeId"),
             ipHash: attempt.ipHash,
             errorType: (error as { type?: string } | null)?.type ?? null,
@@ -122,6 +134,39 @@ router.post("/store/gift-cards/redeem", async (c) => {
         throw error;
     }
 });
+
+/**
+ * Storefront recovery for the v1 rule that provider sessions and gift-card
+ * tenders cannot coexist. Voids every active provider intent for the cart's
+ * collection so the buyer can re-apply a gift card; checkout then rebuilds a
+ * session for the new remaining amount.
+ */
+router.post(
+    "/store/carts/:id/gift-cards/clear-payment-sessions",
+    async (c) => {
+        const cart = await getPublicCart(c, c.req.param("id"));
+        if (cart.total <= 0) {
+            return c.json({ canceledSessions: 0 });
+        }
+        const providerOptions = {
+            resolveProvider: (providerId: string) =>
+                resolvePaymentProvider(providerId, c.env),
+        };
+        const collection = await createPaymentCollectionForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            { cartId: cart.id },
+            providerOptions
+        );
+        const canceledSessions = await cancelActivePaymentSessions(
+            c.get("db"),
+            c.get("storeId")!,
+            collection,
+            providerOptions
+        );
+        return c.json({ canceledSessions });
+    }
+);
 
 router.post("/store/carts", resolveOrCreateCustomer, async (c) => {
     const body = await readJsonWithSchema(c, createCartSchema);
@@ -395,21 +440,38 @@ router.get("/store/orders/:id/gift-cards", resolveCustomer, async (c) => {
         order.id
     );
     const encryptionKey = env.GIFT_CARD_ENCRYPTION_KEY || undefined;
-    const giftCards = await Promise.all(
-        cards.map(async (card) => {
-            try {
-                // Re-read with the key so the DTO reports whether the code
-                // can actually be decrypted for this card.
-                const { transactions: _transactions, ...summary } =
-                    await getGiftCardForStore(c.get("db"), storeId, card.id, {
-                        encryptionKey,
-                    });
-                return summary;
-            } catch {
-                return card;
-            }
-        })
+    // One extra query instead of loading every card's transaction ledger just
+    // to know whether its encrypted code is present.
+    const ciphertextRows =
+        cards.length > 0
+            ? await c
+                  .get("db")
+                  .select({
+                      id: giftCardTable.id,
+                      codeCiphertext: giftCardTable.codeCiphertext,
+                  })
+                  .from(giftCardTable)
+                  .where(
+                      and(
+                          eq(giftCardTable.storeId, storeId),
+                          inArray(
+                              giftCardTable.id,
+                              cards.map((card) => card.id)
+                          )
+                      )
+                  )
+            : [];
+    const revealableIds = new Set(
+        ciphertextRows
+            .filter(
+                (row) => Boolean(encryptionKey && row.codeCiphertext)
+            )
+            .map((row) => row.id)
     );
+    const giftCards = cards.map((card) => ({
+        ...card,
+        revealAvailable: revealableIds.has(card.id),
+    }));
     c.header("Cache-Control", "no-store");
     return c.json({ giftCards });
 });

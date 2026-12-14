@@ -21,6 +21,7 @@ export * from "./region";
 export * from "./sales-channel";
 export * from "./store";
 export * from "./store-member";
+export * from "./storefront-rate-limit";
 export * from "./tax";
 export * from "./theme";
 export * from "./translation";

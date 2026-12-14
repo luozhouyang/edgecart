@@ -26,90 +26,217 @@ export async function hashRequestIp(ip: string): Promise<string> {
         .join("");
 }
 
-export const GIFT_CARD_FAILURE_LIMIT = 10;
+/** Failed redemptions allowed per cart and window. */
+export const GIFT_CARD_CART_FAILURE_LIMIT = 10;
+/** Failed redemptions allowed per hashed IP and window (cart-rotation cap). */
+export const GIFT_CARD_IP_FAILURE_LIMIT = 30;
 export const GIFT_CARD_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
-export interface GiftCardAttemptLimit {
-    allowed: boolean;
-    /** Limiter bucket, safe to log (cart id or hashed IP). */
-    key: string;
-    ipHash: string;
-    /** Fixed window the failure counter belongs to. */
+export interface GiftCardRateLimitClaim {
+    storeId: string;
+    /** Store-scoped, opaque bucket key (cart id or hashed IP). */
+    bucket: string;
     windowStart: number;
 }
 
+export interface GiftCardAttemptLimit {
+    allowed: boolean;
+    /**
+     * Slots already claimed by this attempt. They stay consumed on failure
+     * and are released after a successful redemption.
+     */
+    claims: GiftCardRateLimitClaim[];
+    ipHash: string;
+    windowStart: number;
+    blockedBy: "cart" | "ip" | "unavailable" | null;
+}
+
 /**
- * Storefront gift-card failure limiter: 10 failed redemptions per 15 minutes
- * per cart (falling back to a hashed IP when the cart id is missing).
+ * Storefront gift-card failure limiter.
  *
- * Cloudflare's rate-limit binding only supports 10s/60s windows, so failed
- * attempts are counted in D1. Successful redemptions never consume budget;
- * the caller records a failure only after the redemption is rejected. Buckets
- * never contain the code, and raw IPs are hashed before they reach D1/logs.
+ * Two store-scoped buckets are claimed atomically before the redemption is
+ * attempted:
+ * - `giftcard:<store>:cart:<cartId>`: 10 failures / 15 minutes
+ * - `giftcard:<store>:ip:<sha256(ip)>`: 30 failures / 15 minutes, so
+ *   rotating cart ids cannot turn one caller into an unlimited oracle.
+ *
+ * The conditional upsert only increments while the window count is below the
+ * limit, which bounds concurrent bursts instead of relying on a read-then-
+ * write check. A successful redemption releases both claims, keeping the
+ * net accounting failure-only. Buckets never contain the code, and raw IPs
+ * are hashed before they reach D1 or logs.
+ *
+ * Cloudflare's rate-limit binding only supports 10s/60s windows, which is why
+ * this table-backed fixed window exists.
  */
-export async function enforceGiftCardAttemptLimit(
-    c: Context<HonoRuntimeContext>,
-    cartId: string | null | undefined
+export async function claimGiftCardAttempt(
+    storeId: string,
+    cartId: string,
+    ip: string
 ): Promise<GiftCardAttemptLimit> {
-    const ipHash = await hashRequestIp(requestIp(c));
-    const key = `giftcard:${cartId?.trim() || ipHash}`;
+    const ipHash = await hashRequestIp(ip);
     const windowStart =
         Math.floor(Date.now() / GIFT_CARD_FAILURE_WINDOW_MS) *
         GIFT_CARD_FAILURE_WINDOW_MS;
+    const cartBucket = `giftcard:${storeId}:cart:${cartId}`;
+    const ipBucket = `giftcard:${storeId}:ip:${ipHash}`;
+    const claims: GiftCardRateLimitClaim[] = [];
+
     try {
-        const row = await env.DB.prepare(
-            "SELECT count FROM storefront_rate_limit WHERE bucket = ? AND window_start = ?"
-        )
-            .bind(key, windowStart)
-            .first<{ count: number }>();
-        const count = row ? Number(row.count) : 0;
+        const cartClaimed = await claimStorefrontRateLimitSlot(
+            storeId,
+            cartBucket,
+            windowStart,
+            GIFT_CARD_CART_FAILURE_LIMIT
+        );
+        if (!cartClaimed) {
+            return {
+                allowed: false,
+                claims,
+                ipHash,
+                windowStart,
+                blockedBy: "cart",
+            };
+        }
+        claims.push({ storeId, bucket: cartBucket, windowStart });
+
+        const ipClaimed = await claimStorefrontRateLimitSlot(
+            storeId,
+            ipBucket,
+            windowStart,
+            GIFT_CARD_IP_FAILURE_LIMIT
+        );
+        if (!ipClaimed) {
+            await releaseGiftCardClaims(claims);
+            return {
+                allowed: false,
+                claims: [],
+                ipHash,
+                windowStart,
+                blockedBy: "ip",
+            };
+        }
+        claims.push({ storeId, bucket: ipBucket, windowStart });
+
+        await purgeStorefrontRateLimits(storeId, windowStart);
         return {
-            allowed: count < GIFT_CARD_FAILURE_LIMIT,
-            key,
+            allowed: true,
+            claims,
             ipHash,
             windowStart,
+            blockedBy: null,
         };
     } catch (error) {
         // Fail closed: a broken limiter must not turn redemption into an
         // unthrottled guessing oracle.
+        await releaseGiftCardClaims(claims);
         console.error("Gift card rate limit check failed", {
-            key,
-            storeId: c.get("storeId"),
+            storeId,
+            cartId,
             ipHash,
             error,
         });
-        return { allowed: false, key, ipHash, windowStart };
+        return {
+            allowed: false,
+            claims: [],
+            ipHash,
+            windowStart,
+            blockedBy: "unavailable",
+        };
     }
 }
 
-/** Counts one failed redemption attempt against the limiter bucket. */
-export async function recordGiftCardFailure(
+/** Hono wrapper for the redeem route; the caller verifies cart ownership. */
+export async function enforceGiftCardAttemptLimit(
+    c: Context<HonoRuntimeContext>,
+    cartId: string
+): Promise<GiftCardAttemptLimit> {
+    const storeId = c.get("storeId");
+    if (!storeId) {
+        return {
+            allowed: false,
+            claims: [],
+            ipHash: "",
+            windowStart: 0,
+            blockedBy: "unavailable",
+        };
+    }
+    return await claimGiftCardAttempt(storeId, cartId, requestIp(c));
+}
+
+/**
+ * Releases slots claimed for an attempt that succeeded. A failed redemption
+ * deliberately leaves them consumed.
+ */
+export async function releaseGiftCardAttempt(
     limit: GiftCardAttemptLimit
+): Promise<void> {
+    await releaseGiftCardClaims(limit.claims);
+}
+
+async function claimStorefrontRateLimitSlot(
+    storeId: string,
+    bucket: string,
+    windowStart: number,
+    limit: number
+): Promise<boolean> {
+    const row = await env.DB.prepare(
+        `INSERT INTO storefront_rate_limit (store_id, bucket, window_start, count)
+         VALUES (?, ?, ?, 1)
+         ON CONFLICT(store_id, bucket) DO UPDATE SET
+           count = CASE
+             WHEN storefront_rate_limit.window_start = excluded.window_start
+               THEN storefront_rate_limit.count + 1
+             ELSE 1
+           END,
+           window_start = excluded.window_start
+         WHERE storefront_rate_limit.window_start <> excluded.window_start
+            OR storefront_rate_limit.count < ?
+         RETURNING count`
+    )
+        .bind(storeId, bucket, windowStart, limit)
+        .first<{ count: number }>();
+    return row !== null && row !== undefined;
+}
+
+async function releaseGiftCardClaims(
+    claims: GiftCardRateLimitClaim[]
+): Promise<void> {
+    for (const claim of claims) {
+        try {
+            await env.DB.prepare(
+                `UPDATE storefront_rate_limit
+                 SET count = count - 1
+                 WHERE store_id = ? AND bucket = ? AND window_start = ?
+                   AND count > 0`
+            )
+                .bind(claim.storeId, claim.bucket, claim.windowStart)
+                .run();
+        } catch (error) {
+            // A success that cannot give its slot back is conservative; do
+            // not fail the redemption response because of it.
+            console.error("Failed to release gift card rate limit slot", {
+                storeId: claim.storeId,
+                bucket: claim.bucket,
+                error,
+            });
+        }
+    }
+}
+
+async function purgeStorefrontRateLimits(
+    storeId: string,
+    windowStart: number
 ): Promise<void> {
     try {
         await env.DB.prepare(
-            `INSERT INTO storefront_rate_limit (bucket, window_start, count)
-             VALUES (?, ?, 1)
-             ON CONFLICT(bucket) DO UPDATE SET
-               count = CASE
-                 WHEN storefront_rate_limit.window_start = excluded.window_start
-                   THEN storefront_rate_limit.count + 1
-                 ELSE 1
-               END,
-               window_start = excluded.window_start`
+            "DELETE FROM storefront_rate_limit WHERE store_id = ? AND window_start < ?"
         )
-            .bind(limit.key, limit.windowStart)
-            .run();
-        await env.DB.prepare(
-            "DELETE FROM storefront_rate_limit WHERE window_start < ?"
-        )
-            .bind(limit.windowStart)
+            .bind(storeId, windowStart)
             .run();
     } catch (error) {
-        // Never mask the original redemption error if the counter write fails.
-        console.error("Failed to record gift card attempt failure", {
-            key: limit.key,
-            ipHash: limit.ipHash,
+        console.error("Failed to purge expired storefront rate limits", {
+            storeId,
             error,
         });
     }

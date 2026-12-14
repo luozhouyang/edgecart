@@ -5,6 +5,8 @@ import {
   giftCardAmountDue,
   giftCardErrorMessage,
   giftCardLast4Label,
+  giftCardRevealErrorMessage,
+  isGiftCardRecoverableError,
 } from "../../apps/edgecart/src/lib/storefront/gift-card.ts";
 
 test("normalizes codes for lookup", () => {
@@ -33,11 +35,23 @@ test("maps stable API error codes to buyer-facing copy", () => {
     giftCardErrorMessage({ code: "active_payment_session", status: 409 })
   ).toMatch(/card payment is already in progress/);
   expect(
+    giftCardErrorMessage({ code: "payment_already_authorized", status: 409 })
+  ).toMatch(/already has an authorized payment/);
+  expect(
+    giftCardErrorMessage({ code: "gift_card_conflict", status: 409 })
+  ).toMatch(/conflicts with the current cart/);
+  expect(
     giftCardErrorMessage({
       status: 400,
       message: "Gift card currency mismatch",
     })
   ).toMatch(/different currency/);
+  expect(
+    giftCardErrorMessage({
+      status: 400,
+      message: "Nothing left to apply",
+    })
+  ).toMatch(/fully covered/);
   expect(giftCardErrorMessage({ status: 404 })).toMatch(
     /wasn't found/
   );
@@ -46,4 +60,29 @@ test("maps stable API error codes to buyer-facing copy", () => {
   ).toMatch(/code encryption/);
   expect(giftCardErrorMessage({ status: 500 })).toBeNull();
   expect(giftCardErrorMessage("not an error")).toBeNull();
+});
+
+test("identifies recoverable session conflicts", () => {
+  expect(
+    isGiftCardRecoverableError({ code: "active_payment_session" })
+  ).toBe(true);
+  expect(
+    isGiftCardRecoverableError({ code: "payment_already_authorized" })
+  ).toBe(true);
+  expect(isGiftCardRecoverableError({ code: "gift_card_conflict" })).toBe(
+    false
+  );
+  expect(isGiftCardRecoverableError("nope")).toBe(false);
+});
+
+test("reveal copy never asks the buyer to re-enter a redemption code", () => {
+  const missing = giftCardRevealErrorMessage({
+    status: 404,
+    message: "Order not found",
+  });
+  expect(missing).not.toMatch(/check the code/i);
+  expect(missing).toMatch(/no longer available/i);
+  expect(
+    giftCardRevealErrorMessage({ code: "gift_card_reveal_unavailable" })
+  ).toMatch(/code encryption/);
 });

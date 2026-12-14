@@ -74,6 +74,9 @@ export default defineConfig({
             TEST_MIGRATIONS: migrations,
             EMAIL_FROM: "orders@example.com",
             THEME_PREVIEW_SECRET: "test-theme-preview-secret",
+            // Lets the buyer order-page reveal test exercise the configured-
+            // encryption path end to end.
+            GIFT_CARD_ENCRYPTION_KEY: "unit-test-gift-card-key",
           },
         },
       };

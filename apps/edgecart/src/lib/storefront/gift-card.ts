@@ -22,6 +22,40 @@ interface ErrorShape {
   message?: unknown;
 }
 
+function errorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") {
+    return null;
+  }
+  const { code } = error as ErrorShape;
+  return typeof code === "string" ? code : null;
+}
+
+/**
+ * A provider session or an already-authorized payment blocks gift-card
+ * tenders. Clearing sessions can recover the first case; the second is
+ * surfaced by the same control so the buyer gets one consistent action.
+ */
+export function isGiftCardRecoverableError(error: unknown): boolean {
+  const code = errorCode(error);
+  return (
+    code === "active_payment_session" ||
+    code === "payment_already_authorized"
+  );
+}
+
+/**
+ * Reveal-specific copy. A 404 here means the card is no longer on the order,
+ * not that the buyer mistyped a redemption code, so it must not reuse the
+ * "check the code" message.
+ */
+export function giftCardRevealErrorMessage(error: unknown): string {
+  const code = errorCode(error);
+  if (code === "gift_card_reveal_unavailable") {
+    return "The full code cannot be shown because this store has not configured gift-card code encryption. Contact the store if you need the code.";
+  }
+  return "The full code is no longer available for this order. Refresh the page or contact the store.";
+}
+
 /**
  * Maps the API's stable error codes to buyer-facing copy. Returns null when
  * the error is not gift-card specific so callers can fall back to the generic
@@ -31,8 +65,8 @@ export function giftCardErrorMessage(error: unknown): string | null {
   if (!error || typeof error !== "object") {
     return null;
   }
-  const { status, code, message } = error as ErrorShape;
-  const normalizedCode = typeof code === "string" ? code : null;
+  const { status, message } = error as ErrorShape;
+  const normalizedCode = errorCode(error);
   const normalizedMessage = typeof message === "string" ? message : "";
 
   switch (normalizedCode) {

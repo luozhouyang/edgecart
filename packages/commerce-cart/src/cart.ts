@@ -19,7 +19,9 @@ import {
   cart,
   cartAddress,
   cartLineItem,
+  cartPromotion,
   cartShippingMethod,
+  promotion,
   storeCurrency,
   region,
   shippingOption,
@@ -28,8 +30,20 @@ import {
   productVariantInventoryItem,
   assertCurrencyExists,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase, CartAddressRow, CartLineItemRow, CartRow } from "@edgecart/commerce-core";
-import type { Metadata, CartDTO, ShippingMethodData } from "@edgecart/contract";
+import type {
+  CartAddressRow,
+  CartLineItemRow,
+  CartRow,
+  CartShippingMethodRow,
+  CommerceDatabase,
+} from "@edgecart/commerce-core";
+import type {
+  CartAdjustmentDTO,
+  CartDTO,
+  CartTaxLineDTO,
+  Metadata,
+  ShippingMethodData,
+} from "@edgecart/contract";
 import type {
   AddLineItemInput,
   ApplyPromotionInput,
@@ -110,6 +124,7 @@ export async function getCartForStore(
   cartId: string
 ): Promise<CartDTO> {
   const row = await getCartRow(db, storeId, cartId);
+  const isEditCart = row.metadata?.orderEdit === true;
 
   const [
     itemRows,
@@ -117,6 +132,7 @@ export async function getCartForStore(
     shippingAddress,
     billingAddress,
     automaticTaxes,
+    linkedPromotionRows,
   ] = await Promise.all([
     db
       .select()
@@ -147,7 +163,32 @@ export async function getCartForStore(
       ? getCartAddressRow(db, storeId, row.billingAddressId)
       : Promise.resolve(null),
     getRegionAutomaticTaxes(db, storeId, row.regionId),
+    isEditCart
+      ? db
+          .select({
+            promotionId: cartPromotion.promotionId,
+            code: promotion.code,
+          })
+          .from(cartPromotion)
+          .innerJoin(
+            promotion,
+            eq(promotion.id, cartPromotion.promotionId)
+          )
+          .where(
+            and(
+              eq(cartPromotion.storeId, storeId),
+              eq(cartPromotion.cartId, cartId)
+            )
+          )
+      : Promise.resolve([]),
   ]);
+
+  const linkedPromotionIds = new Set(
+    linkedPromotionRows.map((link) => link.promotionId)
+  );
+  const linkedPromotionCodes = new Map(
+    linkedPromotionRows.map((link) => [link.promotionId, link.code])
+  );
 
   // Tax and promotion calculations are independent of each other; both only
   // depend on the cart lines and shipping methods loaded above.
@@ -184,19 +225,29 @@ export async function getCartForStore(
     const computedTax = computedTaxLines.items.get(item.id) ?? [];
     const computedAdjustments =
       computedPromotions.itemAdjustments.get(item.id) ?? [];
+    const snapshot = isEditCart
+      ? editLineSnapshot(
+          item,
+          computedAdjustments,
+          computedTax,
+          linkedPromotionIds
+        )
+      : null;
+    const adjustments = snapshot?.adjustments ?? computedAdjustments;
+    const taxLines = snapshot?.taxLines ?? computedTax;
     return toCartLineItemDTO(
       item,
       computeAmountTotals({
         unitAmount: item.unitPrice,
         quantity: item.quantity,
         isTaxInclusive: item.isTaxInclusive,
-        adjustments: computedAdjustments,
-        taxLines: computedTax,
+        adjustments,
+        taxLines,
       }),
       [],
       [],
-      computedTax,
-      computedAdjustments
+      taxLines,
+      adjustments
     );
   });
 
@@ -204,23 +255,41 @@ export async function getCartForStore(
     const computedTax = computedTaxLines.shippingMethods.get(method.id) ?? [];
     const computedAdjustments =
       computedPromotions.shippingAdjustments.get(method.id) ?? [];
+    const snapshot = isEditCart
+      ? editMethodSnapshot(
+          method,
+          computedAdjustments,
+          computedTax,
+          linkedPromotionIds
+        )
+      : null;
+    const adjustments = snapshot?.adjustments ?? computedAdjustments;
+    const taxLines = snapshot?.taxLines ?? computedTax;
     return toCartShippingMethodDTO(
       method,
       computeAmountTotals({
         unitAmount: method.amount,
         quantity: 1,
         isTaxInclusive: method.isTaxInclusive,
-        adjustments: computedAdjustments,
-        taxLines: computedTax,
+        adjustments,
+        taxLines,
       }),
       [],
       [],
-      computedTax,
-      computedAdjustments
+      taxLines,
+      adjustments
     );
   });
 
   const totals = computeAggregateTotals(items, shippingMethods);
+  const promotions = isEditCart
+    ? withSeededPromotions(
+        computedPromotions.promotions,
+        items,
+        shippingMethods,
+        linkedPromotionCodes
+      )
+    : computedPromotions.promotions;
 
   return toCartDTO(
     row,
@@ -229,7 +298,7 @@ export async function getCartForStore(
     totals,
     shippingAddress,
     billingAddress,
-    computedPromotions.promotions
+    promotions
   );
 }
 
@@ -925,6 +994,178 @@ async function getCartRow(
   }
 
   return row;
+}
+
+function editLineSnapshot(
+  item: CartLineItemRow,
+  computedAdjustments: CartAdjustmentDTO[],
+  computedTaxLines: CartTaxLineDTO[],
+  linkedPromotionIds: Set<string>
+): { adjustments: CartAdjustmentDTO[]; taxLines: CartTaxLineDTO[] } | null {
+  const seedAdjustments = readSeedAdjustments(item.metadata);
+  if (!seedAdjustments) {
+    return null;
+  }
+
+  const seedQuantity = readSeedQuantity(item.metadata);
+  return {
+    adjustments: mergeSnapshotAdjustments(
+      seedAdjustments,
+      seedQuantity,
+      item.quantity,
+      computedAdjustments,
+      linkedPromotionIds
+    ),
+    taxLines: readSeedTaxLines(item.metadata) ?? computedTaxLines,
+  };
+}
+
+function editMethodSnapshot(
+  method: CartShippingMethodRow,
+  computedAdjustments: CartAdjustmentDTO[],
+  computedTaxLines: CartTaxLineDTO[],
+  linkedPromotionIds: Set<string>
+): { adjustments: CartAdjustmentDTO[]; taxLines: CartTaxLineDTO[] } | null {
+  const seedAdjustments = readSeedAdjustments(method.metadata);
+  if (!seedAdjustments) {
+    return null;
+  }
+
+  return {
+    adjustments: mergeSnapshotAdjustments(
+      seedAdjustments,
+      1,
+      1,
+      computedAdjustments,
+      linkedPromotionIds
+    ),
+    taxLines: readSeedTaxLines(method.metadata) ?? computedTaxLines,
+  };
+}
+
+/**
+ * Edit carts lock the order's line/shipping snapshots. Seeded adjustments are
+ * scaled with the line quantity instead of being recomputed from live
+ * promotions/tax (spec 6.9: an edit must not re-evaluate discounts already
+ * applied to the order). A promotion explicitly removed from the working cart
+ * has no `cart_promotion` link and its seed adjustment is dropped; promotions
+ * applied during the edit are not in the seed set and keep their computed
+ * adjustment.
+ */
+function mergeSnapshotAdjustments(
+  seedAdjustments: CartAdjustmentDTO[],
+  seedQuantity: number,
+  quantity: number,
+  computedAdjustments: CartAdjustmentDTO[],
+  linkedPromotionIds: Set<string>
+): CartAdjustmentDTO[] {
+  const ratio =
+    seedQuantity > 0 && quantity !== seedQuantity
+      ? quantity / seedQuantity
+      : 1;
+  const scaled =
+    ratio === 1
+      ? seedAdjustments
+      : seedAdjustments.map((adjustment) => ({
+          ...adjustment,
+          amount: Math.round(adjustment.amount * ratio),
+        }));
+
+  const seedPromotionIds = new Set(
+    seedAdjustments
+      .map((adjustment) => adjustment.promotionId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  const merged = scaled.filter(
+    (adjustment) =>
+      !adjustment.promotionId ||
+      linkedPromotionIds.has(adjustment.promotionId)
+  );
+
+  for (const adjustment of computedAdjustments) {
+    if (
+      adjustment.promotionId &&
+      seedPromotionIds.has(adjustment.promotionId)
+    ) {
+      continue;
+    }
+    merged.push(adjustment);
+  }
+
+  return merged;
+}
+
+function readSeedQuantity(metadata: Metadata | null): number {
+  const value = metadata?.seedQuantity;
+  return typeof value === "number" && value > 0 ? value : 1;
+}
+
+function readSeedAdjustments(
+  metadata: Metadata | null
+): CartAdjustmentDTO[] | null {
+  const value = metadata?.seedAdjustments;
+  return Array.isArray(value)
+    ? (value as unknown as CartAdjustmentDTO[])
+    : null;
+}
+
+function readSeedTaxLines(
+  metadata: Metadata | null
+): CartTaxLineDTO[] | null {
+  const value = metadata?.seedTaxLines;
+  return Array.isArray(value) ? (value as unknown as CartTaxLineDTO[]) : null;
+}
+
+/**
+ * Live promotion calculation skips a promotion whose usage limit is now
+ * reached, but an edit cart keeps its seed adjustment. Surface the seeded
+ * promotion in the cart's promotions list so the UI can still identify and
+ * remove it.
+ */
+function withSeededPromotions(
+  computed: { id: string; code: string | null; amount: number }[],
+  items: { adjustments: { promotionId: string | null; amount: number }[] }[],
+  shippingMethods: {
+    adjustments: { promotionId: string | null; amount: number }[];
+  }[],
+  linkedPromotionCodes: Map<string, string | null>
+) {
+  const result = [...computed];
+  const seen = new Set(result.map((entry) => entry.id));
+  const amounts = new Map<string, number>();
+
+  const add = (adjustment: {
+    promotionId: string | null;
+    amount: number;
+  }): void => {
+    if (!adjustment.promotionId) return;
+    amounts.set(
+      adjustment.promotionId,
+      (amounts.get(adjustment.promotionId) ?? 0) +
+        Math.abs(adjustment.amount)
+    );
+  };
+
+  for (const item of items) {
+    for (const adjustment of item.adjustments) add(adjustment);
+  }
+  for (const method of shippingMethods) {
+    for (const adjustment of method.adjustments) add(adjustment);
+  }
+
+  for (const [id, amount] of amounts) {
+    if (seen.has(id) || !linkedPromotionCodes.has(id)) {
+      continue;
+    }
+    result.push({
+      id,
+      code: linkedPromotionCodes.get(id) ?? null,
+      amount,
+    });
+  }
+
+  return result;
 }
 
 function assertCartOpen(row: CartRow): void {

@@ -104,6 +104,10 @@ export const orderEditActionSchema = z.discriminatedUnion("action", [
 /** Body of `POST /order-edits/:id/confirm`. */
 export const confirmOrderEditSchema = z.object({
   expectedVersion: z.number().int().min(1),
+  /** Cart snapshot the admin acted on; stale snapshots conflict. */
+  expectedCartUpdatedAt: z.string().max(40).optional(),
+  /** Required when changing addresses after a fulfillment shipped. */
+  acknowledgeShippedAddressChange: z.boolean().optional(),
 });
 
 export type OrderEditActionInput = z.output<typeof orderEditActionSchema>;

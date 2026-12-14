@@ -12,9 +12,7 @@ import {
     confirmOrderEditForStore,
     createOrderEditForStore,
     entityResponse,
-    getOrderById,
     getOrderEditForStore,
-    growPaymentCollectionToOrderTotalForStore,
 } from "@edgecart/commerce";
 import type { OrderEditActionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
@@ -95,23 +93,14 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            { expectedVersion: body.expectedVersion }
+            {
+                expectedVersion: body.expectedVersion,
+                expectedCartUpdatedAt: body.expectedCartUpdatedAt,
+                acknowledgeShippedAddressChange:
+                    body.acknowledgeShippedAddressChange,
+            }
         );
-
-        // commerce-orders cannot import commerce-payments (package cycle), so
-        // the HTTP layer grows the collection after the confirm batch.
-        await growPaymentCollectionToOrderTotalForStore(
-            c.get("db"),
-            c.get("storeId")!,
-            order.id
-        );
-
-        const refreshed = await getOrderById(
-            c.get("db"),
-            c.get("storeId")!,
-            order.id
-        );
-        return c.json(entityResponse("order", refreshed));
+        return c.json(entityResponse("order", order));
     }
 );
 

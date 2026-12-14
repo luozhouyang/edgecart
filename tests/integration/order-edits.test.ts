@@ -7,6 +7,7 @@ import {
   addDraftShippingMethodForStore,
   addLineItemToCart,
   addOrderEditActionForStore,
+  applyDraftPromotionForStore,
   campaign,
   cancelOrderEditForStore,
   confirmOrderEditForStore,
@@ -15,6 +16,7 @@ import {
   createOrderEditForStore,
   createPromotionForStore,
   cartAddress,
+  fulfillment,
   getCartForStore,
   getOrderById,
   getOrderEditForStore,
@@ -24,6 +26,7 @@ import {
   orderAddress,
   orderChange,
   orderItem,
+  orderLineItemAdjustment,
   outboxEvent,
   paymentCollection,
   price,
@@ -183,30 +186,32 @@ async function seedOrder(options: SeedOrderOptions = {}): Promise<OrderDTO> {
     variantId,
     quantity: options.quantity ?? 1,
   });
-  if (options.withAddress || options.withBillingAddress) {
-    await updateDraftOrderForStore(db, storeId, draft.order.id, {
-      ...(options.withAddress
-        ? {
-            shippingAddress: {
-              firstName: "Original",
-              address1: "1 Original St",
-              city: "Test",
-              countryCode: "us",
-            },
-          }
-        : {}),
-      ...(options.withBillingAddress
-        ? {
-            billingAddress: {
-              firstName: "Billing",
-              address1: "9 Billing Rd",
-              city: "Test",
-              countryCode: "us",
-            },
-          }
-        : {}),
-    });
-  }
+  // Draft conversion now requires a shipping address for shippable lines.
+  await updateDraftOrderForStore(db, storeId, draft.order.id, {
+    shippingAddress: options.withAddress
+      ? {
+          firstName: "Original",
+          address1: "1 Original St",
+          city: "Test",
+          countryCode: "us",
+        }
+      : {
+          firstName: "Buyer",
+          address1: "10 Test Ave",
+          city: "Test",
+          countryCode: "us",
+        },
+    ...(options.withBillingAddress
+      ? {
+          billingAddress: {
+            firstName: "Billing",
+            address1: "9 Billing Rd",
+            city: "Test",
+            countryCode: "us",
+          },
+        }
+      : {}),
+  });
   await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
     name: "Standard",
     amount: 0,
@@ -457,6 +462,13 @@ describe("order edit actions", () => {
     expect(read.actions).toHaveLength(6);
     expect(read.change.actions).toHaveLength(6);
 
+    // Shipping removal is only allowed once no shippable lines remain.
+    for (const item of read.cart.items) {
+      await addOrderEditActionForStore(db, storeId, edit.change.id, {
+        action: "remove_item",
+        itemId: item.id,
+      });
+    }
     await addOrderEditActionForStore(db, storeId, edit.change.id, {
       action: "remove_shipping_method",
     });
@@ -465,6 +477,7 @@ describe("order edit actions", () => {
       storeId,
       order.id
     );
+    expect(withoutShipping.cart.items).toHaveLength(0);
     expect(withoutShipping.cart.shippingMethods).toHaveLength(0);
   });
 
@@ -511,6 +524,160 @@ describe("order edit actions", () => {
   });
 });
 
+describe("order edit snapshots", () => {
+  test("retains the order unit price after the live variant price changes", async () => {
+    const order = await seedOrder();
+    await db
+      .update(price)
+      .set({ amount: 6_000 })
+      .where(eq(price.storeId, storeId));
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    expect(edit.cart.items[0].unitPrice).toBe(4_000);
+    expect(edit.cart.items[0].isCustomPrice).toBe(true);
+
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    const staged = await getOrderEditForStore(db, storeId, order.id);
+    expect(staged.cart.items[0].unitPrice).toBe(4_000);
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(after.items[0].unitPrice).toBe(4_000);
+    expect(after.itemTotal).toBe(8_000);
+    expect(after.summary?.totals.total).toBe(8_000);
+  });
+
+  test("a limit-1 checkout promotion survives a quantity-only edit", async () => {
+    const created = await createPromotionForStore(
+      db,
+      storeId,
+      createPromotionSchema.parse({
+        code: "LIMIT1",
+        status: "active",
+        limit: 1,
+        applicationMethod: {
+          type: "percentage",
+          targetType: "order",
+          value: 10,
+        },
+      })
+    );
+
+    const draft = await createDraftOrderForStore(db, storeId, {
+      regionId,
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    });
+    await addLineItemToCart(db, storeId, draft.order.cartId, {
+      variantId,
+      quantity: 1,
+    });
+    await updateDraftOrderForStore(db, storeId, draft.order.id, {
+      shippingAddress: {
+        firstName: "Buyer",
+        address1: "10 Test Ave",
+        city: "Test",
+        countryCode: "us",
+      },
+    });
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+    await applyDraftPromotionForStore(db, storeId, draft.order.id, {
+      code: "LIMIT1",
+    });
+    const order = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+    expect(order.discountTotal).toBe(400);
+
+    let [promotionRow] = await db
+      .select()
+      .from(promotion)
+      .where(eq(promotion.id, created.id));
+    expect(promotionRow.used).toBe(1);
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    expect(edit.cart.discountTotal).toBe(400);
+    expect(edit.cart.promotions.map((entry) => entry.id)).toContain(
+      created.id
+    );
+
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    const staged = await getOrderEditForStore(db, storeId, order.id);
+    expect(staged.cart.discountTotal).toBe(800);
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(after.discountTotal).toBe(800);
+    expect(after.summary?.totals.total).toBe(7_200);
+
+    [promotionRow] = await db
+      .select()
+      .from(promotion)
+      .where(eq(promotion.id, created.id));
+    expect(promotionRow.used).toBe(1);
+  });
+
+  test("a manual line adjustment survives an unrelated edit", async () => {
+    const order = await seedOrder();
+    await db.insert(orderLineItemAdjustment).values({
+      id: "ordlia_manual",
+      storeId,
+      orderId: order.id,
+      itemId: order.items[0].id,
+      code: "MANUAL",
+      amount: 500,
+      isTaxInclusive: false,
+      description: "Manual adjustment",
+      providerId: "manual",
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    expect(edit.cart.discountTotal).toBe(500);
+    expect(
+      edit.cart.items[0].adjustments.find(
+        (adjustment) => adjustment.providerId === "manual"
+      )?.amount
+    ).toBe(500);
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(after.discountTotal).toBe(500);
+    expect(after.total).toBe(3_500);
+    expect(
+      after.items[0].adjustments.find(
+        (adjustment) => adjustment.providerId === "manual"
+      )?.amount
+    ).toBe(500);
+  });
+});
+
 describe("order edit confirmation", () => {
   test("writes a new order version and computes the difference due", async () => {
     const order = await seedOrder();
@@ -545,12 +712,12 @@ describe("order edit confirmation", () => {
     expect(change.version).toBe(2);
     expect(change.cartId).toBeNull();
 
-    // Confirmation itself leaves payment collection growth to the app layer.
+    // Collection growth is part of the confirm batch, not a follow-up call.
     const [collection] = await db
       .select()
       .from(paymentCollection)
       .where(eq(paymentCollection.orderId, order.id));
-    expect(collection.amount).toBe(4_000);
+    expect(collection.amount).toBe(8_000);
 
     const events = await db
       .select()
@@ -564,6 +731,41 @@ describe("order edit confirmation", () => {
       );
     expect(events).toHaveLength(1);
     expect(events[0].payload.version).toBe(2);
+  });
+
+  test("grows the collection atomically with the new version", async () => {
+    const order = await seedOrder();
+    await db
+      .update(paymentCollection)
+      .set({
+        authorizedAmount: 4_000,
+        capturedAmount: 4_000,
+        status: "completed",
+      })
+      .where(eq(paymentCollection.orderId, order.id));
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(after.version).toBe(2);
+    expect(after.paymentStatus).toBe("partially_captured");
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(8_000);
+    expect(collection.status).toBe("partially_captured");
   });
 
   test("snapshots changed addresses and email into the new order", async () => {
@@ -761,6 +963,11 @@ describe("order edit confirmation", () => {
     expect(still.change.status).toBe("requested");
     const current = await getOrderById(db, storeId, order.id);
     expect(current.version).toBe(1);
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(4_000);
     const events = await db
       .select()
       .from(outboxEvent)
@@ -833,6 +1040,62 @@ describe("order edit confirmation", () => {
       .from(orderChange)
       .where(eq(orderChange.id, edit.change.id));
     expect(change.status).toBe("canceled");
+  });
+
+  test("a canceled order is not overwritten by confirm", async () => {
+    const order = await seedOrder();
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await db
+      .update(orderTable)
+      .set({ status: "canceled" })
+      .where(eq(orderTable.id, order.id));
+
+    await expect(
+      confirmOrderEditForStore(db, storeId, edit.change.id, {
+        expectedVersion: order.version,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const current = await getOrderById(db, storeId, order.id);
+    expect(current.version).toBe(1);
+    expect(current.status).toBe("canceled");
+    const still = await getOrderEditForStore(db, storeId, order.id);
+    expect(still.change.status).toBe("requested");
+  });
+
+  test("a stale cart snapshot conflicts instead of losing a staged action", async () => {
+    const order = await seedOrder();
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    const staleCartUpdatedAt = edit.cart.updatedAt;
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+
+    await expect(
+      confirmOrderEditForStore(db, storeId, edit.change.id, {
+        expectedVersion: order.version,
+        expectedCartUpdatedAt: staleCartUpdatedAt,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const still = await getOrderEditForStore(db, storeId, order.id);
+    expect(still.change.status).toBe("requested");
+    expect(still.cart.items[0].quantity).toBe(2);
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      {
+        expectedVersion: order.version,
+        expectedCartUpdatedAt: still.cart.updatedAt,
+      }
+    );
+    expect(after.items[0].quantity).toBe(2);
   });
 
   test("adds a new order line and reserves its inventory", async () => {
@@ -952,6 +1215,83 @@ describe("order edit confirmation", () => {
     // 1 unfulfilled unit (not a full 3-unit reservation).
     expect(await reservedTotal(order.items[0].id)).toBe(1);
     expect(await inventoryReserved()).toBe(1);
+  });
+});
+
+describe("order edit fulfillment guards", () => {
+  test("rejects shipping changes once a fulfillment shipped", async () => {
+    const order = await seedOrder();
+    await db.insert(fulfillment).values({
+      id: "ful_shipped",
+      storeId,
+      orderId: order.id,
+      requiresShipping: true,
+      shippedAt: new Date(),
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await expect(
+      addOrderEditActionForStore(db, storeId, edit.change.id, {
+        action: "set_shipping_method",
+        name: "Express",
+        amount: 1_500,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+    await expect(
+      addOrderEditActionForStore(db, storeId, edit.change.id, {
+        action: "remove_shipping_method",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("rejects removing shipping while shippable lines remain", async () => {
+    const order = await seedOrder();
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+
+    await expect(
+      addOrderEditActionForStore(db, storeId, edit.change.id, {
+        action: "remove_shipping_method",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("requires acknowledgement for address changes after shipping", async () => {
+    const order = await seedOrder({ withAddress: true });
+    await db.insert(fulfillment).values({
+      id: "ful_shipped_address",
+      storeId,
+      orderId: order.id,
+      requiresShipping: true,
+      shippedAt: new Date(),
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_shipping_address",
+      address: {
+        firstName: "New",
+        address1: "2 New Rd",
+        city: "Test",
+        countryCode: "us",
+      },
+    });
+
+    await expect(
+      confirmOrderEditForStore(db, storeId, edit.change.id, {
+        expectedVersion: order.version,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const after = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      {
+        expectedVersion: order.version,
+        acknowledgeShippedAddressChange: true,
+      }
+    );
+    expect(after.shippingAddress?.address1).toBe("2 New Rd");
   });
 });
 

@@ -527,7 +527,32 @@ With the key set, codes are stored as AES-GCM ciphertext and
 only the amount and last four digits; the buyer's order page reveals the code.
 The confirmation email is queued when the order is created, so a later Stripe
 capture can complete after that email was sent: the order page, not the email,
-is the reliable place to reveal cards for such purchases.
+is the reliable place to reveal cards for such purchases. No list endpoint
+ever includes a card code.
+
+Storefront buyers apply or remove cards on the cart and checkout pages
+(`POST /api/store/gift-cards/redeem`,
+`DELETE /api/store/carts/:id/gift-cards/:giftCardId`); the cart exposes
+`giftCardTotal` and the UI shows the remaining amount due. Gift-card changes
+must be made before a Stripe session is created: while an active session
+exists, tender edits are locked, and the checkout's reset-payment control
+calls `POST /api/store/carts/:id/gift-cards/clear-payment-sessions` to cancel
+the active sessions at the provider and locally before rebuilding a session
+for the new remaining amount. The recovery control cannot clear an
+already-authorized provider payment, so edits stay blocked for that cart until
+the payment is completed or canceled. On the buyer's order page,
+`GET /api/store/orders/:id/gift-cards` (guest token or signed-in owner auth)
+returns purchased cards without codes, and
+`POST /api/store/orders/:id/gift-cards/:giftCardId/reveal` reveals a full
+code to the same buyer; both responses send `Cache-Control: no-store`.
+
+Gift-card redemption is failure-rate-limited in the store-scoped
+`storefront_rate_limit` table: 10 failed attempts per cart and 30 failed
+attempts per hashed caller IP per 15-minute window. Attempts claim their slots
+atomically and successful redemptions release them, so only failures consume
+budget; codes and raw IP addresses are never logged, and failure logs carry
+only the hashed IP and error type/code. Because the per-IP bucket is shared,
+buyers behind the same NAT or egress IP can exhaust each other's budget.
 
 A canceled order or a fully refunded order disables its active purchased
 cards. An order edit that lowers a gift-card line quantity disables the
@@ -543,12 +568,14 @@ moment they were issued.
 Gift-card lines cannot be returned: a return/claim/exchange that targets one
 fails with `gift_card_return_not_supported`; cancel or refund the order or
 lower the quantity through an order edit instead. The same
-`payment.refunded`, `order.canceled`, `order.edited`, `payment.captured`
-and `order.created` events also drive issuance/reconciliation from the outbox
-worker, so a crash after the inline route write is retried durably. Bulk
-purchases are capped at 100 units per line and 250 units per order before
-payment (checkout/draft conversion) and again at issuance, so a single run
-cannot exceed the Worker/D1 request budget.
+`payment.refunded`, `order.refunded` (manual return/claim/exchange refunds),
+`order.canceled`, `order.edited`, `payment.captured` and `order.created`
+events also drive issuance/reconciliation from the outbox worker, so a crash
+after the inline route write is retried durably. Bulk purchases are capped at
+100 units per line and 250 units per order before payment (checkout/draft
+conversion) and again at issuance, so a single run cannot exceed the
+Worker/D1 request budget. There is no browser end-to-end test covering the
+storefront gift-card flow; coverage is unit and HTTP integration tests.
 
 ### Storefront checkout
 
@@ -697,7 +724,8 @@ written to `audit_log` with the actor type (`user`, `api_key`, or `webhook`);
 domain events (`order.created`, `order.canceled`, `order.archived`,
 `draft_order.created`, `draft_order.converted`, `draft_order.deleted`,
 `order.edit_requested`, `order.edited`, `order.edit_canceled`,
-`payment.captured`, `payment.refunded`, `fulfillment.*`,
+`payment.captured`, `payment.refunded`, `order.refunded` (manual
+return/claim/exchange refunds), `fulfillment.*`,
 `order_change.confirmed`, `return.*`) are appended to
 `outbox_event` inside the same database batch as the state change. Use
 `GET /api/audit-logs`, `GET /api/outbox-events`, and

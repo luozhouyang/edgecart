@@ -8,8 +8,10 @@ import {
   UPLOAD_CLEANUP_BATCH,
 } from "../../packages/commerce-observability/src/index.ts";
 import {
+  inventoryItem,
   product,
   productImage,
+  productVariant,
   store,
   uploadObject,
 } from "../../packages/commerce-core/src/index.ts";
@@ -21,6 +23,7 @@ const EMAIL = "upload-cleanup@example.com";
 let db: any;
 let storeId = "";
 let productId = "";
+let variantId = "";
 let cookie = "";
 
 beforeEach(async () => {
@@ -29,6 +32,7 @@ beforeEach(async () => {
   db = seeded.db;
   storeId = seeded.storeId;
   productId = seeded.productId;
+  variantId = seeded.variantId;
   cookie = await signUpAndSignIn(EMAIL);
   await addStoreMember(storeId, EMAIL);
 });
@@ -114,6 +118,45 @@ test("keeps an old upload referenced by a product thumbnail", async () => {
     .update(product)
     .set({ thumbnail: row.url })
     .where(eq(product.id, productId));
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+
+  const kept = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, row.id));
+  expect(kept[0]?.deletedAt).toBeNull();
+});
+
+test("keeps an old upload referenced by a variant thumbnail", async () => {
+  const row = await recordOld("variant-thumbnail.png");
+  await db
+    .update(productVariant)
+    .set({ thumbnail: row.url })
+    .where(eq(productVariant.id, variantId));
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 0, deleted: 0, kept: 0 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+
+  const kept = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, row.id));
+  expect(kept[0]?.deletedAt).toBeNull();
+});
+
+test("keeps an old upload referenced by an inventory item thumbnail", async () => {
+  const row = await recordOld("inventory-thumbnail.png");
+  await db.insert(inventoryItem).values({
+    id: "inv_upload_cleanup",
+    storeId,
+    thumbnail: row.url,
+  } as never);
 
   const bucket = fakeBucket();
   const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);

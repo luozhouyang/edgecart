@@ -3,9 +3,11 @@ import {
   appliedRowCount,
   CommerceError,
   ID_PREFIX,
+  inventoryItem,
   newId,
   product,
   productImage,
+  productVariant,
   store,
   uploadObject,
 } from "@edgecart/commerce-core";
@@ -143,8 +145,9 @@ function uploadUrlExpression() {
 
 /**
  * Whether a live row still points at this upload. `product_image.url`,
- * `product.thumbnail` and `store.logo_url` are the supported references;
- * store and product rows must be live in the upload's own store.
+ * `product.thumbnail`, `product_variant.thumbnail`,
+ * `inventory_item.thumbnail` and `store.logo_url` are the supported
+ * references; every row must be live in the upload's own store.
  */
 async function hasLiveReference(
   db: CommerceDatabase,
@@ -190,13 +193,40 @@ async function hasLiveReference(
       )
     )
     .limit(1);
+  if (thumbnail) return true;
 
-  return Boolean(thumbnail);
+  const [variantThumbnail] = await db
+    .select({ id: productVariant.id })
+    .from(productVariant)
+    .where(
+      and(
+        eq(productVariant.storeId, candidate.storeId),
+        eq(productVariant.thumbnail, url),
+        isNull(productVariant.deletedAt)
+      )
+    )
+    .limit(1);
+  if (variantThumbnail) return true;
+
+  const [inventoryThumbnail] = await db
+    .select({ id: inventoryItem.id })
+    .from(inventoryItem)
+    .where(
+      and(
+        eq(inventoryItem.storeId, candidate.storeId),
+        eq(inventoryItem.thumbnail, url),
+        isNull(inventoryItem.deletedAt)
+      )
+    )
+    .limit(1);
+
+  return Boolean(inventoryThumbnail);
 }
 
 /**
  * Deletes R2 objects that were uploaded more than 24 hours ago and are not
- * referenced by a live `product_image.url`, `product.thumbnail` or
+ * referenced by a live `product_image.url`, `product.thumbnail`,
+ * `product_variant.thumbnail`, `inventory_item.thumbnail` or
  * `store.logo_url`, at most `limit` per run. Pass `storeId` to restrict a
  * manual run to one store; the scheduled sweep omits it and runs globally.
  *
@@ -265,6 +295,30 @@ export async function cleanupOrphanUploads(
                 eq(product.storeId, uploadObject.storeId),
                 eq(product.thumbnail, candidateUrl),
                 isNull(product.deletedAt)
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: productVariant.id })
+            .from(productVariant)
+            .where(
+              and(
+                eq(productVariant.storeId, uploadObject.storeId),
+                eq(productVariant.thumbnail, candidateUrl),
+                isNull(productVariant.deletedAt)
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: inventoryItem.id })
+            .from(inventoryItem)
+            .where(
+              and(
+                eq(inventoryItem.storeId, uploadObject.storeId),
+                eq(inventoryItem.thumbnail, candidateUrl),
+                isNull(inventoryItem.deletedAt)
               )
             )
         )

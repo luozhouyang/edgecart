@@ -101,11 +101,11 @@ function StorageSettingsPage() {
         <div>
           <h1 className="text-2xl font-bold">Storage</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Uploads stored in R2: product images, product thumbnails and the
-            store logo. An object is removed 24 hours after upload unless a
-            live product image, product thumbnail or store logo still
-            references it. Manual cleanup only sweeps this store; the
-            scheduled sweep covers every store.
+            Uploads stored in R2: product images, product, variant and
+            inventory-item thumbnails, and the store logo. An object is
+            removed 24 hours after upload unless a live row still references
+            it. Manual cleanup only sweeps this store; the scheduled sweep
+            covers every store.
           </p>
         </div>
         <Button

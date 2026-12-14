@@ -290,9 +290,10 @@ the R2 binding returns `uploads_unavailable` instead of failing the product
 editor. Create the bucket once per account with
 `wrangler r2 bucket create edgecart-uploads`. Uploads are bookkeeping rows in
 `upload_object`; the orphan sweep keeps any object still referenced by a live
-`product_image.url`, `product.thumbnail` or `store.logo_url` in the same
-store, and removes the rest 24 hours after upload. “Clean up now” is scoped to
-the current store; the scheduled outbox sweep is global.
+`product_image.url`, `product.thumbnail`, `product_variant.thumbnail`,
+`inventory_item.thumbnail` or `store.logo_url` in the same store, and
+removes the rest 24 hours after upload. “Clean up now” is scoped to the
+current store; the scheduled outbox sweep is global.
 
 GET responses support a Medusa-style `fields` selector:
 `fields=id,title`, `fields=id,variants.prices`, `fields=*variants`, or
@@ -1048,19 +1049,20 @@ are maintained as local operator notes.
   (title, SKU, `requiresShipping`) at `/admin/inventory`; variant links are
   still made from the product editor, and the inventory page shows links from
   the first 100 products because the API has no reverse variant endpoint.
-- A promotion code cannot be cleared once set: the update schema treats an
-  omitted code as "no change" and rejects an empty string. Deactivate or
-  delete the promotion, or create a new one with the wanted code.
+- The admin promotion editor omits a blank code when saving, so an existing
+  promotion code cannot be cleared from the UI. Deactivate or delete the
+  promotion, or create a new one with the wanted code.
 - Locale codes are stored as entered (2–35 characters) without BCP-47
   normalization; use a canonical tag such as `fr-FR` or `en-US`.
 - The admin product editor creates prices and links existing inventory items;
   create stock locations and inventory items first at `/admin/inventory`.
 - Uploads use a random UUID key and are served with immutable caching. The
-  sweep keeps objects referenced by a live product image, product thumbnail or
-  store logo; everything else is deleted 24 hours after upload. Replacing an
-  image or logo does not delete the old object immediately: the outbox cron
-  and the store-scoped “Clean up now” at `/admin/settings/storage` delete
-  uploads that are still unreferenced after 24 hours, in bounded batches.
+  sweep keeps objects referenced by a live product image, product, variant or
+  inventory-item thumbnail, or store logo; everything else is deleted 24 hours
+  after upload. Replacing an image or logo does not delete the old object
+  immediately: the outbox cron and the store-scoped “Clean up now” at
+  `/admin/settings/storage` delete uploads that are still unreferenced after
+  24 hours, in bounded batches.
 - Draft orders and arbitrary admin order editing are not implemented. Orders
   are created by checkout; returns, claims and exchanges are managed as staged
   order changes from the order page.

@@ -2,7 +2,12 @@ import { uploadsBucket } from "@/server/bindings";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError } from "@edgecart/commerce";
+import {
+    cleanupOrphanUploads,
+    CommerceError,
+    listUploadObjectsForStore,
+    recordUploadedObject,
+} from "@edgecart/commerce";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
@@ -69,7 +74,7 @@ const IMAGE_TYPES: Record<string, { extension: string; matches: (bytes: Uint8Arr
 async function readUploadBytes(
     request: Request,
     maxBytes: number
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const body = request.body;
     if (!body) {
         return new Uint8Array(0);
@@ -97,6 +102,13 @@ async function readUploadBytes(
         offset += chunk.byteLength;
     }
     return bytes;
+}
+
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
 }
 
 function bucket(env: Env | undefined): R2Bucket {
@@ -147,11 +159,27 @@ router.post(
             );
         }
 
+        const storeId = c.get("storeId")!;
         const file = `${crypto.randomUUID()}.${type.extension}`;
-        const key = `stores/${c.get("storeId")}/${file}`;
+        const key = `stores/${storeId}/${file}`;
         await bucket(c.env).put(key, buffer, {
             httpMetadata: { contentType },
         });
+
+        try {
+            await recordUploadedObject(c.get("db"), {
+                storeId,
+                r2Key: key,
+                contentType,
+                size: buffer.byteLength,
+                sha256: await sha256Hex(buffer),
+            });
+        } catch (error) {
+            // Registration feeds orphan cleanup; a bookkeeping failure must
+            // not turn a successful upload into an error. The object is still
+            // served, it just will not be swept automatically.
+            console.error("Failed to record uploaded object", error);
+        }
 
         return c.json(
             {
@@ -164,6 +192,34 @@ router.post(
             },
             201
         );
+    }
+);
+
+router.get(
+    "/uploads/objects",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const uploads = await listUploadObjectsForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            100
+        );
+        return c.json({ uploads, count: uploads.length });
+    }
+);
+
+router.post(
+    "/uploads/cleanup",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const cleanup = await cleanupOrphanUploads(
+            c.get("db"),
+            bucket(c.env),
+            new Date()
+        );
+        return c.json({ cleanup });
     }
 );
 

@@ -23,4 +23,5 @@ export * from "./store-member";
 export * from "./tax";
 export * from "./theme";
 export * from "./translation";
+export * from "./upload";
 export * from "./webhook";

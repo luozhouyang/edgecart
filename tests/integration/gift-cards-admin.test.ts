@@ -677,7 +677,9 @@ describe("gift card admin HTTP API", () => {
       code: string | null;
     };
     expect(firstBody.code).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
-    expect(firstBody.giftCard.revealAvailable).toBe(false);
+    // The test worker configures GIFT_CARD_ENCRYPTION_KEY, so the admin
+    // issue route stores a ciphertext and the card is revealable.
+    expect(firstBody.giftCard.revealAvailable).toBe(true);
     expect(JSON.stringify(firstBody)).not.toContain("codeHash");
     expect(JSON.stringify(firstBody)).not.toContain("codeCiphertext");
 

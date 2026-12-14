@@ -7,15 +7,28 @@ import {
   giftCardTransaction,
   isUniqueViolation,
   newId,
+  order,
   payment,
   paymentCollection,
   paymentSession,
+  refund,
 } from "@edgecart/commerce-core";
-import type { CommerceDatabase } from "@edgecart/commerce-core";
+import type {
+  CommerceDatabase,
+  PaymentCollectionRow,
+} from "@edgecart/commerce-core";
 import { getCartForStore } from "@edgecart/commerce-cart";
-import type { CartDTO } from "@edgecart/contract";
+import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import type { CartDTO, Metadata } from "@edgecart/contract";
 import type { BatchItem } from "drizzle-orm/batch";
 import { and, asc, eq, isNull, inArray, sql } from "drizzle-orm";
+import {
+  getCollectionRow,
+  getPaymentRow,
+  orderPaymentStatusSql,
+  resolveOrderId,
+  stringValue,
+} from "../payment/_shared";
 import { createPaymentCollectionForStore } from "../payment/sessions";
 import { findGiftCardByCode, getGiftCardRow } from "./ledger";
 
@@ -470,3 +483,278 @@ export async function removeGiftCardFromCart(
   return await getCartForStore(db, storeId, cartId);
 }
 
+export interface RefundGiftCardPaymentOptions {
+  idempotencyKey?: string | null;
+  metadata?: Metadata | null;
+  /**
+   * Extra statements appended to the same atomic D1 batch after the refund.
+   * Return/claim/exchange refunds use it for their bookkeeping.
+   */
+  extraStatements?: (context: {
+    refundId: string;
+    amount: number;
+    nextRefunded: number;
+    orderId: string | null;
+    collection: PaymentCollectionRow;
+  }) => BatchItem<"sqlite">[];
+}
+
+export interface RefundGiftCardPaymentResult {
+  id: string;
+  amount: number;
+}
+
+/**
+ * Refunds a captured gift-card payment back onto the card that paid for it.
+ *
+ * The refund row, the guarded balance credit and its ledger entry, the
+ * collection counter, the order payment status and the outbox event all move
+ * in one D1 batch, so a card can never be credited without the payment being
+ * marked refunded (or the reverse). A refund never rewrites a canceled
+ * tender: removing a card from a cart already restored its balance.
+ */
+export async function refundGiftCardPayment(
+  db: CommerceDatabase,
+  storeId: string,
+  paymentId: string,
+  amount: number,
+  options: RefundGiftCardPaymentOptions = {}
+): Promise<RefundGiftCardPaymentResult> {
+  const paymentRow = await getPaymentRow(db, storeId, paymentId);
+  if (paymentRow.providerId !== GIFT_CARD_PAYMENT_PROVIDER_ID) {
+    throw new CommerceError(
+      "invalid_data",
+      "Payment is not a gift card payment"
+    );
+  }
+
+  const idempotencyKey = options.idempotencyKey?.trim() || null;
+  if (idempotencyKey) {
+    const [existing] = await db
+      .select()
+      .from(refund)
+      .where(
+        and(
+          eq(refund.storeId, storeId),
+          eq(refund.paymentId, paymentId),
+          eq(refund.idempotencyKey, idempotencyKey)
+        )
+      )
+      .limit(1);
+    if (existing) {
+      if (existing.status !== "succeeded") {
+        throw new CommerceError(
+          "conflict",
+          `Refund did not succeed (status: ${existing.status})`
+        );
+      }
+      return { id: existing.id, amount: existing.amount };
+    }
+  }
+
+  if (paymentRow.canceledAt) {
+    // Canceled gift-card tenders were already credited back (for example by
+    // removing the card from the cart); refunding them would double-credit.
+    throw new CommerceError("conflict", "Payment is canceled");
+  }
+
+  const cardId = paymentRow.metadata
+    ? stringValue(paymentRow.metadata.giftCardId)
+    : null;
+  if (!cardId) {
+    throw new CommerceError(
+      "invalid_data",
+      "Payment has no gift card reference"
+    );
+  }
+
+  const [captureRows, refundRows] = await Promise.all([
+    db.select().from(capture).where(eq(capture.paymentId, paymentId)),
+    db.select().from(refund).where(eq(refund.paymentId, paymentId)),
+  ]);
+  const captured = captureRows.reduce((sum, row) => sum + row.amount, 0);
+  const refunded = refundRows
+    .filter((row) => row.status === "succeeded")
+    .reduce((sum, row) => sum + row.amount, 0);
+  const refundable = captured - refunded;
+
+  if (refundable <= 0) {
+    throw new CommerceError("conflict", "Payment has no refundable amount");
+  }
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new CommerceError(
+      "invalid_data",
+      "Refund amount must be a positive integer"
+    );
+  }
+  if (amount > refundable) {
+    throw new CommerceError(
+      "invalid_data",
+      `amount must be between 1 and ${refundable}`
+    );
+  }
+
+  const card = await getGiftCardRow(db, storeId, cardId);
+  if (card.status !== "active") {
+    throw new CommerceError(
+      "invalid_data",
+      "Enable the gift card before refunding"
+    );
+  }
+  if (card.currencyCode !== paymentRow.currencyCode) {
+    throw new CommerceError("invalid_data", "Gift card currency mismatch");
+  }
+
+  const collection = await getCollectionRow(
+    db,
+    storeId,
+    paymentRow.paymentCollectionId
+  );
+  const orderId = await resolveOrderId(db, storeId, collection);
+  const refundId = newId(ID_PREFIX.refund);
+  const nextRefunded = refunded + amount;
+  const nextBalance = card.balance + amount;
+  const now = new Date();
+
+  const statements: BatchItem<"sqlite">[] = [
+    db.insert(refund).values({
+      id: refundId,
+      storeId,
+      paymentId,
+      amount,
+      // The local refund id is also the reference: there is no external
+      // provider confirmation to wait for.
+      reference: refundId,
+      idempotencyKey,
+      status: "succeeded",
+      metadata: options.metadata
+        ? { ...options.metadata, provider: GIFT_CARD_PAYMENT_PROVIDER_ID }
+        : null,
+    }),
+    db
+      .update(giftCard)
+      .set({
+        balance: sql`${giftCard.balance} + ${amount}`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(giftCard.storeId, storeId),
+          eq(giftCard.id, cardId),
+          eq(giftCard.status, "active"),
+          isNull(giftCard.deletedAt),
+          // Compare-and-set: a concurrent balance change makes this match
+          // zero rows and the ledger trigger aborts the whole batch.
+          sql`${giftCard.balance} = ${card.balance}`
+        )
+      ),
+    db.insert(giftCardTransaction).values({
+      id: newId(ID_PREFIX.giftCardTransaction),
+      storeId,
+      giftCardId: cardId,
+      paymentId,
+      type: "refund",
+      amount,
+      balanceAfter: nextBalance,
+      // Stable per refund so a retried batch cannot write the ledger twice
+      // while keeping the caller's key free for card-level replay.
+      idempotencyKey: `gift-card-refund:${refundId}`,
+      metadata: { paymentCollectionId: collection.id },
+    }),
+    db
+      .update(paymentCollection)
+      .set({
+        refundedAmount: sql`${paymentCollection.refundedAmount} + ${amount}`,
+      })
+      .where(
+        and(
+          eq(paymentCollection.id, collection.id),
+          eq(paymentCollection.storeId, storeId)
+        )
+      ),
+  ];
+
+  statements.push(
+    buildOutboxEventStatement(db, {
+      storeId,
+      eventType: "payment.refunded",
+      aggregateType: "payment",
+      aggregateId: paymentId,
+      payload: {
+        payment_id: paymentId,
+        payment_collection_id: collection.id,
+        order_id: orderId,
+        amount,
+        total_refunded: nextRefunded,
+      },
+    })
+  );
+
+  if (orderId) {
+    statements.push(
+      db
+        .update(order)
+        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
+        .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
+    );
+  }
+
+  if (options.extraStatements) {
+    statements.push(
+      ...options.extraStatements({
+        refundId,
+        amount,
+        nextRefunded,
+        orderId,
+        collection,
+      })
+    );
+  }
+
+  try {
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      // A concurrent request with the same key won; its batch (including the
+      // balance credit and bookkeeping) is the committed one.
+      const [replayed] = await db
+        .select()
+        .from(refund)
+        .where(
+          and(
+            eq(refund.storeId, storeId),
+            eq(refund.paymentId, paymentId),
+            idempotencyKey
+              ? eq(refund.idempotencyKey, idempotencyKey)
+              : eq(refund.reference, refundId)
+          )
+        )
+        .limit(1);
+      if (replayed) {
+        if (replayed.status !== "succeeded") {
+          throw new CommerceError(
+            "conflict",
+            `Refund did not succeed (status: ${replayed.status})`
+          );
+        }
+        return { id: replayed.id, amount: replayed.amount };
+      }
+    }
+    const constraint = giftCardConstraintError(error);
+    if (constraint) {
+      throw constraint;
+    }
+    if (errorMatchesConstraint(error, "payment_amount_exceeded")) {
+      throw new CommerceError(
+        "invalid_data",
+        "Refund exceeds captured amount"
+      );
+    }
+    throw error;
+  }
+
+  return { id: refundId, amount };
+}

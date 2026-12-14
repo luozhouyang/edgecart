@@ -21,6 +21,10 @@ import { and, eq, sql, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
+  GIFT_CARD_PAYMENT_PROVIDER_ID,
+  refundGiftCardPayment,
+} from "../gift-card/redemption";
+import {
   getPaymentRow,
   getCollectionRow,
   resolvePaymentProvider,
@@ -97,12 +101,19 @@ export async function refundPaymentForStore(
     }
   }
 
-  const provider = resolvePaymentProvider(paymentRow.providerId, options);
+  // Gift cards are an internal tender: there is no provider adapter and no
+  // external money movement. The delegate owns the refund row, collection
+  // counter, card balance, bookkeeping and outbox event so the generic path
+  // below never writes any of them a second time.
+  const provider =
+    paymentRow.providerId === GIFT_CARD_PAYMENT_PROVIDER_ID
+      ? null
+      : resolvePaymentProvider(paymentRow.providerId, options);
 
   // External money movement must be keyed by business intent, never by the
   // amount: two separate same-amount refunds are legitimate and must not be
   // collapsed into one.
-  if (provider.external && !requestedKey) {
+  if (provider?.external && !requestedKey) {
     throw new CommerceError(
       "invalid_data",
       "idempotency_key is required for external payment providers"
@@ -137,6 +148,15 @@ export async function refundPaymentForStore(
       "invalid_data",
       `amount must be between 1 and ${refundable}`
     );
+  }
+
+  if (!provider) {
+    await refundGiftCardPayment(db, storeId, paymentId, refundAmount, {
+      idempotencyKey,
+      metadata: requestedMetadata,
+      extraStatements: options.extraStatements,
+    });
+    return await getPaymentCollectionForStore(db, storeId, collection.id);
   }
 
   const refundId = newId(ID_PREFIX.refund);

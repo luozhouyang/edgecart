@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, isNull, lt, notExists, sql } from "drizzle-orm";
+import type { SQLWrapper } from "drizzle-orm";
 import {
   appliedRowCount,
   CommerceError,
@@ -144,6 +145,31 @@ function uploadUrlExpression() {
 }
 
 /**
+ * Compares upload references by path. A reference may be stored as an
+ * absolute URL (`https://host/api/uploads/...`), while upload rows carry the
+ * path the app serves, so the marker and everything after it is the identity.
+ */
+function uploadUrlPathExpression(expression: SQLWrapper) {
+  return sql<string>`case when instr(${expression}, '/api/uploads/') > 0 then substr(${expression}, instr(${expression}, '/api/uploads/')) else ${expression} end`;
+}
+
+/** JS twin of `uploadUrlPathExpression` for the per-candidate guard. */
+function uploadUrlPath(value: string): string {
+  const marker = value.indexOf("/api/uploads/");
+  if (marker >= 0) {
+    return value.slice(marker);
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    try {
+      return new URL(value).pathname;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+/**
  * Whether a live row still points at this upload. `product_image.url`,
  * `product.thumbnail`, `product_variant.thumbnail`,
  * `inventory_item.thumbnail` and `store.logo_url` are the supported
@@ -153,8 +179,9 @@ async function hasLiveReference(
   db: CommerceDatabase,
   candidate: UploadObjectRow
 ): Promise<boolean> {
-  const url =
-    candidate.url || uploadObjectUrl(candidate.storeId, candidate.r2Key);
+  const url = uploadUrlPath(
+    candidate.url || uploadObjectUrl(candidate.storeId, candidate.r2Key)
+  );
 
   const [image] = await db
     .select({ id: productImage.id })
@@ -162,7 +189,7 @@ async function hasLiveReference(
     .where(
       and(
         eq(productImage.storeId, candidate.storeId),
-        eq(productImage.url, url),
+        eq(uploadUrlPathExpression(productImage.url), url),
         isNull(productImage.deletedAt)
       )
     )
@@ -175,7 +202,7 @@ async function hasLiveReference(
     .where(
       and(
         eq(store.id, candidate.storeId),
-        eq(store.logoUrl, url),
+        eq(uploadUrlPathExpression(store.logoUrl), url),
         isNull(store.deletedAt)
       )
     )
@@ -188,7 +215,7 @@ async function hasLiveReference(
     .where(
       and(
         eq(product.storeId, candidate.storeId),
-        eq(product.thumbnail, url),
+        eq(uploadUrlPathExpression(product.thumbnail), url),
         isNull(product.deletedAt)
       )
     )
@@ -201,7 +228,7 @@ async function hasLiveReference(
     .where(
       and(
         eq(productVariant.storeId, candidate.storeId),
-        eq(productVariant.thumbnail, url),
+        eq(uploadUrlPathExpression(productVariant.thumbnail), url),
         isNull(productVariant.deletedAt)
       )
     )
@@ -214,7 +241,7 @@ async function hasLiveReference(
     .where(
       and(
         eq(inventoryItem.storeId, candidate.storeId),
-        eq(inventoryItem.thumbnail, url),
+        eq(uploadUrlPathExpression(inventoryItem.thumbnail), url),
         isNull(inventoryItem.deletedAt)
       )
     )
@@ -249,7 +276,7 @@ export async function cleanupOrphanUploads(
 ): Promise<CleanupOrphanUploadsResult> {
   const bounded = Math.min(Math.max(limit, 1), UPLOAD_CLEANUP_BATCH);
   const cutoff = new Date(now.getTime() - UPLOAD_ORPHAN_MAX_AGE_MS);
-  const candidateUrl = uploadUrlExpression();
+  const candidateUrl = uploadUrlPathExpression(uploadUrlExpression());
   const storeFilter = storeId
     ? eq(uploadObject.storeId, storeId)
     : undefined;
@@ -269,7 +296,7 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(productImage.storeId, uploadObject.storeId),
-                eq(productImage.url, candidateUrl),
+                eq(uploadUrlPathExpression(productImage.url), candidateUrl),
                 isNull(productImage.deletedAt)
               )
             )
@@ -281,7 +308,7 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(store.id, uploadObject.storeId),
-                eq(store.logoUrl, candidateUrl),
+                eq(uploadUrlPathExpression(store.logoUrl), candidateUrl),
                 isNull(store.deletedAt)
               )
             )
@@ -293,7 +320,7 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(product.storeId, uploadObject.storeId),
-                eq(product.thumbnail, candidateUrl),
+                eq(uploadUrlPathExpression(product.thumbnail), candidateUrl),
                 isNull(product.deletedAt)
               )
             )
@@ -305,7 +332,7 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(productVariant.storeId, uploadObject.storeId),
-                eq(productVariant.thumbnail, candidateUrl),
+                eq(uploadUrlPathExpression(productVariant.thumbnail), candidateUrl),
                 isNull(productVariant.deletedAt)
               )
             )
@@ -317,7 +344,7 @@ export async function cleanupOrphanUploads(
             .where(
               and(
                 eq(inventoryItem.storeId, uploadObject.storeId),
-                eq(inventoryItem.thumbnail, candidateUrl),
+                eq(uploadUrlPathExpression(inventoryItem.thumbnail), candidateUrl),
                 isNull(inventoryItem.deletedAt)
               )
             )

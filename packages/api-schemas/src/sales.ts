@@ -1,3 +1,4 @@
+import { normalizeLocaleCode } from "@edgecart/commerce-core";
 import { z } from "zod";
 import {
   API_KEY_TYPES,
@@ -230,6 +231,20 @@ export const updateRegionSchema = z.object({
 
 const storeStatusSchema = z.enum(STORE_STATUSES);
 
+/**
+ * Store locales are canonical BCP-47 tags. Normalization happens here so the
+ * service and the database only ever see canonical codes; already stored
+ * values are untouched and keep resolving.
+ */
+const localeCodeSchema = z
+  .string()
+  .trim()
+  .max(35)
+  .transform((value) => normalizeLocaleCode(value))
+  .refine((value): value is string => value !== null, {
+    message: "must be a valid BCP-47 language tag",
+  });
+
 export const createStoreSchema = z.object({
   name: requiredString(120),
   handle: sluggedHandleSchema,
@@ -239,7 +254,7 @@ export const createStoreSchema = z.object({
   status: storeStatusSchema.default("active"),
   timezone: z.string().trim().max(64).default("UTC"),
   currencyCode: z.string().trim().max(3).toLowerCase().default("usd"),
-  localeCode: z.string().trim().max(35).default("en-US"),
+  localeCode: localeCodeSchema.default("en-US"),
   metadata: optionalMetadataSchema,
 });
 
@@ -258,7 +273,7 @@ export const updateStoreSchema = z.object({
 });
 
 export const createStoreLocaleSchema = z.object({
-  localeCode: z.string().trim().min(2).max(35),
+  localeCode: localeCodeSchema,
 });
 
 const taxRateRuleReferenceSchema = z.enum(TAX_RATE_RULE_REFERENCES);
@@ -422,8 +437,14 @@ export const createPromotionSchema = z
   });
 
 export const updatePromotionSchema = z.object({
-  code: optionalString(64)
-    .transform((value) => value?.toUpperCase())
+  // An explicit null or empty string clears the code, so an automatic
+  // promotion can be made manual and vice versa.
+  code: z
+    .string()
+    .trim()
+    .max(64)
+    .nullable()
+    .transform((value) => (value ? value.toUpperCase() : null))
     .optional(),
   isAutomatic: optionalBoolean(),
   isTaxInclusive: optionalBoolean(),

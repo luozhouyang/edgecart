@@ -16,12 +16,32 @@ export interface EditableRule {
   metadata?: Metadata;
 }
 
+/**
+ * Order-independent JSON for metadata comparison. Metadata is a free-form
+ * record, so `JSON.stringify` alone would report a change when the same keys
+ * are sent in a different order.
+ */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 export function ruleKey(rule: {
   attribute: string;
   operator: string;
   values: (string | number)[];
+  metadata?: Metadata;
 }): string {
-  return `${rule.attribute}\u0000${rule.operator}\u0000${JSON.stringify(rule.values)}`;
+  return `${rule.attribute}\u0000${rule.operator}\u0000${JSON.stringify(rule.values)}\u0000${stableStringify(rule.metadata ?? {})}`;
 }
 
 export function formatRule(rule: PromotionRuleDTO): EditableRule {

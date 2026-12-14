@@ -4,6 +4,7 @@ export * from "./common/errors";
 export * from "./common/filters";
 export * from "./common/id";
 export * from "./common/iso-3166";
+export * from "./common/locale";
 export * from "./common/metadata";
 export * from "./common/money";
 export * from "./common/pagination";

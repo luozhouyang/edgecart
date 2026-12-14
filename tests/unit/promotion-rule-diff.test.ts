@@ -55,6 +55,27 @@ describe("diffPromotionRules", () => {
     expect(diff.toDelete).toEqual(["promrule_1"]);
   });
 
+  test("persists a metadata-only edit as a create and delete", () => {
+    const next = editable({ metadata: { source: "manual" } });
+    const diff = diffPromotionRules(existing, [next, secondRule]);
+    expect(diff.toCreate).toEqual([next]);
+    expect(diff.toDelete).toEqual(["promrule_1"]);
+  });
+
+  test("treats metadata with reordered keys as unchanged", () => {
+    const withMetadata = existing.map((rule) =>
+      rule.id === "promrule_1"
+        ? { ...rule, metadata: { source: "manual", campaign: "winter" } }
+        : rule
+    );
+    const next = editable({
+      metadata: { campaign: "winter", source: "manual" },
+    });
+    const diff = diffPromotionRules(withMetadata, [next, secondRule]);
+    expect(diff.toCreate).toEqual([]);
+    expect(diff.toDelete).toEqual([]);
+  });
+
   test("deletes removed rules", () => {
     const diff = diffPromotionRules(existing, [editable()]);
     expect(diff.toCreate).toEqual([]);

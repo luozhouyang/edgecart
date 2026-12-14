@@ -2,7 +2,7 @@ import { and, asc, count, desc, eq, inArray, like, isNull, ne, or, } from "drizz
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
-  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, mergeMetadata, slugify, toStoreDTO, store, storeCurrency, storeLocale, storeMember, currency } from "@edgecart/commerce-core";
+  inChunks, CommerceError, isUniqueViolation, ID_PREFIX, newId, mergeMetadata, normalizeLocaleCode, slugify, toStoreDTO, store, storeCurrency, storeLocale, storeMember, currency } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase, StoreCurrencyRow, StoreLocaleRow } from "@edgecart/commerce-core";
 import type { StoreRole, StoreDTO } from "@edgecart/contract";
 import type { CreateStoreInput, UpdateStoreInput } from "@edgecart/api-schemas";
@@ -145,6 +145,10 @@ export async function createStoreForUser(
 ): Promise<StoreDTO> {
   const currencyCode = await ensureCurrency(db, input.currencyCode);
   const handle = await resolveUniqueHandle(db, input.name, input.handle);
+  const localeCode = normalizeLocaleCode(input.localeCode);
+  if (!localeCode) {
+    throw new CommerceError("invalid_data", "Invalid locale code");
+  }
 
   const storeId = newId(ID_PREFIX.store);
 
@@ -177,7 +181,7 @@ export async function createStoreForUser(
       db.insert(storeLocale).values({
         id: newId(ID_PREFIX.storeLocale),
         storeId,
-        localeCode: input.localeCode,
+        localeCode,
         isDefault: true,
       }),
     ];

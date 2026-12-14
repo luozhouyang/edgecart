@@ -112,6 +112,45 @@ test("keeps an old upload referenced by the store logo", async () => {
   expect(kept[0]?.deletedAt).toBeNull();
 });
 
+test("matches absolute upload URLs by pathname", async () => {
+  // A reference may store the fully qualified URL while the upload row keeps
+  // the app path; the sweep must compare the `/api/uploads/...` part.
+  const referenced = await recordOld("absolute-logo.png");
+  await db
+    .update(store)
+    .set({ logoUrl: `https://shop.example.com${referenced.url}` })
+    .where(eq(store.id, storeId));
+
+  // The candidate itself may also carry an absolute URL from an older writer.
+  const absoluteCandidate = await recordOld("absolute-candidate.png");
+  await db
+    .update(uploadObject)
+    .set({ url: `https://cdn.example.com${absoluteCandidate.url}` })
+    .where(eq(uploadObject.id, absoluteCandidate.id));
+  await db.insert(productImage).values({
+    id: "img_absolute_candidate",
+    storeId,
+    productId,
+    url: absoluteCandidate.url,
+  });
+
+  const orphan = await recordOld("relative-orphan.png");
+
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(db, bucket, new Date(), 50);
+  expect(result).toEqual({ scanned: 1, deleted: 1, kept: 0 });
+  expect(bucket.delete).toHaveBeenCalledWith(orphan.r2Key);
+  expect(bucket.delete).not.toHaveBeenCalledWith(referenced.r2Key);
+
+  for (const row of [referenced, absoluteCandidate]) {
+    const [kept] = await db
+      .select()
+      .from(uploadObject)
+      .where(eq(uploadObject.id, row.id));
+    expect(kept?.deletedAt).toBeNull();
+  }
+});
+
 test("keeps an old upload referenced by a product thumbnail", async () => {
   const row = await recordOld("thumbnail.png");
   await db

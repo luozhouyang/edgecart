@@ -74,7 +74,7 @@ export interface CreatePromotionRequest {
 
 /** Raw promotion update payload; untrusted, so every field is optional. */
 export interface UpdatePromotionRequest {
-  code?: string;
+  code?: string | null;
   isAutomatic?: boolean;
   isTaxInclusive?: boolean;
   limit?: number | null;

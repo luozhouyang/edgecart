@@ -320,6 +320,37 @@ describe("admin edit services", () => {
     expect(updated.limit).toBe(5);
   });
 
+  test("clears a promotion code with an explicit null", async () => {
+    const promotion = await createPromotionForStore(
+      db,
+      storeId,
+      createPromotionSchema.parse({
+        code: "SAVE20",
+        applicationMethod: {
+          type: "percentage",
+          targetType: "order",
+          value: 10,
+        },
+      })
+    );
+
+    const cleared = await updatePromotionForStore(
+      db,
+      storeId,
+      promotion.id,
+      updatePromotionSchema.parse({ code: null })
+    );
+    expect(cleared.code).toBeNull();
+
+    const restored = await updatePromotionForStore(
+      db,
+      storeId,
+      promotion.id,
+      updatePromotionSchema.parse({ code: "save20" })
+    );
+    expect(restored.code).toBe("SAVE20");
+  });
+
   test("validates rule JSON before the admin sends it", () => {
     expect(() =>
       parseRules(

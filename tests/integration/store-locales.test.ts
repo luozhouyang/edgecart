@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { asc, eq } from "drizzle-orm";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
   createStoreForUser,
   createStoreLocaleForStore,
+  deleteStoreLocaleForStore,
   getStoreById,
   listStoreLocalesForStore,
+  outboxEvent,
   setDefaultStoreLocaleForStore,
   storeLocale,
 } from "../../packages/commerce/src/index.ts";
@@ -91,6 +94,82 @@ describe("store locales", () => {
       "en",
     ]);
     expect(store.supportedLocales[0]?.isDefault).toBe(true);
+  });
+
+  test("normalizes BCP-47 tags and rejects invalid ones", async () => {
+    const created = await req("/api/store-locales", {
+      method: "POST",
+      body: JSON.stringify({ localeCode: "fr-fr" }),
+    });
+    expect(created.status).toBe(201);
+    expect((await created.json() as any).locale.localeCode).toBe("fr-FR");
+
+    const unchanged = await req("/api/store-locales", {
+      method: "POST",
+      body: JSON.stringify({ localeCode: "en-US" }),
+    });
+    expect(unchanged.status).toBe(201);
+    expect((await unchanged.json() as any).locale.localeCode).toBe("en-US");
+
+    for (const localeCode of ["en_US", "not a locale", "x"]) {
+      const invalid = await req("/api/store-locales", {
+        method: "POST",
+        body: JSON.stringify({ localeCode }),
+      });
+      expect(invalid.status, localeCode).toBe(400);
+    }
+  });
+
+  test("emits store-locale outbox events with store-scoped payloads", async () => {
+    const fr = await createStoreLocaleForStore(db, storeId, "fr-fr");
+    expect(fr.localeCode).toBe("fr-FR");
+    await setDefaultStoreLocaleForStore(db, storeId, fr.id);
+    const de = await createStoreLocaleForStore(db, storeId, "de-de");
+    await deleteStoreLocaleForStore(db, storeId, de.id);
+
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(eq(outboxEvent.storeId, storeId))
+      .orderBy(asc(outboxEvent.createdAt), asc(outboxEvent.id));
+
+    expect(events).toHaveLength(4);
+    const created = events.filter(
+      (event: any) => event.eventType === "store_locale.created"
+    );
+    expect(created.map((event: any) => event.payload.locale_code).sort())
+      .toEqual(["de-DE", "fr-FR"]);
+    const [frCreated] = created.filter(
+      (event: any) => event.aggregateId === fr.id
+    );
+    expect(frCreated?.payload).toMatchObject({
+      store_id: storeId,
+      id: fr.id,
+      locale_code: "fr-FR",
+      is_default: false,
+    });
+
+    const changed = events.filter(
+      (event: any) => event.eventType === "store_locale.default_changed"
+    );
+    expect(changed).toHaveLength(1);
+    expect(changed[0]?.aggregateId).toBe(fr.id);
+    expect(changed[0]?.payload).toMatchObject({
+      store_id: storeId,
+      id: fr.id,
+      locale_code: "fr-FR",
+    });
+
+    const deleted = events.filter(
+      (event: any) => event.eventType === "store_locale.deleted"
+    );
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]?.aggregateId).toBe(de.id);
+    expect(deleted[0]?.payload).toMatchObject({
+      store_id: storeId,
+      id: de.id,
+      locale_code: "de-DE",
+    });
   });
 
   test("refuses to delete the default locale", async () => {

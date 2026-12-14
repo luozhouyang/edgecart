@@ -429,13 +429,15 @@ function PromotionEditDialog({
       }
 
       const desiredRules = parseRules(form.rules);
+      const trimmedCode = form.code.trim();
       const payload: UpdatePromotionRequest = {
         status: form.status as PromotionStatus,
         isAutomatic: form.isAutomatic,
         isTaxInclusive: form.isTaxInclusive,
         limit: limit ? Number(limit) : null,
         campaignId: form.campaignId || null,
-        ...(form.code.trim() ? { code: form.code.trim() } : {}),
+        // An empty field clears the code instead of leaving the old one.
+        code: trimmedCode ? trimmedCode : null,
       };
 
       await request(`/promotions/${promotion.id}`, { body: payload });

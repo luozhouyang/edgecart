@@ -412,6 +412,68 @@ test("reveals the code only when encryption is configured, and audits it", async
   });
 });
 
+test("rejects cross-store customer, order and line item references", async () => {
+  await db.insert(store).values({
+    id: "str_ref_other",
+    name: "Reference store",
+    handle: "reference-store",
+  });
+  await db.insert(customer).values({
+    id: "cus_ref_other",
+    storeId: "str_ref_other",
+    email: "other@example.com",
+  } as never);
+  await db.insert(cart).values({
+    id: "cart_ref_other",
+    storeId: "str_ref_other",
+    currencyCode: "usd",
+  } as never);
+  await db.insert(order).values({
+    id: "ord_ref_other",
+    storeId: "str_ref_other",
+    cartId: "cart_ref_other",
+    displayId: 1,
+    currencyCode: "usd",
+    email: "other@example.com",
+  } as never);
+  await db.insert(orderLineItem).values({
+    id: "item_ref_other",
+    storeId: "str_ref_other",
+    orderId: "ord_ref_other",
+    title: "Gift card",
+    quantity: 1,
+    unitPrice: 1000,
+    requiresShipping: false,
+  } as never);
+
+  await expect(
+    createGiftCardForStore(db, storeId, {
+      amount: 100,
+      currencyCode: "usd",
+      customerId: "cus_ref_other",
+    })
+  ).rejects.toMatchObject({ type: "not_found" });
+
+  await expect(
+    createGiftCardForStore(db, storeId, {
+      amount: 100,
+      currencyCode: "usd",
+      orderId: "ord_ref_other",
+      lineItemId: "item_ref_other",
+      sequence: 0,
+    })
+  ).rejects.toMatchObject({ type: "not_found" });
+
+  await expect(
+    createGiftCardForStore(db, storeId, {
+      amount: 100,
+      currencyCode: "usd",
+      lineItemId: "item_ref_other",
+      sequence: 0,
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+});
+
 test("cross-store reads and mutations return not_found", async () => {
   await db.insert(store).values({
     id: "str_other",

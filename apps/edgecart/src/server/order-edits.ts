@@ -13,6 +13,7 @@ import {
     createOrderEditForStore,
     entityResponse,
     getOrderEditForStore,
+    reconcileGiftCardsForOrder,
 } from "@edgecart/commerce";
 import type { OrderEditActionRequest } from "@edgecart/contract";
 import { Hono } from "hono";
@@ -99,6 +100,14 @@ router.post(
                 acknowledgeShippedAddressChange:
                     body.acknowledgeShippedAddressChange,
             }
+        );
+        // An edit can remove gift-card units; disable their cards before the
+        // response so the buyer cannot spend a refunded unit.
+        await reconcileGiftCardsForOrder(
+            c.get("db"),
+            c.get("storeId")!,
+            order.id,
+            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
         );
         return c.json(entityResponse("order", order));
     }

@@ -510,6 +510,35 @@ the order's remaining balance, cannot be recorded while an authorization is
 awaiting capture or after the order is fully paid, and are idempotent per
 `Idempotency-Key`.
 
+### Gift cards
+
+Admins issue cards with `POST /api/gift-cards`. A card is redeemed as a
+built-in tender, not as a payment provider, so it never appears in
+`GET /api/store/payment-providers`. Products with `isGiftcard` issue one card
+per purchased unit after the order is fully captured, through checkout,
+manual payment, draft manual conversion or the Stripe
+`payment_intent.succeeded` webhook.
+
+`GIFT_CARD_ENCRYPTION_KEY` is **required** when selling gift-card products.
+Without it issuance fails closed with `gift_card_encryption_required` and no
+card is written, because a hash-only card can never be revealed to its buyer.
+With the key set, codes are stored as AES-GCM ciphertext and
+`POST /api/gift-cards/:id/reveal` returns them. The confirmation email shows
+only the amount and last four digits; the buyer's order page reveals the code.
+
+A canceled order or a fully refunded order disables its active purchased
+cards. An order edit that lowers a gift-card line quantity disables the
+highest sequences; removing the line disables all of its cards. An edit that
+would drop the order total below the gift-card tender already carried by the
+order is rejected with `gift_card_total_exceeded`, so a shrink cannot leave
+money over-tendered without a refund. A partial refund leaves the cards active.
+Reconciliation only disables cards: it never reissues, re-enables or restores
+a card balance that was already spent. Discount and unit-price changes after
+issuance do not alter already-issued cards; they keep the face value from the
+moment they were issued. Bulk purchases are capped at 100 units per line and
+250 units per order so a single issuance cannot exceed the Worker/D1 request
+budget.
+
 ### Storefront checkout
 
 `/` renders published products for the deployment's store and keeps the

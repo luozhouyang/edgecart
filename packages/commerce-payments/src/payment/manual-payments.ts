@@ -237,9 +237,21 @@ export async function recordManualPaymentForStore(
   const finalize = async (
     result: ManualPaymentResult
   ): Promise<ManualPaymentResult> => {
-    await issueGiftCardsForOrder(db, storeId, orderId, {
-      encryptionKey: options.giftCardEncryptionKey ?? null,
-    });
+    try {
+      await issueGiftCardsForOrder(db, storeId, orderId, {
+        encryptionKey: options.giftCardEncryptionKey ?? null,
+      });
+    } catch (error) {
+      if (error instanceof CommerceError && error.type === "not_found") {
+        // A deleted order has nothing to issue; the manual capture itself is
+        // already committed and an idempotent replay must still succeed.
+        console.error(
+          `[gift-cards] skipping issuance for deleted order ${orderId} after a manual payment`
+        );
+      } else {
+        throw error;
+      }
+    }
     return result;
   };
 

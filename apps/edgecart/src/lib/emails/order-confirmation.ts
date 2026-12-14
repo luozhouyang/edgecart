@@ -165,7 +165,16 @@ export function renderOrderConfirmationEmail(
          </p>`
       : "";
 
-  const giftCards = input.giftCards ?? [];
+  // Disabled cards (refunded/canceled units) stay out of the confirmation
+  // email; the order page already shows their labelled state.
+  const giftCards = (input.giftCards ?? []).filter(
+    (card) => card.status === "active"
+  );
+  const giftCardNoteHtml = input.orderUrl
+    ? `<p style="margin:8px 0 0;color:#6b7280;font-size:13px;line-height:1.5;">
+           View your order to see the full card codes.
+         </p>`
+    : "";
   const giftCardHtml =
     giftCards.length > 0
       ? `<h2 style="font-size:15px;margin:24px 0 8px;">Gift cards</h2>
@@ -177,9 +186,7 @@ export function renderOrderConfirmationEmail(
              )
              .join("")}
          </ul>
-         <p style="margin:8px 0 0;color:#6b7280;font-size:13px;line-height:1.5;">
-           View your order to see the full card codes.
-         </p>`
+         ${giftCardNoteHtml}`
       : "";
 
   const linkHtml = input.orderUrl
@@ -242,7 +249,9 @@ export function renderOrderConfirmationEmail(
         (card) =>
           `- ${formatAmount(card.initialAmount, card.currencyCode)} ending in ${card.codeLast4}`
       ),
-      "View your order to see the full card codes."
+      ...(input.orderUrl
+        ? ["View your order to see the full card codes."]
+        : [])
     );
   }
   if (input.orderUrl) {

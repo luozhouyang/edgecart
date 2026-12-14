@@ -28,7 +28,7 @@ import type {
   OrderLineItemDTO,
 } from "@edgecart/contract";
 import { getOrderById } from "@edgecart/commerce-orders";
-import { and, asc, count, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
   decryptGiftCardCode,
@@ -511,36 +511,39 @@ export function allocateLargestRemainder(
   );
 }
 
-/** One card per purchased unit; the purchase-unit index makes this idempotent. */
-async function findGiftCardForOrderUnit(
-  db: CommerceDatabase,
-  storeId: string,
-  orderId: string,
-  lineItemId: string,
-  sequence: number
-): Promise<GiftCardRow | null> {
-  const [row] = await db
-    .select()
-    .from(giftCard)
-    .where(
-      and(
-        eq(giftCard.storeId, storeId),
-        eq(giftCard.orderId, orderId),
-        eq(giftCard.lineItemId, lineItemId),
-        eq(giftCard.sequence, sequence),
-        isNull(giftCard.deletedAt)
-      )
-    )
-    .limit(1);
-  return row ?? null;
-}
-
+/**
+ * Face value of the line: the pre-tax subtotal minus discounts. Gift cards
+ * carry face value, not the tax portion of an order, so a tax-inclusive line
+ * still issues `unitPrice * quantity - adjustments`. Tax refunds are handled
+ * by the payment refund path, not by changing the card amount.
+ */
 function lineUnitTotal(line: OrderLineItemDTO): number {
   const adjustments = line.adjustments.reduce(
     (sum, adjustment) => sum + adjustment.amount,
     0
   );
   return line.unitPrice * line.quantity - adjustments;
+}
+
+/**
+ * A single order can contain more gift-card units than one Worker invocation
+ * can safely create, and buying gift cards in bulk is not a normal checkout.
+ * Larger orders fail before any card is written instead of timing out
+ * halfway through issuance.
+ */
+export const MAX_GIFT_CARD_UNITS_PER_LINE = 100;
+export const MAX_GIFT_CARD_UNITS_PER_ORDER = 250;
+
+function giftCardEncryptionRequired(): CommerceError {
+  return new CommerceError(
+    "unexpected_state",
+    "GIFT_CARD_ENCRYPTION_KEY is required to issue purchased gift cards",
+    "gift_card_encryption_required"
+  );
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return error instanceof CommerceError && error.type === "not_found";
 }
 
 /**
@@ -551,12 +554,16 @@ function lineUnitTotal(line: OrderLineItemDTO): number {
  *   partially captured order returns an empty list.
  * - Uses the current order lines, so a removed line (quantity 0) or a line
  *   whose quantity changed after an edit issues exactly the missing units.
- * - The per-unit amount is the line total (`unitPrice * quantity` minus
+ * - The per-unit amount is the line face value (`unitPrice * quantity` minus
  *   discounts) allocated with the largest-remainder method.
+ * - Requires `GIFT_CARD_ENCRYPTION_KEY` whenever a new unit still has to be
+ *   issued: a purchased card without an encrypted copy can never be revealed
+ *   to its buyer, so issuance fails closed instead of creating a hash-only
+ *   card. A replay with nothing left to issue does not need the key.
  * - Idempotent: the unique `(order_id, line_item_id, sequence)` index makes
- *   a retry or a concurrent call skip units that already have a card. The
- *   returned list contains only cards created by this call, except when two
- *   concurrent calls race for the same unit and both observe the winner.
+ *   a retry or a concurrent call skip units that already have a card. Only
+ *   cards created by this call are returned; a concurrent loser observes the
+ *   winner but does not report a second card for the same unit.
  */
 export async function issueGiftCardsForOrder(
   db: CommerceDatabase,
@@ -569,12 +576,58 @@ export async function issueGiftCardsForOrder(
     return [];
   }
 
-  const issued: GiftCardDTO[] = [];
-  for (const line of orderRow.items) {
-    if (!line.isGiftcard || line.quantity <= 0) {
-      continue;
+  const giftLines = orderRow.items.filter(
+    (line) => line.isGiftcard && line.quantity > 0
+  );
+  let totalUnits = 0;
+  for (const line of giftLines) {
+    if (line.quantity > MAX_GIFT_CARD_UNITS_PER_LINE) {
+      console.error(
+        `[gift-cards] order ${orderId} line ${line.id} has ${line.quantity} units; the limit is ${MAX_GIFT_CARD_UNITS_PER_LINE}`
+      );
+      throw new CommerceError(
+        "invalid_data",
+        `A gift card line cannot exceed ${MAX_GIFT_CARD_UNITS_PER_LINE} units`,
+        "gift_card_quantity_exceeded"
+      );
     }
+    totalUnits += line.quantity;
+  }
+  if (totalUnits > MAX_GIFT_CARD_UNITS_PER_ORDER) {
+    console.error(
+      `[gift-cards] order ${orderId} has ${totalUnits} gift-card units; the limit is ${MAX_GIFT_CARD_UNITS_PER_ORDER}`
+    );
+    throw new CommerceError(
+      "invalid_data",
+      `An order cannot contain more than ${MAX_GIFT_CARD_UNITS_PER_ORDER} gift-card units`,
+      "gift_card_quantity_exceeded"
+    );
+  }
 
+  // One read for every purchase card already attached to this order, instead
+  // of one query per unit on retries.
+  const existingRows = await db
+    .select()
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        eq(giftCard.orderId, orderId),
+        isNotNull(giftCard.lineItemId),
+        isNotNull(giftCard.sequence),
+        isNull(giftCard.deletedAt)
+      )
+    );
+  const existingUnits = new Set(
+    existingRows.map((row) => `${row.lineItemId}:${row.sequence}`)
+  );
+
+  const pending: Array<{
+    line: OrderLineItemDTO;
+    sequence: number;
+    amount: number;
+  }> = [];
+  for (const line of giftLines) {
     const total = lineUnitTotal(line);
     if (!Number.isSafeInteger(total) || total <= 0) {
       continue;
@@ -586,31 +639,42 @@ export async function issueGiftCardsForOrder(
       if (amount <= 0) {
         continue;
       }
-
-      const existing = await findGiftCardForOrderUnit(
-        db,
-        storeId,
-        orderId,
-        line.id,
-        sequence
-      );
-      if (existing) {
+      if (existingUnits.has(`${line.id}:${sequence}`)) {
         continue;
       }
+      pending.push({ line, sequence, amount });
+    }
+  }
 
-      const created = await createGiftCardForStore(
-        db,
-        storeId,
-        {
-          amount,
-          currencyCode: orderRow.currencyCode,
-          customerId: orderRow.customerId ?? undefined,
-          orderId,
-          lineItemId: line.id,
-          sequence,
-        },
-        options
-      );
+  if (pending.length === 0) {
+    return [];
+  }
+
+  if (!options.encryptionKey) {
+    console.error(
+      `[gift-cards] refusing to issue purchased cards for order ${orderId}: GIFT_CARD_ENCRYPTION_KEY is not configured`
+    );
+    throw giftCardEncryptionRequired();
+  }
+
+  const issued: GiftCardDTO[] = [];
+  for (const unit of pending) {
+    const created = await createGiftCardForStore(
+      db,
+      storeId,
+      {
+        amount: unit.amount,
+        currencyCode: orderRow.currencyCode,
+        customerId: orderRow.customerId ?? undefined,
+        orderId,
+        lineItemId: unit.line.id,
+        sequence: unit.sequence,
+      },
+      options
+    );
+    // A concurrent caller may have created this exact purchase unit between
+    // the read and the insert; the unique index replays it with no code.
+    if (created.code !== null) {
       issued.push(created.giftCard);
     }
   }
@@ -672,12 +736,78 @@ export async function listGiftCardsForStore(
  * Store-scoped read used by the order confirmation email and the buyer's
  * order page. Only cards purchased by this order are returned; a card from
  * another store can never leak because the query is scoped by `storeId`.
+ * Disabled cards stay visible (with their status) unless a status filter is
+ * passed, so the buyer can still see a reversed purchase.
  */
 export async function listGiftCardsForOrder(
   db: CommerceDatabase,
   storeId: string,
-  orderId: string
+  orderId: string,
+  filters: { status?: GiftCardStatus } = {}
 ): Promise<GiftCardDTO[]> {
+  const conditions: SQL[] = [
+    eq(giftCard.storeId, storeId),
+    eq(giftCard.orderId, orderId),
+    isNull(giftCard.deletedAt),
+  ];
+  if (filters.status) {
+    conditions.push(eq(giftCard.status, filters.status));
+  }
+
+  const rows = await db
+    .select()
+    .from(giftCard)
+    .where(and(...conditions))
+    .orderBy(asc(giftCard.createdAt), asc(giftCard.sequence));
+
+  return rows.map((row) => toGiftCardDTO(row));
+}
+
+/**
+ * Reconciles purchased cards with the order's current state after an edit,
+ * refund or cancellation. Only disables cards; it never creates, re-enables or
+ * re-issues a card, and never touches a card's balance.
+ *
+ * - A canceled order or a fully refunded order disables every active purchase
+ *   card. A partial refund keeps the cards active (documented policy: the
+ *   buyer keeps the face value unless the whole purchase is reversed).
+ * - Otherwise the current gift-card line quantities define the expected
+ *   sequences. Lowering the quantity disables the highest sequences; removing
+ *   a line disables every card from that line.
+ * - Already-issued amounts are never recalculated: a later discount or unit
+ *   price change keeps the card's issue-time face value.
+ * - Idempotent and store-scoped. Missing orders are a no-op so a retry after
+ *   deletion cannot fail a refund/cancel path.
+ */
+export async function reconcileGiftCardsForOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  options: GiftCardIssueOptions = {}
+): Promise<GiftCardDTO[]> {
+  let orderRow;
+  try {
+    orderRow = await getOrderById(db, storeId, orderId, {
+      withDeleted: true,
+    });
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return [];
+    }
+    throw error;
+  }
+
+  const fullyReversed =
+    orderRow.status === "canceled" || orderRow.paymentStatus === "refunded";
+  const expectedQuantities = new Map<string, number>();
+  if (!fullyReversed) {
+    for (const line of orderRow.items) {
+      if (line.isGiftcard && line.quantity > 0) {
+        expectedQuantities.set(line.id, line.quantity);
+      }
+    }
+  }
+
   const rows = await db
     .select()
     .from(giftCard)
@@ -685,12 +815,38 @@ export async function listGiftCardsForOrder(
       and(
         eq(giftCard.storeId, storeId),
         eq(giftCard.orderId, orderId),
+        isNotNull(giftCard.lineItemId),
+        isNotNull(giftCard.sequence),
+        eq(giftCard.status, "active"),
         isNull(giftCard.deletedAt)
       )
     )
-    .orderBy(asc(giftCard.createdAt), asc(giftCard.sequence));
+    .orderBy(asc(giftCard.lineItemId), asc(giftCard.sequence));
 
-  return rows.map((row) => toGiftCardDTO(row));
+  const disabled: GiftCardDTO[] = [];
+  for (const row of rows) {
+    const quantity = expectedQuantities.get(row.lineItemId ?? "");
+    const keep =
+      !fullyReversed &&
+      quantity !== undefined &&
+      (row.sequence ?? 0) < quantity;
+    if (keep) {
+      continue;
+    }
+
+    try {
+      disabled.push(
+        await disableGiftCardForStore(db, storeId, row.id, options)
+      );
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return disabled;
 }
 
 export async function getGiftCardForStore(

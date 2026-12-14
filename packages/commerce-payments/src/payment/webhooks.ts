@@ -285,9 +285,21 @@ async function issueGiftCardsForCapturedEvent(
     return;
   }
 
-  await issueGiftCardsForOrder(db, session.storeId, orderId, {
-    encryptionKey: options.giftCardEncryptionKey ?? null,
-  });
+  try {
+    await issueGiftCardsForOrder(db, session.storeId, orderId, {
+      encryptionKey: options.giftCardEncryptionKey ?? null,
+    });
+  } catch (error) {
+    if (error instanceof CommerceError && error.type === "not_found") {
+      // The order was soft-deleted after payment. There is nothing to issue,
+      // and leaving the Stripe event unprocessed would retry forever.
+      console.error(
+        `[gift-cards] skipping issuance for deleted order ${orderId} (store ${session.storeId}, event ${event.id})`
+      );
+      return;
+    }
+    throw error;
+  }
 }
 
 /**

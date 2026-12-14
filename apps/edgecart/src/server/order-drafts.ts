@@ -25,6 +25,7 @@ import {
     deleteDraftShippingMethodForStore,
     entityResponse,
     getDraftOrderForStore,
+    issueGiftCardsForOrder,
     listDraftOrdersForStore,
     listResponse,
     parseListParams,
@@ -256,6 +257,15 @@ router.post(
             c.get("storeId")!,
             c.req.param("id"),
             body
+        );
+        // A manual conversion captures the full order in the same batch, so
+        // any gift-card lines are paid and must be issued here. Pending
+        // conversions return before capture and issue from the capture path.
+        await issueGiftCardsForOrder(
+            c.get("db"),
+            c.get("storeId")!,
+            order.id,
+            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
         );
         return c.json(entityResponse("order", order));
     }

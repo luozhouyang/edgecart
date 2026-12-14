@@ -635,6 +635,19 @@ export async function confirmOrderEditForStore(
     );
   }
 
+  // Gift-card tenders were settled against the original order total and are
+  // not part of the hidden edit cart. An edit that shrinks the order below
+  // the carried tender would leave money over-tendered with no automatic
+  // refund, so fail closed until the merchant removes/refunds the tender or
+  // keeps the total at or above it.
+  if (edit.total < current.giftCardTotal) {
+    throw new CommerceError(
+      "conflict",
+      "Edited order total is below the applied gift card total; remove or refund the gift card first",
+      "gift_card_total_exceeded"
+    );
+  }
+
   // Spec 6.8: once anything has shipped/delivered, shipping changes and
   // address changes need an explicit acknowledgement.
   const shippedFulfillment = await hasShippedOrDeliveredFulfillment(

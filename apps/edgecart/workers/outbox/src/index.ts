@@ -590,7 +590,9 @@ export async function deliverOrderConfirmationEmail(
         delivery.storeId,
         delivery.orderId
       ),
-      listGiftCardsForOrder(db, delivery.storeId, delivery.orderId),
+      listGiftCardsForOrder(db, delivery.storeId, delivery.orderId, {
+        status: "active",
+      }),
     ]);
   } catch (error) {
     if (error instanceof CommerceError && error.type === "not_found") {

@@ -23,11 +23,13 @@ import {
   getDraftOrderForStore,
   getOrderById,
   getOrderForBuyer,
+  giftCard,
   listDraftOrdersForStore,
   order,
   outboxEvent,
   payment,
   paymentCollection,
+  product,
   promotion,
   region,
   removeDraftPromotionForStore,
@@ -733,6 +735,59 @@ describe("draft order conversion", () => {
 
     const cartRow = await getCartForStore(db, storeId, draft.cart.id);
     expect(cartRow.completedAt).not.toBeNull();
+  });
+
+  test("issues purchased gift cards on a manual HTTP conversion", async () => {
+    const encryptionKey = "draft-conversion-gift-card-key";
+    await db
+      .update(product)
+      .set({ isGiftcard: true })
+      .where(eq(product.storeId, storeId));
+
+    const draft = await createDraftOrderForStore(db, storeId, {
+      regionId,
+      currencyCode: "usd",
+      email: "buyer@example.com",
+    });
+    await addLineItemToCart(db, storeId, draft.order.cartId, {
+      variantId,
+      quantity: 1,
+    });
+    await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+      name: "Standard",
+      amount: 0,
+      isTaxInclusive: false,
+    });
+    await addDraftShippingAddress(draft.order.id);
+
+    const response = await app.request(
+      `http://localhost/api/orders/drafts/${draft.order.id}/convert`,
+      {
+        method: "POST",
+        headers: {
+          cookie,
+          "x-store-id": storeId,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          payment: "manual",
+          idempotencyKey: "convert-gift-card",
+        }),
+      },
+      { ...env, GIFT_CARD_ENCRYPTION_KEY: encryptionKey }
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { order: OrderDTO };
+    expect(body.order.paymentStatus).toBe("captured");
+
+    const cards = await db
+      .select()
+      .from(giftCard)
+      .where(eq(giftCard.orderId, body.order.id));
+    expect(cards).toHaveLength(1);
+    expect(cards[0].initialAmount).toBe(body.order.total);
+    expect(cards[0].lineItemId).toBe(body.order.items[0].id);
+    expect(cards[0].codeCiphertext).not.toBeNull();
   });
 
   test("pending conversion leaves the order unpaid and creates a collection", async () => {

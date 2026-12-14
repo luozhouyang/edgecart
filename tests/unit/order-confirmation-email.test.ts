@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { renderOrderConfirmationEmail } from "../../apps/edgecart/src/lib/emails/order-confirmation";
-import type { OrderDTO } from "@edgecart/contract";
+import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
 
 function buildOrder(overrides: Partial<OrderDTO> = {}): OrderDTO {
   return {
@@ -147,5 +147,59 @@ test("describes manual-capture payment state", () => {
   });
   expect(email.text).toContain(
     "Payment authorized — you are charged when your order ships"
+  );
+});
+
+test("lists active gift cards without codes and links only when a URL exists", () => {
+  const card = (overrides: Partial<GiftCardDTO>): GiftCardDTO =>
+    ({
+      id: "gc_1",
+      codeLast4: "AB12",
+      currencyCode: "usd",
+      initialAmount: 2500,
+      balance: 2500,
+      status: "active",
+      expiresAt: null,
+      customerId: null,
+      orderId: "order_1",
+      revealAvailable: true,
+      metadata: {},
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    }) as GiftCardDTO;
+
+  const withUrl = renderOrderConfirmationEmail({
+    storeName: "Store",
+    orderNumber: "6",
+    orderUrl: "https://shop.example.com/order/order_1",
+    order: buildOrder(),
+    giftCards: [
+      card({}),
+      card({ id: "gc_2", codeLast4: "ZZ99", status: "disabled" }),
+    ],
+  });
+
+  expect(withUrl.html).toContain("Gift cards");
+  expect(withUrl.html).toContain("25.00 USD");
+  expect(withUrl.html).toContain("ending in AB12");
+  expect(withUrl.html).not.toContain("ending in ZZ99");
+  expect(withUrl.text).toContain("Gift cards:");
+  expect(withUrl.text).toContain("25.00 USD ending in AB12");
+  expect(withUrl.text).not.toContain("ZZ99");
+  expect(withUrl.html).toContain("View your order to see the full card codes");
+
+  const withoutUrl = renderOrderConfirmationEmail({
+    storeName: "Store",
+    orderNumber: "7",
+    orderUrl: null,
+    order: buildOrder(),
+    giftCards: [card({})],
+  });
+  expect(withoutUrl.html).not.toContain(
+    "View your order to see the full card codes"
+  );
+  expect(withoutUrl.text).not.toContain(
+    "View your order to see the full card codes"
   );
 });

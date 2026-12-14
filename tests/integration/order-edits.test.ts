@@ -28,6 +28,7 @@ import {
   orderChange,
   orderItem,
   orderLineItemAdjustment,
+  orderSummary,
   outboxEvent,
   paymentCollection,
   paymentSession,
@@ -1939,5 +1940,72 @@ describe("order edit HTTP routes", () => {
       "str_other"
     );
     expect(otherStore.status).toBe(404);
+  });
+});
+
+describe("order edit gift card guard", () => {
+  test("rejects an edit below the carried gift card total and leaves the order unchanged", async () => {
+    const order = await seedOrder({ quantity: 2 });
+    expect(order.total).toBe(8_000);
+
+    // Simulate a fully gift-card-tendered order: the tender is carried on the
+    // summary but never appears on the hidden edit cart.
+    const [summary] = await db
+      .select()
+      .from(orderSummary)
+      .where(
+        and(
+          eq(orderSummary.storeId, storeId),
+          eq(orderSummary.orderId, order.id),
+          eq(orderSummary.version, order.version)
+        )
+      );
+    await db
+      .update(orderSummary)
+      .set({
+        totals: { ...summary.totals, giftCardTotal: order.total },
+      })
+      .where(eq(orderSummary.id, summary.id));
+    await db
+      .update(orderTable)
+      .set({ paymentStatus: "captured", status: "completed" })
+      .where(eq(orderTable.id, order.id));
+
+    const before = await getOrderById(db, storeId, order.id);
+    expect(before.giftCardTotal).toBe(8_000);
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 1,
+    });
+
+    await expect(
+      confirmOrderEditForStore(db, storeId, edit.change.id, {
+        expectedVersion: before.version,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_total_exceeded",
+    });
+
+    const after = await getOrderById(db, storeId, order.id);
+    expect(after.version).toBe(before.version);
+    expect(after.total).toBe(8_000);
+    expect(after.items[0].quantity).toBe(2);
+    expect(after.giftCardTotal).toBe(8_000);
+
+    const [changeRow] = await db
+      .select()
+      .from(orderChange)
+      .where(eq(orderChange.id, edit.change.id));
+    expect(changeRow.status).toBe("requested");
+
+    const itemVersions = await db
+      .select()
+      .from(orderItem)
+      .where(eq(orderItem.orderId, order.id));
+    expect(itemVersions.map((row) => row.version)).toEqual([1]);
   });
 });

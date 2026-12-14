@@ -2,7 +2,7 @@ import { resolvePaymentProvider } from "@/server/payment-providers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, archiveOrderForStore, buildFilterConditions, cancelOrderForStore, deletedResponse, deleteOrderForStore, entityResponse, getOrderById, hasStoreRole, listOrdersForStore, listResponse, order as orderTable, parseListParams } from "@edgecart/commerce";
+import { CommerceError, archiveOrderForStore, buildFilterConditions, cancelOrderForStore, deletedResponse, deleteOrderForStore, entityResponse, getOrderById, hasStoreRole, listOrdersForStore, listResponse, order as orderTable, parseListParams, reconcileGiftCardsForOrder } from "@edgecart/commerce";
 import { ORDER_STATUSES } from "@edgecart/contract";
 import type { StoreRole } from "@edgecart/contract";
 import type { OrderStatus } from "@edgecart/contract";
@@ -137,6 +137,12 @@ router.post(
                 resolveProvider: (providerId) =>
                     resolvePaymentProvider(providerId, c.env),
             }
+        );
+        await reconcileGiftCardsForOrder(
+            c.get("db"),
+            c.get("storeId")!,
+            order.id,
+            { encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
         );
         return c.json(entityResponse("order", order));
     }

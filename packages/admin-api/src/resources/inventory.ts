@@ -1,4 +1,4 @@
-import type { AdjustInventoryLevelRequest, AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource, CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, DeletedResponse, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, StockLocationListResponse, InventoryItemEntityResponse, InventoryLevelEntityResponse, StockLocationEntityResponse, InventoryItemListResponse, ReservationListResponse, ReservationEntityResponse } from "@edgecart/contract";
+import type { AdjustInventoryLevelRequest, AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource, CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, DeletedResponse, InventoryItemVariantListResponse, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, StockLocationListResponse, InventoryItemEntityResponse, InventoryLevelEntityResponse, StockLocationEntityResponse, InventoryItemListResponse, ReservationListResponse, ReservationEntityResponse } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -70,6 +70,13 @@ export function createInventoryItemsResource(
         `/inventory-items/${segment(id)}`
       );
       return body.inventoryItem;
+    },
+
+    async listVariants(id: string) {
+      const body = await request<InventoryItemVariantListResponse>(
+        `/inventory-items/${segment(id)}/variants`
+      );
+      return body.variants;
     },
 
     async create(input: CreateInventoryItemRequest) {

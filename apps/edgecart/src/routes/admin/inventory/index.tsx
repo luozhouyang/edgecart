@@ -3,8 +3,8 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type {
   InventoryItemDTO,
+  InventoryItemVariantDTO,
   InventoryLevelDTO,
-  ProductListResponse,
   StockLocationDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
@@ -59,17 +59,6 @@ function InventoryPage() {
     () => request!<InventoryItemListResponse>("/inventory-items?limit=100"),
     { revalidateOnFocus: false }
   );
-  // There is no reverse inventory-item -> variant endpoint, so the page reads
-  // the product list the admin API already exposes and inverts the links.
-  const { data: productData } = useSWR<ProductListResponse>(
-    currentStoreId ? ["admin-inventory-products", currentStoreId] : null,
-    () =>
-      request!<ProductListResponse>(
-        "/products?limit=100&fields=id,title,variants.id,variants.title,variants.sku,variants.inventoryItems"
-      ),
-    { revalidateOnFocus: false }
-  );
-
   if (!currentStoreId) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
@@ -80,22 +69,6 @@ function InventoryPage() {
 
   const locations = locationData?.stockLocations ?? [];
   const items = itemData?.inventoryItems ?? [];
-  const products = productData?.products ?? [];
-  const variantLinks = new Map<string, string[]>();
-  for (const product of products) {
-    for (const variant of product.variants) {
-      const label = `${product.title} · ${variant.title}${
-        variant.sku ? ` (${variant.sku})` : ""
-      }`;
-      for (const link of variant.inventoryItems) {
-        const list = variantLinks.get(link.inventoryItemId) ?? [];
-        list.push(label);
-        variantLinks.set(link.inventoryItemId, list);
-      }
-    }
-  }
-  const productsCapped =
-    (productData?.count ?? 0) > products.length;
 
   return (
     <div className="space-y-6 p-8">
@@ -148,8 +121,6 @@ function InventoryPage() {
         <InventoryItemsTab
           request={request}
           items={items}
-          variantLinks={variantLinks}
-          productsCapped={productsCapped}
           onChanged={mutateItems}
           onError={setError}
         />
@@ -334,14 +305,10 @@ function StockLocationsTab({
 function InventoryItemsTab({
   request,
   items,
-  variantLinks,
-  productsCapped,
   onChanged,
   onError,
 }: TabProps & {
   items: InventoryItemDTO[];
-  variantLinks: Map<string, string[]>;
-  productsCapped: boolean;
 }) {
   const [sku, setSku] = useState("");
   const [title, setTitle] = useState("");
@@ -525,13 +492,7 @@ function InventoryItemsTab({
                       ? "requires shipping"
                       : "no shipping required"}
                   </span>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {(variantLinks.get(item.id) ?? []).length > 0
-                      ? `Linked variants: ${(
-                          variantLinks.get(item.id) ?? []
-                        ).join(", ")}`
-                      : "No linked variants"}
-                  </div>
+                  <LinkedVariants itemId={item.id} />
                 </div>
                 <span className="flex items-center gap-3">
                   <button
@@ -557,11 +518,50 @@ function InventoryItemsTab({
       </div>
       <p className="text-xs text-muted-foreground">
         Variant links are managed from the product editor.
-        {productsCapped
-          ? " Linked variants here come from the first 100 products."
-          : ""}
       </p>
     </section>
+  );
+}
+
+function LinkedVariants({ itemId }: { itemId: string }) {
+  const { storeId, api } = useAdminRequest();
+  const { data, error } = useSWR<InventoryItemVariantDTO[]>(
+    storeId && api
+      ? ["admin-inventory-item-variants", storeId, itemId]
+      : null,
+    () => api!.inventoryItems.listVariants(itemId),
+    { revalidateOnFocus: false }
+  );
+
+  if (error) {
+    return (
+      <div className="mt-1 text-xs text-destructive">
+        Linked variants could not be loaded.
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="mt-1 text-xs text-muted-foreground">
+        Loading linked variants…
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-1 text-xs text-muted-foreground">
+      {data.length > 0
+        ? `Linked variants: ${data
+            .map(
+              (variant) =>
+                `${variant.productTitle} · ${variant.variantTitle}${
+                  variant.sku ? ` (${variant.sku})` : ""
+                }`
+            )
+            .join(", ")}`
+        : "No linked variants"}
+    </div>
   );
 }
 

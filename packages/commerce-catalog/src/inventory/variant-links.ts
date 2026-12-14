@@ -1,4 +1,5 @@
 import {
+  product,
   productVariant,
   CommerceError,
   productVariantInventoryItem,
@@ -7,9 +8,13 @@ import {
   toInventoryItemDTO,
 } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
-import type { ProductVariantInventoryItemDTO, InventoryItemDTO } from "@edgecart/contract";
+import type {
+  InventoryItemVariantDTO,
+  ProductVariantInventoryItemDTO,
+  InventoryItemDTO,
+} from "@edgecart/contract";
 import type { VariantInventoryLinkInput } from "@edgecart/api-schemas";
-import { and, eq, isNull, inArray } from "drizzle-orm";
+import { and, asc, eq, isNull, inArray } from "drizzle-orm";
 import { assertInventoryItem, loadLevelsByItemIds } from "./_shared";
 
 // ---------------------------------------------------------------------------
@@ -138,6 +143,63 @@ export async function unlinkVariantInventoryItem(
     );
 
   return inventoryItemId;
+}
+
+/**
+ * Reverse lookup: the products and variants linked to one inventory item.
+ * The inventory item is checked first so an item from another store is a
+ * 404 rather than an empty list.
+ */
+export async function listVariantsForInventoryItemForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  inventoryItemId: string
+): Promise<InventoryItemVariantDTO[]> {
+  const [item] = await db
+    .select({ id: inventoryItem.id })
+    .from(inventoryItem)
+    .where(
+      and(
+        eq(inventoryItem.id, inventoryItemId),
+        eq(inventoryItem.storeId, storeId),
+        isNull(inventoryItem.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!item) {
+    throw new CommerceError("not_found", "Inventory item not found");
+  }
+
+  return await db
+    .select({
+      variantId: productVariant.id,
+      productId: productVariant.productId,
+      productTitle: product.title,
+      variantTitle: productVariant.title,
+      sku: productVariant.sku,
+      requiredQuantity: productVariantInventoryItem.requiredQuantity,
+    })
+    .from(productVariantInventoryItem)
+    .innerJoin(
+      productVariant,
+      eq(productVariant.id, productVariantInventoryItem.variantId)
+    )
+    .innerJoin(product, eq(product.id, productVariant.productId))
+    .where(
+      and(
+        eq(productVariantInventoryItem.inventoryItemId, inventoryItemId),
+        eq(productVariant.storeId, storeId),
+        eq(product.storeId, storeId),
+        isNull(productVariant.deletedAt),
+        isNull(product.deletedAt)
+      )
+    )
+    .orderBy(
+      asc(product.title),
+      asc(productVariant.title),
+      asc(productVariant.id)
+    );
 }
 
 /**

@@ -3,7 +3,7 @@ import { adjustInventoryLevelSchema, createInventoryItemSchema, createReservatio
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { adjustInventoryLevelForStore, createInventoryItemForStore, createReservationForStore, createStockLocationForStore, deletedResponse, deleteInventoryItemForStore, deleteReservationForStore, deleteStockLocationForStore, entityResponse, getInventoryItemById, getReservationById, getStockLocationById, linkVariantInventoryItem, listInventoryItemsForStore, listReservationsForStore, listResponse, listStockLocationsForStore, parseListParams, setInventoryLevelForItem, unlinkVariantInventoryItem, updateInventoryItemForStore, updateStockLocationForStore } from "@edgecart/commerce";
+import { adjustInventoryLevelForStore, createInventoryItemForStore, createReservationForStore, createStockLocationForStore, deletedResponse, deleteInventoryItemForStore, deleteReservationForStore, deleteStockLocationForStore, entityResponse, getInventoryItemById, getReservationById, getStockLocationById, linkVariantInventoryItem, listInventoryItemsForStore, listReservationsForStore, listResponse, listStockLocationsForStore, listVariantsForInventoryItemForStore, parseListParams, setInventoryLevelForItem, unlinkVariantInventoryItem, updateInventoryItemForStore, updateStockLocationForStore } from "@edgecart/commerce";
 import type { CreateInventoryItemRequest, CreateReservationRequest, CreateStockLocationRequest, InventoryLevelRequest, UpdateInventoryItemRequest, UpdateStockLocationRequest, VariantInventoryLinkRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -151,6 +151,20 @@ router.get(
             c.req.param("id")
         );
         return c.json(entityResponse("inventoryItem", item));
+    }
+);
+
+router.get(
+    "/inventory-items/:id/variants",
+    requireSession,
+    requireStore("header", "viewer"),
+    async (c) => {
+        const variants = await listVariantsForInventoryItemForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id")
+        );
+        return c.json({ variants });
     }
 );
 

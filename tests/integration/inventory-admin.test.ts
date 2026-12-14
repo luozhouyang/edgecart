@@ -1,12 +1,18 @@
 import { beforeEach, expect, test } from "vitest";
+import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
+import app from "../../apps/edgecart/src/server/app.ts";
 import {
   adjustInventoryLevelForStore,
   inventoryItem,
   inventoryLevel,
+  listVariantsForInventoryItemForStore,
+  productVariant,
+  productVariantInventoryItem,
   stockLocation,
   store,
 } from "../../packages/commerce/src/index.ts";
+import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 let db: any;
@@ -114,6 +120,110 @@ test("rejects an adjustment below the reserved quantity", async () => {
     .get();
   expect(row.stockedQuantity).toBe(5);
   expect(row.reservedQuantity).toBe(4);
+});
+
+test("lists linked variants with product titles and SKUs", async () => {
+  await db
+    .update(productVariant)
+    .set({ sku: "VAR-1" })
+    .where(eq(productVariant.id, "var_test"));
+  await db.insert(productVariantInventoryItem).values({
+    variantId: "var_test",
+    inventoryItemId: "inv_1",
+    requiredQuantity: 2,
+  } as never);
+
+  await expect(
+    listVariantsForInventoryItemForStore(db, storeId, "inv_1")
+  ).resolves.toEqual([
+    {
+      variantId: "var_test",
+      productId: "prod_test",
+      productTitle: "Test product",
+      variantTitle: "Default",
+      sku: "VAR-1",
+      requiredQuantity: 2,
+    },
+  ]);
+});
+
+test("returns an empty list for an inventory item without variant links", async () => {
+  expect(
+    await listVariantsForInventoryItemForStore(db, storeId, "inv_1")
+  ).toEqual([]);
+});
+
+test("returns not_found for a cross-store inventory item", async () => {
+  await db
+    .insert(store)
+    .values({ id: "str_other", name: "Other store", handle: "other-store" } as never);
+  await db.insert(inventoryItem).values({
+    id: "inv_other",
+    storeId: "str_other",
+    sku: "SKU-OTHER",
+    requiresShipping: true,
+  } as never);
+
+  await expect(
+    listVariantsForInventoryItemForStore(db, storeId, "inv_other")
+  ).rejects.toMatchObject({
+    type: "not_found",
+    status: 404,
+    message: "Inventory item not found",
+  });
+});
+
+test("serves linked variants over HTTP and 404s a cross-store item", async () => {
+  await db
+    .update(productVariant)
+    .set({ sku: "VAR-1" })
+    .where(eq(productVariant.id, "var_test"));
+  await db.insert(productVariantInventoryItem).values({
+    variantId: "var_test",
+    inventoryItemId: "inv_1",
+    requiredQuantity: 1,
+  } as never);
+  await db
+    .insert(store)
+    .values({ id: "str_other", name: "Other store", handle: "other-store" } as never);
+  await db.insert(inventoryItem).values({
+    id: "inv_other",
+    storeId: "str_other",
+    sku: "SKU-OTHER",
+    requiresShipping: true,
+  } as never);
+
+  const cookie = await signUpAndSignIn("inventory-owner@example.com");
+  await addStoreMember(storeId, "inventory-owner@example.com", "owner");
+
+  const response = await app.request(
+    "http://localhost/api/inventory-items/inv_1/variants",
+    { headers: { cookie, "x-store-id": storeId } },
+    env
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    variants: [
+      {
+        variantId: "var_test",
+        productId: "prod_test",
+        productTitle: "Test product",
+        variantTitle: "Default",
+        sku: "VAR-1",
+        requiredQuantity: 1,
+      },
+    ],
+  });
+
+  const crossStore = await app.request(
+    "http://localhost/api/inventory-items/inv_other/variants",
+    { headers: { cookie, "x-store-id": storeId } },
+    env
+  );
+  expect(crossStore.status).toBe(404);
+  expect(((await crossStore.json()) as { type: string }).type).toBe(
+    "not_found"
+  );
 });
 
 test("returns not_found for missing or cross-store targets", async () => {

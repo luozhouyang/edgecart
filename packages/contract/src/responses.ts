@@ -6,6 +6,7 @@ import type { CustomerAddressDTO, CustomerDTO, CustomerGroupDTO } from "./dto/cu
 import type { CurrencyDTO } from "./dto/currency";
 import type {
   InventoryItemDTO,
+  InventoryItemVariantDTO,
   InventoryLevelDTO,
   ProductVariantInventoryItemDTO,
   ReservationItemDTO,
@@ -219,6 +220,9 @@ export type InventoryItemListResponse = ListResponse<
   "inventoryItems",
   InventoryItemDTO
 >;
+export type InventoryItemVariantListResponse = {
+  variants: InventoryItemVariantDTO[];
+};
 export type ReservationListResponse = ListResponse<
   "reservations",
   ReservationItemDTO

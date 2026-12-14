@@ -42,6 +42,16 @@ export interface ProductVariantInventoryItemDTO {
   inventoryItem: InventoryItemDTO | null;
 }
 
+/** Reverse lookup row: the product/variant side of an inventory item link. */
+export interface InventoryItemVariantDTO {
+  variantId: string;
+  productId: string;
+  productTitle: string;
+  variantTitle: string;
+  sku: string | null;
+  requiredQuantity: number;
+}
+
 export interface StockLocationAddressDTO {
   id: string;
   company: string | null;

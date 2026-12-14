@@ -1,6 +1,7 @@
 import type { DeletedResponse, ListResponse } from "../common/pagination";
 import type {
   InventoryItemDTO,
+  InventoryItemVariantDTO,
   InventoryLevelDTO,
   ReservationItemDTO,
   StockLocationDTO,
@@ -32,6 +33,7 @@ export interface AdminInventoryItemsResource {
   ): Promise<ListResponse<"inventoryItems", InventoryItemDTO>>;
   create(input: CreateInventoryItemRequest): Promise<InventoryItemDTO>;
   get(id: string): Promise<InventoryItemDTO>;
+  listVariants(id: string): Promise<InventoryItemVariantDTO[]>;
   update(id: string, input: UpdateInventoryItemRequest): Promise<InventoryItemDTO>;
   delete(id: string): Promise<DeletedResponse>;
   setLocationLevel(

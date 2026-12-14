@@ -329,6 +329,7 @@
     "listTaxRatesForStore",
     "listTaxRegionsForStore",
     "listTranslationsForStore",
+    "listVariantsForInventoryItemForStore",
     "listWebhookDeliveriesForStore",
     "listWebhookEndpointsForStore",
     "loadPricesForVariantIds",

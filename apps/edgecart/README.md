@@ -134,6 +134,7 @@ GET/POST            /api/stock-locations
 GET/POST/DELETE     /api/stock-locations/:id
 GET/POST            /api/inventory-items
 GET/POST/DELETE     /api/inventory-items/:id
+GET                 /api/inventory-items/:id/variants
 POST                /api/inventory-items/:id/location-levels
 GET/POST            /api/reservations
 GET/DELETE          /api/reservations/:id
@@ -1123,8 +1124,7 @@ are maintained as local operator notes.
   address as the default shipping or billing address. Inventory items can be
   created and edited (title, SKU, `requiresShipping`) at `/admin/inventory`;
   variant links are still made from the product editor, and the inventory page
-  shows links from the first 100 products because the API has no reverse
-  variant endpoint.
+  reads every link through the store-scoped reverse variant endpoint.
 - The admin promotion editor omits a blank code when saving, so an existing
   promotion code cannot be cleared from the UI. Deactivate or delete the
   promotion, or create a new one with the wanted code.

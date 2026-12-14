@@ -26,5 +26,6 @@ export type { ReservationListResult } from "./reservations";
 export {
   linkVariantInventoryItem,
   unlinkVariantInventoryItem,
+  listVariantsForInventoryItemForStore,
   loadVariantInventoryItems,
 } from "./variant-links";

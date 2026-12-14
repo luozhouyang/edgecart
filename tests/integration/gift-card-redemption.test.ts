@@ -193,6 +193,36 @@ function rejectedReason(result: PromiseSettledResult<unknown>): unknown {
   return result.reason;
 }
 
+/**
+ * Pauses the first D1 batch reached through the returned proxy until release()
+ * is called, so a caller can finish its pre-reads and then race a second
+ * writer (for example checkout completion) before its batch commits.
+ */
+function pauseBatch(database: any) {
+  let markArrived!: () => void;
+  let release!: () => void;
+  const arrived = new Promise<void>((resolve) => {
+    markArrived = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const proxy = new Proxy(database, {
+    get(target, property, receiver) {
+      if (property === "batch") {
+        return async (statements: any[]) => {
+          markArrived();
+          await gate;
+          return await target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { proxy, arrived, release };
+}
+
 beforeEach(async () => {
   await resetDatabase();
   const seeded = await seedPricedVariant();
@@ -253,8 +283,23 @@ describe("gift card redemption", () => {
 
     expect(cart.giftCardTotal).toBe(2_000);
     expect((await readCard(cardId)).balance).toBe(0);
+
+    // A different card whose balance was spent elsewhere cannot be applied.
+    const drained = await seedGiftCard(db, storeId, 500);
+    const otherCart = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+    } as never);
+    await addLineItemToCart(db, storeId, otherCart.id, {
+      variantId,
+      quantity: 1,
+    } as never);
+    await applyGiftCardToCart(db, storeId, otherCart.id, {
+      code: drained.code,
+      amount: 500,
+    });
+    expect((await readCard(drained.id)).balance).toBe(0);
     await expect(
-      applyGiftCardToCart(db, storeId, cartId, { code })
+      applyGiftCardToCart(db, storeId, cartId, { code: drained.code })
     ).rejects.toMatchObject({ type: "invalid_data" });
   });
 
@@ -508,28 +553,40 @@ describe("gift card redemption", () => {
   });
 
   test("concurrent applies never commit money without the balance movement", async () => {
-    const attempts = await Promise.allSettled([
-      applyGiftCardToCart(db, storeId, cartId, { code, amount: 1_000 }),
-      applyGiftCardToCart(db, storeId, cartId, { code, amount: 1_000 }),
-    ]);
+    const cards = [
+      await seedGiftCard(db, storeId, 1_000),
+      await seedGiftCard(db, storeId, 1_000),
+    ];
+    const attempts = await Promise.allSettled(
+      cards.map((card) =>
+        applyGiftCardToCart(db, storeId, cartId, {
+          code: card.code,
+          amount: 1_000,
+        })
+      )
+    );
     expect(
       attempts.some((attempt) => attempt.status === "fulfilled")
     ).toBe(true);
-    const rejected = attempts.filter(
-      (attempt) => attempt.status === "rejected"
-    );
-    for (const attempt of rejected) {
-      expect(rejectedReason(attempt)).toMatchObject({ type: "conflict" });
-      // A rejecting caller retries; the retry must succeed rather than
-      // silently dropping the tender.
-      await applyGiftCardToCart(db, storeId, cartId, { code, amount: 1_000 });
+    for (let index = 0; index < attempts.length; index += 1) {
+      const attempt = attempts[index];
+      if (attempt.status === "rejected") {
+        expect(rejectedReason(attempt)).toMatchObject({ type: "conflict" });
+        // A rejecting caller retries; the retry must succeed rather than
+        // silently dropping the tender.
+        await applyGiftCardToCart(db, storeId, cartId, {
+          code: cards[index].code,
+          amount: 1_000,
+        });
+      }
     }
 
     const cart = await getCartForStore(db, storeId, cartId);
-    const card = await readCard(cardId);
     expect(cart.giftCardTotal).toBe(2_000);
-    expect(card.balance).toBe(2_000 - cart.giftCardTotal);
     expect(cart.giftCards).toHaveLength(2);
+    for (const card of cards) {
+      expect((await readCard(card.id)).balance).toBe(0);
+    }
 
     const collection = await readCollection();
     expect(collection.authorizedAmount).toBe(2_000);
@@ -562,7 +619,7 @@ describe("gift card redemption", () => {
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
     const reason = rejectedReason(rejected[0]!) as { type?: string };
-    // Raced: the CAS sentinel reports a conflict. Serialized: the second
+    // Raced: the guard sentinel reports a conflict. Serialized: the second
     // attempt observes a spent card and rejects as invalid data.
     expect(["conflict", "invalid_data"]).toContain(reason.type);
 
@@ -1254,5 +1311,310 @@ describe("gift card redemption", () => {
       { headers: { cookie: otherCookie } }
     );
     expect(wrongMembership.status).toBe(404);
+  });
+
+  test("replays a redemption after the card is disabled or expired", async () => {
+    const input = {
+      code,
+      amount: 1_000,
+      idempotencyKey: "gift-card-redeem-after-disable",
+    };
+    const first = await applyGiftCardToCart(db, storeId, cartId, input);
+    expect(first.giftCardTotal).toBe(1_000);
+    expect((await readCard(cardId)).balance).toBe(1_000);
+
+    await db
+      .update(giftCard)
+      .set({ status: "disabled" })
+      .where(eq(giftCard.id, cardId));
+
+    const afterDisable = await applyGiftCardToCart(db, storeId, cartId, input);
+    expect(afterDisable.giftCardTotal).toBe(1_000);
+    expect((await readCard(cardId)).balance).toBe(1_000);
+
+    await expect(
+      applyGiftCardToCart(db, storeId, cartId, {
+        code,
+        amount: 500,
+        idempotencyKey: "gift-card-new-key-while-disabled",
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    await db
+      .update(giftCard)
+      .set({ status: "active", expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(giftCard.id, cardId));
+
+    const afterExpiry = await applyGiftCardToCart(db, storeId, cartId, input);
+    expect(afterExpiry.giftCardTotal).toBe(1_000);
+    expect((await readCard(cardId)).balance).toBe(1_000);
+
+    await expect(
+      applyGiftCardToCart(db, storeId, cartId, {
+        code,
+        amount: 500,
+        idempotencyKey: "gift-card-new-key-while-expired",
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    const txs = await db
+      .select()
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          eq(giftCardTransaction.type, "redeem")
+        )
+      );
+    expect(txs).toHaveLength(1);
+  });
+
+  test("rejects applying the same card twice to one cart", async () => {
+    await applyGiftCardToCart(db, storeId, cartId, { code, amount: 1_000 });
+
+    await expect(
+      applyGiftCardToCart(db, storeId, cartId, { code, amount: 500 })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_applied",
+    });
+
+    expect((await readCard(cardId)).balance).toBe(1_000);
+    expect((await getCartForStore(db, storeId, cartId)).giftCardTotal).toBe(
+      1_000
+    );
+    expect(await giftCardPaymentsFor(cartId)).toHaveLength(1);
+
+    // Removing the tender makes the same card applicable again.
+    await removeGiftCardFromCart(db, storeId, cartId, cardId);
+    const reapplied = await applyGiftCardToCart(db, storeId, cartId, {
+      code,
+      amount: 500,
+    });
+    expect(reapplied.giftCardTotal).toBe(500);
+    expect(reapplied.giftCards).toHaveLength(1);
+    expect((await readCard(cardId)).balance).toBe(1_500);
+  });
+
+  test("concurrent applies of the same card credit once and reject the duplicate", async () => {
+    const first = pauseBatch(db);
+    const second = pauseBatch(db);
+    const run = (paused: ReturnType<typeof pauseBatch>) =>
+      applyGiftCardToCart(paused.proxy, storeId, cartId, {
+        code,
+        amount: 1_000,
+      }).then(
+        (value) => ({ status: "fulfilled" as const, value }),
+        (reason) => ({ status: "rejected" as const, reason })
+      );
+    const firstApply = run(first);
+    const secondApply = run(second);
+    // Both callers finished their pre-reads before either batch runs.
+    await Promise.all([first.arrived, second.arrived]);
+    first.release();
+    second.release();
+    const results = await Promise.all([firstApply, secondApply]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(
+      1
+    );
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(rejected).toHaveLength(1);
+    if (rejected[0].status === "rejected") {
+      expect(rejected[0].reason).toMatchObject({ type: "conflict" });
+    }
+
+    expect((await readCard(cardId)).balance).toBe(1_000);
+    const cart = await getCartForStore(db, storeId, cartId);
+    expect(cart.giftCardTotal).toBe(1_000);
+    expect(cart.giftCards).toHaveLength(1);
+    expect(await giftCardPaymentsFor(cartId)).toHaveLength(1);
+    const redeemRows = await db
+      .select()
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          eq(giftCardTransaction.type, "redeem")
+        )
+      );
+    expect(redeemRows).toHaveLength(1);
+  });
+
+  test("enforces at most five active gift-card tenders per cart", async () => {
+    const cards = [];
+    for (let index = 0; index < 6; index += 1) {
+      cards.push(await seedGiftCard(db, storeId, 500));
+    }
+
+    for (let index = 0; index < 5; index += 1) {
+      await applyGiftCardToCart(db, storeId, cartId, {
+        code: cards[index].code,
+        amount: 500,
+      });
+    }
+    expect((await getCartForStore(db, storeId, cartId)).giftCardTotal).toBe(
+      2_500
+    );
+    expect((await getCartForStore(db, storeId, cartId)).giftCards).toHaveLength(
+      5
+    );
+
+    await expect(
+      applyGiftCardToCart(db, storeId, cartId, {
+        code: cards[5].code,
+        amount: 500,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_limit",
+    });
+    expect((await readCard(cards[5].id)).balance).toBe(500);
+    expect((await getCartForStore(db, storeId, cartId)).giftCards).toHaveLength(
+      5
+    );
+
+    // Removing one tender frees a slot.
+    await removeGiftCardFromCart(db, storeId, cartId, cards[0].id);
+    const afterRemoval = await applyGiftCardToCart(db, storeId, cartId, {
+      code: cards[5].code,
+      amount: 500,
+    });
+    expect(afterRemoval.giftCardTotal).toBe(2_500);
+    expect(afterRemoval.giftCards).toHaveLength(5);
+    expect((await readCard(cards[5].id)).balance).toBe(0);
+  });
+
+  test("checkout completion aborts a concurrent cart removal", async () => {
+    const target = await checkoutCart(1);
+    const big = await seedGiftCard(db, storeId, 4_000);
+    await applyGiftCardToCart(db, storeId, target, { code: big.code });
+    expect((await readCard(big.id)).balance).toBe(0);
+
+    const paused = pauseBatch(db);
+    const removalOutcome = removeGiftCardFromCart(
+      paused.proxy,
+      storeId,
+      target,
+      big.id
+    ).then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason) => ({ status: "rejected" as const, reason })
+    );
+    // Removal finished its pre-reads and is waiting to commit.
+    await paused.arrived;
+
+    const completed = await completeCartForStore(db, storeId, target, {
+      requestPath: `/store/carts/${target}/complete`,
+      requestMethod: "POST",
+    });
+    paused.release();
+
+    const outcome = await removalOutcome;
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status === "rejected") {
+      expect(outcome.reason).toMatchObject({ type: "conflict" });
+    }
+
+    // Checkout won: the card was not credited and the tender is intact.
+    expect((await readCard(big.id)).balance).toBe(0);
+    expect((await getCartForStore(db, storeId, target)).giftCardTotal).toBe(
+      4_000
+    );
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.cartId, target)
+        )
+      );
+    expect(collection.orderId).toBe(completed.id);
+    expect(collection.authorizedAmount).toBe(4_000);
+    expect(collection.capturedAmount).toBe(4_000);
+    const payments = await giftCardPaymentsFor(target);
+    expect(payments).toHaveLength(1);
+    expect(payments[0].canceledAt).toBeNull();
+  });
+
+  test("checkout completion aborts a concurrent apply after pre-read", async () => {
+    const target = await checkoutCart(1);
+    const cardA = await seedGiftCard(db, storeId, 4_000);
+    await applyGiftCardToCart(db, storeId, target, { code: cardA.code });
+    expect((await readCard(cardA.id)).balance).toBe(0);
+
+    const checkoutPaused = pauseBatch(db);
+    const checkoutOutcome = completeCartForStore(
+      checkoutPaused.proxy,
+      storeId,
+      target,
+      {
+        requestPath: `/store/carts/${target}/complete`,
+        requestMethod: "POST",
+      }
+    ).then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason) => ({ status: "rejected" as const, reason })
+    );
+    // Checkout finished its pre-reads and is waiting to materialize.
+    await checkoutPaused.arrived;
+
+    // Grow the cart after checkout's pre-read so the second card can pass
+    // its own pre-read, then pause that apply's batch too.
+    await addLineItemToCart(db, storeId, target, {
+      variantId,
+      quantity: 1,
+    } as never);
+    const cardB = await seedGiftCard(db, storeId, 4_000);
+    const applyPaused = pauseBatch(db);
+    const applyOutcome = applyGiftCardToCart(
+      applyPaused.proxy,
+      storeId,
+      target,
+      { code: cardB.code, amount: 4_000 }
+    ).then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason) => ({ status: "rejected" as const, reason })
+    );
+    await applyPaused.arrived;
+
+    checkoutPaused.release();
+    const checkoutResult = await checkoutOutcome;
+    expect(checkoutResult.status).toBe("fulfilled");
+    applyPaused.release();
+    const applyResult = await applyOutcome;
+    expect(applyResult.status).toBe("rejected");
+    if (applyResult.status === "rejected") {
+      expect(applyResult.reason).toMatchObject({ type: "conflict" });
+    }
+
+    // Checkout won: the second card was never debited or recorded.
+    expect((await readCard(cardB.id)).balance).toBe(4_000);
+    expect((await readCard(cardA.id)).balance).toBe(0);
+    expect((await getCartForStore(db, storeId, target)).giftCardTotal).toBe(
+      4_000
+    );
+    expect(await giftCardPaymentsFor(target)).toHaveLength(1);
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.cartId, target)
+        )
+      );
+    expect(collection.orderId).toBeTruthy();
+    expect(collection.authorizedAmount).toBe(4_000);
+    expect(collection.capturedAmount).toBe(4_000);
+    expect(collection.refundedAmount).toBe(0);
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.cartId, target));
+    expect(orderRow.id).toBe(collection.orderId);
+    expect(orderRow.paymentStatus).toBe("captured");
   });
 });

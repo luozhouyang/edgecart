@@ -2,12 +2,14 @@ import {
   CommerceError,
   ID_PREFIX,
   capture,
+  cart as cartTable,
   errorMatchesConstraint,
   giftCard,
   giftCardTransaction,
   isUniqueViolation,
   newId,
   order,
+  outboxEvent,
   payment,
   paymentCollection,
   paymentSession,
@@ -19,7 +21,6 @@ import type {
   PaymentCollectionRow,
 } from "@edgecart/commerce-core";
 import { getCartForStore } from "@edgecart/commerce-cart";
-import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import type { CartDTO, Metadata } from "@edgecart/contract";
 import type { BatchItem } from "drizzle-orm/batch";
 import { and, asc, eq, isNull, inArray, ne, sql } from "drizzle-orm";
@@ -32,7 +33,12 @@ import {
   stringValue,
 } from "../payment/_shared";
 import { createPaymentCollectionForStore } from "../payment/sessions";
-import { findGiftCardByCode, getGiftCardRow } from "./ledger";
+import {
+  assertGiftCardUsable,
+  getGiftCardRow,
+  hashGiftCardCode,
+  normalizeGiftCardCode,
+} from "./ledger";
 
 /**
  * Wallet-style tender recorded on the cart's payment collection. It is a
@@ -43,6 +49,9 @@ export const GIFT_CARD_PAYMENT_PROVIDER_ID = "gift_card";
 
 /** Internal idempotency namespace for removals; client keys may not use it. */
 const INTERNAL_IDEMPOTENCY_PREFIX = "gift-card-remove:";
+
+/** Maximum active gift-card tenders per cart. */
+const MAX_GIFT_CARDS_PER_CART = 5;
 
 /** Payment sessions that reserve the collection's remaining amount. */
 const ACTIVE_PAYMENT_SESSION_STATUSES = [
@@ -90,6 +99,38 @@ function normalizeRequestedAmount(amount: number | undefined): number | undefine
     );
   }
   return amount;
+}
+
+/**
+ * Loads the live card for a presented code without asserting usability, so an
+ * idempotent redemption replay can still succeed after the card is disabled
+ * or expires. Callers assert usability for fresh redemptions.
+ */
+async function findGiftCardRowByCode(
+  db: CommerceDatabase,
+  storeId: string,
+  code: string
+) {
+  const normalized = normalizeGiftCardCode(code);
+  if (!normalized) {
+    throw new CommerceError("invalid_data", "Gift card code is required");
+  }
+  const codeHash = await hashGiftCardCode(normalized, storeId);
+  const [row] = await db
+    .select()
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        eq(giftCard.codeHash, codeHash),
+        isNull(giftCard.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!row) {
+    throw new CommerceError("not_found", "Gift card not found");
+  }
+  return row;
 }
 
 async function findTransactionByIdempotencyKey(
@@ -256,6 +297,90 @@ function guardedBalanceAfter(
   return sql`CASE WHEN changes() = 1 THEN ${liveGiftCardBalance(storeId, giftCardId)} ELSE -1 END`;
 }
 
+/** In-batch predicate: the cart exists, is not deleted and is not completed. */
+function cartIsOpenSql(storeId: string, cartId: string): SQL {
+  return sql`exists (select 1 from ${cartTable} where ${cartTable.id} = ${cartId} and ${cartTable.storeId} = ${storeId} and ${cartTable.completedAt} is null and ${cartTable.deletedAt} is null)`;
+}
+
+/** In-batch predicate: the collection is not linked to an order yet. */
+function collectionHasNoOrderSql(
+  storeId: string,
+  collectionId: string
+): SQL {
+  return sql`(select ${paymentCollection.orderId} from ${paymentCollection} where ${paymentCollection.id} = ${collectionId} and ${paymentCollection.storeId} = ${storeId}) is null`;
+}
+
+/**
+ * In-batch predicate: the collection is linked to an order and, when it has a
+ * cart, that cart completed checkout. Mirrors the pre-read refund guard so a
+ * refund cannot commit against a cart-level or still-open collection.
+ */
+function collectionIsCompletedOrderSql(
+  storeId: string,
+  collectionId: string
+): SQL {
+  return sql`exists (
+    select 1 from ${paymentCollection} pc
+    join ${order} o on o.id = pc.order_id and o.store_id = pc.store_id
+    join ${cartTable} c
+      on c.id = coalesce(pc.cart_id, o.cart_id)
+      and c.store_id = pc.store_id
+    where pc.id = ${collectionId}
+      and pc.store_id = ${storeId}
+      and pc.order_id is not null
+      and c.completed_at is not null
+  )`;
+}
+
+async function assertRefundableOrderCollection(
+  db: CommerceDatabase,
+  storeId: string,
+  collection: PaymentCollectionRow
+): Promise<void> {
+  if (!collection.orderId) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card refunds require a completed order",
+      "gift_card_refund_requires_order"
+    );
+  }
+  let cartId = collection.cartId;
+  if (!cartId) {
+    const [orderRow] = await db
+      .select({ cartId: order.cartId })
+      .from(order)
+      .where(
+        and(
+          eq(order.storeId, storeId),
+          eq(order.id, collection.orderId)
+        )
+      )
+      .limit(1);
+    if (!orderRow) {
+      throw new CommerceError(
+        "conflict",
+        "Gift card refunds require a completed order",
+        "gift_card_refund_requires_order"
+      );
+    }
+    cartId = orderRow.cartId;
+  }
+  const [cartRow] = await db
+    .select({ completedAt: cartTable.completedAt })
+    .from(cartTable)
+    .where(
+      and(eq(cartTable.storeId, storeId), eq(cartTable.id, cartId))
+    )
+    .limit(1);
+  if (!cartRow?.completedAt) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card refunds require a completed order",
+      "gift_card_refund_requires_order"
+    );
+  }
+}
+
 /**
  * Applies a gift card to an open storefront cart.
  *
@@ -264,11 +389,13 @@ function guardedBalanceAfter(
  * relative balance decrement and its ledger row. The ledger insert
  * immediately follows the decrement and forces a negative `balance_after`
  * unless `changes() = 1`, so a missed guard aborts the whole batch instead
- * of committing a payment without moving money. Provider tenders are rejected
- * (a card cannot be layered on authorized/captured money) and the amount is
- * capped by the collection's effective remaining amount. `CartDTO.total`
- * keeps its merchandise/shipping meaning; callers subtract `giftCardTotal`
- * for amount due.
+ * of committing a payment without moving money. The guard also requires the
+ * cart to still be open with an unlinked collection (checkout wins a race),
+ * one active tender per card and at most five active tenders per cart.
+ * Provider tenders are rejected (a card cannot be layered on
+ * authorized/captured money) and the amount is capped by the collection's
+ * effective remaining amount. `CartDTO.total` keeps its merchandise/shipping
+ * meaning; callers subtract `giftCardTotal` for amount due.
  */
 export async function applyGiftCardToCart(
   db: CommerceDatabase,
@@ -289,7 +416,7 @@ export async function applyGiftCardToCart(
     );
   }
 
-  const card = await findGiftCardByCode(db, storeId, input.code);
+  const card = await findGiftCardRowByCode(db, storeId, input.code);
 
   if (idempotencyKey) {
     const existing = await findTransactionByIdempotencyKey(
@@ -306,6 +433,10 @@ export async function applyGiftCardToCart(
       return await getCartForStore(db, storeId, cartId);
     }
   }
+
+  // Only a fresh redemption checks usability; a replay above must keep
+  // succeeding after the card was disabled or expired.
+  assertGiftCardUsable(card);
 
   if (card.currencyCode !== cart.currencyCode) {
     throw new CommerceError("invalid_data", "Gift card currency mismatch");
@@ -345,6 +476,36 @@ export async function applyGiftCardToCart(
       "conflict",
       "A provider payment already exists for this cart; clear it before applying a gift card",
       "payment_already_authorized"
+    );
+  }
+
+  const activeGiftCardPayments = await db
+    .select({ id: payment.id, metadata: payment.metadata })
+    .from(payment)
+    .where(
+      and(
+        eq(payment.storeId, storeId),
+        eq(payment.paymentCollectionId, collection.id),
+        eq(payment.providerId, GIFT_CARD_PAYMENT_PROVIDER_ID),
+        isNull(payment.canceledAt)
+      )
+    );
+  if (
+    activeGiftCardPayments.some(
+      (row) => row.metadata?.giftCardId === card.id
+    )
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card is already applied to this cart",
+      "gift_card_already_applied"
+    );
+  }
+  if (activeGiftCardPayments.length >= MAX_GIFT_CARDS_PER_CART) {
+    throw new CommerceError(
+      "conflict",
+      `A cart can use at most ${MAX_GIFT_CARDS_PER_CART} gift cards`,
+      "gift_card_limit"
     );
   }
 
@@ -410,7 +571,28 @@ export async function applyGiftCardToCart(
           eq(giftCard.status, "active"),
           isNull(giftCard.deletedAt),
           sql`${giftCard.balance} >= ${amount}`,
-          sql`(${giftCard.expiresAt} is null or ${giftCard.expiresAt} > ${now.getTime()})`
+          sql`(${giftCard.expiresAt} is null or ${giftCard.expiresAt} > ${now.getTime()})`,
+          // Checkout completion in the same window aborts the redemption: the
+          // cart must still be open and the collection not linked to an order.
+          cartIsOpenSql(storeId, cartId),
+          collectionHasNoOrderSql(storeId, collection.id),
+          // Re-check per-cart limits in-batch so concurrent applies cannot
+          // add the same card twice or exceed the tender count.
+          sql`not exists (
+            select 1 from ${payment}
+            where ${payment.storeId} = ${storeId}
+              and ${payment.paymentCollectionId} = ${collection.id}
+              and ${payment.providerId} = ${GIFT_CARD_PAYMENT_PROVIDER_ID}
+              and ${payment.canceledAt} is null
+              and ${payment.id} != ${paymentId}
+              and json_extract(${payment.metadata}, '$.giftCardId') = ${card.id}
+          )`,
+          sql`(select count(*) from ${payment}
+            where ${payment.storeId} = ${storeId}
+              and ${payment.paymentCollectionId} = ${collection.id}
+              and ${payment.providerId} = ${GIFT_CARD_PAYMENT_PROVIDER_ID}
+              and ${payment.canceledAt} is null
+              and ${payment.id} != ${paymentId}) < ${MAX_GIFT_CARDS_PER_CART}`
         )
       ),
     // Must stay immediately after the balance update: `changes()` is its
@@ -497,8 +679,9 @@ export async function applyGiftCardToCart(
  * batch that cancels the payment and rolls the collection counters back. The
  * ledger insert immediately follows the guarded relative increment and aborts
  * the batch when the payment cancel or credit guard missed (concurrent
- * removal, refund, disable or delete). A pending provider session is rejected
- * (the amount due would change under it); repeating the call is a no-op.
+ * removal, refund, cart completion, disable or delete). A pending provider
+ * session is rejected (the amount due would change under it); repeating the
+ * call is a no-op.
  */
 export async function removeGiftCardFromCart(
   db: CommerceDatabase,
@@ -607,6 +790,11 @@ export async function removeGiftCardFromCart(
             eq(payment.id, row.id),
             eq(payment.storeId, storeId),
             isNull(payment.canceledAt),
+            // Checkout completion after the pre-read aborts the removal: the
+            // cart must still be open and the collection not linked to an
+            // order.
+            cartIsOpenSql(storeId, cartId),
+            collectionHasNoOrderSql(storeId, collection.id),
             // A refund that lands after the pre-read must invalidate this
             // cancel; otherwise both sides would credit the refunded portion.
             sql`not exists (
@@ -779,7 +967,9 @@ export interface RefundGiftCardPaymentResult {
  * `balance_after` is read live inside the batch, so two concurrent
  * equal-amount refunds both land instead of one silently overwriting the
  * other. A refund never rewrites a canceled tender: removing a card from a
- * cart already restored its balance.
+ * cart already restored its balance. Refunds require a completed order: a
+ * cart-level tender on an open cart is rejected because crediting the card
+ * would create spendable value while the tender stays applied.
  *
  * Expired cards are deliberately credited: a refund must return money to its
  * source, and the merchant can extend the expiry before the customer spends
@@ -848,6 +1038,16 @@ export async function refundGiftCardPayment(
     );
   }
 
+  // Cart-level gift-card refunds would create spendable card value while
+  // the tender remains applied to the open cart. Only completed orders may
+  // be refunded.
+  const collection = await getCollectionRow(
+    db,
+    storeId,
+    paymentRow.paymentCollectionId
+  );
+  await assertRefundableOrderCollection(db, storeId, collection);
+
   const [captureRows, refundRows] = await Promise.all([
     db.select().from(capture).where(eq(capture.paymentId, paymentId)),
     db.select().from(refund).where(eq(refund.paymentId, paymentId)),
@@ -885,16 +1085,11 @@ export async function refundGiftCardPayment(
     throw new CommerceError("invalid_data", "Gift card currency mismatch");
   }
 
-  const collection = await getCollectionRow(
-    db,
-    storeId,
-    paymentRow.paymentCollectionId
-  );
   const orderId = await resolveOrderId(db, storeId, collection);
   const refundId = newId(ID_PREFIX.refund);
-  // Intent-time total: concurrent refunds may each report their own pre-read
-  // plus amount. The collection row is authoritative for the final running
-  // total; this field correlates this single refund event.
+  // Pre-read total handed to extraStatements bookkeeping. The outbox event
+  // below reads the collection's live refunded_amount in the same batch, so
+  // concurrent refunds report the committed running total.
   const nextRefunded = refunded + amount;
   const now = new Date();
 
@@ -930,7 +1125,10 @@ export async function refundGiftCardPayment(
           isNull(giftCard.deletedAt),
           // A concurrent removal cancels the payment first; this guard then
           // matches zero rows and the ledger sentinel aborts the refund.
-          sql`(select ${payment.canceledAt} from ${payment} where ${payment.id} = ${paymentId} and ${payment.storeId} = ${storeId}) is null`
+          sql`(select ${payment.canceledAt} from ${payment} where ${payment.id} = ${paymentId} and ${payment.storeId} = ${storeId}) is null`,
+          // Defense in depth: the collection must still belong to a
+          // completed order when the batch commits.
+          collectionIsCompletedOrderSql(storeId, collection.id)
         )
       ),
     // Must stay immediately after the credit: `changes()` is its result and
@@ -962,20 +1160,39 @@ export async function refundGiftCardPayment(
       ),
   ];
 
+  // Live outbox payload: total_refunded reads the collection after the
+  // counter update in the same batch, so concurrent refunds each report the
+  // committed total rather than their stale pre-read.
   statements.push(
-    buildOutboxEventStatement(db, {
-      storeId,
-      eventType: "payment.refunded",
-      aggregateType: "payment",
-      aggregateId: paymentId,
-      payload: {
-        payment_id: paymentId,
-        payment_collection_id: collection.id,
-        order_id: orderId,
-        amount,
-        total_refunded: nextRefunded,
-      },
-    })
+    db.insert(outboxEvent).select(sql`
+      SELECT
+        ${newId(ID_PREFIX.outboxEvent)},
+        ${storeId},
+        ${"payment.refunded"},
+        ${"payment"},
+        ${paymentId},
+        json_object(
+          'payment_id', ${paymentId},
+          'payment_collection_id', ${collection.id},
+          'order_id', ${orderId},
+          'amount', ${amount},
+          'total_refunded', (
+            SELECT ${paymentCollection.refundedAmount}
+            FROM ${paymentCollection}
+            WHERE ${paymentCollection.id} = ${collection.id}
+          )
+        ),
+        'pending',
+        0,
+        ${now.getTime()},
+        NULL,
+        NULL,
+        NULL,
+        ${now.getTime()},
+        ${now.getTime()}
+      FROM ${payment}
+      WHERE ${payment.id} = ${paymentId}
+    `)
   );
 
   if (orderId) {

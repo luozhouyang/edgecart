@@ -389,6 +389,10 @@ describe("recordManualPaymentForStore", () => {
       amount: 1_000,
     });
 
+    // A plain partial refund leaves the order partially refunded.
+    let after = await getOrderById(db, storeId, orderId);
+    expect(after.paymentStatus).toBe("partially_refunded");
+
     // Gross captures are 5 000 with 1 000 refunded, so 1 000 is refundable
     // and may be collected offline again.
     const recollected = await recordManualPaymentForStore(
@@ -411,6 +415,11 @@ describe("recordManualPaymentForStore", () => {
     // valid (authorized/captured never exceed the collection amount).
     expect(collection.amount).toBe(6_000);
     expect(collection.status).toBe("completed");
+
+    // Net captured now covers the order total again, so the refund must no
+    // longer dominate the order payment status.
+    after = await getOrderById(db, storeId, orderId);
+    expect(after.paymentStatus).toBe("captured");
   });
 
   test("rejects a manual payment above the refundable balance", async () => {
@@ -504,9 +513,37 @@ describe("recordManualPaymentForStore", () => {
   test("emits a live fully_captured flag for concurrent partial payments", async () => {
     const { db, storeId, orderId } = await seedManualOrder();
 
+    // Hold both requests after their read-side guards so both pre-reads see
+    // zero captured. Without the live subquery both events would claim
+    // fully_captured: false (each pre-read only knows its own partial amount).
+    let release!: () => void;
+    const bothArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let arrived = 0;
+    const beforeWrite = async () => {
+      arrived += 1;
+      if (arrived === 2) {
+        release();
+      }
+      await bothArrived;
+    };
+
     await Promise.all([
-      recordManualPaymentForStore(db, storeId, orderId, { amount: 2_000 }),
-      recordManualPaymentForStore(db, storeId, orderId, { amount: 3_000 }),
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 2_000 },
+        { beforeWrite }
+      ),
+      recordManualPaymentForStore(
+        db,
+        storeId,
+        orderId,
+        { amount: 3_000 },
+        { beforeWrite }
+      ),
     ]);
 
     const events = await db
@@ -696,6 +733,52 @@ describe("recordManualPaymentForStore", () => {
       .from(paymentSession)
       .where(eq(paymentSession.paymentCollectionId, grown!.id));
     expect(sessions).toHaveLength(0);
+  });
+
+  test("grows the collection gross of refunds after an edit", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const first = await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 5_000,
+    });
+    await refundPaymentForStore(db, storeId, first.payment.id, {
+      amount: 1_000,
+    });
+
+    await db.insert(orderLineItem).values({
+      id: "item_line_refund_growth",
+      storeId,
+      orderId,
+      title: "Added after refund",
+      quantity: 1,
+      unitPrice: 2_000,
+      requiresShipping: false,
+    } as never);
+    await db.insert(orderItem).values({
+      id: "oi_refund_growth",
+      storeId,
+      orderId,
+      itemId: "item_line_refund_growth",
+      unitPrice: 2_000,
+      quantity: 1,
+    } as never);
+
+    const grown = await growPaymentCollectionToOrderTotalForStore(
+      db,
+      storeId,
+      orderId
+    );
+    // New total 7 000 + 1 000 refunded = 8 000 gross; net outstanding is
+    // 7 000 - (5 000 - 1 000) = 3 000.
+    expect(grown?.amount).toBe(8_000);
+    expect(grown?.capturedAmount).toBe(5_000);
+    expect(grown?.refundedAmount).toBe(1_000);
+    expect(grown?.status).toBe("partially_captured");
+
+    const [after] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(after.paymentStatus).toBe("partially_refunded");
   });
 });
 

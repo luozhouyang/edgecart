@@ -2053,11 +2053,18 @@ const ACTIVE_PAYMENT_SESSION_STATUSES = [
 ] as const;
 
 /**
- * A session is sized for the outstanding amount when it is created. Growing
- * the collection leaves that intent pointing at the pre-edit amount, and the
- * active-session unique index would then block the buyer from creating a
- * correctly sized replacement. Cancel the stale rows in the confirm batch so
- * the new order version and the invalidation commit together.
+ * A session is sized for the outstanding amount when it is created. Resizing
+ * the collection (growth or shrink) leaves that intent pointing at the
+ * pre-edit amount, and the active-session unique index would then block the
+ * buyer from creating a correctly sized replacement. Cancel the stale rows in
+ * the confirm batch so the new order version and the invalidation commit
+ * together.
+ *
+ * Provider-side voiding is intentionally not attempted here: order-edit
+ * sessions are not enabled for external providers yet, and a provider call
+ * cannot join this atomic batch. If external edit sessions are enabled, the
+ * HTTP layer must void the old intent through the provider (tracked
+ * limitation).
  */
 function cancelStalePaymentSessionStatements(
   db: CommerceDatabase,
@@ -2125,10 +2132,16 @@ function collectionGrowthStatements(
     collection.authorizedAmount,
     collection.capturedAmount
   );
-  const nextAmount = Math.max(total, floor);
+  // The amount is gross of refunds, matching the manual-payment growth path:
+  // a refunded amount that is still uncollected must be part of the target,
+  // otherwise the difference session is sized short.
+  const nextAmount = Math.max(
+    total + collection.refundedAmount,
+    floor
+  );
   const shouldLinkOrder = collection.orderId !== current.id;
-  const shouldGrow = nextAmount > collection.amount;
-  if (!shouldLinkOrder && !shouldGrow) {
+  const shouldResize = nextAmount !== collection.amount;
+  if (!shouldLinkOrder && !shouldResize) {
     return [];
   }
 
@@ -2140,7 +2153,9 @@ function collectionGrowthStatements(
   if (shouldLinkOrder) {
     patch.orderId = current.id;
   }
-  if (shouldGrow) {
+  if (shouldResize) {
+    // The floor above keeps the amount at or above authorized/captured, so a
+    // shrink only removes headroom the order no longer owes.
     patch.amount = nextAmount;
     patch.status = sql`CASE
       WHEN ${paymentCollection.capturedAmount} >= ${nextAmount} THEN 'completed'
@@ -2163,7 +2178,7 @@ function collectionGrowthStatements(
       ),
   ];
 
-  if (shouldGrow) {
+  if (shouldResize) {
     statements.push(
       ...cancelStalePaymentSessionStatements(
         db,

@@ -19,6 +19,7 @@ import type {
 } from "@edgecart/commerce-core";
 import type {
   CaptureDTO,
+  OrderPaymentStatus,
   PaymentCollectionDTO,
   PaymentDTO,
 } from "@edgecart/contract";
@@ -26,7 +27,6 @@ import { getOrderById } from "@edgecart/commerce-orders";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import { orderPaymentStatusSql } from "./_shared";
 import {
   createPaymentCollectionForStore,
   getPaymentCollectionForStore,
@@ -68,6 +68,33 @@ function toManualPaymentResult(
     payment: toPaymentDTO(paymentRow, [captureRow]),
     capture: toCaptureDTO(captureRow),
   };
+}
+
+/**
+ * Order payment status after a manual collection, measured net of refunds and
+ * against the order total. The shared derivation prioritizes refund history,
+ * which leaves an order `partially_refunded` after the refunded amount is
+ * collected again: re-collection grows gross captures beyond the order total,
+ * so net captured is the only basis that can report `captured`.
+ */
+function manualOrderPaymentStatusSql(
+  collectionId: string,
+  orderTotal: number
+): SQL<OrderPaymentStatus> {
+  return sql<OrderPaymentStatus>`(
+    SELECT CASE
+      WHEN captured_amount - refunded_amount >= ${orderTotal} THEN 'captured'
+      WHEN refunded_amount > 0 AND refunded_amount >= captured_amount THEN 'refunded'
+      WHEN refunded_amount > 0 THEN 'partially_refunded'
+      WHEN captured_amount >= amount THEN 'captured'
+      WHEN captured_amount > 0 THEN 'partially_captured'
+      WHEN authorized_amount >= amount THEN 'authorized'
+      WHEN authorized_amount > 0 THEN 'partially_authorized'
+      ELSE 'not_paid'
+    END
+    FROM ${paymentCollection}
+    WHERE ${paymentCollection.id} = ${collectionId}
+  )`;
 }
 
 /**
@@ -430,7 +457,10 @@ export async function recordManualPaymentForStore(
           THEN 'completed'
           ELSE ${order.status}
         END`,
-        paymentStatus: orderPaymentStatusSql(collectionRow.id),
+        paymentStatus: manualOrderPaymentStatusSql(
+          collectionRow.id,
+          orderDto.total
+        ),
       })
       .where(
         and(
@@ -572,7 +602,13 @@ export async function growPaymentCollectionToOrderTotalForStore(
     collectionRow.authorizedAmount,
     collectionRow.capturedAmount
   );
-  const nextAmount = Math.max(orderDto.total, floor);
+  // The collection amount is gross of past refunds: re-collecting a refunded
+  // amount adds to captured without reducing refunded, so the target must
+  // cover the refunds as well as the new total.
+  const nextAmount = Math.max(
+    orderDto.total + collectionRow.refundedAmount,
+    floor
+  );
   const shouldLinkOrder = collectionRow.orderId !== orderId;
   const shouldGrow = nextAmount > collectionRow.amount;
 
@@ -615,7 +651,10 @@ export async function growPaymentCollectionToOrderTotalForStore(
     db
       .update(order)
       .set({
-        paymentStatus: orderPaymentStatusSql(collectionRow.id),
+        paymentStatus: manualOrderPaymentStatusSql(
+          collectionRow.id,
+          orderDto.total
+        ),
       })
       .where(and(eq(order.id, orderId), eq(order.storeId, storeId))),
   ]);

@@ -37,6 +37,8 @@ import {
   productVariantInventoryItem,
   productVariantPriceSet,
   promotion,
+  recordManualPaymentForStore,
+  refundPaymentForStore,
   reservationItem,
   stockLocation,
   store,
@@ -818,6 +820,259 @@ describe("order edit confirmation", () => {
     );
     expect(active).toHaveLength(1);
     expect(active[0]?.amount).toBe(8_000);
+  });
+
+  test("grows gross of a refund and sizes the replacement session to the net outstanding", async () => {
+    const order = await seedOrder();
+    const paid = await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 4_000,
+    });
+    await refundPaymentForStore(db, storeId, paid.payment.id, {
+      amount: 1_000,
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    // 8 000 new total + 1 000 refunded, not the old 8 000 gross target.
+    expect(collection.amount).toBe(9_000);
+    expect(collection.capturedAmount).toBe(4_000);
+    expect(collection.refundedAmount).toBe(1_000);
+
+    const refreshed = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { providerId: "manual" }
+    );
+    const active = refreshed.sessions.filter((session) =>
+      ["pending", "requires_more", "pending_authorization"].includes(
+        session.status
+      )
+    );
+    // Net outstanding: 8 000 - (4 000 - 1 000) = 5 000.
+    expect(active).toHaveLength(1);
+    expect(active[0]?.amount).toBe(5_000);
+  });
+
+  test("sizes growth to the net outstanding after a refund is re-collected", async () => {
+    const order = await seedOrder();
+    const paid = await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 4_000,
+    });
+    await refundPaymentForStore(db, storeId, paid.payment.id, {
+      amount: 1_000,
+    });
+    await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 1_000,
+    });
+
+    const recollected = await getOrderById(db, storeId, order.id);
+    expect(recollected.paymentStatus).toBe("captured");
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(9_000);
+    expect(collection.capturedAmount).toBe(5_000);
+    expect(collection.refundedAmount).toBe(1_000);
+
+    const refreshed = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { providerId: "manual" }
+    );
+    const active = refreshed.sessions.filter((session) =>
+      ["pending", "requires_more", "pending_authorization"].includes(
+        session.status
+      )
+    );
+    // Net outstanding: 8 000 - (5 000 - 1 000) = 4 000.
+    expect(active).toHaveLength(1);
+    expect(active[0]?.amount).toBe(4_000);
+  });
+
+  test("sizes growth to the full net outstanding after a full refund", async () => {
+    const order = await seedOrder();
+    const paid = await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 4_000,
+    });
+    await refundPaymentForStore(db, storeId, paid.payment.id, {
+      amount: 4_000,
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(12_000);
+    expect(collection.capturedAmount).toBe(4_000);
+    expect(collection.refundedAmount).toBe(4_000);
+
+    const refreshed = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { providerId: "manual" }
+    );
+    const active = refreshed.sessions.filter((session) =>
+      ["pending", "requires_more", "pending_authorization"].includes(
+        session.status
+      )
+    );
+    // Net outstanding: 8 000 - (4 000 - 4 000) = 8 000.
+    expect(active).toHaveLength(1);
+    expect(active[0]?.amount).toBe(8_000);
+  });
+
+  test("keeps sessions already sized for the new remaining and other collections", async () => {
+    const order = await seedOrder();
+    const otherOrder = await seedOrder();
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    const [otherCollection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, otherOrder.id));
+
+    await db.insert(paymentSession).values([
+      {
+        id: "payses_stale_growth",
+        storeId,
+        paymentCollectionId: collection.id,
+        currencyCode: "usd",
+        amount: 4_000,
+        providerId: "manual",
+        status: "pending",
+      },
+      {
+        // Already sized for the new remaining amount (8 000) after growth.
+        id: "payses_already_sized",
+        storeId,
+        paymentCollectionId: collection.id,
+        currencyCode: "usd",
+        amount: 8_000,
+        providerId: "stripe",
+        status: "pending_authorization",
+        data: { client_secret: "cs_test_sized" },
+      },
+      {
+        id: "payses_other_collection",
+        storeId,
+        paymentCollectionId: otherCollection.id,
+        currencyCode: "usd",
+        amount: 4_000,
+        providerId: "manual",
+        status: "pending",
+      },
+    ]);
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 2,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const sessions = await db.select().from(paymentSession);
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    expect(byId.get("payses_stale_growth")?.status).toBe("canceled");
+    expect(byId.get("payses_already_sized")?.status).toBe(
+      "pending_authorization"
+    );
+    expect(byId.get("payses_other_collection")?.status).toBe("pending");
+  });
+
+  test("cancels an oversized session when the edit shrinks the order", async () => {
+    const order = await seedOrder({ quantity: 2 });
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.amount).toBe(8_000);
+    await db.insert(paymentSession).values({
+      id: "payses_shrink",
+      storeId,
+      paymentCollectionId: collection.id,
+      currencyCode: "usd",
+      amount: 8_000,
+      providerId: "manual",
+      status: "pending",
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0].id,
+      quantity: 1,
+    });
+    await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    const [shrunk] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(shrunk.amount).toBe(4_000);
+
+    const [session] = await db
+      .select()
+      .from(paymentSession)
+      .where(eq(paymentSession.id, "payses_shrink"));
+    expect(session.status).toBe("canceled");
+
+    const refreshed = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collection.id,
+      { providerId: "manual" }
+    );
+    const active = refreshed.sessions.filter((candidate) =>
+      ["pending", "requires_more", "pending_authorization"].includes(
+        candidate.status
+      )
+    );
+    expect(active).toHaveLength(1);
+    expect(active[0]?.amount).toBe(4_000);
   });
 
   test("snapshots changed addresses and email into the new order", async () => {

@@ -352,10 +352,13 @@ function giftCardConstraintError<T>(error: T): CommerceError | null {
  * Applies one signed movement to a card and records the ledger row in the
  * same D1 batch.
  *
- * The UPDATE is guarded on the observed balance, status and expiry, so a
- * concurrent redemption cannot double-spend. The `gift_card_tx_consistency`
- * trigger then aborts the whole batch if `balance_after` does not equal the
- * stored balance, which also covers a guarded UPDATE that matched no row.
+ * The UPDATE is guarded on the observed balance, status and expiry, and the
+ * ledger row is inserted with `INSERT ... SELECT ... WHERE changes() = 1`.
+ * Without that second guard a lost CAS race would still insert a ledger row
+ * whose `balance_after` coincidentally equals the winner's post-state (the
+ * 0043 trigger would pass), silently reporting success without moving money.
+ * The batch results are checked after commit too, so a zero-row update throws
+ * `conflict` instead of being reported as success.
  */
 export async function applyGiftCardLedger(
   db: CommerceDatabase,
@@ -390,9 +393,10 @@ export async function applyGiftCardLedger(
 
   const id = newId(ID_PREFIX.giftCardTransaction);
   const now = new Date();
+  const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
 
   try {
-    await db.batch([
+    const [updateResult, insertResult] = await db.batch([
       db
         .update(giftCard)
         .set({
@@ -406,22 +410,54 @@ export async function applyGiftCardLedger(
             eq(giftCard.status, "active"),
             isNull(giftCard.deletedAt),
             sql`${giftCard.balance} = ${card.balance}`,
+            sql`${giftCard.balance} + ${input.amount} >= 0`,
             sql`(${giftCard.expiresAt} is null or ${giftCard.expiresAt} > ${now.getTime()})`
           )
         ),
-      db.insert(giftCardTransaction).values({
-        id,
-        storeId: input.storeId,
-        giftCardId: input.giftCardId,
-        orderId: input.orderId ?? null,
-        paymentId: input.paymentId ?? null,
-        type: input.type,
-        amount: input.amount,
-        balanceAfter: nextBalance,
-        idempotencyKey,
-        metadata: input.metadata ?? null,
-      }),
+      // Only write the ledger row when the guarded UPDATE actually matched.
+      // A plain insert would pass the 0043 consistency trigger whenever the
+      // loser's computed balance_after equals the winner's post-state.
+      // The SELECT must list columns in table order (drizzle omits no columns).
+      db.insert(giftCardTransaction).select(sql`
+        SELECT
+          ${id}, ${input.storeId}, ${input.giftCardId},
+          ${input.orderId ?? null}, ${input.paymentId ?? null},
+          ${input.type}, ${input.amount}, ${nextBalance},
+          ${idempotencyKey}, ${metadataJson},
+          (unixepoch() * 1000)
+        WHERE changes() = 1
+      `),
     ]);
+
+    if ((insertResult.meta.changes ?? 0) !== 1) {
+      // The guard matched no row (concurrent movement, disable or expiry).
+      if (idempotencyKey) {
+        const existing = await findTransactionByIdempotencyKey(
+          db,
+          input.storeId,
+          idempotencyKey
+        );
+        if (existing) {
+          assertReplayMatches(existing, input);
+          return replayResult(existing);
+        }
+      }
+      throw new CommerceError(
+        "conflict",
+        "Gift card balance changed concurrently; retry the operation",
+        "gift_card_conflict"
+      );
+    }
+
+    if ((updateResult.meta.changes ?? 0) !== 1) {
+      // Unreachable when changes() follows the UPDATE, but never report a
+      // balance movement that did not go through the ledger as success.
+      throw new CommerceError(
+        "unexpected_state",
+        "Gift card ledger guard failed after committing a balance update",
+        "gift_card_guard_failed"
+      );
+    }
   } catch (error) {
     const constraint = giftCardConstraintError(error);
     if (constraint) {

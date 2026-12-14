@@ -171,6 +171,102 @@ test("replays an idempotency key instead of moving funds twice", async () => {
   ).rejects.toMatchObject({ type: "conflict" });
 });
 
+test("concurrent debits without a key move funds exactly once", async () => {
+  const attempts = await Promise.allSettled([
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: cardId,
+      type: "redeem",
+      amount: -4000,
+    }),
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: cardId,
+      type: "redeem",
+      amount: -4000,
+    }),
+  ]);
+
+  const successes = attempts.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : []
+  );
+  const failures = attempts.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : []
+  );
+
+  expect(successes).toHaveLength(1);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatchObject({ type: "conflict" });
+
+  const { balance } = await getGiftCardBalance(db, storeId, cardId);
+  expect(balance).toBe(1000);
+  expect(balance).toBeGreaterThanOrEqual(0);
+
+  const debits = (await db.select().from(giftCardTransaction)).filter(
+    (row) => row.type === "redeem"
+  );
+  expect(debits).toHaveLength(1);
+  expect(debits[0]?.balanceAfter).toBe(1000);
+});
+
+test("concurrent debits with different keys move funds exactly once", async () => {
+  const attempts = await Promise.allSettled([
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: cardId,
+      type: "redeem",
+      amount: -4000,
+      idempotencyKey: "concurrent-a",
+    }),
+    applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: cardId,
+      type: "redeem",
+      amount: -4000,
+      idempotencyKey: "concurrent-b",
+    }),
+  ]);
+
+  const successes = attempts.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : []
+  );
+  const failures = attempts.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : []
+  );
+
+  expect(successes).toHaveLength(1);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatchObject({ type: "conflict" });
+  expect((await getGiftCardBalance(db, storeId, cardId)).balance).toBe(1000);
+  expect(
+    (await db.select().from(giftCardTransaction)).filter(
+      (row) => row.type === "redeem"
+    )
+  ).toHaveLength(1);
+});
+
+test("concurrent debits with the same key replay one transaction", async () => {
+  const input = {
+    storeId,
+    giftCardId: cardId,
+    type: "redeem" as const,
+    amount: -1000,
+    idempotencyKey: "concurrent-same",
+  };
+  const results = await Promise.all([
+    applyGiftCardLedger(db, input),
+    applyGiftCardLedger(db, input),
+  ]);
+
+  expect(results[0]?.id).toBe(results[1]?.id);
+  expect((await getGiftCardBalance(db, storeId, cardId)).balance).toBe(4000);
+  expect(
+    (await db.select().from(giftCardTransaction)).filter(
+      (row) => row.idempotencyKey === "concurrent-same"
+    )
+  ).toHaveLength(1);
+});
+
 test("rejects expired cards", async () => {
   const expired = await createCard({
     balance: 1000,
@@ -189,6 +285,10 @@ test("rejects expired cards", async () => {
   await expect(
     findGiftCardByCode(db, storeId, expired.code)
   ).rejects.toMatchObject({ type: "invalid_data" });
+
+  expect((await getGiftCardBalance(db, storeId, expired.id)).balance).toBe(
+    1000
+  );
 });
 
 test("rejects disabled cards", async () => {
@@ -206,6 +306,10 @@ test("rejects disabled cards", async () => {
   await expect(
     findGiftCardByCode(db, storeId, disabled.code)
   ).rejects.toMatchObject({ type: "invalid_data" });
+
+  expect((await getGiftCardBalance(db, storeId, disabled.id)).balance).toBe(
+    1000
+  );
 });
 
 test("rejects a currency mismatch", async () => {

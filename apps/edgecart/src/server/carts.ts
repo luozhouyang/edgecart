@@ -13,7 +13,7 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, cancelActivePaymentSessions, claimGuestOrderForStore, completeCartForStore, createCartForStore, createPaymentCollectionForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, errorBody, getCartForStore, getOrderForBuyer, giftCard as giftCardTable, isGiftCardOrderMissingError, issueGiftCardsForOrder, listGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, revealGiftCardCodeForStore, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import { env } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
@@ -385,9 +385,30 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
             // The callback is retry-safe: checkout replays the committed order
             // and issuance skips units that already have a card.
             afterCompletion: async (completed) => {
-                await issueGiftCardsForOrder(c.get("db"), storeId, completed.id, {
-                    encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY || undefined,
-                });
+                try {
+                    await issueGiftCardsForOrder(
+                        c.get("db"),
+                        storeId,
+                        completed.id,
+                        {
+                            encryptionKey:
+                                (c.env ?? env).GIFT_CARD_ENCRYPTION_KEY ||
+                                undefined,
+                        }
+                    );
+                } catch (error) {
+                    if (isGiftCardOrderMissingError(error)) {
+                        // The order can be deleted after completion commits
+                        // but before issuance runs. Skip issuance rather than
+                        // fail a checkout that already succeeded.
+                        console.error(
+                            "[gift-cards] skipping issuance for deleted order after checkout",
+                            { storeId, orderId: completed.id }
+                        );
+                    } else {
+                        throw error;
+                    }
+                }
             },
             resolveProvider: (providerId: string) =>
                 resolvePaymentProvider(providerId, c.env),

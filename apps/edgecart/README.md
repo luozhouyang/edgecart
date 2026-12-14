@@ -679,6 +679,8 @@ Admin pages:
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
   upload, variants and variant prices.
 - `/admin/categories` — categories and collections.
+- `/admin/inventory` — stock locations, inventory items and per-location
+  stock levels.
 - `/admin/customers` — customers and customer groups.
 - `/admin/promotions` — promotions and campaigns.
 - `/admin/fulfillment` — fulfillment sets, service zones, shipping options,
@@ -695,6 +697,9 @@ Admin pages:
   (approve/reject), usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
   history and a cart simulator.
+- `/admin/settings/store` — store identity, storefront details and locales
+  (add/remove, switch the default).
+- `/admin/settings/storage` — uploaded objects and manual orphan cleanup.
 
 Admin API (store admin session and `x-store-id` required; registry administration
 requires `PLATFORM_ADMIN_EMAILS`):
@@ -1028,18 +1033,15 @@ are maintained as local operator notes.
 - The admin dashboard's revenue headline is computed for the store's default
   currency. Orders in other currencies are still counted in order totals but
   are excluded from that revenue number, so it is never a mixed-currency sum.
-- Store locales are configured on the store record (one is set at creation);
-  the first configured locale is the storefront default, and there is no admin
-  page yet for adding or removing locales, so the storefront switcher appears
-  only when additional `store_locale` rows exist.
-- The admin catalog, customer and promotion pages cover list/create/delete;
-  editing those records (other than products) is still API-only.
+- Customer groups are list/create/delete only in the admin; membership is
+  managed through `/api/customer-groups/:id/customers`.
 - The admin product editor creates prices and links existing inventory items;
-  creating inventory items/stock locations and editing stock levels still use
-  the commerce API (`/api/inventory-items`, `/api/stock-locations`).
+  create stock locations and inventory items first at `/admin/inventory`.
 - Product images uploaded to R2 use a random UUID key and are served with
-  immutable caching. Replacing a product image does not delete the old object;
-  storage cleanup for orphaned uploads is not implemented.
+  immutable caching. Replacing a product image does not delete the old object
+  immediately: the outbox cron and “Clean up now” at
+  `/admin/settings/storage` delete uploads that are still unreferenced after
+  24 hours, in bounded batches.
 - Draft orders and arbitrary admin order editing are not implemented. Orders
   are created by checkout; returns, claims and exchanges are managed as staged
   order changes from the order page.

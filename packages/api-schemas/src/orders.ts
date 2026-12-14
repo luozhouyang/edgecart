@@ -283,7 +283,7 @@ export const convertDraftOrderSchema = z.object({
   noNotification: z.boolean().optional(),
   idempotencyKey: optionalString(255),
   /** Cart snapshot the admin converted; a stale snapshot conflicts. */
-  expectedCartUpdatedAt: z.string().max(40).optional(),
+  expectedCartUpdatedAt: z.iso.datetime({ offset: true }).optional(),
 });
 
 export type CreateFulfillmentInput = z.output<

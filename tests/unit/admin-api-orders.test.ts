@@ -103,6 +103,7 @@ describe("admin orders draft and edit client", () => {
     await orders.drafts.convert("d_1", {
       payment: "manual",
       idempotencyKey: "conv_1",
+      expectedCartUpdatedAt: "2026-12-14T12:00:00.000Z",
     });
     const createdEdit = await orders.edits.create("ord_1");
     expect(createdEdit.change.id).toBe("oc_1");
@@ -163,7 +164,11 @@ describe("admin orders draft and edit client", () => {
       JSON.stringify({ variantId: "var_1", quantity: 2 })
     );
     expect(fake.calls[5].init?.body).toBe(
-      JSON.stringify({ payment: "manual", idempotencyKey: "conv_1" })
+      JSON.stringify({
+        payment: "manual",
+        idempotencyKey: "conv_1",
+        expectedCartUpdatedAt: "2026-12-14T12:00:00.000Z",
+      })
     );
     expect(fake.calls[6].init?.method).toBe("POST");
     expect(fake.calls[8].init?.body).toBe(

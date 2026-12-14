@@ -46,6 +46,7 @@ import {
   eq,
   exists,
   inArray,
+  isNotNull,
   isNull,
   notExists,
   or,
@@ -500,10 +501,13 @@ export interface ConvertDraftOrderOptions {
  *
  * The whole conversion (order snapshot, addresses, reservations, payment
  * collection, manual payment, cart completion and the outbox event) commits in
- * one D1 batch. Attempts are serialized by a short-lived cart metadata claim;
- * the cart itself stays open until that batch writes `completed_at`. The draft
- * was created by the admin, so no storefront email notification is sent by
- * default.
+ * one D1 batch. Attempts are serialized by a short-lived cart metadata claim
+ * that also closes the cart (the same `completed_at` gate every cart mutation
+ * path checks), so no edit can land after the claim. The claim is recoverable
+ * after a crash: a stale claim closes the cart with its own timestamp and can
+ * be reclaimed after the TTL, and a failed attempt restores `completed_at`.
+ * The draft was created by the admin, so no storefront email notification is
+ * sent by default.
  */
 export async function convertDraftOrderForStore(
   db: CommerceDatabase,
@@ -629,8 +633,12 @@ async function performDraftConversion(
   // Optimistic concurrency: the caller may have rendered an older cart. A
   // header mutation after that read conflicts instead of converting stale
   // customer/address/shipping totals.
-  const viewedUpdatedAt = options.expectedCartUpdatedAt
-    ? new Date(options.expectedCartUpdatedAt)
+  // Both the programmatic option and the HTTP body field are accepted; the
+  // route passes the body straight through.
+  const expectedCartUpdatedAt =
+    options.expectedCartUpdatedAt ?? input.expectedCartUpdatedAt;
+  const viewedUpdatedAt = expectedCartUpdatedAt
+    ? new Date(expectedCartUpdatedAt)
     : new Date(cart.updatedAt);
   if (
     Number.isNaN(viewedUpdatedAt.getTime()) ||
@@ -642,12 +650,11 @@ async function performDraftConversion(
     );
   }
 
-  // Claim the cart with a short-lived marker instead of closing it. The cart
-  // stays open (completed_at is only written by the conversion batch), so a
-  // crash between the claim and the batch cannot leave a hidden cart that
-  // rejects its own retry: the claim expires after the TTL and the next
-  // attempt reclaims it. The updated_at predicate makes the claim atomic and
-  // a live claim from another request conflicts.
+  // Claim and close the cart in one guarded update. Closing it restores the
+  // wave-2 guarantee that line-item/shipping/promotion edits cannot land
+  // after the claim. The claim marker and its timestamp make that closed
+  // state recoverable: after the TTL, a retry can atomically clear the stale
+  // `completed_at` and take over. A live claim conflicts.
   const claim = await claimDraftCartForConversion(db, storeId, cart);
 
   try {
@@ -661,6 +668,7 @@ async function performDraftConversion(
     throw error;
   }
 
+  let batchCommitted = false;
   try {
     const lineIdByItem = new Map<string, string>();
     for (const item of cart.items) {
@@ -858,10 +866,15 @@ async function performDraftConversion(
       );
     }
 
-    // Close the cart in the same atomic batch as the order snapshot. The
-    // claim, not completed_at, serializes attempts before this point; the
-    // updated_at predicate rejects a cart whose header changed after the
-    // post-claim read, and the claim marker is removed in the same write.
+    // Finalize the claim in the same atomic batch as the order snapshot.
+    // The claim already closed the cart; this statement only stamps the
+    // completion time and removes the marker. It must still match the claim
+    // token, the exact `completed_at` the claim wrote and the cart snapshot
+    // read after the claim, so a cart that changed behind the service is not
+    // reported as cleanly converted. A 0-row update is not observable inside
+    // a D1 batch; the post-batch assertion below catches it (the batch is
+    // still atomic, but a D1 batch does not abort on a 0-row statement).
+    const completionStatementIndex = statements.length;
     statements.push(
       db
         .update(cartTable)
@@ -878,8 +891,9 @@ async function performDraftConversion(
           and(
             eq(cartTable.storeId, storeId),
             eq(cartTable.id, cart.id),
-            isNull(cartTable.completedAt),
-            eq(cartTable.updatedAt, new Date(cart.updatedAt))
+            eq(cartTable.completedAt, new Date(claim.at)),
+            eq(cartTable.updatedAt, new Date(cart.updatedAt)),
+            sql`${draftConversionClaimTokenSql} = ${claim.token}`
           )
         )
     );
@@ -920,8 +934,23 @@ async function performDraftConversion(
     try {
       const [firstStatement, ...restStatements] = statements;
       if (firstStatement) {
-        await db.batch([firstStatement, ...restStatements]);
+        const results = (await db.batch([
+          firstStatement,
+          ...restStatements,
+        ])) as Array<{ meta?: { changes?: number } }>;
+        batchCommitted = true;
+
+        // The rest of the batch committed, so a missed completion guard must
+        // surface instead of returning an order whose cart is still claimed.
+        if ((results[completionStatementIndex]?.meta?.changes ?? 0) === 0) {
+          throw new CommerceError(
+            "unexpected_state",
+            "Draft cart completion guard missed; the cart was not closed"
+          );
+        }
       }
+
+      await assertDraftConversionCompleted(db, storeId, cart.id);
     } catch (error) {
       // A concurrent conversion commits the same version-1 snapshot. The batch
       // is atomic, so this request wrote nothing; return the winning order.
@@ -935,11 +964,50 @@ async function performDraftConversion(
     }
 
   } catch (error) {
-    await releaseDraftCartClaim(db, storeId, cart.id, claim.token);
+    // A batch that returned committed the order; keep the cart closed and the
+    // claim in place so no edit can corrupt the materialized snapshot. A
+    // failed (rolled back) batch is safe to release.
+    if (!batchCommitted) {
+      await releaseDraftCartClaim(db, storeId, cart.id, claim.token);
+    }
     throw error;
   }
 
   return await getOrderById(db, storeId, draftId);
+}
+
+/**
+ * The conversion batch is atomic, but D1 does not abort a batch when a guarded
+ * UPDATE matches no rows. Re-read the cart after the batch and refuse to
+ * report success if the completion statement did not land. The materialized
+ * order has already committed at this point (residual D1 limitation), so the
+ * closed claim is intentionally left in place: the cart cannot accept edits on
+ * top of that order and the inconsistency is visible to an operator instead of
+ * being hidden by a success response.
+ */
+async function assertDraftConversionCompleted(
+  db: CommerceDatabase,
+  storeId: string,
+  cartId: string
+): Promise<void> {
+  const [row] = await db
+    .select({
+      completedAt: cartTable.completedAt,
+      metadata: cartTable.metadata,
+    })
+    .from(cartTable)
+    .where(and(eq(cartTable.storeId, storeId), eq(cartTable.id, cartId)))
+    .limit(1);
+
+  if (
+    !row?.completedAt ||
+    readDraftConversionClaim(row.metadata) !== null
+  ) {
+    throw new CommerceError(
+      "unexpected_state",
+      "Draft conversion committed but the cart completion guard missed; the draft needs repair"
+    );
+  }
 }
 
 /** Structural requirements every draft conversion must satisfy. */
@@ -1000,22 +1068,39 @@ function readDraftConversionClaim(
   return { at, token };
 }
 
-/** The cart metadata claim timestamp, read inside SQL for the guarded claim. */
+/** Cart metadata claim fields, read inside SQL for the guarded updates. */
 const draftConversionClaimAtSql = sql`case
   when json_valid(${cartTable.metadata})
     then json_extract(${cartTable.metadata}, '$.conversionClaim.at')
   else null
 end`;
 
+const draftConversionClaimTokenSql = sql`case
+  when json_valid(${cartTable.metadata})
+    then json_extract(${cartTable.metadata}, '$.conversionClaim.token')
+  else null
+end`;
+
 /**
- * Claims a draft cart for conversion without completing it.
+ * Claims a draft cart for conversion by closing it.
  *
- * The marker lives in cart metadata (`conversionClaim`) so `completed_at`
- * stays untouched until the conversion batch: a crash before the batch leaves
- * an open cart whose claim expires after the TTL. A live claim rejects the
- * attempt; a stale or malformed one is taken over. The guarded UPDATE
- * re-checks the cart snapshot the caller read, so two converters racing on the
- * same read cannot both win.
+ * The same guarded UPDATE writes `completed_at` and the metadata marker
+ * (`conversionClaim: { at, token }`). Closing the cart is what stops
+ * line-item, shipping and promotion edits from landing between the claim and
+ * the batch; the marker makes that closed state recoverable:
+ *
+ * - A live claim (younger than the TTL) conflicts.
+ * - A stale claim may be reclaimed. The UPDATE replaces the stale
+ *   `completed_at` with the new claim timestamp in one atomic write, but only
+ *   when the marker is well formed and its timestamp still matches the closed
+ *   cart, so an arbitrary completed cart cannot be reopened.
+ * - A malformed claim on an open cart is treated as absent; a completed cart
+ *   without a marker is the pre-fix wedge and is intentionally not
+ *   auto-reclaimed (the branch was unreleased, so no production cart needs a
+ *   backfill; a one-off `UPDATE cart SET completed_at = NULL` repairs one).
+ *
+ * The `updated_at` predicate re-checks the snapshot the caller read, so two
+ * converters racing on the same read cannot both win.
  */
 async function claimDraftCartForConversion(
   db: CommerceDatabase,
@@ -1024,13 +1109,23 @@ async function claimDraftCartForConversion(
 ): Promise<DraftConversionClaim> {
   const claimAt = new Date();
   const existing = readDraftConversionClaim(cart.metadata);
-  if (
-    existing &&
-    claimAt.getTime() - existing.at < DRAFT_CONVERSION_CLAIM_TTL_MS
-  ) {
+  const existingIsLive =
+    existing !== null &&
+    claimAt.getTime() - existing.at < DRAFT_CONVERSION_CLAIM_TTL_MS;
+
+  if (existingIsLive) {
     throw new CommerceError(
       "conflict",
       "A conversion for this draft is already in progress"
+    );
+  }
+
+  // A closed cart with no well-formed claim is the wave-2 wedge (or a cart
+  // completed outside this service). Do not reopen it automatically.
+  if (cart.completedAt && !existing) {
+    throw new CommerceError(
+      "conflict",
+      "Draft cart is already completed without a recoverable conversion claim; repair the cart before retrying"
     );
   }
 
@@ -1044,6 +1139,7 @@ async function claimDraftCartForConversion(
   const [claimed] = await db
     .update(cartTable)
     .set({
+      completedAt: claimAt,
       // json_set keeps metadata keys written by other cart operations instead
       // of replacing the whole object from a possibly stale read.
       metadata: sql`json_set(
@@ -1056,14 +1152,30 @@ async function claimDraftCartForConversion(
       and(
         eq(cartTable.storeId, storeId),
         eq(cartTable.id, cart.id),
-        isNull(cartTable.completedAt),
         eq(cartTable.updatedAt, new Date(cart.updatedAt)),
-        // Only an absent, stale or malformed claim can be taken over.
-        sql`(
-          ${draftConversionClaimAtSql} is null
-          or typeof(${draftConversionClaimAtSql}) not in ('integer', 'real')
-          or ${draftConversionClaimAtSql} <= ${staleBefore}
-        )`
+        or(
+          // Open cart: absent, stale or malformed claims are claimable.
+          and(
+            isNull(cartTable.completedAt),
+            sql`(
+              ${draftConversionClaimAtSql} is null
+              or typeof(${draftConversionClaimAtSql}) not in ('integer', 'real')
+              or ${draftConversionClaimAtSql} <= ${staleBefore}
+            )`
+          ),
+          // Crashed claim: a well-formed stale marker may reopen its own
+          // completed cart in the same statement.
+          and(
+            isNotNull(cartTable.completedAt),
+            sql`(
+              typeof(${draftConversionClaimAtSql}) in ('integer', 'real')
+              and ${draftConversionClaimAtSql} <= ${staleBefore}
+              and typeof(${draftConversionClaimTokenSql}) = 'text'
+              and length(${draftConversionClaimTokenSql}) > 0
+              and ${cartTable.completedAt} = ${draftConversionClaimAtSql}
+            )`
+          )
+        )
       )
     )
     .returning({ id: cartTable.id });
@@ -1080,8 +1192,11 @@ async function claimDraftCartForConversion(
 
 /**
  * Best-effort release of the conversion claim when validation or the snapshot
- * batch fails. The owner token scopes the release to this attempt, so a claim
- * taken over after a crash is never cleared by the process that lost it.
+ * batch fails. It restores the open-cart state (`completed_at = NULL` and no
+ * marker) and is scoped by the owner token, so a claim taken over after a
+ * crash is never cleared by the process that lost it. A claim that was
+ * successfully finalized by the batch has already removed the token and is
+ * not affected.
  */
 async function releaseDraftCartClaim(
   db: CommerceDatabase,
@@ -1093,16 +1208,14 @@ async function releaseDraftCartClaim(
     await db
       .update(cartTable)
       .set({
+        completedAt: null,
         metadata: sql`json_remove(${cartTable.metadata}, '$.conversionClaim')`,
       })
       .where(
         and(
           eq(cartTable.storeId, storeId),
           eq(cartTable.id, cartId),
-          sql`json_extract(
-            case when json_valid(${cartTable.metadata}) then ${cartTable.metadata} else null end,
-            '$.conversionClaim.token'
-          ) = ${token}`
+          sql`${draftConversionClaimTokenSql} = ${token}`
         )
       );
   } catch {

@@ -251,13 +251,11 @@ router.post(
     requireStore("header", "admin"),
     async (c) => {
         const body = await readJsonWithSchema(c, convertDraftOrderSchema);
-        const { expectedCartUpdatedAt, ...input } = body;
         const order = await convertDraftOrderForStore(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            input,
-            { expectedCartUpdatedAt }
+            body
         );
         return c.json(entityResponse("order", order));
     }

@@ -148,6 +148,11 @@ export interface DraftOrderConvertRequest {
   noNotification?: boolean;
   /** Makes conversion replays return the first response. */
   idempotencyKey?: string;
+  /**
+   * Cart snapshot the admin converted. A cart changed after that moment
+   * conflicts instead of converting a stale rendered draft.
+   */
+  expectedCartUpdatedAt?: string;
 }
 
 /**

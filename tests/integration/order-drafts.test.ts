@@ -1142,20 +1142,19 @@ describe("draft order conversion", () => {
     ).toHaveLength(1);
   });
 
-  test("reclaims a stale conversion claim left by a crash", async () => {
+  test("reclaims a stale claim and clears its completed_at", async () => {
     const draft = await seedConvertibleDraft();
+    const crashedAt = Date.now() - 10 * 60 * 1000;
 
-    // Simulate a Worker that died after claiming the cart but before the
-    // conversion batch: the marker is old and completed_at was never written.
+    // Simulate a Worker that died after the claim (which closes the cart)
+    // but before the conversion batch.
     await db
       .update(cartTable)
       .set({
+        completedAt: new Date(crashedAt),
         metadata: {
           ...draft.cart.metadata,
-          conversionClaim: {
-            at: Date.now() - 10 * 60 * 1000,
-            token: "cartclaim_crashed",
-          },
+          conversionClaim: { at: crashedAt, token: "cartclaim_crashed" },
         },
       })
       .where(eq(cartTable.id, draft.cart.id));
@@ -1164,7 +1163,7 @@ describe("draft order conversion", () => {
       .select({ completedAt: cartTable.completedAt })
       .from(cartTable)
       .where(eq(cartTable.id, draft.cart.id));
-    expect(before.completedAt).toBeNull();
+    expect(before.completedAt?.getTime()).toBe(crashedAt);
 
     const converted = await convertDraftOrderForStore(
       db,
@@ -1185,18 +1184,33 @@ describe("draft order conversion", () => {
       .from(cartTable)
       .where(eq(cartTable.id, draft.cart.id));
     expect(after.completedAt).not.toBeNull();
+    expect(after.completedAt!.getTime()).toBeGreaterThan(crashedAt);
     expect(after.metadata?.conversionClaim).toBeUndefined();
   });
 
-  test("conflicts with a live conversion claim", async () => {
+  test("blocks draft edits while a live conversion claim closes the cart", async () => {
     const draft = await seedConvertibleDraft();
     const claim = { at: Date.now(), token: "cartclaim_live" };
     await db
       .update(cartTable)
       .set({
+        completedAt: new Date(claim.at),
         metadata: { ...draft.cart.metadata, conversionClaim: claim },
       })
       .where(eq(cartTable.id, draft.cart.id));
+
+    // The claim is visible to every cart mutation path through completed_at.
+    await expect(
+      updateDraftOrderForStore(db, storeId, draft.order.id, {
+        email: "late@example.com",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+    await expect(
+      addLineItemToCart(db, storeId, draft.cart.id, {
+        variantId,
+        quantity: 1,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
 
     await expect(
       convertDraftOrderForStore(db, storeId, draft.order.id, {
@@ -1211,13 +1225,42 @@ describe("draft order conversion", () => {
       })
       .from(cartTable)
       .where(eq(cartTable.id, draft.cart.id));
-    expect(cartRow.completedAt).toBeNull();
+    expect(cartRow.completedAt).not.toBeNull();
     expect(cartRow.metadata?.conversionClaim).toMatchObject(claim);
 
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
+    expect(still.cart.items).toHaveLength(1);
+    expect(still.cart.email).toBe("buyer@example.com");
+    expect(still.cart.completedAt).not.toBeNull();
     // The claim is an internal handshake and never leaks through the draft
     // read, so a caller cannot echo or overwrite it.
-    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
     expect(still.cart.metadata.conversionClaim).toBeUndefined();
+    expect(still.order.status).toBe("draft");
+    expect(still.order.items).toHaveLength(0);
+  });
+
+  test("does not reopen a completed cart without a claim marker", async () => {
+    const draft = await seedConvertibleDraft();
+    const legacyCompletedAt = new Date(Date.now() - 30 * 60 * 1000);
+    await db
+      .update(cartTable)
+      .set({ completedAt: legacyCompletedAt })
+      .where(eq(cartTable.id, draft.cart.id));
+
+    // Pre-fix wedges have completed_at but no claim marker. They are repaired
+    // deliberately rather than silently reopened by a conversion retry.
+    await expect(
+      convertDraftOrderForStore(db, storeId, draft.order.id, {
+        payment: "pending",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    const [cartRow] = await db
+      .select({ completedAt: cartTable.completedAt })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(cartRow.completedAt?.getTime()).toBe(legacyCompletedAt.getTime());
+    const still = await getDraftOrderForStore(db, storeId, draft.order.id);
     expect(still.order.status).toBe("draft");
     expect(still.order.items).toHaveLength(0);
   });
@@ -1273,6 +1316,59 @@ describe("draft order conversion", () => {
       { payment: "pending" }
     );
     expect(converted.status).toBe("pending");
+  });
+
+  test("surfaces a missed cart completion guard instead of success", async () => {
+    const draft = await seedConvertibleDraft();
+
+    // A writer outside the cart service bumps updated_at after the post-claim
+    // read. The rest of the batch still commits (D1 does not abort on a 0-row
+    // UPDATE), so the post-batch assertion must surface the inconsistency and
+    // leave the claim closed.
+    await env.DB.prepare(
+      `create trigger trg_bump_draft_cart_updated_at
+       after insert on order_line_item
+       when new.order_id = '${draft.order.id}'
+       begin
+         update cart set updated_at = updated_at + 1000
+         where id = '${draft.cart.id}';
+       end`
+    ).run();
+
+    try {
+      await expect(
+        convertDraftOrderForStore(db, storeId, draft.order.id, {
+          payment: "pending",
+        })
+      ).rejects.toMatchObject({ type: "unexpected_state" });
+    } finally {
+      await env.DB.prepare(
+        "drop trigger if exists trg_bump_draft_cart_updated_at"
+      ).run();
+    }
+
+    const [cartRow] = await db
+      .select({
+        completedAt: cartTable.completedAt,
+        metadata: cartTable.metadata,
+      })
+      .from(cartTable)
+      .where(eq(cartTable.id, draft.cart.id));
+    expect(cartRow.completedAt).not.toBeNull();
+    expect(cartRow.metadata?.conversionClaim).toMatchObject({
+      token: expect.any(String),
+    });
+
+    // The order materialized before the missed completion; keeping the claim
+    // closed prevents edits from landing on top of that snapshot.
+    const materialized = await getOrderById(db, storeId, draft.order.id);
+    expect(materialized.status).toBe("pending");
+    await expect(
+      addLineItemToCart(db, storeId, draft.cart.id, {
+        variantId,
+        quantity: 1,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
   });
 
   test("converts over HTTP and rejects a second conversion", async () => {
@@ -1364,6 +1460,18 @@ describe("draft order conversion", () => {
         },
       }),
     });
+
+    const invalid = await adminRequest(
+      `/orders/drafts/${created.order.id}/convert`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          payment: "pending",
+          expectedCartUpdatedAt: "",
+        }),
+      }
+    );
+    expect(invalid.status).toBe(400);
 
     const viewed = (await (
       await adminRequest(`/orders/drafts/${created.order.id}`)

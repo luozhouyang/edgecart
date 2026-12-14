@@ -22,7 +22,9 @@ import type {
   GiftCardRevealedDTO,
   GiftCardStatus,
   GiftCardTransactionDTO,
+  OrderLineItemDTO,
 } from "@edgecart/contract";
+import { getOrderById } from "@edgecart/commerce-orders";
 import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
@@ -270,6 +272,140 @@ export async function createGiftCardForStore(
   return { giftCard: toGiftCardDTO(card), code };
 }
 
+/**
+ * Splits an integer amount across `units` cards with the largest-remainder
+ * method: every card gets the floor share and the leftover minor units are
+ * handed out one at a time to the leading cards, so the parts sum exactly to
+ * the total.
+ */
+export function allocateLargestRemainder(
+  total: number,
+  units: number
+): number[] {
+  if (!Number.isSafeInteger(total) || total < 0) {
+    throw new CommerceError(
+      "invalid_data",
+      "total must be a non-negative integer"
+    );
+  }
+  if (!Number.isSafeInteger(units) || units <= 0) {
+    throw new CommerceError("invalid_data", "units must be a positive integer");
+  }
+
+  const share = Math.floor(total / units);
+  const remainder = total - share * units;
+  return Array.from({ length: units }, (_, index) =>
+    index < remainder ? share + 1 : share
+  );
+}
+
+/** One card per purchased unit; the purchase-unit index makes this idempotent. */
+async function findGiftCardForOrderUnit(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  lineItemId: string,
+  sequence: number
+): Promise<GiftCardRow | null> {
+  const [row] = await db
+    .select()
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        eq(giftCard.orderId, orderId),
+        eq(giftCard.lineItemId, lineItemId),
+        eq(giftCard.sequence, sequence),
+        isNull(giftCard.deletedAt)
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+function lineUnitTotal(line: OrderLineItemDTO): number {
+  const adjustments = line.adjustments.reduce(
+    (sum, adjustment) => sum + adjustment.amount,
+    0
+  );
+  return line.unitPrice * line.quantity - adjustments;
+}
+
+/**
+ * Issues one gift card per unit of every `isGiftcard` line on a fully paid
+ * order.
+ *
+ * - Only runs when the order's payment status is `captured`; an unpaid or
+ *   partially captured order returns an empty list.
+ * - Uses the current order lines, so a removed line (quantity 0) or a line
+ *   whose quantity changed after an edit issues exactly the missing units.
+ * - The per-unit amount is the line total (`unitPrice * quantity` minus
+ *   discounts) allocated with the largest-remainder method.
+ * - Idempotent: the unique `(order_id, line_item_id, sequence)` index makes
+ *   a retry or a concurrent call skip units that already have a card. The
+ *   returned list contains only cards created by this call, except when two
+ *   concurrent calls race for the same unit and both observe the winner.
+ */
+export async function issueGiftCardsForOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  options: GiftCardIssueOptions = {}
+): Promise<GiftCardDTO[]> {
+  const orderRow = await getOrderById(db, storeId, orderId);
+  if (orderRow.paymentStatus !== "captured") {
+    return [];
+  }
+
+  const issued: GiftCardDTO[] = [];
+  for (const line of orderRow.items) {
+    if (!line.isGiftcard || line.quantity <= 0) {
+      continue;
+    }
+
+    const total = lineUnitTotal(line);
+    if (!Number.isSafeInteger(total) || total <= 0) {
+      continue;
+    }
+
+    const perUnit = allocateLargestRemainder(total, line.quantity);
+    for (let sequence = 0; sequence < line.quantity; sequence += 1) {
+      const amount = perUnit[sequence];
+      if (amount <= 0) {
+        continue;
+      }
+
+      const existing = await findGiftCardForOrderUnit(
+        db,
+        storeId,
+        orderId,
+        line.id,
+        sequence
+      );
+      if (existing) {
+        continue;
+      }
+
+      const created = await createGiftCardForStore(
+        db,
+        storeId,
+        {
+          amount,
+          currencyCode: orderRow.currencyCode,
+          customerId: orderRow.customerId ?? undefined,
+          orderId,
+          lineItemId: line.id,
+          sequence,
+        },
+        options
+      );
+      issued.push(created.giftCard);
+    }
+  }
+
+  return issued;
+}
+
 export async function listGiftCardsForStore(
   db: CommerceDatabase,
   storeId: string,
@@ -310,6 +446,31 @@ export async function listGiftCardsForStore(
     .offset(params.offset);
 
   return { giftCards: rows.map(toGiftCardDTO), count: Number(value) };
+}
+
+/**
+ * Store-scoped read used by the order confirmation email and the buyer's
+ * order page. Only cards purchased by this order are returned; a card from
+ * another store can never leak because the query is scoped by `storeId`.
+ */
+export async function listGiftCardsForOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string
+): Promise<GiftCardDTO[]> {
+  const rows = await db
+    .select()
+    .from(giftCard)
+    .where(
+      and(
+        eq(giftCard.storeId, storeId),
+        eq(giftCard.orderId, orderId),
+        isNull(giftCard.deletedAt)
+      )
+    )
+    .orderBy(asc(giftCard.createdAt), asc(giftCard.sequence));
+
+  return rows.map(toGiftCardDTO);
 }
 
 export async function getGiftCardForStore(

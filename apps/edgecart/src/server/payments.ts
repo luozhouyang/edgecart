@@ -254,7 +254,8 @@ router.post(
             c.get("db"),
             c.get("storeId")!,
             c.req.param("id"),
-            body
+            body,
+            { giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
         );
         return c.json(result, 201);
     }
@@ -301,7 +302,8 @@ router.post("/payments/webhooks/:provider", async (c) => {
         const result = await handlePaymentWebhookEvent(
             c.get("db"),
             "stripe",
-            event
+            event,
+            { giftCardEncryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY }
         );
         return c.json(
             {

@@ -12,7 +12,7 @@ import {
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, removeCartPromotion, removeGiftCardFromCart, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
+import { CommerceError, addCartShippingMethod, addLineItemToCart, applyCartPromotion, applyGiftCardToCart, claimGuestOrderForStore, completeCartForStore, createCartForStore, deleteCartLineItem, deleteCartShippingMethod, deletedResponse, entityResponse, getCartForStore, getOrderForBuyer, issueGiftCardsForOrder, removeCartPromotion, removeGiftCardFromCart, setCartCustomer, updateCartForStore, updateCartLineItem } from "@edgecart/commerce";
 import type { CartDTO } from "@edgecart/contract";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -307,6 +307,15 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                     requestId: c.get("requestId"),
                     actor,
                     cart,
+                });
+            },
+            // A cart that is already fully paid at completion (for example,
+            // entirely covered by gift cards) issues its purchased cards here.
+            // The callback is retry-safe: checkout replays the committed order
+            // and issuance skips units that already have a card.
+            afterCompletion: async (completed) => {
+                await issueGiftCardsForOrder(c.get("db"), storeId, completed.id, {
+                    encryptionKey: c.env.GIFT_CARD_ENCRYPTION_KEY || undefined,
                 });
             },
             resolveProvider: (providerId: string) =>

@@ -27,6 +27,7 @@ import {
 } from "./_shared";
 import { processStripeRefundEvent } from "./refunds";
 import { finalizePaymentAuthorization } from "./sessions";
+import { issueGiftCardsForOrder } from "../gift-card/issuance";
 
 async function processStripeAuthorizationEvent(
   db: CommerceDatabase,
@@ -232,6 +233,63 @@ async function processStripeAuthorizationEvent(
   }
 }
 
+export interface PaymentWebhookProcessOptions {
+  /** Enables recoverable codes on gift cards issued by the captured order. */
+  giftCardEncryptionKey?: string | null;
+}
+
+/**
+ * Issues gift-card purchase cards after a successful Stripe capture.
+ *
+ * Runs after the capture batch committed. A failure leaves the webhook event
+ * unprocessed, so the provider retries and issuance is replayed; the unique
+ * purchase-unit index makes that replay a no-op for units that already have a
+ * card.
+ */
+async function issueGiftCardsForCapturedEvent(
+  db: CommerceDatabase,
+  event: PaymentWebhookEvent,
+  options: PaymentWebhookProcessOptions
+): Promise<void> {
+  const metadata = readObjectMetadata(event.data.object);
+  const sessionId = stringValue(metadata.payment_session_id);
+  if (!sessionId) {
+    return;
+  }
+
+  const [session] = await db
+    .select()
+    .from(paymentSession)
+    .where(eq(paymentSession.id, sessionId))
+    .limit(1);
+  if (!session) {
+    return;
+  }
+
+  let collection;
+  try {
+    collection = await getCollectionRow(
+      db,
+      session.storeId,
+      session.paymentCollectionId
+    );
+  } catch (error) {
+    if (error instanceof CommerceError && error.type === "not_found") {
+      return;
+    }
+    throw error;
+  }
+
+  const orderId = await resolveOrderId(db, session.storeId, collection);
+  if (!orderId) {
+    return;
+  }
+
+  await issueGiftCardsForOrder(db, session.storeId, orderId, {
+    encryptionKey: options.giftCardEncryptionKey ?? null,
+  });
+}
+
 /**
  * Records a provider webhook event and processes it idempotently. Duplicate
  * deliveries of an already-processed event return immediately; a previously
@@ -241,7 +299,8 @@ async function processStripeAuthorizationEvent(
 export async function handlePaymentWebhookEvent(
   db: CommerceDatabase,
   providerId: string,
-  event: PaymentWebhookEvent
+  event: PaymentWebhookEvent,
+  options: PaymentWebhookProcessOptions = {}
 ): Promise<{
   event: ReturnType<typeof toPaymentWebhookEventDTO>;
   duplicate: boolean;
@@ -306,6 +365,9 @@ export async function handlePaymentWebhookEvent(
         event,
         event.type === "payment_intent.succeeded"
       );
+      if (event.type === "payment_intent.succeeded") {
+        await issueGiftCardsForCapturedEvent(db, event, options);
+      }
     } else if (
       event.type === "refund.created" ||
       event.type === "refund.updated" ||

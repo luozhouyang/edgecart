@@ -24,6 +24,7 @@ import type {
   PaymentDTO,
 } from "@edgecart/contract";
 import { getOrderById } from "@edgecart/commerce-orders";
+import { issueGiftCardsForOrder } from "../gift-card/issuance";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -53,6 +54,11 @@ export interface RecordManualPaymentOptions {
    * test can cancel/archive the order in the window the race covers.
    */
   beforeWrite?: () => Promise<void> | void;
+  /**
+   * Enables the recoverable code copy on gift cards issued by a purchase that
+   * this payment completes. Without it the cards keep the hash-only form.
+   */
+  giftCardEncryptionKey?: string | null;
 }
 
 export interface ManualPaymentResult {
@@ -226,6 +232,17 @@ export async function recordManualPaymentForStore(
 
   const orderDto = await getOrderById(db, storeId, orderId);
 
+  // Every success path runs this: a retry after a failed issuance replays the
+  // same capture and still reaches issuance, which skips existing units.
+  const finalize = async (
+    result: ManualPaymentResult
+  ): Promise<ManualPaymentResult> => {
+    await issueGiftCardsForOrder(db, storeId, orderId, {
+      encryptionKey: options.giftCardEncryptionKey ?? null,
+    });
+    return result;
+  };
+
   let collectionRow = await findOrderCollectionRow(
     db,
     storeId,
@@ -243,7 +260,7 @@ export async function recordManualPaymentForStore(
       idempotencyKey
     );
     if (replayed) {
-      return replayed;
+      return await finalize(replayed);
     }
   }
 
@@ -522,7 +539,7 @@ export async function recordManualPaymentForStore(
         idempotencyKey
       );
       if (replayed) {
-        return replayed;
+        return await finalize(replayed);
       }
     }
     // Two different-key payments can pass the read-side remaining check and
@@ -555,7 +572,7 @@ export async function recordManualPaymentForStore(
     throw new CommerceError("conflict", "Order is no longer payable");
   }
 
-  return toManualPaymentResult(paymentRow, captureRow);
+  return await finalize(toManualPaymentResult(paymentRow, captureRow));
 }
 
 /**

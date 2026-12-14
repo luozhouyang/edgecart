@@ -1,4 +1,4 @@
-import type { OrderDTO } from "@edgecart/contract";
+import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
 import { currencyDecimalDigits } from "@edgecart/commerce/currency";
 
 export interface OrderConfirmationEmailInput {
@@ -8,6 +8,11 @@ export interface OrderConfirmationEmailInput {
   /** Public order page, optionally with a guest token fragment. */
   orderUrl: string | null;
   order: OrderDTO;
+  /**
+   * Cards issued for gift-card products on this order. Codes are never put in
+   * email; the order page reveals them to the buyer behind the guest token.
+   */
+  giftCards?: GiftCardDTO[];
 }
 
 export interface RenderedEmail {
@@ -160,6 +165,23 @@ export function renderOrderConfirmationEmail(
          </p>`
       : "";
 
+  const giftCards = input.giftCards ?? [];
+  const giftCardHtml =
+    giftCards.length > 0
+      ? `<h2 style="font-size:15px;margin:24px 0 8px;">Gift cards</h2>
+         <ul style="margin:0;padding-left:18px;color:#4b5563;font-size:14px;line-height:1.6;">
+           ${giftCards
+             .map(
+               (card) =>
+                 `<li>${escapeHtml(formatAmount(card.initialAmount, card.currencyCode))} — ending in ${escapeHtml(card.codeLast4)}</li>`
+             )
+             .join("")}
+         </ul>
+         <p style="margin:8px 0 0;color:#6b7280;font-size:13px;line-height:1.5;">
+           View your order to see the full card codes.
+         </p>`
+      : "";
+
   const linkHtml = input.orderUrl
     ? `<p style="margin:24px 0;">
          <a href="${escapeHtml(input.orderUrl)}" style="display:inline-block;padding:10px 18px;background:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;">View your order</a>
@@ -183,6 +205,7 @@ export function renderOrderConfirmationEmail(
           <tbody>${totalsRowsHtml}</tbody>
         </table>
         ${addressHtml}
+        ${giftCardHtml}
         ${linkHtml}
         <p style="margin:24px 0 0;color:#6b7280;font-size:12px;line-height:1.5;">
           You received this email because an order was placed with this address at ${escapeHtml(storeName)}.
@@ -210,6 +233,17 @@ export function renderOrderConfirmationEmail(
 
   if (addressLines.length > 0) {
     textLines.push("", "Shipping address:", ...addressLines);
+  }
+  if (giftCards.length > 0) {
+    textLines.push(
+      "",
+      "Gift cards:",
+      ...giftCards.map(
+        (card) =>
+          `- ${formatAmount(card.initialAmount, card.currencyCode)} ending in ${card.codeLast4}`
+      ),
+      "View your order to see the full card codes."
+    );
   }
   if (input.orderUrl) {
     textLines.push("", "View your order:", input.orderUrl);

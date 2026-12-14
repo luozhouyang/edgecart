@@ -45,6 +45,14 @@ export interface CompleteCartOptions extends PaymentProviderOptions {
   prepareCart?: (cart: CartDTO) => Promise<CartDTO>;
   /** Fail-closed checkout policy, run after pricing and before any write. */
   validateCheckout?: (input: { cart: CartDTO }) => Promise<void>;
+  /**
+   * Runs after the order commits, but before the idempotency response is
+   * stored. A failure removes the idempotency row so a retry replays the
+   * committed order and runs the hook again. The app layer uses it for
+   * gift-card issuance, which commerce-orders cannot import directly without
+   * creating a package cycle.
+   */
+  afterCompletion?: (order: OrderDTO) => Promise<void>;
 }
 
 export async function completeCartForStore(
@@ -122,6 +130,8 @@ export async function completeCartForStore(
       cartId,
       options
     );
+
+    await options.afterCompletion?.(result);
 
     if (idemId) {
       await db

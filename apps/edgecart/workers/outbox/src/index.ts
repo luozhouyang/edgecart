@@ -1,4 +1,4 @@
-import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
+import { cleanupOrphanUploads, CommerceError, createCommerceDatabase, deliverPendingEmailDeliveries, deliverPendingWebhookDeliveries, drainAllPendingOutbox, EMAIL_DELIVERY_BATCH, EMAIL_DELIVERY_PURGE_MAX_ROWS, EMAIL_DELIVERY_RETENTION_DAYS, fanOutEmailDeliveriesForEvent, fanOutWebhookDeliveriesForEvent, getOrderById, getOrderGuestTokenForStore, getStoreById, listGiftCardsForOrder, OUTBOX_PURGE_MAX_ROWS, OUTBOX_RETENTION_DAYS, purgeEmailDeliveries, purgeOutboxEvents, purgeWebhookDeliveries, WEBHOOK_DELIVERY_BATCH, WEBHOOK_DELIVERY_PURGE_MAX_ROWS, WEBHOOK_DELIVERY_RETENTION_DAYS, type CommerceDatabase } from "@edgecart/commerce";
 import type { EmailDeliveryDTO, EmailDeliveryOutcome, OrderDTO, OutboxEventDTO, StoreDTO, Metadata, MetadataValue } from "@edgecart/contract";
 import {
   deliverPendingPluginDeliveries,
@@ -580,8 +580,9 @@ export async function deliverOrderConfirmationEmail(
   let order: OrderDTO;
   let store: StoreDTO;
   let guestToken: string | null;
+  let giftCards: Awaited<ReturnType<typeof listGiftCardsForOrder>>;
   try {
-    [order, store, guestToken] = await Promise.all([
+    [order, store, guestToken, giftCards] = await Promise.all([
       getOrderById(db, delivery.storeId, delivery.orderId),
       getStoreById(db, delivery.storeId),
       getOrderGuestTokenForStore(
@@ -589,6 +590,7 @@ export async function deliverOrderConfirmationEmail(
         delivery.storeId,
         delivery.orderId
       ),
+      listGiftCardsForOrder(db, delivery.storeId, delivery.orderId),
     ]);
   } catch (error) {
     if (error instanceof CommerceError && error.type === "not_found") {
@@ -614,6 +616,7 @@ export async function deliverOrderConfirmationEmail(
     orderNumber: String(order.displayId),
     orderUrl: buildOrderUrl(env, store, order, guestToken),
     order,
+    giftCards,
   });
 
   const sent = await transport.send({

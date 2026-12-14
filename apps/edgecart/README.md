@@ -239,6 +239,20 @@ GET                 /api/orders
 GET/DELETE          /api/orders/:id
 POST                /api/orders/:id/cancel
 POST                /api/orders/:id/archive
+POST                /api/orders/:id/payments/manual
+GET/POST            /api/orders/drafts
+GET/POST/DELETE     /api/orders/drafts/:id
+POST/DELETE         /api/orders/drafts/:id/items[/:lineId]
+POST/DELETE         /api/orders/drafts/:id/customer
+POST/DELETE         /api/orders/drafts/:id/region
+POST/DELETE         /api/orders/drafts/:id/shipping-methods[/:methodId]
+POST/DELETE         /api/orders/drafts/:id/promotions[/:promotionId]
+POST                /api/orders/drafts/:id/convert
+POST                /api/orders/:id/edits
+GET                 /api/orders/:id/edits/current
+POST                /api/order-edits/:id/actions
+POST                /api/order-edits/:id/confirm
+POST                /api/order-edits/:id/cancel
 GET/POST            /api/regions
 GET/POST/DELETE     /api/regions/:id
 GET                 /api/currencies
@@ -438,6 +452,54 @@ sandbox**; a mismatched pair makes Payment Element fail with
 model is one self-hosted store per Stripe account, so Connect/Invoicing are
 not used.
 
+### Draft orders and order editing
+
+Admins can create a draft order at `/admin/orders` or with `POST
+/api/orders/drafts` (`email`, plus optional `customerId`, `regionId`,
+`salesChannelId`, `currencyCode` and `locale`). A draft is an `order` with
+`status=draft` and `isDraftOrder=true` backed by a hidden cart
+(`metadata.draftOrder`), so items, customer/email, addresses, shipping
+methods and promotions are edited through the cart pricing engine
+(`POST/DELETE /api/orders/drafts/:id/items[/:lineId]`, `.../customer`,
+`.../region`, `.../shipping-methods[/:methodId]` and
+`.../promotions[/:promotionId]`). Public `/api/store/carts` routes reject
+hidden draft/edit carts. A draft can be deleted only while it has no payment
+collection.
+
+`POST /api/orders/drafts/:id/convert` snapshots the draft cart into a real
+order. `payment` is `manual` (records a full offline capture and completes
+the order) or `pending` (leaves it unpaid and creates a payment collection).
+Conversion requires at least one item and a shipping method when any line
+requires shipping, accepts an optional `Idempotency-Key`, and sets
+`isDraftOrder=false`; `order.metadata.draftOrder` and the
+`draft_order.converted` event keep the origin.
+
+`POST /api/orders/:id/edits` starts an edit unless the order is a draft,
+canceled or archived. Changes are staged on a hidden working cart (`metadata.orderEdit`) with
+`POST /api/order-edits/:id/actions`: add/set/remove items, set/remove shipping
+methods, set shipping/billing addresses and email, and apply/remove
+promotions. `GET /api/orders/:id/edits/current` reads the staged edit.
+Confirming with `POST /api/order-edits/:id/confirm` (`expectedVersion`)
+writes a new `order_item`/`order_summary`/`order_shipping` version in one
+D1 batch and adjusts inventory reservations. The new summary's
+`totals.differenceDue` is what remains unpaid after the collection's
+authorized/captured floor; record it with `POST
+/api/orders/:id/payments/manual` or let a pending capture collect it. The
+collection is grown to the new order total without reducing captured money.
+`POST /api/order-edits/:id/cancel` drops the working cart and leaves the
+order untouched.
+
+An edit cannot reduce a line below its fulfilled/shipped/delivered or
+return-requested quantity. Staged actions are create-then-delete on the
+working cart (a replacement shipping method is added before the old one is
+removed), so a rejected replacement leaves the previous staging intact.
+Shipping and address changes are written only when the edit is confirmed;
+existing fulfillments keep the address they snapshotted. Cart recalculation
+skips a promotion that has reached its usage limit, so such a promotion may
+not survive an edit. Manual payments are capped at the order's remaining
+balance, cannot be recorded while an authorization is awaiting capture or
+after the order is fully paid, and are idempotent per `Idempotency-Key`.
+
 ### Storefront checkout
 
 `/` renders published products for the deployment's store and keeps the
@@ -583,6 +645,8 @@ Every request gets an `x-request-id` and emits one structured JSON log line
 (method, path, status, duration, store/user). Successful non-auth mutations are
 written to `audit_log` with the actor type (`user`, `api_key`, or `webhook`);
 domain events (`order.created`, `order.canceled`, `order.archived`,
+`draft_order.created`, `draft_order.converted`, `draft_order.deleted`,
+`order.edit_requested`, `order.edited`, `order.edit_canceled`,
 `payment.captured`, `payment.refunded`, `fulfillment.*`,
 `order_change.confirmed`, `return.*`) are appended to
 `outbox_event` inside the same database batch as the state change. Use
@@ -682,8 +746,9 @@ Admin pages:
 
 - `/admin` — live dashboard (revenue/orders/customers/products, 14-day series,
   recent orders).
-- `/admin/orders` — order list and detail with payment capture/refund,
-  fulfillment, and staged returns/claims/exchanges.
+- `/admin/orders` — order list and detail with draft orders, staged
+  order editing, payment capture/refund/manual payments, fulfillment, and
+  staged returns/claims/exchanges.
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
   upload, variants and variant prices.
 - `/admin/categories` — categories and collections.
@@ -1063,9 +1128,16 @@ are maintained as local operator notes.
   immediately: the outbox cron and the store-scoped “Clean up now” at
   `/admin/settings/storage` delete uploads that are still unreferenced after
   24 hours, in bounded batches.
-- Draft orders and arbitrary admin order editing are not implemented. Orders
-  are created by checkout; returns, claims and exchanges are managed as staged
-  order changes from the order page.
+- Draft orders and order editing are admin-only; hidden draft/edit carts are
+  never exposed by the storefront. An edit cannot reduce a line below its
+  fulfilled/shipped/delivered or return-requested quantity, cannot lower
+  captured money, and a promotion already at its usage limit may be dropped
+  when the edit cart reprices. Shipping/address edits stay staged until
+  confirm, existing fulfillments keep their original address snapshot, and
+  replacements are create-then-delete actions on the working cart. Manual
+  payments are capped at the order's remaining balance. There is no
+  browser-level end-to-end test for the draft editor or edit flow; API
+  integration tests cover both.
 - Storefront product pricing only resolves customer/group rules when the
   request carries a signed-in customer session; guest reads fail those rules
   closed.

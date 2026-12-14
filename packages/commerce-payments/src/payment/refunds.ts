@@ -93,6 +93,19 @@ export async function refundPaymentForStore(
           `Refund did not succeed at the provider (status: ${existingRefund.status})`
         );
       }
+      // Gift-card refunds are local and keyed by intent: a replay must ask
+      // for the same amount instead of silently returning a different one.
+      if (
+        paymentRow.providerId === GIFT_CARD_PAYMENT_PROVIDER_ID &&
+        requested !== undefined &&
+        existingRefund.amount !== requested
+      ) {
+        throw new CommerceError(
+          "conflict",
+          "Idempotency key was already used for a different refund amount",
+          "refund_amount_mismatch"
+        );
+      }
       return await getPaymentCollectionForStore(
         db,
         storeId,

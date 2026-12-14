@@ -23,6 +23,7 @@ import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import type { CartDTO, Metadata } from "@edgecart/contract";
 import type { BatchItem } from "drizzle-orm/batch";
 import { and, asc, eq, isNull, inArray, ne, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import {
   getCollectionRow,
   getPaymentRow,
@@ -216,22 +217,42 @@ async function assertRedemptionCommitted(
   }
 }
 
-function giftCardConstraintError(error: unknown): CommerceError | null {
-  if (errorMatchesConstraint(error, "gift_card_balance_mismatch")) {
+function giftCardRefundError(error: unknown): CommerceError | null {
+  if (
+    errorMatchesConstraint(error, "gift_card_balance_mismatch") ||
+    errorMatchesConstraint(error, "gift_card_balance_negative")
+  ) {
+    // A refund only credits the card, so both trigger messages mean the
+    // guarded update missed (concurrent disable/delete), not an overdraft.
     return new CommerceError(
-      "invalid_data",
+      "conflict",
       "Gift card balance changed concurrently; retry the operation",
       "gift_card_conflict"
     );
   }
-  if (errorMatchesConstraint(error, "gift_card_balance_negative")) {
-    return new CommerceError(
-      "invalid_data",
-      "Gift card balance is insufficient",
-      "gift_card_insufficient_balance"
-    );
-  }
   return null;
+}
+
+/**
+ * Post-update card balance, evaluated by SQLite inside the same batch right
+ * after the balance write. Using this instead of a value pre-read before the
+ * batch keeps `balance_after` correct when another batch moved the balance in
+ * between (the 0043 trigger compares it to the stored balance).
+ */
+function liveGiftCardBalance(storeId: string, giftCardId: string): SQL {
+  return sql`(SELECT ${giftCard.balance} FROM ${giftCard} WHERE ${giftCard.id} = ${giftCardId} AND ${giftCard.storeId} = ${storeId})`;
+}
+
+/**
+ * Sentinel written when the preceding guarded update matched no row. The
+ * ledger trigger rejects a negative `balance_after`, aborting the whole batch
+ * so no payment/refund/counter can commit without the balance movement.
+ */
+function guardedBalanceAfter(
+  storeId: string,
+  giftCardId: string
+): SQL {
+  return sql`CASE WHEN changes() = 1 THEN ${liveGiftCardBalance(storeId, giftCardId)} ELSE -1 END`;
 }
 
 /**
@@ -361,7 +382,6 @@ export async function applyGiftCardToCart(
   const paymentId = newId(ID_PREFIX.payment);
   const transactionId = newId(ID_PREFIX.giftCardTransaction);
   const now = new Date();
-  const balanceAfter = card.balance - amount;
 
   const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
     db.insert(payment).values({
@@ -374,8 +394,8 @@ export async function applyGiftCardToCart(
       metadata: { giftCardId: card.id },
       capturedAt: now,
     }),
-    // The CAS is the only balance write. A concurrent redemption leaves this
-    // matching zero rows.
+    // Relative debit: concurrent redemptions serialize instead of one
+    // overwriting the other's balance. The guard rejects an overdraft.
     db
       .update(giftCard)
       .set({
@@ -388,16 +408,14 @@ export async function applyGiftCardToCart(
           eq(giftCard.id, card.id),
           eq(giftCard.status, "active"),
           isNull(giftCard.deletedAt),
-          sql`${giftCard.balance} = ${card.balance}`,
+          sql`${giftCard.balance} >= ${amount}`,
           sql`(${giftCard.expiresAt} is null or ${giftCard.expiresAt} > ${now.getTime()})`
         )
       ),
-    // Must stay immediately after the CAS: `changes()` is the CAS result.
-    // When it is not exactly one, the trigger aborts the whole batch instead
-    // of letting the payment/capture/counters commit without the balance
-    // movement. A plain insert with the computed `balance_after` would pass
-    // the consistency trigger whenever the loser's value equals the winner's
-    // post-state.
+    // Must stay immediately after the balance update: `changes()` is its
+    // result. A missed guard writes a negative sentinel, which the ledger
+    // trigger rejects, aborting the whole batch instead of committing a
+    // payment without the balance movement.
     db.insert(giftCardTransaction).values({
       id: transactionId,
       storeId,
@@ -405,7 +423,7 @@ export async function applyGiftCardToCart(
       paymentId,
       type: "redeem",
       amount: -amount,
-      balanceAfter: sql`CASE WHEN changes() = 1 THEN ${balanceAfter} ELSE -1 END`,
+      balanceAfter: guardedBalanceAfter(storeId, card.id),
       idempotencyKey,
       metadata: {
         cartId,
@@ -546,15 +564,37 @@ export async function removeGiftCardFromCart(
     );
   }
 
-  const card = await getGiftCardRow(db, storeId, giftCardId);
+  await getGiftCardRow(db, storeId, giftCardId);
+
+  // A succeeded refund already credited part of this tender. Crediting the
+  // full payment amount again would return more than the customer paid, so
+  // removal is rejected until the caller reconciles the refunded tender.
+  const activePaymentIds = active.map((row) => row.id);
+  const [succeededRefund] = await db
+    .select({ id: refund.id })
+    .from(refund)
+    .where(
+      and(
+        eq(refund.storeId, storeId),
+        inArray(refund.paymentId, activePaymentIds),
+        eq(refund.status, "succeeded")
+      )
+    )
+    .limit(1);
+  if (succeededRefund) {
+    throw new CommerceError(
+      "conflict",
+      "Gift card tender has succeeded refunds and cannot be removed from the cart",
+      "gift_card_refunded"
+    );
+  }
+
   const total = active.reduce((sum, row) => sum + row.amount, 0);
   const now = new Date();
   const statements: BatchItem<"sqlite">[] = [];
   const transactionIds: string[] = [];
-  let balance = card.balance;
 
   for (const row of active) {
-    const nextBalance = balance + row.amount;
     const transactionId = newId(ID_PREFIX.giftCardTransaction);
     transactionIds.push(transactionId);
     statements.push(
@@ -568,6 +608,10 @@ export async function removeGiftCardFromCart(
             isNull(payment.canceledAt)
           )
         ),
+      // Relative credit, gated on the cancel above actually applying:
+      // `changes()` still refers to the payment update. A concurrent removal
+      // that already canceled the tender matches zero rows here and the
+      // ledger sentinel aborts the batch instead of crediting twice.
       db
         .update(giftCard)
         .set({
@@ -579,12 +623,11 @@ export async function removeGiftCardFromCart(
             eq(giftCard.storeId, storeId),
             eq(giftCard.id, giftCardId),
             isNull(giftCard.deletedAt),
-            sql`${giftCard.balance} = ${balance}`
+            sql`changes() = 1`
           )
         ),
-      // Must stay immediately after the guarded increment: a lost CAS race
-      // makes `changes()` zero and the trigger aborts the whole batch rather
-      // than cancelling the payment without crediting the card.
+      // Must stay immediately after the credit: `changes()` is its result
+      // and the live subquery supplies the post-credit balance.
       db.insert(giftCardTransaction).values({
         id: transactionId,
         storeId,
@@ -592,14 +635,13 @@ export async function removeGiftCardFromCart(
         paymentId: row.id,
         type: "refund",
         amount: row.amount,
-        balanceAfter: sql`CASE WHEN changes() = 1 THEN ${nextBalance} ELSE -1 END`,
+        balanceAfter: guardedBalanceAfter(storeId, giftCardId),
         // One stable key per tender makes concurrent removals serialize: the
         // loser hits the unique index and its whole batch rolls back.
         idempotencyKey: `${INTERNAL_IDEMPOTENCY_PREFIX}${row.id}`,
         metadata: { paymentCollectionId: collection.id },
       })
     );
-    balance = nextBalance;
   }
 
   statements.push(
@@ -643,6 +685,22 @@ export async function removeGiftCardFromCart(
     }
     const constraint = giftCardRedemptionError(error);
     if (constraint) {
+      // Another removal may have canceled every tender after this request
+      // read them; replay instead of surfacing a conflict.
+      const [stillActive] = await db
+        .select({ id: payment.id })
+        .from(payment)
+        .where(
+          and(
+            eq(payment.storeId, storeId),
+            inArray(payment.id, activePaymentIds),
+            isNull(payment.canceledAt)
+          )
+        )
+        .limit(1);
+      if (!stillActive) {
+        return await getCartForStore(db, storeId, cartId);
+      }
       throw constraint;
     }
     throw error;
@@ -709,8 +767,16 @@ export interface RefundGiftCardPaymentResult {
  * The refund row, the guarded balance credit and its ledger entry, the
  * collection counter, the order payment status and the outbox event all move
  * in one D1 batch, so a card can never be credited without the payment being
- * marked refunded (or the reverse). A refund never rewrites a canceled
- * tender: removing a card from a cart already restored its balance.
+ * marked refunded (or the reverse). The credit is relative and its
+ * `balance_after` is read live inside the batch, so two concurrent
+ * equal-amount refunds both land instead of one silently overwriting the
+ * other. A refund never rewrites a canceled tender: removing a card from a
+ * cart already restored its balance.
+ *
+ * Expired cards are deliberately credited: a refund must return money to its
+ * source, and the merchant can extend the expiry before the customer spends
+ * it. Disabled cards are rejected because their balance is intentionally
+ * frozen.
  */
 export async function refundGiftCardPayment(
   db: CommerceDatabase,
@@ -745,6 +811,13 @@ export async function refundGiftCardPayment(
         throw new CommerceError(
           "conflict",
           `Refund did not succeed (status: ${existing.status})`
+        );
+      }
+      if (existing.amount !== amount) {
+        throw new CommerceError(
+          "conflict",
+          "Idempotency key was already used for a different refund amount",
+          "refund_amount_mismatch"
         );
       }
       return { id: existing.id, amount: existing.amount };
@@ -812,7 +885,6 @@ export async function refundGiftCardPayment(
   const orderId = await resolveOrderId(db, storeId, collection);
   const refundId = newId(ID_PREFIX.refund);
   const nextRefunded = refunded + amount;
-  const nextBalance = card.balance + amount;
   const now = new Date();
 
   const statements: BatchItem<"sqlite">[] = [
@@ -826,10 +898,13 @@ export async function refundGiftCardPayment(
       reference: refundId,
       idempotencyKey,
       status: "succeeded",
-      metadata: options.metadata
-        ? { ...options.metadata, provider: GIFT_CARD_PAYMENT_PROVIDER_ID }
-        : null,
+      metadata: {
+        ...(options.metadata ?? {}),
+        provider: GIFT_CARD_PAYMENT_PROVIDER_ID,
+      },
     }),
+    // Relative credit: concurrent refunds serialize and both land. The
+    // ledger row below is gated on this update via `changes()`.
     db
       .update(giftCard)
       .set({
@@ -841,12 +916,12 @@ export async function refundGiftCardPayment(
           eq(giftCard.storeId, storeId),
           eq(giftCard.id, cardId),
           eq(giftCard.status, "active"),
-          isNull(giftCard.deletedAt),
-          // Compare-and-set: a concurrent balance change makes this match
-          // zero rows and the ledger trigger aborts the whole batch.
-          sql`${giftCard.balance} = ${card.balance}`
+          isNull(giftCard.deletedAt)
         )
       ),
+    // Must stay immediately after the credit: `changes()` is its result and
+    // the live subquery supplies the post-credit balance. A missed guard
+    // writes a negative sentinel and the ledger trigger aborts the batch.
     db.insert(giftCardTransaction).values({
       id: newId(ID_PREFIX.giftCardTransaction),
       storeId,
@@ -854,7 +929,7 @@ export async function refundGiftCardPayment(
       paymentId,
       type: "refund",
       amount,
-      balanceAfter: nextBalance,
+      balanceAfter: guardedBalanceAfter(storeId, cardId),
       // Stable per refund so a retried batch cannot write the ledger twice
       // while keeping the caller's key free for card-level replay.
       idempotencyKey: `gift-card-refund:${refundId}`,
@@ -939,10 +1014,17 @@ export async function refundGiftCardPayment(
             `Refund did not succeed (status: ${replayed.status})`
           );
         }
+        if (replayed.amount !== amount) {
+          throw new CommerceError(
+            "conflict",
+            "Idempotency key was already used for a different refund amount",
+            "refund_amount_mismatch"
+          );
+        }
         return { id: replayed.id, amount: replayed.amount };
       }
     }
-    const constraint = giftCardConstraintError(error);
+    const constraint = giftCardRefundError(error);
     if (constraint) {
       throw constraint;
     }

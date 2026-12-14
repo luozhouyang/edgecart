@@ -3,8 +3,11 @@ import { and, eq, sql } from "drizzle-orm";
 import {
   addLineItemToCart,
   applyGiftCardToCart,
+  capture,
   createCartForStore,
+  createPaymentCollectionForStore,
   generateGiftCardCode,
+  getCartForStore,
   giftCard,
   giftCardTransaction,
   hashGiftCardCode,
@@ -14,11 +17,13 @@ import {
   order,
   orderReturn,
   outboxEvent,
+  payment,
   paymentCollection,
   refund,
   refundGiftCardPayment,
   refundPaymentForStore,
   removeGiftCardFromCart,
+  store,
 } from "../../packages/commerce/src/index.ts";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -27,6 +32,7 @@ const CARD_AMOUNT = 2_000;
 let db: any;
 let storeId = "";
 let cartId = "";
+let variantId = "";
 let cardId = "";
 let code = "";
 
@@ -91,11 +97,40 @@ async function applyGiftCard(amount = 1_500) {
   return await applyGiftCardToCart(db, storeId, cartId, { code, amount });
 }
 
+/**
+ * Forces concurrent callers to finish their pre-reads before either D1 batch
+ * runs, so a read-read-write-write race is reproduced deterministically.
+ */
+function deferBatches(database: any, expected: number) {
+  let arrivals = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return new Proxy(database, {
+    get(target, property, receiver) {
+      if (property === "batch") {
+        return async (statements: any[]) => {
+          arrivals += 1;
+          if (arrivals >= expected) {
+            release();
+          }
+          await gate;
+          return await target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 beforeEach(async () => {
   await resetDatabase();
   const seeded = await seedPricedVariant();
   db = seeded.db;
   storeId = seeded.storeId;
+  variantId = seeded.variantId;
 
   const cart = await createCartForStore(db, storeId, [], {
     currencyCode: "usd",
@@ -135,6 +170,7 @@ describe("gift card refunds", () => {
       amount: 500,
       status: "succeeded",
       reference: result.id,
+      metadata: { provider: "gift_card" },
     });
 
     const ledger = await db
@@ -210,6 +246,12 @@ describe("gift card refunds", () => {
     ).rejects.toMatchObject({ type: "invalid_data" });
     await expect(
       refundGiftCardPayment(db, storeId, paymentId, 0)
+    ).rejects.toMatchObject({ type: "invalid_data" });
+    await expect(
+      refundGiftCardPayment(db, storeId, paymentId, -500)
+    ).rejects.toMatchObject({ type: "invalid_data" });
+    await expect(
+      refundGiftCardPayment(db, storeId, paymentId, 500.5)
     ).rejects.toMatchObject({ type: "invalid_data" });
 
     expect((await readCard(cardId)).balance).toBe(1_000);
@@ -299,6 +341,26 @@ describe("gift card refunds", () => {
     expect(replay.amount).toBe(500);
     expect((await readCard(cardId)).balance).toBe(1_000);
 
+    // The same key may not silently replay a different amount.
+    await expect(
+      refundGiftCardPayment(db, storeId, paymentId, 600, {
+        idempotencyKey: input.idempotencyKey,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "refund_amount_mismatch",
+    });
+    await expect(
+      refundPaymentForStore(db, storeId, paymentId, {
+        amount: 600,
+        idempotencyKey: input.idempotencyKey,
+      })
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "refund_amount_mismatch",
+    });
+    expect((await readCard(cardId)).balance).toBe(1_000);
+
     const ledger = await db
       .select()
       .from(giftCardTransaction)
@@ -323,23 +385,279 @@ describe("gift card refunds", () => {
     expect(events).toHaveLength(1);
   });
 
-  test("does not refund a payment from another store", async () => {
+  test("is store scoped for real payments and cards in another store", async () => {
     const cart = await applyGiftCard(1_500);
     const paymentId = cart.giftCards[0].paymentId;
 
-    await expect(
-      refundGiftCardPayment(db, "str_other", paymentId, 500)
-    ).rejects.toMatchObject({ type: "not_found" });
-    await expect(
-      refundPaymentForStore(db, "str_other", paymentId, {
-        amount: 500,
-        idempotencyKey: "gift-refund-other-store",
-      })
-    ).rejects.toMatchObject({ type: "not_found" });
+    const otherStoreId = "str_other_gift_refund";
+    await db.insert(store).values({
+      id: otherStoreId,
+      name: "Other store",
+      handle: "other-store-gift-refund",
+    });
+    const otherCard = await seedGiftCard(db, otherStoreId, 1_500);
+    const otherCollectionId = newId(ID_PREFIX.paymentCollection);
+    const otherPaymentId = newId(ID_PREFIX.payment);
+    await db.batch([
+      db.insert(paymentCollection).values({
+        id: otherCollectionId,
+        storeId: otherStoreId,
+        currencyCode: "usd",
+        amount: 1_500,
+        authorizedAmount: 1_500,
+        capturedAmount: 1_500,
+        status: "partially_captured",
+      }),
+      db.insert(payment).values({
+        id: otherPaymentId,
+        storeId: otherStoreId,
+        paymentCollectionId: otherCollectionId,
+        amount: 1_500,
+        currencyCode: "usd",
+        providerId: "gift_card",
+        metadata: { giftCardId: otherCard.id },
+        capturedAt: new Date(),
+      }),
+      db.insert(capture).values({
+        id: newId(ID_PREFIX.capture),
+        storeId: otherStoreId,
+        paymentId: otherPaymentId,
+        amount: 1_500,
+      }),
+      // Mirror the redemption debit so the fixture card holds the unspent
+      // 0 after paying 1,500.
+      db
+        .update(giftCard)
+        .set({ balance: 0 })
+        .where(
+          and(
+            eq(giftCard.storeId, otherStoreId),
+            eq(giftCard.id, otherCard.id)
+          )
+        ),
+    ]);
 
+    // A real payment that belongs to another store is invisible here.
+    await expect(
+      refundGiftCardPayment(db, storeId, otherPaymentId, 500)
+    ).rejects.toMatchObject({ type: "not_found" });
+    expect((await readCard(otherCard.id)).balance).toBe(0);
+
+    // The same payment refunds normally in its own store.
+    const refunded = await refundGiftCardPayment(
+      db,
+      otherStoreId,
+      otherPaymentId,
+      500
+    );
+    expect(refunded.amount).toBe(500);
+    expect((await readCard(otherCard.id)).balance).toBe(500);
     expect((await readCard(cardId)).balance).toBe(500);
+
+    // A card id smuggled into this store's payment metadata is still scoped
+    // to its own store.
+    const collection = await readCollection();
+    const crossCardPaymentId = newId(ID_PREFIX.payment);
+    await db.batch([
+      db.insert(payment).values({
+        id: crossCardPaymentId,
+        storeId,
+        paymentCollectionId: collection.id,
+        amount: 100,
+        currencyCode: "usd",
+        providerId: "gift_card",
+        metadata: { giftCardId: otherCard.id },
+        capturedAt: new Date(),
+      }),
+      db.insert(capture).values({
+        id: newId(ID_PREFIX.capture),
+        storeId,
+        paymentId: crossCardPaymentId,
+        amount: 100,
+      }),
+    ]);
+    await expect(
+      refundGiftCardPayment(db, storeId, crossCardPaymentId, 50)
+    ).rejects.toMatchObject({ type: "not_found" });
+    expect((await readCard(otherCard.id)).balance).toBe(500);
+
     expect(await readRefunds(paymentId)).toHaveLength(0);
     expect((await readCollection()).refundedAmount).toBe(0);
+  });
+
+  test("credits an expired card so the refund is not trapped", async () => {
+    const cart = await applyGiftCard(1_500);
+    const paymentId = cart.giftCards[0].paymentId;
+    await db
+      .update(giftCard)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(
+        and(eq(giftCard.storeId, storeId), eq(giftCard.id, cardId))
+      );
+
+    await refundGiftCardPayment(db, storeId, paymentId, 500);
+
+    expect((await readCard(cardId)).balance).toBe(1_000);
+    expect(await readRefunds(paymentId)).toHaveLength(1);
+  });
+
+  test("rejects removing a tender that already has a succeeded refund", async () => {
+    const cart = await applyGiftCard(1_500);
+    const paymentId = cart.giftCards[0].paymentId;
+    await refundPaymentForStore(db, storeId, paymentId, {
+      amount: 500,
+      idempotencyKey: "refund-before-removal",
+    });
+    expect((await readCard(cardId)).balance).toBe(1_000);
+
+    await expect(
+      removeGiftCardFromCart(db, storeId, cartId, cardId)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_refunded",
+    });
+
+    expect((await readCard(cardId)).balance).toBe(1_000);
+    const collection = await readCollection();
+    expect(collection.refundedAmount).toBe(500);
+    expect(collection.authorizedAmount).toBe(1_500);
+    expect(collection.capturedAmount).toBe(1_500);
+    const [paymentRow] = await db
+      .select()
+      .from(payment)
+      .where(
+        and(eq(payment.storeId, storeId), eq(payment.id, paymentId))
+      );
+    expect(paymentRow.canceledAt).toBeNull();
+    expect((await getCartForStore(db, storeId, cartId)).giftCardTotal).toBe(
+      1_500
+    );
+  });
+
+  test("rejects a non-gift-card payment", async () => {
+    await applyGiftCard(1_500);
+    const collection = await readCollection();
+    const manualPaymentId = newId(ID_PREFIX.payment);
+    await db.insert(payment).values({
+      id: manualPaymentId,
+      storeId,
+      paymentCollectionId: collection.id,
+      amount: 500,
+      currencyCode: "usd",
+      providerId: "manual",
+      capturedAt: new Date(),
+    });
+
+    await expect(
+      refundGiftCardPayment(db, storeId, manualPaymentId, 100)
+    ).rejects.toMatchObject({
+      type: "invalid_data",
+      message: expect.stringContaining("not a gift card payment"),
+    });
+    expect(await readRefunds(manualPaymentId)).toHaveLength(0);
+  });
+
+  test("rejects a gift card payment without a usable card reference", async () => {
+    await applyGiftCard(1_500);
+    const collection = await readCollection();
+    const missingId = newId(ID_PREFIX.payment);
+    const invalidId = newId(ID_PREFIX.payment);
+    await db.batch([
+      db.insert(payment).values({
+        id: missingId,
+        storeId,
+        paymentCollectionId: collection.id,
+        amount: 100,
+        currencyCode: "usd",
+        providerId: "gift_card",
+        metadata: {},
+        capturedAt: new Date(),
+      }),
+      db.insert(payment).values({
+        id: invalidId,
+        storeId,
+        paymentCollectionId: collection.id,
+        amount: 100,
+        currencyCode: "usd",
+        providerId: "gift_card",
+        metadata: { giftCardId: 123 },
+        capturedAt: new Date(),
+      }),
+    ]);
+
+    for (const id of [missingId, invalidId]) {
+      await expect(
+        refundGiftCardPayment(db, storeId, id, 50)
+      ).rejects.toMatchObject({
+        type: "invalid_data",
+        message: expect.stringContaining("no gift card reference"),
+      });
+      expect(await readRefunds(id)).toHaveLength(0);
+    }
+  });
+
+  test("marks a mixed collection partially refunded", async () => {
+    const cart = await applyGiftCard(1_500);
+    const paymentId = cart.giftCards[0].paymentId;
+    const collection = await readCollection();
+
+    const manualPaymentId = newId(ID_PREFIX.payment);
+    await db.batch([
+      db.insert(payment).values({
+        id: manualPaymentId,
+        storeId,
+        paymentCollectionId: collection.id,
+        amount: 3_500,
+        currencyCode: "usd",
+        providerId: "manual",
+        capturedAt: new Date(),
+      }),
+      db.insert(capture).values({
+        id: newId(ID_PREFIX.capture),
+        storeId,
+        paymentId: manualPaymentId,
+        amount: 3_500,
+      }),
+      db.update(paymentCollection).set({
+        authorizedAmount: sql`${paymentCollection.authorizedAmount} + 3500`,
+        capturedAmount: sql`${paymentCollection.capturedAmount} + 3500`,
+      }).where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.id, collection.id)
+        )
+      ),
+      db.insert(order).values({
+        id: "ord_mixed_refund",
+        storeId,
+        cartId,
+        displayId: 23,
+        currencyCode: "usd",
+      }),
+    ]);
+
+    const first = await refundPaymentForStore(db, storeId, paymentId, {
+      amount: 500,
+      idempotencyKey: "mixed-refund-1",
+    });
+    expect(first.refundedAmount).toBe(500);
+    let [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, "ord_mixed_refund"));
+    expect(orderRow.paymentStatus).toBe("partially_refunded");
+
+    const second = await refundPaymentForStore(db, storeId, paymentId, {
+      amount: 1_000,
+      idempotencyKey: "mixed-refund-2",
+    });
+    expect(second.refundedAmount).toBe(1_500);
+    [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, "ord_mixed_refund"));
+    expect(orderRow.paymentStatus).toBe("partially_refunded");
+    expect((await readCard(cardId)).balance).toBe(2_000);
   });
 
   test("rejects a refund for a removed gift card tender", async () => {
@@ -420,5 +738,144 @@ describe("gift card refunds", () => {
     expect(returnRow.refundAmount).toBe(500);
     expect(returnRow.refundedAt).not.toBeNull();
     expect((await readCard(cardId)).balance).toBe(1_000);
+  });
+
+  test("concurrent equal refunds after the same pre-read both credit the card", async () => {
+    const cart = await applyGiftCard(1_500);
+    const paymentId = cart.giftCards[0].paymentId;
+    const gated = deferBatches(db, 2);
+
+    const results = await Promise.allSettled([
+      refundGiftCardPayment(gated, storeId, paymentId, 500),
+      refundGiftCardPayment(gated, storeId, paymentId, 500),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+    ]);
+
+    // 500 left after redemption + 500 + 500 credited.
+    expect((await readCard(cardId)).balance).toBe(1_500);
+    expect((await readCollection()).refundedAmount).toBe(1_000);
+    expect(await readRefunds(paymentId)).toHaveLength(2);
+
+    const ledger = await db
+      .select()
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          eq(giftCardTransaction.giftCardId, cardId),
+          eq(giftCardTransaction.type, "refund")
+        )
+      );
+    expect(ledger).toHaveLength(2);
+    expect(
+      ledger
+        .map((row: any) => row.balanceAfter as number)
+        .sort((a: number, b: number) => a - b)
+    ).toEqual([1_000, 1_500]);
+  });
+
+  test("concurrent equal debits after the same pre-read both charge the card", async () => {
+    const second = await seedGiftCard(db, storeId, 1_000);
+    await createPaymentCollectionForStore(db, storeId, { cartId });
+    const gated = deferBatches(db, 2);
+
+    const results = await Promise.allSettled([
+      applyGiftCardToCart(gated, storeId, cartId, {
+        code: second.code,
+        amount: 500,
+      }),
+      applyGiftCardToCart(gated, storeId, cartId, {
+        code: second.code,
+        amount: 500,
+      }),
+    ]);
+    expect(results.every((result) => result.status === "fulfilled")).toBe(
+      true
+    );
+
+    expect((await readCard(second.id)).balance).toBe(0);
+    const cart = await getCartForStore(db, storeId, cartId);
+    expect(cart.giftCardTotal).toBe(1_000);
+    expect(cart.giftCards).toHaveLength(2);
+
+    const collection = await readCollection();
+    expect(collection.authorizedAmount).toBe(1_000);
+    expect(collection.capturedAmount).toBe(1_000);
+
+    const ledger = await db
+      .select()
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          eq(giftCardTransaction.giftCardId, second.id),
+          eq(giftCardTransaction.type, "redeem")
+        )
+      );
+    expect(ledger).toHaveLength(2);
+    expect(
+      ledger
+        .map((row: any) => row.balanceAfter as number)
+        .sort((a: number, b: number) => a - b)
+    ).toEqual([0, 500]);
+  });
+
+  test("concurrent removals after the same pre-read credit both carts exactly once", async () => {
+    const otherCart = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+    } as never);
+    await addLineItemToCart(db, storeId, otherCart.id, {
+      variantId,
+      quantity: 1,
+    } as never);
+
+    await applyGiftCardToCart(db, storeId, cartId, { code, amount: 1_000 });
+    await applyGiftCardToCart(db, storeId, otherCart.id, {
+      code,
+      amount: 1_000,
+    });
+    expect((await readCard(cardId)).balance).toBe(0);
+
+    const gated = deferBatches(db, 2);
+    const results = await Promise.allSettled([
+      removeGiftCardFromCart(gated, storeId, cartId, cardId),
+      removeGiftCardFromCart(gated, storeId, otherCart.id, cardId),
+    ]);
+    expect(results.every((result) => result.status === "fulfilled")).toBe(
+      true
+    );
+
+    expect((await readCard(cardId)).balance).toBe(2_000);
+    expect((await getCartForStore(db, storeId, cartId)).giftCardTotal).toBe(
+      0
+    );
+    expect(
+      (await getCartForStore(db, storeId, otherCart.id)).giftCardTotal
+    ).toBe(0);
+
+    const collection = await readCollection();
+    expect(collection.authorizedAmount).toBe(0);
+    expect(collection.capturedAmount).toBe(0);
+
+    const ledger = await db
+      .select()
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          eq(giftCardTransaction.giftCardId, cardId),
+          eq(giftCardTransaction.type, "refund")
+        )
+      );
+    expect(ledger).toHaveLength(2);
+    expect(ledger.map((row: any) => row.amount)).toEqual([1_000, 1_000]);
+    expect(
+      ledger
+        .map((row: any) => row.balanceAfter as number)
+        .sort((a: number, b: number) => a - b)
+    ).toEqual([1_000, 2_000]);
   });
 });

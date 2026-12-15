@@ -1,6 +1,7 @@
 export * from "./api-keys";
 export * from "./customer";
 export * from "./customer-group";
+export * from "./customer-segment";
 export * from "./metafield-public";
 export * from "./promotion/index";
 export * from "./region";

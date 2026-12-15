@@ -1,4 +1,5 @@
 import type { Metadata } from "../common/metadata";
+import type { ListResponse } from "../common/pagination";
 
 export interface CustomerGroupDTO {
   id: string;
@@ -45,3 +46,78 @@ export interface CustomerDTO {
   createdAt: string;
   updatedAt: string;
 }
+
+
+export type CustomerSegmentRuleMatch = "all" | "any";
+
+export type CustomerSegmentRuleField =
+  | "customer.email"
+  | "customer.email_domain"
+  | "customer.country"
+  | "customer.created_at"
+  | "customer.orders_count"
+  | "customer.total_spent"
+  | "customer.first_order_at"
+  | "customer.last_order_at"
+  | "customer.group_ids";
+
+export type CustomerSegmentRuleOperator =
+  | "eq"
+  | "ne"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "in"
+  | "nin"
+  | "contains"
+  | "starts_with"
+  | "within_last_days";
+
+export interface CustomerSegmentRuleCondition {
+  field: CustomerSegmentRuleField;
+  operator: CustomerSegmentRuleOperator;
+  value: unknown;
+}
+
+/**
+ * Rule groups compose with AND (all) or OR (any). Empty groups are rejected
+ * by the compiler so a segment can never accidentally match every customer.
+ */
+export interface CustomerSegmentRuleGroup {
+  match: CustomerSegmentRuleMatch;
+  conditions: Array<CustomerSegmentRuleCondition | CustomerSegmentRuleGroup>;
+}
+
+export type CustomerSegmentRules = CustomerSegmentRuleGroup;
+
+export interface CustomerSegmentDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  rules: CustomerSegmentRules;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerSegmentPreviewDTO {
+  count: number;
+}
+
+export type CustomerSegmentMembersResult = ListResponse<
+  "customers",
+  CustomerDTO
+>;
+
+export interface CreateCustomerSegmentRequest {
+  name: string;
+  description?: string | null;
+  rules: CustomerSegmentRules;
+}
+
+export interface UpdateCustomerSegmentRequest {
+  name?: string;
+  description?: string | null;
+  rules?: CustomerSegmentRules;
+}
+

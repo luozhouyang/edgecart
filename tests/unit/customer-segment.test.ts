@@ -1,0 +1,304 @@
+import { Param, StringChunk } from "drizzle-orm";
+import { describe, expect, test } from "vitest";
+import { CommerceError } from "../../packages/commerce-core/src/index.ts";
+import {
+  SEGMENT_RULE_FIELDS,
+  SEGMENT_RULE_MAX_IN_VALUES,
+  compileSegmentRules,
+  listCustomerSegmentMembersForStore,
+  validateSegmentRules,
+} from "../../packages/commerce-sales/src/index.ts";
+
+const EMAIL_CONDITION = {
+  field: "customer.email",
+  operator: "eq",
+  value: "buyer@example.com",
+};
+
+function ruleGroup(conditions: unknown[], match: "all" | "any" = "all") {
+  return { match, conditions };
+}
+
+function nestedGroup(depth: number) {
+  let group: unknown = ruleGroup([EMAIL_CONDITION]);
+  for (let index = 1; index < depth; index += 1) {
+    group = ruleGroup([group]);
+  }
+  return group;
+}
+
+function expectInvalidData(action: () => unknown): void {
+  try {
+    action();
+  } catch (error) {
+    expect(error).toBeInstanceOf(CommerceError);
+    expect((error as CommerceError).type).toBe("invalid_data");
+    return;
+  }
+  throw new Error("expected an invalid_data error");
+}
+
+function inspectSql(value: unknown): { raw: string; params: unknown[] } {
+  const raw: string[] = [];
+  const params: unknown[] = [];
+
+  const walk = (node: unknown): void => {
+    if (node instanceof StringChunk) {
+      raw.push(...node.value);
+      return;
+    }
+    if (node instanceof Param) {
+      params.push(node.value);
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const entry of node) {
+        walk(entry);
+      }
+      return;
+    }
+    if (node && typeof node === "object" && "queryChunks" in node) {
+      walk((node as { queryChunks: unknown[] }).queryChunks);
+    }
+  };
+
+  walk(value);
+  return { raw: raw.join(""), params };
+}
+
+describe("segment rule validation", () => {
+  test("accepts every whitelisted field with a supported operator", () => {
+    const cases: Array<{ field: string; operator: string; value: unknown }> = [
+      { field: "customer.email", operator: "eq", value: "buyer@example.com" },
+      {
+        field: "customer.email_domain",
+        operator: "starts_with",
+        value: "example",
+      },
+      { field: "customer.country", operator: "in", value: ["US", "CA"] },
+      {
+        field: "customer.created_at",
+        operator: "within_last_days",
+        value: 30,
+      },
+      { field: "customer.orders_count", operator: "gte", value: 2 },
+      { field: "customer.total_spent", operator: "gt", value: 1000 },
+      {
+        field: "customer.first_order_at",
+        operator: "lt",
+        value: "2026-01-01T00:00:00Z",
+      },
+      {
+        field: "customer.last_order_at",
+        operator: "gte",
+        value: Date.now() - 86_400_000,
+      },
+      {
+        field: "customer.group_ids",
+        operator: "nin",
+        value: ["cusgrp_1", "cusgrp_2"],
+      },
+    ];
+
+    for (const entry of cases) {
+      expect(() => validateSegmentRules(ruleGroup([entry]))).not.toThrow();
+    }
+    expect(SEGMENT_RULE_FIELDS).toHaveLength(cases.length);
+  });
+
+  test("rejects unknown fields and injection attempts", () => {
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          {
+            field: "customer.email; drop table customer",
+            operator: "eq",
+            value: "x",
+          },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup([{ field: "toString", operator: "eq", value: "x" }]))
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup([{ field: "customer.email", operator: "eq; drop table customer", value: "x" }]))
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup([{ field: "customer.email", operator: "sql", value: "x" }]))
+    );
+
+    expect(() => validateSegmentRules(ruleGroup([EMAIL_CONDITION]))).not.toThrow();
+  });
+
+  test("rejects groups nested deeper than five", () => {
+    expect(() => validateSegmentRules(nestedGroup(5))).not.toThrow();
+    expectInvalidData(() => validateSegmentRules(nestedGroup(6)));
+  });
+
+  test("rejects empty rule groups and malformed groups", () => {
+    expectInvalidData(() => validateSegmentRules(ruleGroup([])));
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup([ruleGroup([], "any")]))
+    );
+    expectInvalidData(() =>
+      validateSegmentRules({ match: "none", conditions: [EMAIL_CONDITION] })
+    );
+    expectInvalidData(() =>
+      validateSegmentRules({ match: "all", conditions: EMAIL_CONDITION })
+    );
+    expectInvalidData(() => validateSegmentRules({ conditions: [EMAIL_CONDITION] }));
+    expectInvalidData(() => validateSegmentRules([EMAIL_CONDITION]));
+    expectInvalidData(() => validateSegmentRules("customer.email eq x"));
+  });
+
+  test("rejects lists longer than the bound-parameter limit", () => {
+    const values = Array.from(
+      { length: SEGMENT_RULE_MAX_IN_VALUES },
+      (_, index) => `buyer${index}@example.com`
+    );
+    expect(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.email", operator: "in", value: values }])
+      )
+    ).not.toThrow();
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          {
+            field: "customer.email",
+            operator: "in",
+            value: [...values, "one-too-many@example.com"],
+          },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.email", operator: "nin", value: [] }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.email", operator: "in", value: "x" }])
+      )
+    );
+  });
+
+  test("rejects unsupported operator and value combinations", () => {
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.orders_count", operator: "contains", value: 2 },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.email", operator: "gt", value: "a" }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.country", operator: "eq", value: "USA" }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.orders_count", operator: "gte", value: "2" },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          {
+            field: "customer.created_at",
+            operator: "gte",
+            value: "not-a-date",
+          },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          {
+            field: "customer.last_order_at",
+            operator: "within_last_days",
+            value: -1,
+          },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          {
+            field: "customer.last_order_at",
+            operator: "within_last_days",
+            value: 1.5,
+          },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.email", operator: "eq", value: null }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.email", operator: "eq", value: { $ne: "x" } },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.group_ids", operator: "eq", value: "" }])
+      )
+    );
+  });
+
+  test("compiles values as bound parameters instead of raw SQL", () => {
+    const payload = "x' or 1=1 --";
+    const condition = compileSegmentRules("str_test", {
+      match: "all",
+      conditions: [
+        { field: "customer.email", operator: "eq", value: payload },
+        { field: "customer.orders_count", operator: "gte", value: 2 },
+      ],
+    });
+    const inspected = inspectSql(condition);
+
+    expect(inspected.raw.toLowerCase()).not.toContain("or 1=1");
+    expect(inspected.raw.toLowerCase()).not.toContain("drop table");
+    expect(inspected.params).toContain(payload);
+    expect(inspected.params).toContain("str_test");
+    expect(inspected.params).toContain(2);
+  });
+});
+
+describe("segment member list limits", () => {
+  test("rejects out-of-range limits and offsets before querying", async () => {
+    for (const limit of [0, -1, 1.5, 101]) {
+      await expect(
+        listCustomerSegmentMembersForStore(null as never, "str_test", "cusseg_1", {
+          limit,
+        })
+      ).rejects.toMatchObject({ type: "invalid_data" });
+    }
+    await expect(
+      listCustomerSegmentMembersForStore(null as never, "str_test", "cusseg_1", {
+        offset: -1,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+    await expect(
+      listCustomerSegmentMembersForStore(null as never, "str_test", "cusseg_1", {
+        offset: 1.5,
+      })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+  });
+});

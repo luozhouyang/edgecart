@@ -47,15 +47,23 @@ export async function resetDatabase(): Promise<void> {
   ];
   await env.DB.batch(statements);
 
-  // `product_search` is a contentless FTS5 table. Deleting the product rows
-  // above runs the maintenance triggers against a populated index; the
-  // documented `delete-all` command then clears anything left over. Running
-  // it before the product deletes would make those triggers delete missing
-  // documents, which corrupts the FTS index.
-  if (results.some(({ name }) => name === "product_search")) {
-    await env.DB.prepare(
-      "INSERT INTO product_search(product_search) VALUES('delete-all')"
-    ).run();
+  // `product_search` and `product_search_localized` are contentless FTS5
+  // tables. Deleting the product rows above runs the maintenance triggers
+  // against a populated index; the documented `delete-all` command then
+  // clears anything left over. Running it before the product deletes would
+  // make those triggers delete missing documents, which corrupts the FTS
+  // index.
+  for (const ftsTable of ["product_search", "product_search_localized"]) {
+    const exists = await env.DB.prepare(
+      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?"
+    )
+      .bind(ftsTable)
+      .first<{ present: number }>();
+    if (exists) {
+      await env.DB.prepare(
+        `INSERT INTO "${ftsTable}"("${ftsTable}") VALUES('delete-all')`
+      ).run();
+    }
   }
 }
 

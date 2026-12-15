@@ -634,6 +634,8 @@
     "ProductRow",
     "productSalesChannel",
     "productSalesChannelCondition",
+    "productSearchDoc",
+    "productSearchDocContent",
     "productTag",
     "ProductTagRow",
     "productTags",

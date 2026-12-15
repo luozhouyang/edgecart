@@ -22,6 +22,7 @@ export * from "./pricing";
 export * from "./promotion";
 export * from "./region";
 export * from "./sales-channel";
+export * from "./search";
 export * from "./store";
 export * from "./store-member";
 export * from "./storefront-rate-limit";

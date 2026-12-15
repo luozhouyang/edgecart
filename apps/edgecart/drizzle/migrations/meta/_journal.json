@@ -330,6 +330,13 @@
       "when": 1797301575719,
       "tag": "0046_customer_stats_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1797308870531,
+      "tag": "0047_product_search_localized",
+      "breakpoints": true
     }
   ]
 }

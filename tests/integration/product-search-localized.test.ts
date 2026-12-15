@@ -8,6 +8,7 @@ import {
   currency,
   deleteProductForStore,
   deleteTranslationForStore,
+  deleteVariantForStore,
   listProductsForStore,
   product,
   productSalesChannel,
@@ -50,19 +51,32 @@ async function seedStore(id = storeId): Promise<void> {
   });
 }
 
-async function createProduct(
-  input: {
+interface CreateProductTestInput {
+  title: string;
+  subtitle?: string;
+  description?: string;
+  handle: string;
+  status?: "draft" | "published" | "proposed" | "rejected";
+  options?: { title: string; values?: string[]; isExclusive?: boolean }[];
+  variants?: {
     title: string;
-    subtitle?: string;
-    description?: string;
-    handle: string;
-  },
+    sku?: string;
+    options?: Record<string, string>;
+  }[];
+  images?: { url: string; rank?: number }[];
+}
+
+async function createProduct(
+  input: CreateProductTestInput,
   targetStoreId = storeId
 ) {
   return await createProductForStore(
     db,
     targetStoreId,
-    createProductSchema.parse({ ...input, status: "published" })
+    createProductSchema.parse({
+      ...input,
+      status: input.status ?? "published",
+    })
   );
 }
 
@@ -201,6 +215,27 @@ async function searchLocalized(
     { limit: 20, offset: 0, q },
     { locale }
   );
+}
+
+async function seedStorefrontKey() {
+  await db.insert(currency).values({
+    code: "usd",
+    symbol: "$",
+    symbolNative: "$",
+    name: "US Dollar",
+    decimalDigits: 2,
+  });
+  await db.insert(storeCurrency).values({
+    id: "scur_search_http",
+    storeId,
+    currencyCode: "usd",
+    isDefault: true,
+  });
+  return await createApiKeyForStore(db, storeId, "user_search_http", {
+    title: "Storefront",
+    type: "publishable",
+    salesChannelIds: [],
+  });
 }
 
 beforeEach(async () => {
@@ -634,13 +669,30 @@ describe("localized product search documents", () => {
     expect(fallback.products.map((entry) => entry.id)).toEqual([created.id]);
   });
 
-  test("soft delete hides the product in all locales and restore rebuilds localized docs", async () => {
+  test("soft delete hides the product in all locales and restore rebuilds localized docs and children", async () => {
     const created = await createProduct({
       title: "Silk Scarf",
       subtitle: "Summer accessory",
       description: "Soft silk scarf",
       handle: "silk-scarf",
+      options: [{ title: "Size", values: ["S", "M"] }],
+      variants: [
+        { title: "Small", sku: "SILK-S", options: { Size: "S" } },
+        { title: "Medium", sku: "SILK-M", options: { Size: "M" } },
+      ],
+      images: [
+        { url: "https://example.com/scarf-one.jpg", rank: 0 },
+        { url: "https://example.com/scarf-two.jpg", rank: 1 },
+      ],
     });
+    const individuallyDeletedVariant = created.variants[0]!;
+    const survivingVariant = created.variants[1]!;
+    await deleteVariantForStore(
+      db,
+      storeId,
+      created.id,
+      individuallyDeletedVariant.id
+    );
     await translate(created.id, "fr", {
       title: "Foulard en soie",
       subtitle: "Accessoire d'ete",
@@ -658,7 +710,50 @@ describe("localized product search documents", () => {
     expect(await matchLocalized("foulard", "fr")).toEqual([]);
     expect(await matchLocalizedRaw("foulard")).toEqual([]);
 
-    await restoreProductForStore(db, storeId, created.id);
+    const restoredProduct = await restoreProductForStore(
+      db,
+      storeId,
+      created.id
+    );
+
+    expect(restoredProduct.options.map((option) => option.title)).toEqual([
+      "Size",
+    ]);
+    expect(restoredProduct.variants.map((variant) => variant.id)).toEqual([
+      survivingVariant.id,
+    ]);
+    expect(
+      restoredProduct.images.map((image) => image.url).sort()
+    ).toEqual([
+      "https://example.com/scarf-one.jpg",
+      "https://example.com/scarf-two.jpg",
+    ]);
+
+    const childRows = await env.DB.prepare(
+      `SELECT
+         (SELECT deleted_at FROM product_variant WHERE id = ?) AS deleted_variant_at,
+         (SELECT deleted_at FROM product_variant WHERE id = ?) AS active_variant_at,
+         (SELECT deleted_at FROM product_option WHERE product_id = ? LIMIT 1) AS option_at`
+    )
+      .bind(
+        individuallyDeletedVariant.id,
+        survivingVariant.id,
+        created.id
+      )
+      .first<{
+        deleted_variant_at: number | null;
+        active_variant_at: number | null;
+        option_at: number | null;
+      }>();
+    expect(childRows?.deleted_variant_at).not.toBeNull();
+    expect(childRows?.active_variant_at).toBeNull();
+    expect(childRows?.option_at).toBeNull();
+    const deletedImages = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_image WHERE product_id = ? AND deleted_at IS NOT NULL"
+    )
+      .bind(created.id)
+      .first<{ n: number }>();
+    expect(deletedImages!.n).toBe(0);
 
     const restored = await env.DB.prepare(
       "SELECT deleted_at FROM product WHERE id = ? AND store_id = ?"
@@ -666,6 +761,15 @@ describe("localized product search documents", () => {
       .bind(created.id, storeId)
       .first<{ deleted_at: number | null }>();
     expect(restored?.deleted_at).toBeNull();
+    // The restore UPDATE fired the product trigger, refreshing the base doc.
+    const base = await findBaseDoc(created.id);
+    expect(await findContent(base!.id)).toMatchObject({
+      title: "Silk Scarf",
+      subtitle: "Summer accessory",
+      description: "Soft silk scarf",
+      handle: "silk-scarf",
+    });
+    expect(await matchLocalized("silk", "", storeId)).toEqual([created.id]);
     expect(await matchLocalized("foulard", "fr")).toEqual([created.id]);
     expect(await matchLocalizedRaw("foulard")).toHaveLength(1);
     expect((await searchLocalized("Foulard", "fr")).count).toBe(1);
@@ -914,19 +1018,7 @@ describe("localized product search documents", () => {
   });
 
   test("storefront product search honors locale query and x-medusa-locale header", async () => {
-    await db.insert(currency).values({
-      code: "usd",
-      symbol: "$",
-      symbolNative: "$",
-      name: "US Dollar",
-      decimalDigits: 2,
-    });
-    await db.insert(storeCurrency).values({
-      id: "scur_search_http",
-      storeId,
-      currencyCode: "usd",
-      isDefault: true,
-    });
+    const key = await seedStorefrontKey();
     const created = await createProduct({
       title: "Green Tea",
       description: "Organic green tea",
@@ -937,11 +1029,6 @@ describe("localized product search documents", () => {
       subtitle: "Boisson",
       description: "The vert biologique",
       handle: "the-vert",
-    });
-    const key = await createApiKeyForStore(db, storeId, "user_search_http", {
-      title: "Storefront",
-      type: "publishable",
-      salesChannelIds: [],
     });
     await db.insert(productSalesChannel).values({
       productId: created.id,
@@ -992,12 +1079,114 @@ describe("localized product search documents", () => {
     expect(fallbackBody.products[0]?.title).toBe("The vert");
   });
 
+  test("localized storefront ranking excludes draft and out-of-channel products", async () => {
+    const key = await seedStorefrontKey();
+    const channelId = key.salesChannelIds[0]!;
+    const visible = await createProduct({
+      title: "Visible Tea",
+      description: "Tea one",
+      handle: "visible-tea",
+    });
+    await translate(visible.id, "fr", {
+      title: "Chaussures visibles",
+      subtitle: "Visible",
+      description: "Chaussures visibles",
+      handle: "chaussures-visibles",
+    });
+    await db.insert(productSalesChannel).values({
+      productId: visible.id,
+      salesChannelId: channelId,
+    });
+
+    const draft = await createProduct({
+      title: "Draft Item",
+      handle: "draft-item",
+      status: "draft",
+    });
+    await translate(draft.id, "fr", {
+      title: "Chaussures brouillon",
+      subtitle: "Brouillon",
+      description: "Chaussures brouillon",
+      handle: "chaussures-brouillon",
+    });
+    await db.insert(productSalesChannel).values({
+      productId: draft.id,
+      salesChannelId: channelId,
+    });
+
+    const hidden = await createProduct({
+      title: "Hidden Item",
+      handle: "hidden-item",
+    });
+    await translate(hidden.id, "fr", {
+      title: "Chaussures cachees",
+      subtitle: "Cachees",
+      description: "Chaussures cachees",
+      handle: "chaussures-cachees",
+    });
+
+    // All three have French locale docs matching the term, but only the
+    // published product in the key's sales channel may be returned.
+    expect((await matchLocalized("chaussures", "fr")).sort()).toEqual(
+      [draft.id, hidden.id, visible.id].sort()
+    );
+    const res = await app.request(
+      "http://localhost/api/store/products?q=Chaussures&locale=fr",
+      { headers: { "x-publishable-api-key": key.token } }
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      products: { id: string }[];
+      count: number;
+    };
+    expect(body.count).toBe(1);
+    expect(body.products.map((entry) => entry.id)).toEqual([visible.id]);
+
+    // A keyword that only matches a filtered-out draft rolls back to the base
+    // index and still returns nothing.
+    const draftOnly = await createProduct({
+      title: "Draft Base",
+      handle: "draft-base",
+      status: "draft",
+    });
+    await translate(draftOnly.id, "fr", { title: "Brouillon unique" });
+    await db.insert(productSalesChannel).values({
+      productId: draftOnly.id,
+      salesChannelId: channelId,
+    });
+    const draftRes = await app.request(
+      "http://localhost/api/store/products?q=Brouillon&locale=fr",
+      { headers: { "x-publishable-api-key": key.token } }
+    );
+    expect(draftRes.status).toBe(200);
+    const draftBody = (await draftRes.json()) as {
+      products: { id: string }[];
+      count: number;
+    };
+    expect(draftBody.count).toBe(0);
+    expect(draftBody.products).toEqual([]);
+  });
+
   test("POST /api/products/:id/restore restores a product and rebuilds locale docs", async () => {
     const created = await createProduct({
       title: "Wool Scarf",
       description: "Warm wool scarf",
       handle: "wool-scarf",
+      options: [{ title: "Color", values: ["Red", "Blue"] }],
+      variants: [
+        { title: "Red", sku: "WOOL-R", options: { Color: "Red" } },
+        { title: "Blue", sku: "WOOL-B", options: { Color: "Blue" } },
+      ],
+      images: [{ url: "https://example.com/wool-one.jpg", rank: 0 }],
     });
+    const individuallyDeletedVariant = created.variants[0]!;
+    const survivingVariant = created.variants[1]!;
+    await deleteVariantForStore(
+      db,
+      storeId,
+      created.id,
+      individuallyDeletedVariant.id
+    );
     await translate(created.id, "fr", {
       title: "Echarpe en laine",
       subtitle: "Accessoire",
@@ -1019,8 +1208,30 @@ describe("localized product search documents", () => {
       }
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { product: { id: string } };
+    const body = (await res.json()) as {
+      product: {
+        id: string;
+        options: { title: string }[];
+        variants: { id: string }[];
+        images: { url: string }[];
+      };
+    };
     expect(body.product.id).toBe(created.id);
+    expect(body.product.options.map((option) => option.title)).toEqual([
+      "Color",
+    ]);
+    expect(body.product.variants.map((variant) => variant.id)).toEqual([
+      survivingVariant.id,
+    ]);
+    expect(body.product.images.map((image) => image.url)).toEqual([
+      "https://example.com/wool-one.jpg",
+    ]);
+    const base = await findBaseDoc(created.id);
+    expect(await findContent(base!.id)).toMatchObject({
+      title: "Wool Scarf",
+      description: "Warm wool scarf",
+      handle: "wool-scarf",
+    });
     expect((await searchLocalized("Echarpe", "fr")).count).toBe(1);
     expect(await matchLocalizedRaw("echarpe")).toHaveLength(1);
 

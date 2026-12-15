@@ -5,6 +5,7 @@ import {
   toProductDTO,
   CommerceError,
   chunk,
+  inChunks,
   newId,
   ID_PREFIX,
   productOption,
@@ -220,10 +221,11 @@ export async function listProductsForStore(
         return { products: [], count: localizedTotal };
       }
 
-      const matchedRows = await db
-        .select()
-        .from(product)
-        .where(inArray(product.id, ids));
+      // Keep each IN query under D1's bound-parameter ceiling even when the
+      // requested page limit is large.
+      const matchedRows = await inChunks(ids, (part) =>
+        db.select().from(product).where(inArray(product.id, part))
+      );
       const byId = new Map(matchedRows.map((row) => [row.id, row]));
       const rows = ids
         .map((id) => byId.get(id))
@@ -855,10 +857,46 @@ export async function restoreProductForStore(
   }
 
   if (existing.deletedAt !== null) {
-    await db
-      .update(product)
-      .set({ deletedAt: null })
-      .where(and(eq(product.id, productId), eq(product.storeId, storeId)));
+    const deletedAt = existing.deletedAt;
+    // deleteProductForStore stamps the product and its active children with
+    // the same timestamp. Restore only the children deleted by that cascade;
+    // children individually deleted earlier keep their `deleted_at`.
+    await db.batch([
+      db
+        .update(productVariant)
+        .set({ deletedAt: null })
+        .where(
+          and(
+            eq(productVariant.productId, productId),
+            eq(productVariant.storeId, storeId),
+            eq(productVariant.deletedAt, deletedAt)
+          )
+        ),
+      db
+        .update(productOption)
+        .set({ deletedAt: null })
+        .where(
+          and(
+            eq(productOption.productId, productId),
+            eq(productOption.storeId, storeId),
+            eq(productOption.deletedAt, deletedAt)
+          )
+        ),
+      db
+        .update(productImage)
+        .set({ deletedAt: null })
+        .where(
+          and(
+            eq(productImage.productId, productId),
+            eq(productImage.storeId, storeId),
+            eq(productImage.deletedAt, deletedAt)
+          )
+        ),
+      db
+        .update(product)
+        .set({ deletedAt: null })
+        .where(and(eq(product.id, productId), eq(product.storeId, storeId))),
+    ]);
   }
 
   await rebuildProductLocaleSearchDocs(db, storeId, productId);

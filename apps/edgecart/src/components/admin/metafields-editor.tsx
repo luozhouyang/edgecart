@@ -2,9 +2,13 @@ import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { adminErrorMessage } from "@/lib/admin/api";
 import {
+  applyMetafieldValueRemoval,
+  buildMetafieldDeletePlan,
   buildMetafieldFormState,
   buildMetafieldUpsertPlan,
   hasMetafieldChanges,
+  indexMetafieldValuesByDefinition,
+  removeMetafieldValue,
   type MetafieldFormDraft,
 } from "@/lib/admin/metafield-form";
 import type {
@@ -14,8 +18,17 @@ import type {
   MetafieldOwnerType,
 } from "@edgecart/contract";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import useSWR from "swr";
+
+const DEFINITIONS_LIMIT = 100;
 
 const OWNER_TYPE_LABELS: Record<MetafieldOwnerType, string> = {
   product: "products",
@@ -90,7 +103,8 @@ function MetafieldsSection({
       <div>
         <h2 className="text-base font-semibold">Metafields</h2>
         <p className="text-xs text-muted-foreground">
-          Custom data for this record. Only changed values are saved.
+          Custom data for this record. Only changed values are saved; use
+          Remove value to delete a stored metafield.
         </p>
       </div>
       {children}
@@ -102,13 +116,22 @@ export function MetafieldsEditor({
   ownerType,
   ownerId,
   className,
+  onDirtyChange,
+  onSavingChange,
 }: {
   ownerType: MetafieldOwnerType;
   ownerId: string;
   className?: string;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const { storeId, api } = useAdminRequest();
   const baseId = useId();
+  // Unmatched form attributes detach controls from any enclosing form (for
+  // example the customer edit drawer) so native validation on those controls
+  // cannot block the enclosing form's submit handler.
+  const detachedFormId = `${baseId}-detached-metafields-form`;
+  const dirtyRef = useRef(false);
 
   const definitionsKey =
     storeId && api
@@ -128,10 +151,10 @@ export function MetafieldsEditor({
     () =>
       api!.metafields.listDefinitions({
         ownerType,
-        limit: 100,
+        limit: DEFINITIONS_LIMIT,
         order: "name",
       }),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false, revalidateOnReconnect: false }
   );
 
   const {
@@ -141,7 +164,7 @@ export function MetafieldsEditor({
   } = useSWR<MetafieldDTO[]>(
     valuesKey,
     () => api!.metafields.listValues({ ownerType, ownerId }),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false, revalidateOnReconnect: false }
   );
 
   const [initialDraft, setInitialDraft] = useState<MetafieldFormDraft | null>(
@@ -152,17 +175,23 @@ export function MetafieldsEditor({
   const [serverError, setServerError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const busy = saving || removingId !== null;
 
   useEffect(() => {
+    dirtyRef.current = false;
     setInitialDraft(null);
     setDraft(null);
     setFieldErrors({});
     setServerError(null);
     setSavedMessage(null);
+    setRemovingId(null);
   }, [ownerType, ownerId]);
 
   useEffect(() => {
     if (!definitionsData || !valuesData) return;
+    // Revalidation must not discard unsaved edits.
+    if (dirtyRef.current) return;
     const next = buildMetafieldFormState(
       definitionsData.metafieldDefinitions,
       valuesData
@@ -173,11 +202,23 @@ export function MetafieldsEditor({
   }, [definitionsData, valuesData]);
 
   const definitions = definitionsData?.metafieldDefinitions ?? [];
+  const storedValuesByDefinition = useMemo(
+    () => indexMetafieldValuesByDefinition(valuesData ?? []),
+    [valuesData]
+  );
 
   const changed = useMemo(() => {
     if (!initialDraft || !draft) return false;
     return hasMetafieldChanges(definitions, initialDraft, draft);
   }, [definitions, initialDraft, draft]);
+
+  useEffect(() => {
+    onDirtyChange?.(changed);
+  }, [changed, onDirtyChange]);
+
+  useEffect(() => {
+    onSavingChange?.(busy);
+  }, [busy, onSavingChange]);
 
   if (!storeId || !api) {
     return null;
@@ -267,7 +308,11 @@ export function MetafieldsEditor({
     );
   }
 
+  const definitionsTruncated =
+    (definitionsData?.count ?? definitions.length) > definitions.length;
+
   function updateField(definitionId: string, value: string) {
+    dirtyRef.current = true;
     setDraft((current) =>
       current ? { ...current, [definitionId]: value } : current
     );
@@ -289,12 +334,15 @@ export function MetafieldsEditor({
     const id = fieldId(definition.id);
     const value = draft?.[definition.id] ?? "";
     const validations = definition.validations ?? {};
-    const disabled = saving;
+    const disabled = busy;
     const inputClass =
       "h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50";
     const textareaClass =
       "w-full rounded-md border bg-transparent px-2 py-1.5 text-sm disabled:opacity-50";
     const onChange = (next: string) => updateField(definition.id, next);
+    const describedBy = fieldErrors[definition.id]
+      ? `${id}-error`
+      : undefined;
 
     if (definition.type.startsWith("list.")) {
       const itemType = definition.type.slice(5);
@@ -302,6 +350,7 @@ export function MetafieldsEditor({
       return (
         <textarea
           id={id}
+          form={detachedFormId}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           rows={isTextList ? 3 : 2}
@@ -312,9 +361,7 @@ export function MetafieldsEditor({
               ? "One item per line"
               : "Comma or newline separated values"
           }
-          aria-describedby={
-            fieldErrors[definition.id] ? `${id}-error` : undefined
-          }
+          aria-describedby={describedBy}
           className={textareaClass}
         />
       );
@@ -325,14 +372,13 @@ export function MetafieldsEditor({
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="text"
             value={value}
             onChange={(event) => onChange(event.target.value)}
             maxLength={validations.maxLength}
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
@@ -340,14 +386,13 @@ export function MetafieldsEditor({
         return (
           <textarea
             id={id}
+            form={detachedFormId}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             rows={4}
             maxLength={validations.maxLength}
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={textareaClass}
           />
         );
@@ -355,6 +400,7 @@ export function MetafieldsEditor({
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="number"
             value={value}
             onChange={(event) => onChange(event.target.value)}
@@ -363,9 +409,7 @@ export function MetafieldsEditor({
             max={validations.max}
             inputMode="numeric"
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
@@ -373,6 +417,7 @@ export function MetafieldsEditor({
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="number"
             value={value}
             onChange={(event) => onChange(event.target.value)}
@@ -381,44 +426,38 @@ export function MetafieldsEditor({
             max={validations.max}
             inputMode="decimal"
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
-      case "boolean":
+      case "boolean": {
+        const hasStoredValue = storedValuesByDefinition.has(definition.id);
         return (
-          <label className="inline-flex items-center gap-2 text-sm">
-            <input
-              id={id}
-              type="checkbox"
-              checked={value === "true"}
-              onChange={(event) =>
-                onChange(event.target.checked ? "true" : "false")
-              }
-              disabled={disabled}
-              aria-describedby={
-                fieldErrors[definition.id] ? `${id}-error` : undefined
-              }
-              className="h-4 w-4"
-            />
-            <span className="text-muted-foreground">
-              {value === "true" ? "True" : "False"}
-            </span>
-          </label>
+          <select
+            id={id}
+            form={detachedFormId}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            disabled={disabled}
+            aria-describedby={describedBy}
+            className={inputClass}
+          >
+            {!hasStoredValue ? <option value="">Not set</option> : null}
+            <option value="true">True</option>
+            <option value="false">False</option>
+          </select>
         );
+      }
       case "date":
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="date"
             value={value}
             onChange={(event) => onChange(event.target.value)}
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
@@ -426,14 +465,13 @@ export function MetafieldsEditor({
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="datetime-local"
             step={1}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
@@ -441,14 +479,13 @@ export function MetafieldsEditor({
         return (
           <input
             id={id}
+            form={detachedFormId}
             type="url"
             value={value}
             onChange={(event) => onChange(event.target.value)}
             placeholder="https://example.com"
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={inputClass}
           />
         );
@@ -456,15 +493,14 @@ export function MetafieldsEditor({
         return (
           <textarea
             id={id}
+            form={detachedFormId}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             rows={5}
             spellCheck={false}
             placeholder={'{"key": "value"}'}
             disabled={disabled}
-            aria-describedby={
-              fieldErrors[definition.id] ? `${id}-error` : undefined
-            }
+            aria-describedby={describedBy}
             className={`${textareaClass} font-mono text-xs`}
           />
         );
@@ -474,7 +510,7 @@ export function MetafieldsEditor({
   }
 
   async function handleSave() {
-    if (!api || !initialDraft || !draft || saving) return;
+    if (!api || !initialDraft || !draft || busy) return;
     setServerError(null);
     setSavedMessage(null);
 
@@ -491,17 +527,98 @@ export function MetafieldsEditor({
 
     setSaving(true);
     try {
-      await api.metafields.upsertValues({
+      const savedValues = await api.metafields.upsertValues({
         ownerType,
         ownerId,
         values: plan.values,
       });
+      const next = buildMetafieldFormState(definitions, savedValues);
+      dirtyRef.current = false;
+      setInitialDraft(next);
+      setDraft(next);
+      setFieldErrors({});
       setSavedMessage("Metafields saved.");
-      await Promise.allSettled([mutateValues(), mutateDefinitions()]);
+      await mutateValues(savedValues, { revalidate: false });
+      const results = await Promise.allSettled([
+        mutateValues(),
+        mutateDefinitions(),
+      ]);
+      const failure = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected"
+      );
+      if (failure) {
+        setServerError(
+          `Metafields saved, but refreshing data failed: ${adminErrorMessage(
+            failure.reason
+          )}`
+        );
+      }
     } catch (cause) {
       setServerError(adminErrorMessage(cause));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleRemoveValue(definition: MetafieldDefinitionDTO) {
+    if (!api || busy) return;
+    const deletePlan = buildMetafieldDeletePlan(
+      definition,
+      valuesData ?? []
+    );
+    if (!deletePlan.ok) {
+      setServerError(deletePlan.message);
+      return;
+    }
+
+    setRemovingId(definition.id);
+    setServerError(null);
+    setSavedMessage(null);
+    try {
+      await api.metafields.deleteValue(deletePlan.valueId);
+      const remainingValues = removeMetafieldValue(
+        valuesData ?? [],
+        deletePlan.valueId
+      );
+      if (initialDraft && draft) {
+        const nextState = applyMetafieldValueRemoval(
+          definitions,
+          draft,
+          remainingValues,
+          definition.id
+        );
+        dirtyRef.current = nextState.dirty;
+        setInitialDraft(nextState.initialDraft);
+        setDraft(nextState.draft);
+      }
+      setFieldErrors((current) => {
+        if (!(definition.id in current)) return current;
+        const next = { ...current };
+        delete next[definition.id];
+        return next;
+      });
+      setSavedMessage("Value removed.");
+      await mutateValues(remainingValues, { revalidate: false });
+      const results = await Promise.allSettled([
+        mutateValues(),
+        mutateDefinitions(),
+      ]);
+      const failure = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === "rejected"
+      );
+      if (failure) {
+        setServerError(
+          `Value removed, but refreshing data failed: ${adminErrorMessage(
+            failure.reason
+          )}`
+        );
+      }
+    } catch (cause) {
+      setServerError(adminErrorMessage(cause));
+    } finally {
+      setRemovingId(null);
     }
   }
 
@@ -518,12 +635,27 @@ export function MetafieldsEditor({
         }
       }}
     >
+      {definitionsTruncated ? (
+        <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          Showing {definitions.length} of {definitionsData?.count ?? 0}{" "}
+          metafield definitions; additional definitions are not shown here.{" "}
+          <Link
+            to="/admin/settings/custom-data"
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Manage all definitions in Settings → Custom data
+          </Link>
+          .
+        </p>
+      ) : null}
+
       <div className="space-y-4">
         {definitions.map((definition) => {
           const id = fieldId(definition.id);
           const hint = constraintHint(definition);
           const fieldError = fieldErrors[definition.id];
           const isPublic = definition.storefrontVisibility === "public";
+          const storedValue = storedValuesByDefinition.get(definition.id);
           return (
             <div key={definition.id} className="space-y-1.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -538,20 +670,35 @@ export function MetafieldsEditor({
                     {definition.namespace}.{definition.key}
                   </p>
                 </div>
-                <span
-                  title={
-                    isPublic
-                      ? "Visible to the storefront"
-                      : "Not exposed to the storefront"
-                  }
-                  className={
-                    isPublic
-                      ? "shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-                      : "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
-                  }
-                >
-                  {isPublic ? "Public" : "Private"}
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  {storedValue ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveValue(definition)}
+                      disabled={busy}
+                      aria-label={`Remove ${definition.name} value`}
+                      className="text-xs text-destructive hover:underline disabled:opacity-50"
+                    >
+                      {removingId === definition.id
+                        ? "Removing…"
+                        : "Remove value"}
+                    </button>
+                  ) : null}
+                  <span
+                    title={
+                      isPublic
+                        ? "Visible to the storefront"
+                        : "Not exposed to the storefront"
+                    }
+                    className={
+                      isPublic
+                        ? "shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        : "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    }
+                  >
+                    {isPublic ? "Public" : "Private"}
+                  </span>
+                </div>
               </div>
               {definition.description ? (
                 <p className="text-xs text-muted-foreground">
@@ -598,7 +745,7 @@ export function MetafieldsEditor({
           type="button"
           size="sm"
           onClick={() => void handleSave()}
-          disabled={saving || !changed}
+          disabled={busy || !changed}
         >
           {saving ? "Saving…" : "Save metafields"}
         </Button>

@@ -8,12 +8,16 @@ import type {
   MetafieldValue,
 } from "@edgecart/contract";
 import {
+  applyMetafieldValueRemoval,
+  buildMetafieldDeletePlan,
   buildMetafieldFormState,
   buildMetafieldUpsertPlan,
   formatMetafieldValueForForm,
   hasMetafieldChanges,
+  indexMetafieldValuesByDefinition,
   isoToDateTimeLocal,
   parseMetafieldFormValue,
+  removeMetafieldValue,
   toTimezoneQualifiedIso,
 } from "../../apps/edgecart/src/lib/admin/metafield-form.ts";
 
@@ -75,7 +79,8 @@ describe("metafield form display", () => {
       [booleanDefinition, textDefinition],
       []
     );
-    expect(draft).toEqual({ bool: "false", text: "" });
+    expect(draft).toEqual({ bool: "", text: "" });
+    expect(formatMetafieldValueForForm("boolean", undefined)).toBe("");
   });
 
   test("formats each type for its form control", () => {
@@ -169,19 +174,34 @@ describe("date_time conversion", () => {
 });
 
 describe("parseMetafieldFormValue", () => {
-  test("parses text with min/max length and single-line rules", () => {
+  test("parses and normalizes text like the backend", () => {
     expect(
-      parseMetafieldFormValue(makeDefinition("single_line_text"), "hello")
+      parseMetafieldFormValue(makeDefinition("single_line_text"), "  hello  ")
     ).toEqual({ ok: true, value: "hello" });
+    expect(
+      parseMetafieldFormValue(
+        makeDefinition("single_line_text"),
+        "a\r\nb"
+      )
+    ).toEqual({ ok: true, value: "a b" });
+    expect(
+      parseMetafieldFormValue(
+        makeDefinition("multi_line_text"),
+        "a\r\nb\rc"
+      )
+    ).toEqual({ ok: true, value: "a\nb\nc" });
 
     const def = makeDefinition("single_line_text", {
       minLength: 3,
       maxLength: 5,
     });
-    expect(parseMetafieldFormValue(def, "ab").ok).toBe(false);
+    expect(parseMetafieldFormValue(def, "  ab  ").ok).toBe(false);
     expect(parseMetafieldFormValue(def, "abcdef").ok).toBe(false);
-    expect(parseMetafieldFormValue(def, "a\nb").ok).toBe(false);
-    expect(parseMetafieldFormValue(def, "abcd")).toEqual({
+    expect(parseMetafieldFormValue(def, "  hello  ")).toEqual({
+      ok: true,
+      value: "hello",
+    });
+    expect(parseMetafieldFormValue(def, "  abcd  ")).toEqual({
       ok: true,
       value: "abcd",
     });
@@ -242,6 +262,9 @@ describe("parseMetafieldFormValue", () => {
     expect(
       parseMetafieldFormValue(makeDefinition("boolean"), "false")
     ).toEqual({ ok: true, value: false });
+    expect(
+      parseMetafieldFormValue(makeDefinition("boolean"), "").ok
+    ).toBe(false);
     expect(
       parseMetafieldFormValue(makeDefinition("boolean"), "yes").ok
     ).toBe(false);
@@ -351,5 +374,92 @@ describe("upsert planning", () => {
       values: [],
       errors: {},
     });
+  });
+
+  test("allows explicitly saving false for an unset boolean", () => {
+    const definitions = [makeDefinition("boolean", null, { id: "flag" })];
+    const initial = { flag: "" };
+    const current = { flag: "false" };
+    expect(buildMetafieldUpsertPlan(definitions, initial, current)).toEqual({
+      values: [{ definitionId: "flag", value: false }],
+      errors: {},
+    });
+    expect(hasMetafieldChanges(definitions, initial, current)).toBe(true);
+    expect(hasMetafieldChanges(definitions, initial, initial)).toBe(false);
+  });
+
+  test("blank text sends an empty string rather than deleting the value", () => {
+    const definitions = [
+      makeDefinition("single_line_text", null, { id: "text" }),
+    ];
+    const initial = { text: "hello" };
+    const current = { text: "   " };
+    const plan = buildMetafieldUpsertPlan(definitions, initial, current);
+    expect(plan.errors).toEqual({});
+    expect(plan.values).toEqual([{ definitionId: "text", value: "" }]);
+  });
+});
+
+describe("stored values and deletion", () => {
+  const definitions = [
+    makeDefinition("single_line_text", null, { id: "title" }),
+    makeDefinition("integer", null, { id: "count" }),
+  ];
+
+  function storedValues(): MetafieldDTO[] {
+    return [
+      makeValue("title", "single_line_text", "old"),
+      makeValue("count", "integer", 3),
+    ];
+  }
+
+  test("indexes stored records by definition id", () => {
+    const values = storedValues();
+    const byDefinition = indexMetafieldValuesByDefinition(values);
+    expect(byDefinition.get("title")).toBe(values[0]);
+    expect(byDefinition.get("count")).toBe(values[1]);
+    expect(byDefinition.get("missing")).toBeUndefined();
+  });
+
+  test("plans DELETE by stored value id and rejects missing values", () => {
+    const values = storedValues();
+    const plan = buildMetafieldDeletePlan(definitions[0], values);
+    expect(plan).toEqual({
+      ok: true,
+      definitionId: "title",
+      valueId: "mf_title",
+    });
+    expect(buildMetafieldDeletePlan({ id: "missing", name: "Missing" }, values))
+      .toEqual({
+        ok: false,
+        message: 'No stored value to remove for "Missing".',
+      });
+
+    const remaining = removeMetafieldValue(values, "mf_title");
+    expect(remaining.map((value) => value.id)).toEqual(["mf_count"]);
+  });
+
+  test("resets the removed definition and keeps other dirty edits", () => {
+    const initial = { title: "old", count: "3" };
+    const current = { title: "edited", count: "4" };
+    const remaining = removeMetafieldValue(storedValues(), "mf_title");
+    const next = applyMetafieldValueRemoval(
+      definitions,
+      current,
+      remaining,
+      "title"
+    );
+    expect(next.initialDraft).toEqual({ title: "", count: "3" });
+    expect(next.draft).toEqual({ title: "", count: "4" });
+    expect(next.dirty).toBe(true);
+
+    const clean = applyMetafieldValueRemoval(
+      definitions,
+      initial,
+      remaining,
+      "title"
+    );
+    expect(clean.draft).toEqual({ title: "", count: "3" });
+    expect(clean.dirty).toBe(false);
   });
 });

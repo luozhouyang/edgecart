@@ -11,9 +11,9 @@ import type {
  * Form state for metafield values.
  *
  * Every control is represented by a string so React inputs are controlled
- * uniformly: booleans use "true"/"false", numbers and dates keep the raw
- * input text, JSON keeps its textarea source, and lists are newline
- * separated. Conversion happens only when building the upsert payload.
+ * uniformly: booleans use "true"/"false" and "" when unset, numbers and dates
+ * keep the raw input text, JSON keeps its textarea source, and lists are
+ * newline separated. Conversion happens only when building the upsert payload.
  */
 export type MetafieldFormDraft = Record<string, string>;
 
@@ -24,6 +24,16 @@ export type MetafieldFormParseResult =
 export interface MetafieldUpsertPlan {
   values: UpsertMetafieldValueRequest[];
   errors: Record<string, string>;
+}
+
+export type MetafieldDeletePlan =
+  | { ok: true; definitionId: string; valueId: string }
+  | { ok: false; message: string };
+
+export interface MetafieldRemovalState {
+  initialDraft: MetafieldFormDraft;
+  draft: MetafieldFormDraft;
+  dirty: boolean;
 }
 
 const LOCAL_DATE_TIME_PATTERN =
@@ -158,12 +168,12 @@ export function formatMetafieldValueForForm(
   }
 
   if (value === undefined) {
-    return type === "boolean" ? "false" : "";
+    return "";
   }
 
   switch (type) {
     case "boolean":
-      return typeof value === "boolean" ? String(value) : "false";
+      return typeof value === "boolean" ? String(value) : "";
     case "json":
       return JSON.stringify(value, null, 2) ?? "";
     case "date_time":
@@ -285,6 +295,17 @@ function parseNumberInput(
   return ok(value);
 }
 
+function normalizeTextValue(
+  type: "single_line_text" | "multi_line_text",
+  raw: string
+): string {
+  if (type === "single_line_text") {
+    // Mirrors normalizeMetafieldValue in commerce-core.
+    return raw.replace(/[\r\n]+/g, " ").trim();
+  }
+  return raw.replace(/\r\n?/g, "\n");
+}
+
 function parseSingleValue(
   type: MetafieldType,
   validations: MetafieldValidations,
@@ -293,8 +314,9 @@ function parseSingleValue(
   switch (type) {
     case "single_line_text":
     case "multi_line_text": {
-      const message = validateTextRules(type, validations, raw);
-      return message ? fail(message) : ok(raw);
+      const normalized = normalizeTextValue(type, raw);
+      const message = validateTextRules(type, validations, normalized);
+      return message ? fail(message) : ok(normalized);
     }
     case "integer":
     case "decimal":
@@ -449,4 +471,69 @@ export function buildMetafieldUpsertPlan(
   }
 
   return { values, errors };
+}
+
+/** Indexes stored value records by definition id. */
+export function indexMetafieldValuesByDefinition(
+  values: MetafieldDTO[]
+): Map<string, MetafieldDTO> {
+  return new Map(
+    values.map((value) => [value.definitionId, value] as const)
+  );
+}
+
+/** Plans the DELETE /metafields/:id call for a stored definition value. */
+export function buildMetafieldDeletePlan(
+  definition: Pick<MetafieldDefinitionDTO, "id" | "name">,
+  values: MetafieldDTO[]
+): MetafieldDeletePlan {
+  const stored = values.find(
+    (value) => value.definitionId === definition.id
+  );
+  if (!stored) {
+    return {
+      ok: false,
+      message: `No stored value to remove for "${definition.name}".`,
+    };
+  }
+  return {
+    ok: true,
+    definitionId: definition.id,
+    valueId: stored.id,
+  };
+}
+
+/** Removes a deleted value record from the cached owner values list. */
+export function removeMetafieldValue(
+  values: MetafieldDTO[],
+  valueId: string
+): MetafieldDTO[] {
+  return values.filter((value) => value.id !== valueId);
+}
+
+/**
+ * Rebuilds baseline/draft state after a stored value was deleted, resetting
+ * the removed definition while preserving unsaved edits on other fields.
+ */
+export function applyMetafieldValueRemoval(
+  definitions: MetafieldDefinitionDTO[],
+  currentDraft: MetafieldFormDraft,
+  remainingValues: MetafieldDTO[],
+  removedDefinitionId: string
+): MetafieldRemovalState {
+  const nextInitial = buildMetafieldFormState(definitions, remainingValues);
+  const nextDraft: MetafieldFormDraft = {};
+  for (const definition of definitions) {
+    nextDraft[definition.id] =
+      definition.id === removedDefinitionId
+        ? (nextInitial[definition.id] ?? "")
+        : (currentDraft[definition.id] ??
+          nextInitial[definition.id] ??
+          "");
+  }
+  return {
+    initialDraft: nextInitial,
+    draft: nextDraft,
+    dirty: hasMetafieldChanges(definitions, nextInitial, nextDraft),
+  };
 }

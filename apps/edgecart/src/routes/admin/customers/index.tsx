@@ -363,6 +363,8 @@ function CustomerEditDialog({
     customer.addresses.find((address) => address.isDefaultBilling)?.id ?? ""
   );
   const [saving, setSaving] = useState(false);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+  const [metafieldSaving, setMetafieldSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -384,16 +386,49 @@ function CustomerEditDialog({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before closing."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Discard unsaved metafield changes and close the customer editor?"
+      )
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
+    requestClose();
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before saving the customer."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Unsaved metafield changes will be discarded if you save the customer now. Continue?"
+      )
+    ) {
       return;
     }
 
@@ -453,8 +488,8 @@ function CustomerEditDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
+        if (event.target === dialogRef.current) {
+          requestClose();
         }
       }}
       className="m-0 ml-auto h-dvh w-[min(28rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
@@ -527,7 +562,12 @@ function CustomerEditDialog({
             disabled={saving}
           />
 
-          <MetafieldsEditor ownerType="customer" ownerId={customer.id} />
+          <MetafieldsEditor
+            ownerType="customer"
+            ownerId={customer.id}
+            onDirtyChange={setMetafieldDirty}
+            onSavingChange={setMetafieldSaving}
+          />
 
           <fieldset
             className="space-y-3 rounded-md border p-3"
@@ -609,12 +649,12 @@ function CustomerEditDialog({
           <Button
             type="button"
             variant="outline"
-            onClick={onClose}
-            disabled={saving}
+            onClick={requestClose}
+            disabled={saving || metafieldSaving}
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || metafieldSaving}>
             {saving ? "Saving…" : "Save changes"}
           </Button>
         </div>

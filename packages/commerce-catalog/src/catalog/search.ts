@@ -1,26 +1,8 @@
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
-import {
-  product,
-  productSearchDoc,
-  translation,
-} from "@edgecart/commerce-core";
+import { sql } from "drizzle-orm";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
 
-const PRODUCT_SEARCH_FIELDS = [
-  "title",
-  "subtitle",
-  "description",
-  "handle",
-] as const;
-
-type ProductSearchField = (typeof PRODUCT_SEARCH_FIELDS)[number];
-
-interface ProductSearchContent {
-  title: string;
-  subtitle: string;
-  description: string;
-  handle: string;
-}
+const MAX_STATEMENTS_PER_BATCH = 40;
+const REBUILD_PAGE_SIZE = 100;
 
 interface ProductSearchDocTarget {
   storeId: string;
@@ -28,49 +10,9 @@ interface ProductSearchDocTarget {
   locale: string;
 }
 
-interface BuildProductSearchDocOptions {
-  /**
-   * Translation values being written in the same batch as the document
-   * rebuild. They overlay the translation rows already stored for the
-   * product/locale so the document reflects the post-write state.
-   */
-  overrides?: Record<string, string | undefined>;
-  /** Translation row being deleted in the same batch. */
-  excludeTranslationId?: string;
-}
-
-interface ProductRowForSearch {
-  id: string;
-  title: string;
-  subtitle: string | null;
-  description: string | null;
-  handle: string;
-  deletedAt: Date | number | null;
-}
-
-function isProductSearchField(field: string): field is ProductSearchField {
-  return (PRODUCT_SEARCH_FIELDS as readonly string[]).includes(field);
-}
-
-function resolveLocalizedContent(
-  base: {
-    title: string;
-    subtitle: string | null;
-    description: string | null;
-    handle: string;
-  },
-  overrides: Map<string, string>
-): ProductSearchContent {
-  return {
-    title: overrides.has("title") ? overrides.get("title")! : base.title,
-    subtitle: overrides.has("subtitle")
-      ? overrides.get("subtitle")!
-      : (base.subtitle ?? ""),
-    description: overrides.has("description")
-      ? overrides.get("description")!
-      : (base.description ?? ""),
-    handle: overrides.has("handle") ? overrides.get("handle")! : base.handle,
-  };
+interface ProductLocaleCursor {
+  productId: string;
+  locale: string;
 }
 
 function prepareStatement(
@@ -110,65 +52,96 @@ function buildFtsDeleteStatement(
   );
 }
 
-export function buildProductSearchDocUpsertStatements(
+/**
+ * If the content row is missing but an FTS row still exists there is no
+ * stored content with which to issue a valid FTS5 'delete'. Retire the doc
+ * row so a later insert in the same batch creates a fresh doc id; the
+ * orphaned FTS row can never join back to a live document.
+ */
+function buildRetireBrokenDocStatement(
   db: CommerceDatabase,
-  target: ProductSearchDocTarget,
-  content: ProductSearchContent
+  target: ProductSearchDocTarget
+): D1PreparedStatement {
+  return prepareStatement(
+    db,
+    `DELETE FROM product_search_doc
+     WHERE store_id = ?
+       AND product_id = ?
+       AND locale = ?
+       AND NOT EXISTS (
+         SELECT 1 FROM product_search_doc_content c
+         WHERE c.rowid = product_search_doc.id
+       )
+       AND EXISTS (
+         SELECT 1 FROM product_search_localized f
+         WHERE f.rowid = product_search_doc.id
+       )`,
+    [target.storeId, target.productId, target.locale]
+  );
+}
+
+function buildBaseProductSearchDocStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  productId: string
 ): D1PreparedStatement[] {
-  const { storeId, productId, locale } = target;
+  const target = { storeId, productId, locale: "" };
   return [
     buildFtsDeleteStatement(db, target),
-    // If the content row is missing but an FTS row still exists there is no
-    // stored content with which to issue a valid FTS5 'delete'. Retire the
-    // doc row so the next statements create a fresh doc id; the orphaned FTS
-    // row can never join back to a document.
-    prepareStatement(
-      db,
-      `DELETE FROM product_search_doc
-       WHERE store_id = ?
-         AND product_id = ?
-         AND locale = ?
-         AND NOT EXISTS (
-           SELECT 1 FROM product_search_doc_content c
-           WHERE c.rowid = product_search_doc.id
-         )
-         AND EXISTS (
-           SELECT 1 FROM product_search_localized f
-           WHERE f.rowid = product_search_doc.id
-         )`,
-      [storeId, productId, locale]
-    ),
+    buildRetireBrokenDocStatement(db, target),
+    // Base docs exist for every product row, including soft-deleted products
+    // (queries filter deleted_at), matching the 0047 trigger invariant.
     prepareStatement(
       db,
       `INSERT INTO product_search_doc (store_id, product_id, locale)
-       VALUES (?, ?, ?)
+       SELECT ?, ?, ''
+       WHERE EXISTS (
+         SELECT 1 FROM product p
+         WHERE p.id = ? AND p.store_id = ?
+       )
        ON CONFLICT DO NOTHING`,
-      [storeId, productId, locale]
+      [storeId, productId, productId, storeId]
     ),
     prepareStatement(
       db,
       `INSERT INTO product_search_doc_content (
          rowid, title, subtitle, description, handle
        )
-       SELECT d.id, ?, ?, ?, ?
+       SELECT d.id, p.title, COALESCE(p.subtitle, ''),
+         COALESCE(p.description, ''), p.handle
        FROM product_search_doc d
-       WHERE d.store_id = ?
-         AND d.product_id = ?
-         AND d.locale = ?
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ''
        ON CONFLICT(rowid) DO UPDATE SET
          title = excluded.title,
          subtitle = excluded.subtitle,
          description = excluded.description,
          handle = excluded.handle`,
-      [
-        content.title,
-        content.subtitle,
-        content.description,
-        content.handle,
-        storeId,
-        productId,
-        locale,
-      ]
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `DELETE FROM product_search_doc_content
+       WHERE rowid IN (
+         SELECT d.id FROM product_search_doc d
+         WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ''
+           AND NOT EXISTS (
+             SELECT 1 FROM product p
+             WHERE p.id = d.product_id AND p.store_id = d.store_id
+           )
+       )`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `DELETE FROM product_search_doc
+       WHERE store_id = ? AND product_id = ? AND locale = ''
+         AND NOT EXISTS (
+           SELECT 1 FROM product p
+           WHERE p.id = product_search_doc.product_id
+             AND p.store_id = product_search_doc.store_id
+         )`,
+      [storeId, productId]
     ),
     prepareStatement(
       db,
@@ -178,41 +151,213 @@ export function buildProductSearchDocUpsertStatements(
        SELECT d.id, c.title, c.subtitle, c.description, c.handle
        FROM product_search_doc d
        JOIN product_search_doc_content c ON c.rowid = d.id
-       WHERE d.store_id = ?
-         AND d.product_id = ?
-         AND d.locale = ?`,
-      [storeId, productId, locale]
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ''`,
+      [storeId, productId]
     ),
   ];
 }
 
-export function buildProductSearchDocDeleteStatements(
+function buildLocalizedProductSearchDocStatements(
   db: CommerceDatabase,
-  target: ProductSearchDocTarget
+  storeId: string,
+  productId: string,
+  locale: string
 ): D1PreparedStatement[] {
-  const { storeId, productId, locale } = target;
+  const target = { storeId, productId, locale };
   return [
     buildFtsDeleteStatement(db, target),
+    buildRetireBrokenDocStatement(db, target),
+    // Only active products with at least one effective search translation
+    // field should own a locale document.
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_doc (store_id, product_id, locale)
+       SELECT ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM product p
+         WHERE p.id = ? AND p.store_id = ? AND p.deleted_at IS NULL
+       )
+       AND EXISTS (
+         SELECT 1 FROM translation t
+         WHERE t.store_id = ?
+           AND t.entity_type = 'product'
+           AND t.entity_id = ?
+           AND t.locale = ?
+           AND t.field IN ('title', 'subtitle', 'description', 'handle')
+       )
+       ON CONFLICT DO NOTHING`,
+      [
+        storeId,
+        productId,
+        locale,
+        productId,
+        storeId,
+        storeId,
+        productId,
+        locale,
+      ]
+    ),
+    // Content is derived inside the transaction from the live translation
+    // rows and product row, so concurrent translation/product writes that
+    // commit before this batch still produce the final correct document.
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_doc_content (
+         rowid, title, subtitle, description, handle
+       )
+       SELECT d.id,
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'title'
+         ), p.title),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'subtitle'
+         ), COALESCE(p.subtitle, '')),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'description'
+         ), COALESCE(p.description, '')),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'handle'
+         ), p.handle)
+       FROM product_search_doc d
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ?
+         AND p.deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field IN ('title', 'subtitle', 'description', 'handle')
+         )
+       ON CONFLICT(rowid) DO UPDATE SET
+         title = excluded.title,
+         subtitle = excluded.subtitle,
+         description = excluded.description,
+         handle = excluded.handle`,
+      [storeId, productId, locale]
+    ),
     prepareStatement(
       db,
       `DELETE FROM product_search_doc_content
        WHERE rowid IN (
-         SELECT id FROM product_search_doc
-         WHERE store_id = ?
-           AND product_id = ?
-           AND locale = ?
+         SELECT d.id FROM product_search_doc d
+         WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ?
+           AND (
+             NOT EXISTS (
+               SELECT 1 FROM product p
+               WHERE p.id = d.product_id
+                 AND p.store_id = d.store_id
+                 AND p.deleted_at IS NULL
+             )
+             OR NOT EXISTS (
+               SELECT 1 FROM translation t
+               WHERE t.store_id = d.store_id
+                 AND t.entity_type = 'product'
+                 AND t.entity_id = d.product_id
+                 AND t.locale = d.locale
+                 AND t.field IN ('title', 'subtitle', 'description', 'handle')
+             )
+           )
        )`,
       [storeId, productId, locale]
     ),
     prepareStatement(
       db,
       `DELETE FROM product_search_doc
-       WHERE store_id = ?
-         AND product_id = ?
-         AND locale = ?`,
+       WHERE store_id = ? AND product_id = ? AND locale = ?
+         AND (
+           NOT EXISTS (
+             SELECT 1 FROM product p
+             WHERE p.id = product_search_doc.product_id
+               AND p.store_id = product_search_doc.store_id
+               AND p.deleted_at IS NULL
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM translation t
+             WHERE t.store_id = product_search_doc.store_id
+               AND t.entity_type = 'product'
+               AND t.entity_id = product_search_doc.product_id
+               AND t.locale = product_search_doc.locale
+               AND t.field IN ('title', 'subtitle', 'description', 'handle')
+           )
+         )`,
+      [storeId, productId, locale]
+    ),
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_localized (
+         rowid, title, subtitle, description, handle
+       )
+       SELECT d.id, c.title, c.subtitle, c.description, c.handle
+       FROM product_search_doc d
+       JOIN product_search_doc_content c ON c.rowid = d.id
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale = ?
+         AND p.deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field IN ('title', 'subtitle', 'description', 'handle')
+         )`,
       [storeId, productId, locale]
     ),
   ];
+}
+
+/**
+ * Builds the SQL-driven statements that synchronize one product search
+ * document with the current product and translation rows.
+ *
+ * - `locale === ""` synchronizes the base document from the product fields.
+ * - Non-empty locales create/refresh the document when the product is active
+ *   and has at least one effective `title/subtitle/description/handle`
+ *   translation, or remove the document when the product is missing/deleted
+ *   or no translations remain.
+ *
+ * All existence/content checks happen inside the SQL statements at execution
+ * time. Callers can therefore build the statements before a write and append
+ * them to the write's D1 batch; they will still read the post-write live
+ * state. The returned group is self-contained and safe to run idempotently.
+ */
+export function buildProductSearchDocStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  productId: string,
+  locale: string
+): D1PreparedStatement[] {
+  return locale === ""
+    ? buildBaseProductSearchDocStatements(db, storeId, productId)
+    : buildLocalizedProductSearchDocStatements(
+        db,
+        storeId,
+        productId,
+        locale
+      );
 }
 
 async function executeBatch(
@@ -225,117 +370,40 @@ async function executeBatch(
   await db.$client.batch(statements);
 }
 
-const MAX_STATEMENTS_PER_BATCH = 40;
+/**
+ * Flushes a stream of per-document statement groups in bounded D1 batches.
+ * A group is never split across batches, and a group smaller than the limit
+ * never causes an oversized batch.
+ */
+class ProductSearchBatchWriter {
+  private pending: D1PreparedStatement[] = [];
 
-async function executeStatementGroups(
-  db: CommerceDatabase,
-  groups: D1PreparedStatement[][]
-): Promise<void> {
-  let pending: D1PreparedStatement[] = [];
+  constructor(private readonly db: CommerceDatabase) {}
 
-  for (const group of groups) {
-    if (group.length === 0) {
-      continue;
+  async addGroup(statements: D1PreparedStatement[]): Promise<void> {
+    if (statements.length === 0) {
+      return;
     }
     if (
-      pending.length > 0 &&
-      pending.length + group.length > MAX_STATEMENTS_PER_BATCH
+      this.pending.length > 0 &&
+      this.pending.length + statements.length > MAX_STATEMENTS_PER_BATCH
     ) {
-      await executeBatch(db, pending);
-      pending = [];
+      await this.flush();
     }
-    pending.push(...group);
-  }
-
-  await executeBatch(db, pending);
-}
-
-/**
- * Builds the statements that rebuild one product search document.
- *
- * - `locale === ""` rebuilds the base document from the product fields.
- * - Non-empty locales require the product to still exist (not hard-deleted
- *   and not soft-deleted) and at least one effective product translation
- *   field; otherwise the locale document is removed.
- *
- * The returned statements can be appended to a translation-write batch for
- * same-transaction maintenance.
- */
-export async function buildProductSearchDocStatements(
-  db: CommerceDatabase,
-  storeId: string,
-  productId: string,
-  locale: string,
-  options: BuildProductSearchDocOptions = {}
-): Promise<D1PreparedStatement[]> {
-  const target: ProductSearchDocTarget = { storeId, productId, locale };
-
-  const [productRow] = await db
-    .select({
-      title: product.title,
-      subtitle: product.subtitle,
-      description: product.description,
-      handle: product.handle,
-      deletedAt: product.deletedAt,
-    })
-    .from(product)
-    .where(and(eq(product.id, productId), eq(product.storeId, storeId)))
-    .limit(1);
-
-  if (locale === "") {
-    if (!productRow) {
-      return buildProductSearchDocDeleteStatements(db, target);
-    }
-    return buildProductSearchDocUpsertStatements(db, target, {
-      title: productRow.title,
-      subtitle: productRow.subtitle ?? "",
-      description: productRow.description ?? "",
-      handle: productRow.handle,
-    });
-  }
-
-  if (!productRow || productRow.deletedAt !== null) {
-    return buildProductSearchDocDeleteStatements(db, target);
-  }
-
-  const conditions = [
-    eq(translation.storeId, storeId),
-    eq(translation.entityType, "product"),
-    eq(translation.entityId, productId),
-    eq(translation.locale, locale),
-  ];
-  if (options.excludeTranslationId) {
-    conditions.push(ne(translation.id, options.excludeTranslationId));
-  }
-
-  const rows = await db
-    .select({ field: translation.field, value: translation.value })
-    .from(translation)
-    .where(and(...conditions));
-
-  const overrides = new Map<string, string>();
-  for (const row of rows) {
-    if (isProductSearchField(row.field)) {
-      overrides.set(row.field, row.value);
-    }
-  }
-  if (options.overrides) {
-    for (const [field, value] of Object.entries(options.overrides)) {
-      if (value !== undefined && isProductSearchField(field)) {
-        overrides.set(field, value);
-      }
+    this.pending.push(...statements);
+    if (this.pending.length >= MAX_STATEMENTS_PER_BATCH) {
+      await this.flush();
     }
   }
 
-  if (overrides.size === 0) {
-    return buildProductSearchDocDeleteStatements(db, target);
+  async flush(): Promise<void> {
+    if (this.pending.length === 0) {
+      return;
+    }
+    const statements = this.pending;
+    this.pending = [];
+    await executeBatch(this.db, statements);
   }
-
-  return buildProductSearchDocUpsertStatements(
-    db,
-    target,
-    resolveLocalizedContent(productRow, overrides)
-  );
 }
 
 /**
@@ -349,7 +417,7 @@ export async function rebuildProductSearchDoc(
   productId: string,
   locale: string
 ): Promise<void> {
-  const statements = await buildProductSearchDocStatements(
+  const statements = buildProductSearchDocStatements(
     db,
     storeId,
     productId,
@@ -376,16 +444,12 @@ export async function rebuildProductLocaleSearchDocs(
       AND locale <> ''
   `);
 
-  const existingDocs = await db
-    .select({ locale: productSearchDoc.locale })
-    .from(productSearchDoc)
-    .where(
-      and(
-        eq(productSearchDoc.storeId, storeId),
-        eq(productSearchDoc.productId, productId),
-        ne(productSearchDoc.locale, "")
-      )
-    );
+  const existingDocs = await db.all<{ locale: string }>(sql`
+    SELECT DISTINCT locale FROM product_search_doc
+    WHERE store_id = ${storeId}
+      AND product_id = ${productId}
+      AND locale <> ''
+  `);
 
   const locales = new Set<string>();
   for (const row of translationLocales) {
@@ -395,14 +459,13 @@ export async function rebuildProductLocaleSearchDocs(
     locales.add(row.locale);
   }
 
-  const groups: D1PreparedStatement[][] = [];
+  const writer = new ProductSearchBatchWriter(db);
   for (const locale of Array.from(locales).sort()) {
-    groups.push(
-      await buildProductSearchDocStatements(db, storeId, productId, locale)
+    await writer.addGroup(
+      buildProductSearchDocStatements(db, storeId, productId, locale)
     );
   }
-
-  await executeStatementGroups(db, groups);
+  await writer.flush();
 }
 
 /**
@@ -422,6 +485,12 @@ export async function rebuildProductLocaleSearchDocs(
  * Existing FTS rows are removed with their stored content before rewriting;
  * rows whose FTS entry is missing are repaired by inserting the new terms
  * without issuing an invalid delete command.
+ *
+ * A full-store rebuild is intentionally flushed in bounded D1 batches
+ * (40 statements max, one complete document group per batch boundary) and is
+ * not globally atomic across the whole store. It is idempotent: every
+ * document group computes existence/content from live rows, so retrying after
+ * a failure or interruption converges to the correct index.
  */
 export async function rebuildAllProductSearchDocsForStore(
   db: CommerceDatabase,
@@ -429,218 +498,194 @@ export async function rebuildAllProductSearchDocsForStore(
   options: { locale?: string } = {}
 ): Promise<{ products: number; locales: number }> {
   const targetLocale = options.locale?.trim() || undefined;
-
-  const productRows: ProductRowForSearch[] = await db
-    .select({
-      id: product.id,
-      title: product.title,
-      subtitle: product.subtitle,
-      description: product.description,
-      handle: product.handle,
-      deletedAt: product.deletedAt,
-    })
-    .from(product)
-    .where(eq(product.storeId, storeId))
-    .orderBy(asc(product.id));
-
-  const productById = new Map(productRows.map((row) => [row.id, row]));
+  const writer = new ProductSearchBatchWriter(db);
+  let products = 0;
+  let locales = 0;
 
   if (targetLocale) {
-    const translationRows = await db
-      .select({
-        entityId: translation.entityId,
-        field: translation.field,
-        value: translation.value,
-      })
-      .from(translation)
-      .where(
-        and(
-          eq(translation.storeId, storeId),
-          eq(translation.entityType, "product"),
-          eq(translation.locale, targetLocale),
-          inArray(translation.field, [...PRODUCT_SEARCH_FIELDS])
-        )
-      );
+    let cursor: ProductLocaleCursor = { productId: "", locale: "" };
 
-    const overridesByProduct = new Map<string, Map<string, string>>();
-    for (const row of translationRows) {
-      if (!isProductSearchField(row.field)) {
-        continue;
+    while (true) {
+      const rows = await db.all<{ productId: string; locale: string }>(sql`
+        SELECT DISTINCT t.entity_id AS productId, t.locale AS locale
+        FROM translation t
+        JOIN product p ON p.id = t.entity_id AND p.store_id = t.store_id
+        WHERE t.store_id = ${storeId}
+          AND t.entity_type = 'product'
+          AND t.locale = ${targetLocale}
+          AND t.field IN ('title', 'subtitle', 'description', 'handle')
+          AND p.deleted_at IS NULL
+          AND (t.entity_id, t.locale) > (${cursor.productId}, ${cursor.locale})
+        ORDER BY t.entity_id, t.locale
+        LIMIT ${REBUILD_PAGE_SIZE}
+      `);
+
+      if (rows.length === 0) {
+        break;
       }
-      let overrides = overridesByProduct.get(row.entityId);
-      if (!overrides) {
-        overrides = new Map<string, string>();
-        overridesByProduct.set(row.entityId, overrides);
+      for (const row of rows) {
+        await writer.addGroup(
+          buildProductSearchDocStatements(db, storeId, row.productId, row.locale)
+        );
+        products += 1;
+        locales += 1;
       }
-      overrides.set(row.field, row.value);
+      const last = rows[rows.length - 1]!;
+      cursor = { productId: last.productId, locale: last.locale };
+      if (rows.length < REBUILD_PAGE_SIZE) {
+        break;
+      }
     }
 
-    const groups: D1PreparedStatement[][] = [];
-    const rebuiltProductIds = new Set<string>();
-    let products = 0;
-    let locales = 0;
+    cursor = { productId: "", locale: "" };
+    while (true) {
+      const rows = await db.all<{ productId: string; locale: string }>(sql`
+        SELECT d.product_id AS productId, d.locale AS locale
+        FROM product_search_doc d
+        WHERE d.store_id = ${storeId}
+          AND d.locale = ${targetLocale}
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM product p
+              WHERE p.id = d.product_id
+                AND p.store_id = d.store_id
+                AND p.deleted_at IS NULL
+            )
+            OR NOT EXISTS (
+              SELECT 1 FROM translation t
+              WHERE t.store_id = d.store_id
+                AND t.entity_type = 'product'
+                AND t.entity_id = d.product_id
+                AND t.locale = d.locale
+                AND t.field IN ('title', 'subtitle', 'description', 'handle')
+            )
+          )
+          AND (d.product_id, d.locale) > (${cursor.productId}, ${cursor.locale})
+        ORDER BY d.product_id, d.locale
+        LIMIT ${REBUILD_PAGE_SIZE}
+      `);
 
-    for (const [productId, overrides] of overridesByProduct) {
-      const productRow = productById.get(productId);
-      if (!productRow || productRow.deletedAt !== null || overrides.size === 0) {
-        continue;
+      if (rows.length === 0) {
+        break;
       }
-      groups.push(
-        buildProductSearchDocUpsertStatements(
-          db,
-          { storeId, productId, locale: targetLocale },
-          resolveLocalizedContent(productRow, overrides)
-        )
-      );
-      rebuiltProductIds.add(productId);
-      products += 1;
-      locales += 1;
+      for (const row of rows) {
+        await writer.addGroup(
+          buildProductSearchDocStatements(db, storeId, row.productId, row.locale)
+        );
+        locales += 1;
+      }
+      const last = rows[rows.length - 1]!;
+      cursor = { productId: last.productId, locale: last.locale };
+      if (rows.length < REBUILD_PAGE_SIZE) {
+        break;
+      }
     }
 
-    const existingDocs = await db
-      .select({
-        productId: productSearchDoc.productId,
-        locale: productSearchDoc.locale,
-      })
-      .from(productSearchDoc)
-      .where(
-        and(
-          eq(productSearchDoc.storeId, storeId),
-          eq(productSearchDoc.locale, targetLocale)
-        )
-      );
-
-    for (const doc of existingDocs) {
-      if (rebuiltProductIds.has(doc.productId)) {
-        continue;
-      }
-      groups.push(
-        buildProductSearchDocDeleteStatements(db, {
-          storeId,
-          productId: doc.productId,
-          locale: doc.locale,
-        })
-      );
-      locales += 1;
-    }
-
-    await executeStatementGroups(db, groups);
+    await writer.flush();
     return { products, locales };
   }
 
-  const groups: D1PreparedStatement[][] = [];
+  let productCursor = "";
+  while (true) {
+    const rows = await db.all<{ id: string }>(sql`
+      SELECT id FROM product
+      WHERE store_id = ${storeId}
+        AND id > ${productCursor}
+      ORDER BY id
+      LIMIT ${REBUILD_PAGE_SIZE}
+    `);
 
-  for (const productRow of productRows) {
-    groups.push(
-      buildProductSearchDocUpsertStatements(
-        db,
-        { storeId, productId: productRow.id, locale: "" },
-        {
-          title: productRow.title,
-          subtitle: productRow.subtitle ?? "",
-          description: productRow.description ?? "",
-          handle: productRow.handle,
-        }
-      )
-    );
-  }
-  const products = productRows.length;
-
-  const translationRows = await db
-    .select({
-      entityId: translation.entityId,
-      locale: translation.locale,
-      field: translation.field,
-      value: translation.value,
-    })
-    .from(translation)
-    .where(
-      and(
-        eq(translation.storeId, storeId),
-        eq(translation.entityType, "product"),
-        ne(translation.locale, ""),
-        inArray(translation.field, [...PRODUCT_SEARCH_FIELDS])
-      )
-    );
-
-  const docKey = (productId: string, locale: string) =>
-    `${productId}\u0000${locale}`;
-  const overridesByDoc = new Map<
-    string,
-    { productId: string; locale: string; overrides: Map<string, string> }
-  >();
-
-  for (const row of translationRows) {
-    if (!isProductSearchField(row.field)) {
-      continue;
+    if (rows.length === 0) {
+      break;
     }
-    const productRow = productById.get(row.entityId);
-    if (!productRow || productRow.deletedAt !== null) {
-      continue;
+    for (const row of rows) {
+      await writer.addGroup(
+        buildProductSearchDocStatements(db, storeId, row.id, "")
+      );
+      products += 1;
     }
-    const key = docKey(row.entityId, row.locale);
-    let entry = overridesByDoc.get(key);
-    if (!entry) {
-      entry = {
-        productId: row.entityId,
-        locale: row.locale,
-        overrides: new Map<string, string>(),
-      };
-      overridesByDoc.set(key, entry);
+    productCursor = rows[rows.length - 1]!.id;
+    if (rows.length < REBUILD_PAGE_SIZE) {
+      break;
     }
-    entry.overrides.set(row.field, row.value);
   }
 
-  const rebuiltDocs = new Set<string>();
-  let locales = 0;
+  let localeCursor: ProductLocaleCursor = { productId: "", locale: "" };
+  while (true) {
+    const rows = await db.all<{ productId: string; locale: string }>(sql`
+      SELECT DISTINCT t.entity_id AS productId, t.locale AS locale
+      FROM translation t
+      JOIN product p ON p.id = t.entity_id AND p.store_id = t.store_id
+      WHERE t.store_id = ${storeId}
+        AND t.entity_type = 'product'
+        AND t.locale <> ''
+        AND t.field IN ('title', 'subtitle', 'description', 'handle')
+        AND p.deleted_at IS NULL
+        AND (t.entity_id, t.locale) > (${localeCursor.productId}, ${localeCursor.locale})
+      ORDER BY t.entity_id, t.locale
+      LIMIT ${REBUILD_PAGE_SIZE}
+    `);
 
-  for (const entry of overridesByDoc.values()) {
-    if (entry.overrides.size === 0) {
-      continue;
+    if (rows.length === 0) {
+      break;
     }
-    const productRow = productById.get(entry.productId)!;
-    groups.push(
-      buildProductSearchDocUpsertStatements(
-        db,
-        {
-          storeId,
-          productId: entry.productId,
-          locale: entry.locale,
-        },
-        resolveLocalizedContent(productRow, entry.overrides)
-      )
-    );
-    rebuiltDocs.add(docKey(entry.productId, entry.locale));
-    locales += 1;
+    for (const row of rows) {
+      await writer.addGroup(
+        buildProductSearchDocStatements(db, storeId, row.productId, row.locale)
+      );
+      locales += 1;
+    }
+    const last = rows[rows.length - 1]!;
+    localeCursor = { productId: last.productId, locale: last.locale };
+    if (rows.length < REBUILD_PAGE_SIZE) {
+      break;
+    }
   }
 
-  const existingLocaleDocs = await db
-    .select({
-      productId: productSearchDoc.productId,
-      locale: productSearchDoc.locale,
-    })
-    .from(productSearchDoc)
-    .where(
-      and(
-        eq(productSearchDoc.storeId, storeId),
-        ne(productSearchDoc.locale, "")
-      )
-    );
+  localeCursor = { productId: "", locale: "" };
+  while (true) {
+    const rows = await db.all<{ productId: string; locale: string }>(sql`
+      SELECT d.product_id AS productId, d.locale AS locale
+      FROM product_search_doc d
+      WHERE d.store_id = ${storeId}
+        AND d.locale <> ''
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM product p
+            WHERE p.id = d.product_id
+              AND p.store_id = d.store_id
+              AND p.deleted_at IS NULL
+          )
+          OR NOT EXISTS (
+            SELECT 1 FROM translation t
+            WHERE t.store_id = d.store_id
+              AND t.entity_type = 'product'
+              AND t.entity_id = d.product_id
+              AND t.locale = d.locale
+              AND t.field IN ('title', 'subtitle', 'description', 'handle')
+          )
+        )
+        AND (d.product_id, d.locale) > (${localeCursor.productId}, ${localeCursor.locale})
+      ORDER BY d.product_id, d.locale
+      LIMIT ${REBUILD_PAGE_SIZE}
+    `);
 
-  for (const doc of existingLocaleDocs) {
-    if (rebuiltDocs.has(docKey(doc.productId, doc.locale))) {
-      continue;
+    if (rows.length === 0) {
+      break;
     }
-    groups.push(
-      buildProductSearchDocDeleteStatements(db, {
-        storeId,
-        productId: doc.productId,
-        locale: doc.locale,
-      })
-    );
-    locales += 1;
+    for (const row of rows) {
+      await writer.addGroup(
+        buildProductSearchDocStatements(db, storeId, row.productId, row.locale)
+      );
+      locales += 1;
+    }
+    const last = rows[rows.length - 1]!;
+    localeCursor = { productId: last.productId, locale: last.locale };
+    if (rows.length < REBUILD_PAGE_SIZE) {
+      break;
+    }
   }
 
-  await executeStatementGroups(db, groups);
+  await writer.flush();
   return { products, locales };
 }

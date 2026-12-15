@@ -26,7 +26,6 @@ export async function upsertTranslationsForStore(
   input: TranslationInput
 ): Promise<TranslationDTO[]> {
   const statements: D1PreparedStatement[] = [];
-  const writtenValues: Record<string, string | undefined> = {};
   const now = Date.now();
 
   for (const field of Object.keys(input.translations)) {
@@ -37,7 +36,6 @@ export async function upsertTranslationsForStore(
     if (value === undefined) {
       continue;
     }
-    writtenValues[field] = value;
     statements.push(
       db.$client
         .prepare(
@@ -62,20 +60,22 @@ export async function upsertTranslationsForStore(
   }
 
   // Product search documents are maintained in the same D1 batch as the
-  // translation rows so both commit or roll back together.
+  // translation rows so both commit or roll back together. The statements run
+  // after the translation upserts and derive content from the live rows, so
+  // concurrent field writes cannot produce a stale document.
   if (
     input.entityType === "product" &&
     input.locale !== "" &&
     statements.length > 0
   ) {
-    const docStatements = await buildProductSearchDocStatements(
-      db,
-      storeId,
-      input.entityId,
-      input.locale,
-      { overrides: writtenValues }
+    statements.push(
+      ...buildProductSearchDocStatements(
+        db,
+        storeId,
+        input.entityId,
+        input.locale
+      )
     );
-    statements.push(...docStatements);
   }
 
   if (statements.length > 0) {
@@ -148,15 +148,13 @@ export async function deleteTranslationForStore(
       .bind(id, storeId),
   ];
 
+  // The sync statements run after the delete statement in the same batch
+  // and inspect the remaining live translation rows, so concurrent field
+  // deletes converge (and remove the document once no fields remain).
   if (row.entityType === "product" && row.locale !== "") {
-    const docStatements = await buildProductSearchDocStatements(
-      db,
-      storeId,
-      row.entityId,
-      row.locale,
-      { excludeTranslationId: row.id }
+    statements.push(
+      ...buildProductSearchDocStatements(db, storeId, row.entityId, row.locale)
     );
-    statements.push(...docStatements);
   }
 
   if (statements.length > 0) {

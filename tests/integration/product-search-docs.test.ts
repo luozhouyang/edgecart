@@ -13,6 +13,7 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { createProductSchema } from "../../packages/api-schemas/src/index.ts";
+import { buildProductSearchDocStatements } from "../../packages/commerce-catalog/src/catalog/search.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 let db: CommerceDatabase;
@@ -647,5 +648,232 @@ describe("product search document rebuild helpers", () => {
     expect(await findContent(frDoc!.id)).toBeNull();
     expect(await matchLocalized("Document", "fr")).toEqual([]);
     expect(await findDoc(created.id, "")).not.toBeNull();
+  });
+
+  test("non-product translations are unaffected and cross-store deletes are rejected", async () => {
+    await seedStore(otherStoreId);
+    const created = await createProduct({
+      title: "Scoped Jacket",
+      handle: "scoped-jacket",
+    });
+    const productTranslations = await translateProduct(created.id, "fr", {
+      title: "Veste",
+    });
+    const productDoc = await findDoc(created.id, "fr");
+    expect(productDoc).not.toBeNull();
+
+    const categoryTranslations = await upsertTranslationsForStore(db, storeId, {
+      entityType: "product_category",
+      entityId: "pcat_untranslated_docs",
+      locale: "fr",
+      translations: { name: "Nom traduit" } as never,
+    });
+    expect(categoryTranslations).toHaveLength(1);
+    const categoryDocs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE product_id = ?"
+    )
+      .bind("pcat_untranslated_docs")
+      .first<{ n: number }>();
+    expect(categoryDocs!.n).toBe(0);
+
+    await expect(
+      deleteTranslationForStore(db, otherStoreId, productTranslations[0].id)
+    ).rejects.toMatchObject({
+      type: "not_found",
+      message: "Translation not found",
+    });
+    expect(await findDoc(created.id, "fr")).toMatchObject({
+      id: productDoc!.id,
+    });
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+
+    await deleteTranslationForStore(db, storeId, categoryTranslations[0].id);
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    const categoryRows = await env.DB.prepare(
+      "SELECT count(*) AS n FROM translation WHERE id = ?"
+    )
+      .bind(categoryTranslations[0].id)
+      .first<{ n: number }>();
+    expect(categoryRows!.n).toBe(0);
+  });
+
+  test("deleting a translation rolls back when document removal fails", async () => {
+    const created = await createProduct({
+      title: "Rollback Boots",
+      handle: "rollback-boots",
+    });
+    const translations = await translateProduct(created.id, "fr", {
+      title: "Bottes",
+    });
+    const frDoc = await findDoc(created.id, "fr");
+    expect(frDoc).not.toBeNull();
+    const frContent = await findContent(frDoc!.id);
+
+    await env.DB.prepare(
+      `CREATE TRIGGER test_fail_search_doc_delete
+       BEFORE DELETE ON product_search_doc_content
+       BEGIN
+         SELECT RAISE(ABORT, 'delete boom');
+       END`
+    ).run();
+    try {
+      await expect(
+        deleteTranslationForStore(db, storeId, translations[0].id)
+      ).rejects.toThrow();
+    } finally {
+      await env.DB.prepare(
+        "DROP TRIGGER IF EXISTS test_fail_search_doc_delete"
+      ).run();
+    }
+
+    const translationCount = await env.DB.prepare(
+      "SELECT count(*) AS n FROM translation WHERE id = ? AND store_id = ?"
+    )
+      .bind(translations[0].id, storeId)
+      .first<{ n: number }>();
+    expect(translationCount!.n).toBe(1);
+    expect(await findDoc(created.id, "fr")).toMatchObject({
+      id: frDoc!.id,
+    });
+    expect(await findContent(frDoc!.id)).toEqual(frContent);
+    expect(await matchLocalized("Bottes", "fr")).toEqual([created.id]);
+    await assertFtsIntegrity();
+
+    await deleteTranslationForStore(db, storeId, translations[0].id);
+    expect(await findDoc(created.id, "fr")).toBeNull();
+    expect(await findContent(frDoc!.id)).toBeNull();
+    expect(await matchLocalized("Bottes", "fr")).toEqual([]);
+    await assertFtsIntegrity();
+  });
+
+  test("concurrent field upserts and deletes keep locale documents consistent", async () => {
+    const created = await createProduct({
+      title: "Cotton Jacket",
+      description: "Old description",
+      handle: "cotton-jacket",
+    });
+
+    const [titleResult, descriptionResult] = await Promise.all([
+      translateProduct(created.id, "fr", { title: "Veste" }),
+      translateProduct(created.id, "fr", { description: "Tissu chaud" }),
+    ]);
+    const titleTranslation = titleResult.find(
+      (entry) => entry.field === "title"
+    );
+    const descriptionTranslation = descriptionResult.find(
+      (entry) => entry.field === "description"
+    );
+    expect(titleTranslation).toBeDefined();
+    expect(descriptionTranslation).toBeDefined();
+
+    const frDoc = await findDoc(created.id, "fr");
+    expect(frDoc).not.toBeNull();
+    expect(await findContent(frDoc!.id)).toEqual({
+      rowid: frDoc!.id,
+      title: "Veste",
+      subtitle: "",
+      description: "Tissu chaud",
+      handle: "cotton-jacket",
+    });
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("Tissu", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("Old", "fr")).toEqual([]);
+    await assertFtsIntegrity();
+
+    await Promise.all([
+      deleteTranslationForStore(db, storeId, titleTranslation!.id),
+      deleteTranslationForStore(db, storeId, descriptionTranslation!.id),
+    ]);
+
+    const translationCount = await env.DB.prepare(
+      "SELECT count(*) AS n FROM translation WHERE store_id = ? AND entity_type = 'product' AND entity_id = ? AND locale = 'fr'"
+    )
+      .bind(storeId, created.id)
+      .first<{ n: number }>();
+    expect(translationCount!.n).toBe(0);
+    expect(await findDoc(created.id, "fr")).toBeNull();
+    expect(await findContent(frDoc!.id)).toBeNull();
+    expect(await countDocs(created.id, "fr")).toBe(0);
+    expect(await matchLocalized("Veste", "fr")).toEqual([]);
+    expect(await matchLocalized("Tissu", "fr")).toEqual([]);
+    expect(await matchLocalized("Cotton", "")).toEqual([created.id]);
+    await assertFtsIntegrity();
+  });
+
+  test("sync statements built before writes use live translation state", async () => {
+    const created = await createProduct({
+      title: "Live Jacket",
+      description: "Base live description",
+      handle: "live-jacket",
+    });
+    const titleId = "tr_test_live_title";
+    const descriptionId = "tr_test_live_description";
+    const insertTranslationSql = `INSERT INTO translation (
+        id, store_id, entity_type, entity_id, locale, field, value, updated_at
+      ) VALUES (?, ?, 'product', ?, 'fr', ?, ?, ?)
+      ON CONFLICT(store_id, entity_type, entity_id, locale, field)
+      DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`;
+    const now = Date.now();
+
+    // Build both batches before executing either write, mimicking two
+    // concurrent requests that both prepared their document statements before
+    // observing the other request's translation row.
+    const titleBatch = [
+      env.DB.prepare(insertTranslationSql).bind(
+        titleId,
+        storeId,
+        created.id,
+        "title",
+        "Veste live",
+        now
+      ),
+      ...buildProductSearchDocStatements(db, storeId, created.id, "fr"),
+    ];
+    const descriptionBatch = [
+      env.DB.prepare(insertTranslationSql).bind(
+        descriptionId,
+        storeId,
+        created.id,
+        "description",
+        "Tissu live",
+        now
+      ),
+      ...buildProductSearchDocStatements(db, storeId, created.id, "fr"),
+    ];
+
+    await env.DB.batch(titleBatch);
+    await env.DB.batch(descriptionBatch);
+
+    const frDoc = await findDoc(created.id, "fr");
+    expect(frDoc).not.toBeNull();
+    expect(await findContent(frDoc!.id)).toEqual({
+      rowid: frDoc!.id,
+      title: "Veste live",
+      subtitle: "",
+      description: "Tissu live",
+      handle: "live-jacket",
+    });
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("Tissu", "fr")).toEqual([created.id]);
+    await assertFtsIntegrity();
+
+    const deleteSql = "DELETE FROM translation WHERE id = ? AND store_id = ?";
+    const deleteTitleBatch = [
+      env.DB.prepare(deleteSql).bind(titleId, storeId),
+      ...buildProductSearchDocStatements(db, storeId, created.id, "fr"),
+    ];
+    const deleteDescriptionBatch = [
+      env.DB.prepare(deleteSql).bind(descriptionId, storeId),
+      ...buildProductSearchDocStatements(db, storeId, created.id, "fr"),
+    ];
+    await env.DB.batch(deleteTitleBatch);
+    await env.DB.batch(deleteDescriptionBatch);
+
+    expect(await findDoc(created.id, "fr")).toBeNull();
+    expect(await findContent(frDoc!.id)).toBeNull();
+    expect(await matchLocalized("Veste", "fr")).toEqual([]);
+    expect(await matchLocalized("Tissu", "fr")).toEqual([]);
+    expect(await matchLocalized("Live", "")).toEqual([created.id]);
+    await assertFtsIntegrity();
   });
 });

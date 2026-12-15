@@ -847,7 +847,11 @@ export async function listGiftCardsForOrder(
     .select()
     .from(giftCard)
     .where(and(...conditions))
-    .orderBy(asc(giftCard.createdAt), asc(giftCard.sequence));
+    .orderBy(
+      asc(giftCard.createdAt),
+      asc(giftCard.sequence),
+      sql`${giftCard}.rowid`
+    );
 
   return rows.map((row) => toGiftCardDTO(row));
 }

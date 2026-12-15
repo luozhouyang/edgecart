@@ -9,6 +9,7 @@ import {
   like,
   notExists,
   or,
+  sql,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -30,6 +31,7 @@ import {
   MAX_METAFIELD_VALIDATIONS_BYTES,
   isMetafieldPublicOwnerType,
   isUniqueViolation,
+  errorMatchesConstraint,
   newId,
   serializedMetafieldValueBytes,
   validateMetafieldValue,
@@ -86,6 +88,46 @@ type MetafieldRow = typeof metafield.$inferSelect;
 
 const MAX_VALIDATION_REGEX_LENGTH = 256;
 const MAX_VALIDATION_REGEX_QUANTIFIERS = 32;
+const METAFIELD_CAS_SENTINEL = "NOT NULL constraint failed: metafield.id";
+
+/**
+ * Definition writers compare-and-set on the observed `updated_at`. Tokens must
+ * be strictly monotonic even when two writes land in the same millisecond so a
+ * stale writer cannot match a fresh version.
+ */
+function nextMetafieldDefinitionVersion(observed: Date): Date {
+  const now = Date.now();
+  return new Date(
+    now > observed.getTime() ? now : observed.getTime() + 1
+  );
+}
+
+/**
+ * Aborts the current D1 batch when the immediately preceding guarded UPDATE
+ * matched zero rows. SQLite's `changes()` is that statement's result: a lost
+ * compare-and-set inserts a NULL primary key, which violates NOT NULL and rolls
+ * back every statement in the transaction. Must stay immediately after the CAS.
+ */
+function abortMetafieldBatchIfPreviousUpdateMissed(
+  db: CommerceDatabase
+) {
+  return db.insert(metafield).select(
+    db
+      .select({
+        id: sql`NULL`.as("id"),
+        storeId: sql`NULL`.as("storeId"),
+        definitionId: sql`NULL`.as("definitionId"),
+        ownerType: sql`NULL`.as("ownerType"),
+        ownerId: sql`NULL`.as("ownerId"),
+        value: sql`NULL`.as("value"),
+        createdAt: sql`0`.as("createdAt"),
+        updatedAt: sql`0`.as("updatedAt"),
+        deletedAt: sql`NULL`.as("deletedAt"),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 0`)
+  );
+}
 
 function assertOwnerType(value: unknown): asserts value is MetafieldOwnerType {
   if (
@@ -759,22 +801,29 @@ export async function updateMetafieldDefinitionForStore(
       type,
       validations,
       storefrontVisibility,
-      updatedAt: new Date(),
+      updatedAt: nextMetafieldDefinitionVersion(existing.updatedAt),
     })
     .where(
       and(
         eq(metafieldDefinition.id, id),
         eq(metafieldDefinition.storeId, storeId),
+        eq(metafieldDefinition.updatedAt, existing.updatedAt),
         isNull(metafieldDefinition.deletedAt)
       )
     );
   try {
-    const statements: BatchItem<"sqlite">[] = [definitionUpdate, ...valueUpdates];
-    const [firstStatement, ...restStatements] = statements;
-    if (firstStatement) {
-      await db.batch([firstStatement, ...restStatements]);
-    }
+    await db.batch([
+      definitionUpdate,
+      abortMetafieldBatchIfPreviousUpdateMissed(db),
+      ...valueUpdates,
+    ]);
   } catch (error) {
+    if (errorMatchesConstraint(error, METAFIELD_CAS_SENTINEL)) {
+      throw new CommerceError(
+        "conflict",
+        "Metafield definition changed concurrently; refresh and retry"
+      );
+    }
     if (isUniqueViolation(error)) {
       throw new CommerceError(
         "conflict",
@@ -1165,6 +1214,27 @@ export async function upsertMetafieldsForOwner(
 
   const statements: BatchItem<"sqlite">[] = [];
   for (const entry of validated) {
+    // Touch the observed definition version in the same transaction as the
+    // value write. A concurrent definition update or delete changes or removes
+    // that version, so this CAS misses and the sentinel aborts the whole batch.
+    statements.push(
+      db
+        .update(metafieldDefinition)
+        .set({
+          updatedAt: nextMetafieldDefinitionVersion(
+            entry.definition.updatedAt
+          ),
+        })
+        .where(
+          and(
+            eq(metafieldDefinition.id, entry.definition.id),
+            eq(metafieldDefinition.storeId, storeId),
+            eq(metafieldDefinition.updatedAt, entry.definition.updatedAt),
+            isNull(metafieldDefinition.deletedAt)
+          )
+        ),
+      abortMetafieldBatchIfPreviousUpdateMissed(db)
+    );
     const existing = existingByDefinition.get(entry.definition.id);
     const now = new Date();
     if (existing) {
@@ -1206,7 +1276,10 @@ export async function upsertMetafieldsForOwner(
       await db.batch([firstStatement, ...restStatements]);
     }
   } catch (error) {
-    if (isUniqueViolation(error)) {
+    if (
+      errorMatchesConstraint(error, METAFIELD_CAS_SENTINEL) ||
+      isUniqueViolation(error)
+    ) {
       throw new CommerceError(
         "conflict",
         "Metafield values changed concurrently; refresh and retry"

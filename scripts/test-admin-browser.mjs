@@ -28,6 +28,8 @@ const regionId = "reg_admin_e2e";
 const salesChannelId = "sc_admin_e2e";
 const productId = "prod_admin_e2e";
 const variantId = "var_admin_e2e";
+const customerAliceId = "cus_admin_e2e_alice";
+const customerBobId = "cus_admin_e2e_bob";
 const ownerEmail = "admin-e2e@example.com";
 const ownerPassword = "EdgeCart-E2E-Pass-2026!";
 // Fixed test-only keys for local Worker runtime; none are production secrets.
@@ -69,6 +71,27 @@ VALUES ('price_admin_e2e', '${storeId}', 'pset_admin_e2e', 'usd', 4900);
 
 INSERT INTO product_sales_channel (product_id, sales_channel_id)
 VALUES ('${productId}', '${salesChannelId}');
+
+INSERT OR IGNORE INTO currency (code, symbol, symbol_native, name, decimal_digits, rounding)
+VALUES ('eur', '€', '€', 'Euro', 2, 0);
+
+INSERT INTO customer (id, store_id, first_name, last_name, email)
+VALUES
+  ('${customerAliceId}', '${storeId}', 'Alice', 'Buyer', 'alice@example.com'),
+  ('${customerBobId}', '${storeId}', 'Bob', 'Other', 'bob@other.test');
+
+INSERT INTO "order" (
+  id, store_id, cart_id, display_id, status, payment_status,
+  fulfillment_status, email, currency_code, created_at, updated_at
+)
+VALUES
+  ('ord_admin_e2e_usd', '${storeId}', 'cart_admin_e2e_usd', 101, 'completed', 'captured', 'not_fulfilled', 'dash-usd@example.com', 'usd', (unixepoch() * 1000) - 3600000, (unixepoch() * 1000) - 3600000),
+  ('ord_admin_e2e_eur', '${storeId}', 'cart_admin_e2e_eur', 102, 'completed', 'captured', 'not_fulfilled', 'dash-eur@example.com', 'eur', (unixepoch() * 1000) - 3600000, (unixepoch() * 1000) - 3600000);
+
+INSERT INTO order_summary (id, store_id, order_id, version, totals)
+VALUES
+  ('osum_admin_e2e_usd', '${storeId}', 'ord_admin_e2e_usd', 1, '{"total":5000,"subtotal":5000,"itemTotal":5000,"itemSubtotal":5000,"taxTotal":0,"itemTaxTotal":0,"shippingTotal":0,"shippingSubtotal":0,"shippingTaxTotal":0,"discountTotal":0,"discountTaxTotal":0,"giftCardTotal":0,"giftCardTaxTotal":0,"originalItemTotal":5000,"originalItemSubtotal":5000,"originalItemTaxTotal":0,"originalShippingTotal":0,"originalShippingSubtotal":0,"originalShippingTaxTotal":0}'),
+  ('osum_admin_e2e_eur', '${storeId}', 'ord_admin_e2e_eur', 1, '{"total":7000,"subtotal":7000,"itemTotal":7000,"itemSubtotal":7000,"taxTotal":0,"itemTaxTotal":0,"shippingTotal":0,"shippingSubtotal":0,"shippingTaxTotal":0,"discountTotal":0,"discountTaxTotal":0,"giftCardTotal":0,"giftCardTaxTotal":0,"originalItemTotal":7000,"originalItemSubtotal":7000,"originalItemTaxTotal":0,"originalShippingTotal":0,"originalShippingSubtotal":0,"originalShippingTaxTotal":0}');
 `;
 
 const memberSeedSql = `
@@ -391,8 +414,45 @@ async function waitForInputValue(locator, expected, timeout = 15_000) {
   assert.equal(current, expected, "input value should persist");
 }
 
-const persistDir = mkdtempSync(join(tmpdir(), "edgecart-admin-browser-"));
-const devConfigPath = writeIsolatedDevConfig(persistDir);
+async function createMetafieldDefinition(
+  page,
+  {
+    ownerType,
+    namespace,
+    key,
+    name,
+    type = "single_line_text",
+    visibility,
+  }
+) {
+  await page.getByRole("button", { name: "New definition" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("heading", { name: "New definition" })
+    .waitFor();
+  await dialog.locator("#metafield-owner-type").selectOption(ownerType);
+  await dialog.locator("#metafield-namespace").fill(namespace);
+  await dialog.locator("#metafield-key").fill(key);
+  await dialog.locator("#metafield-name").fill(name);
+  await dialog.locator("#metafield-type").selectOption(type);
+  if (visibility) {
+    const visibilitySelect = dialog.locator("#metafield-visibility");
+    if (await visibilitySelect.isEnabled()) {
+      await visibilitySelect.selectOption(visibility);
+    }
+  }
+  await dialog
+    .getByRole("button", { name: "Create definition" })
+    .click();
+  await dialog.waitFor({ state: "hidden" });
+  const row = page.locator("tr").filter({ hasText: `${namespace}.${key}` });
+  await row.waitFor();
+  await row.getByText(name, { exact: true }).waitFor();
+  return row;
+}
+
+let persistDir = null;
+let devConfigPath = null;
 let devServer = null;
 let serverLogs = "";
 let browser = null;
@@ -463,6 +523,8 @@ async function stopDevServer() {
 }
 
 try {
+  persistDir = mkdtempSync(join(tmpdir(), "edgecart-admin-browser-"));
+  devConfigPath = writeIsolatedDevConfig(persistDir);
   console.log("• migrating the admin browser test database");
   wrangler(
     [
@@ -557,7 +619,46 @@ try {
     .getByRole("heading", { name: "Dashboard", exact: true })
     .waitFor();
 
-  console.log("• creating a product metafield definition in Custom data");
+  console.log("• checking dashboard default currency and multi-currency revenue breakdown");
+  await page.getByText("Revenue by currency", { exact: true }).waitFor();
+  const revenueCard = page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: "Revenue (USD)" })
+    .first();
+  await revenueCard.waitFor();
+  const revenueCardText = await revenueCard.innerText();
+  assert.match(revenueCardText, /\$50\.00/);
+  assert.match(revenueCardText, /Default currency/);
+  const breakdownCard = page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: "Revenue by currency" })
+    .first();
+  await breakdownCard.waitFor();
+  const usdBreakdown = breakdownCard
+    .locator("button[aria-pressed]")
+    .filter({ hasText: "USD" });
+  await usdBreakdown.waitFor();
+  const usdBreakdownText = await usdBreakdown.innerText();
+  assert.match(usdBreakdownText, /Default/);
+  assert.match(usdBreakdownText, /\$50\.00/);
+  assert.match(usdBreakdownText, /prior \$0\.00/);
+  const eurBreakdown = breakdownCard
+    .locator("button[aria-pressed]")
+    .filter({ hasText: "EUR" });
+  await eurBreakdown.waitFor();
+  const eurBreakdownText = await eurBreakdown.innerText();
+  assert.match(eurBreakdownText, /€70\.00/);
+  assert.match(eurBreakdownText, /prior €0\.00/);
+  const chartCurrency = breakdownCard.getByLabel("Chart currency", {
+    exact: true,
+  });
+  await chartCurrency.waitFor();
+  await chartCurrency.selectOption("eur");
+  await breakdownCard
+    .getByText("Last 14 days · EUR", { exact: true })
+    .waitFor();
+
+  console.log("• creating product, category and store metafield definitions in Custom data");
   await page.getByRole("link", { name: "Custom data", exact: true }).click();
   await page.waitForURL(
     (url) => url.pathname === "/admin/settings/custom-data"
@@ -565,33 +666,28 @@ try {
   await page
     .getByRole("heading", { name: "Custom data", exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "New definition" }).click();
-  const definitionDialog = page.getByRole("dialog");
-  await definitionDialog
-    .getByRole("heading", { name: "New definition" })
+  const productDefinitionRow = await createMetafieldDefinition(page, {
+    ownerType: "product",
+    namespace: "specs",
+    key: "material",
+    name: "Material",
+    visibility: "public",
+  });
+  await productDefinitionRow
+    .getByText("public", { exact: true })
     .waitFor();
-  await definitionDialog
-    .locator("#metafield-owner-type")
-    .selectOption("product");
-  await definitionDialog.locator("#metafield-namespace").fill("specs");
-  await definitionDialog.locator("#metafield-key").fill("material");
-  await definitionDialog.locator("#metafield-name").fill("Material");
-  await definitionDialog
-    .locator("#metafield-type")
-    .selectOption("single_line_text");
-  await definitionDialog
-    .locator("#metafield-visibility")
-    .selectOption("public");
-  await definitionDialog
-    .getByRole("button", { name: "Create definition" })
-    .click();
-  await definitionDialog.waitFor({ state: "hidden" });
-  const definitionRow = page
-    .locator("tr")
-    .filter({ hasText: "specs.material" });
-  await definitionRow.waitFor();
-  await definitionRow.getByText("Material", { exact: true }).waitFor();
-  await definitionRow.getByText("public", { exact: true }).waitFor();
+  await createMetafieldDefinition(page, {
+    ownerType: "category",
+    namespace: "details",
+    key: "badge",
+    name: "Badge",
+  });
+  await createMetafieldDefinition(page, {
+    ownerType: "store",
+    namespace: "branding",
+    key: "slogan",
+    name: "Slogan",
+  });
 
   console.log("• editing the product and saving a metafield value");
   await page.goto(`${baseUrl}/admin/products/${productId}`, {
@@ -633,7 +729,7 @@ try {
     "Updated in admin browser E2E."
   );
 
-  console.log("• checking the catalog category editor and store metafields load");
+  console.log("• creating a category and saving a category metafield");
   await page.getByRole("link", { name: "Catalog", exact: true }).click();
   await page.waitForURL((url) => url.pathname === "/admin/categories");
   await page
@@ -652,15 +748,43 @@ try {
   await categoryDialog
     .getByRole("heading", { name: "Edit category" })
     .waitFor();
+  const categoryBadgeInput = categoryDialog.getByLabel("Badge", {
+    exact: true,
+  });
+  await categoryBadgeInput.waitFor();
+  await categoryBadgeInput.fill("New arrival");
   await categoryDialog
-    .getByRole("heading", { name: "Metafields", exact: true })
-    .waitFor();
+    .getByRole("button", { name: "Save metafields" })
+    .click();
   await categoryDialog
-    .getByText(/No metafield definitions for categories yet/)
+    .getByText("Metafields saved.", { exact: true })
     .waitFor();
   await categoryDialog.getByRole("button", { name: "Cancel" }).click();
   await categoryDialog.waitFor({ state: "hidden" });
 
+  console.log("• reloading the catalog to confirm the category metafield persisted");
+  await page.reload({ waitUntil: "networkidle" });
+  await page
+    .getByRole("heading", { name: "Catalog structure", exact: true })
+    .waitFor();
+  await categorySection.getByText("Apparel", { exact: true }).waitFor();
+  await categorySection
+    .getByRole("button", { name: "Edit Apparel" })
+    .click();
+  const reloadedCategoryDialog = page.getByRole("dialog");
+  await reloadedCategoryDialog
+    .getByRole("heading", { name: "Edit category" })
+    .waitFor();
+  await waitForInputValue(
+    reloadedCategoryDialog.getByLabel("Badge", { exact: true }),
+    "New arrival"
+  );
+  await reloadedCategoryDialog
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await reloadedCategoryDialog.waitFor({ state: "hidden" });
+
+  console.log("• saving a store metafield and reloading to confirm persistence");
   await page
     .getByRole("link", { name: "Store settings", exact: true })
     .click();
@@ -668,12 +792,256 @@ try {
   await page
     .getByRole("heading", { name: "Store settings", exact: true })
     .waitFor();
+  const sloganInput = page.getByLabel("Slogan", { exact: true });
+  await sloganInput.waitFor();
+  await sloganInput.fill("Always here");
+  await page.getByRole("button", { name: "Save metafields" }).click();
+  await page.getByText("Metafields saved.", { exact: true }).waitFor();
+  await page.reload({ waitUntil: "networkidle" });
   await page
-    .getByRole("heading", { name: "Metafields", exact: true })
+    .getByRole("heading", { name: "Store settings", exact: true })
+    .waitFor();
+  await waitForInputValue(
+    page.getByLabel("Slogan", { exact: true }),
+    "Always here"
+  );
+
+  console.log("• checking dirty store metafield navigation guard");
+  await page.getByLabel("Slogan", { exact: true }).fill("Unsaved slogan");
+  await page.getByRole("link", { name: "Catalog", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin/categories");
+  await page
+    .getByRole("heading", { name: "Catalog structure", exact: true })
+    .waitFor();
+  assert.ok(
+    dialogs.some((message) =>
+      message.includes(
+        "Discard unsaved metafield changes and leave store settings?"
+      )
+    ),
+    "dirty store metafield navigation should prompt before leaving"
+  );
+
+  console.log("• adding, editing and deleting a customer address");
+  await page
+    .getByRole("link", { name: "Customers", exact: true })
+    .click();
+  await page.waitForURL((url) => url.pathname === "/admin/customers");
+  await page
+    .getByRole("heading", { name: "Customers", exact: true, level: 1 })
+    .waitFor();
+  const aliceRow = page
+    .locator("tr")
+    .filter({ hasText: "alice@example.com" });
+  await aliceRow.waitFor();
+  await aliceRow.getByRole("button", { name: "Edit customer" }).click();
+  const customerDialog = page.getByRole("dialog");
+  await customerDialog
+    .getByRole("heading", { name: "Edit customer" })
+    .waitFor();
+  await customerDialog.getByText(/No saved addresses yet/).first().waitFor();
+  await customerDialog.getByRole("button", { name: "Add address" }).click();
+  await customerDialog
+    .getByRole("heading", { name: "New address" })
+    .waitFor();
+  const newAddressForm = customerDialog
+    .locator("form")
+    .filter({ hasText: "New address" });
+  await newAddressForm
+    .getByLabel("Address label", { exact: true })
+    .fill("Home");
+  await newAddressForm.getByLabel(/^First name/).fill("Alice");
+  await newAddressForm.getByLabel(/^Last name/).fill("Buyer");
+  await newAddressForm.getByLabel(/^Address line 1/).fill("42 Market St");
+  await newAddressForm.getByLabel(/^City/).fill("San Francisco");
+  await newAddressForm.getByLabel(/^Province/).fill("CA");
+  await newAddressForm.getByLabel(/^Postal code/).fill("94105");
+  await newAddressForm.getByLabel(/^Country code/).fill("US");
+  await newAddressForm.getByLabel(/^Phone/).fill("+1 415 555 0100");
+  await newAddressForm
+    .getByLabel("Default shipping", { exact: true })
+    .check();
+  await newAddressForm
+    .getByLabel("Default billing", { exact: true })
+    .check();
+  await newAddressForm
+    .getByRole("button", { name: "Add address" })
+    .click();
+  const addedAddressLabel =
+    "Home — 42 Market St, San Francisco, CA, 94105, US";
+  await customerDialog
+    .locator("ul > li")
+    .filter({ hasText: addedAddressLabel })
+    .waitFor();
+  await customerDialog
+    .getByText("Default shipping", { exact: true })
+    .waitFor();
+  await customerDialog
+    .getByText("Default billing", { exact: true })
+    .waitFor();
+  await customerDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await customerDialog.waitFor({ state: "hidden" });
+
+  console.log("• reloading to confirm the customer address persisted, then editing and deleting it");
+  await page.reload({ waitUntil: "networkidle" });
+  await page
+    .getByRole("heading", { name: "Customers", exact: true, level: 1 })
     .waitFor();
   await page
-    .getByText(/No metafield definitions for the store yet/)
+    .locator("tr")
+    .filter({ hasText: "alice@example.com" })
+    .getByRole("button", { name: "Edit customer" })
+    .click();
+  const reopenedCustomerDialog = page.getByRole("dialog");
+  await reopenedCustomerDialog
+    .getByRole("heading", { name: "Edit customer" })
     .waitFor();
+  await reopenedCustomerDialog
+    .locator("ul > li")
+    .filter({ hasText: addedAddressLabel })
+    .waitFor();
+  await reopenedCustomerDialog
+    .getByRole("button", { name: /^Edit Home/ })
+    .click();
+  await reopenedCustomerDialog
+    .getByRole("heading", { name: "Edit address" })
+    .waitFor();
+  const editAddressForm = reopenedCustomerDialog
+    .locator("form")
+    .filter({ hasText: "Edit address" });
+  await editAddressForm.getByLabel(/^Address line 1/).fill("99 Broadway");
+  await editAddressForm.getByLabel(/^City/).fill("Oakland");
+  await editAddressForm
+    .getByRole("button", { name: "Save address" })
+    .click();
+  const editedAddressLabel =
+    "Home — 99 Broadway, Oakland, CA, 94105, US";
+  await reopenedCustomerDialog
+    .locator("ul > li")
+    .filter({ hasText: editedAddressLabel })
+    .waitFor();
+  await reopenedCustomerDialog
+    .getByRole("button", { name: /^Delete Home/ })
+    .click();
+  await reopenedCustomerDialog.getByText(/No saved addresses yet/).first().waitFor();
+  await reopenedCustomerDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await reopenedCustomerDialog.waitFor({ state: "hidden" });
+
+  console.log("• creating a customer group, adding and removing the seeded customer");
+  const groupsSection = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Customer groups", exact: true }),
+  });
+  await groupsSection.getByLabel("Name", { exact: true }).fill("VIP E2E");
+  await groupsSection.getByRole("button", { name: "Add" }).click();
+  await groupsSection.getByText("VIP E2E", { exact: true }).waitFor();
+  await groupsSection.getByText("0 members", { exact: true }).waitFor();
+  await groupsSection
+    .getByRole("button", { name: "Manage members of VIP E2E" })
+    .click();
+  const membersDialog = page.getByRole("dialog");
+  await membersDialog
+    .getByRole("heading", { name: "Manage group members" })
+    .waitFor();
+  await membersDialog.getByText(/VIP E2E · 0 members/).waitFor();
+  await membersDialog
+    .getByText("No customers in this group yet. Add customers below.")
+    .waitFor();
+  await membersDialog
+    .getByPlaceholder("Search customers by email or name")
+    .fill("alice@example.com");
+  const addAliceButton = membersDialog.getByRole("button", {
+    name: "Add Alice Buyer to VIP E2E",
+  });
+  await addAliceButton.waitFor();
+  await addAliceButton.click();
+  const removeAliceButton = membersDialog.getByRole("button", {
+    name: "Remove Alice Buyer from VIP E2E",
+  });
+  await removeAliceButton.waitFor();
+  await membersDialog.getByText(/VIP E2E · 1 member/).waitFor();
+  await removeAliceButton.click();
+  await membersDialog
+    .getByText("No customers in this group yet. Add customers below.")
+    .waitFor();
+  await membersDialog.getByText(/VIP E2E · 0 members/).waitFor();
+  await membersDialog.getByRole("button", { name: "Done" }).click();
+  await membersDialog.waitFor({ state: "hidden" });
+  await groupsSection.getByText("0 members", { exact: true }).waitFor();
+
+  console.log("• creating a customer segment, previewing and viewing matching members");
+  await page.getByRole("link", { name: "Segments", exact: true }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/admin/customers/segments"
+  );
+  await page
+    .getByRole("heading", { name: "Customer segments", exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "New segment" }).click();
+  const segmentDialog = page.getByRole("dialog");
+  await segmentDialog
+    .getByRole("heading", { name: "New customer segment" })
+    .waitFor();
+  await segmentDialog
+    .getByLabel("Name", { exact: true })
+    .fill("Example Customers");
+  await segmentDialog
+    .getByLabel("Description", { exact: true })
+    .fill("Buyers at example.com");
+  await segmentDialog
+    .getByLabel("Rule field", { exact: true })
+    .selectOption("customer.email");
+  await segmentDialog
+    .getByLabel("Rule operator", { exact: true })
+    .selectOption("contains");
+  await segmentDialog
+    .getByLabel("Rule value", { exact: true })
+    .fill("@example.com");
+  await segmentDialog
+    .getByRole("button", { name: "Preview matching count" })
+    .click();
+  await segmentDialog.getByText(/1 matching customer/).waitFor();
+  await segmentDialog.getByText("Alice Buyer", { exact: true }).waitFor();
+  assert.equal(
+    await segmentDialog.getByText(/Bob Other/).count(),
+    0,
+    "non-matching customer should not be in preview sample"
+  );
+  await segmentDialog
+    .getByRole("button", { name: "Create segment" })
+    .click();
+  await segmentDialog.waitFor({ state: "hidden" });
+  const segmentTableRow = page
+    .locator("tr")
+    .filter({ hasText: "Example Customers" });
+  await segmentTableRow.waitFor();
+  await segmentTableRow
+    .getByText("Buyers at example.com", { exact: true })
+    .waitFor();
+  await segmentTableRow
+    .getByRole("button", { name: "View members of Example Customers" })
+    .click();
+  const segmentMembersSection = page.locator("section").filter({
+    has: page.getByRole("heading", {
+      name: "Members of Example Customers",
+      exact: true,
+    }),
+  });
+  await segmentMembersSection.waitFor();
+  await segmentMembersSection
+    .getByText("Alice Buyer", { exact: true })
+    .waitFor();
+  await segmentMembersSection
+    .getByText("alice@example.com", { exact: true })
+    .waitFor();
+  assert.equal(
+    await segmentMembersSection.getByText("Bob Other", { exact: true }).count(),
+    0,
+    "segment members should exclude non-matching customer"
+  );
 
   console.log("• creating a draft order, adding an item and shipping");
   await page.getByRole("link", { name: "Orders", exact: true }).click();
@@ -939,5 +1307,7 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   await stopDevServer();
-  rmSync(persistDir, { recursive: true, force: true });
+  if (persistDir) {
+    rmSync(persistDir, { recursive: true, force: true });
+  }
 }

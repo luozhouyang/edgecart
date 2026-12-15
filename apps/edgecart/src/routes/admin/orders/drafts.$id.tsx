@@ -1,4 +1,6 @@
+import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
 import { formatMoney, majorToMinor } from "@/lib/storefront/money";
@@ -35,18 +37,26 @@ export const Route = createFileRoute("/admin/orders/drafts/$id")({
 interface RegionListResponse {
   regions: RegionDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 interface SalesChannelListResponse {
   salesChannels: SalesChannelDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 interface CustomerListResponse {
   customers: CustomerDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 interface ShippingOptionListResponse {
   shippingOptions: ShippingOptionDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 
 function newKey(): string {
@@ -86,46 +96,56 @@ function DraftOrderPage() {
     { revalidateOnFocus: false }
   );
 
-  const {
-    data: regionData,
-    error: regionError,
-    isLoading: regionLoading,
-  } = useSWR<RegionListResponse>(
-    currentStoreId ? ["admin-draft-regions", currentStoreId] : null,
-    () => request!<RegionListResponse>("/regions?limit=100"),
-    { revalidateOnFocus: false }
-  );
-  const {
-    data: channelData,
-    error: channelError,
-    isLoading: channelLoading,
-  } = useSWR<SalesChannelListResponse>(
-    currentStoreId ? ["admin-draft-channels", currentStoreId] : null,
-    () => request!<SalesChannelListResponse>("/sales-channels?limit=100"),
-    { revalidateOnFocus: false }
-  );
-  const {
-    data: customerData,
-    error: customerError,
-    isLoading: customerLoading,
-  } = useSWR<CustomerListResponse>(
-    currentStoreId ? ["admin-draft-customers", currentStoreId] : null,
-    () =>
-      request!<CustomerListResponse>(
-        "/customers?limit=100&fields=id,email,firstName,lastName"
-      ),
-    { revalidateOnFocus: false }
-  );
-  const {
-    data: shippingData,
-    error: shippingError,
-    isLoading: shippingLoading,
-  } = useSWR<ShippingOptionListResponse>(
-    currentStoreId ? ["admin-draft-shipping-options", currentStoreId] : null,
-    () =>
-      request!<ShippingOptionListResponse>("/shipping-options?limit=100"),
-    { revalidateOnFocus: false }
-  );
+  const regionList = useLoadMoreList<RegionDTO>({
+    key: currentStoreId ? ["admin-draft-regions", currentStoreId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<RegionListResponse>(
+        `/regions?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.regions, count: body.count };
+    },
+  });
+  const channelList = useLoadMoreList<SalesChannelDTO>({
+    key: currentStoreId ? ["admin-draft-channels", currentStoreId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<SalesChannelListResponse>(
+        `/sales-channels?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.salesChannels, count: body.count };
+    },
+  });
+  const customerList = useLoadMoreList<CustomerDTO>({
+    key: currentStoreId ? ["admin-draft-customers", currentStoreId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<CustomerListResponse>(
+        `/customers?limit=${limit}&offset=${offset}&fields=id,email,firstName,lastName`
+      );
+      return { items: body.customers, count: body.count };
+    },
+  });
+  const shippingList = useLoadMoreList<ShippingOptionDTO>({
+    key: currentStoreId
+      ? ["admin-draft-shipping-options", currentStoreId]
+      : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<ShippingOptionListResponse>(
+        `/shipping-options?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.shippingOptions, count: body.count };
+    },
+  });
+  const regionError = regionList.error;
+  const regionLoading = regionList.isLoading;
+  const channelError = channelList.error;
+  const channelLoading = channelList.isLoading;
+  const customerError = customerList.error;
+  const customerLoading = customerList.isLoading;
+  const shippingError = shippingList.error;
+  const shippingLoading = shippingList.isLoading;
 
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -181,10 +201,10 @@ function DraftOrderPage() {
   const drafts = api.orders.drafts;
   const cart = draft.cart;
   const currencyCode = cart.currencyCode;
-  const regions = regionData?.regions ?? [];
-  const channels = channelData?.salesChannels ?? [];
-  const customers = customerData?.customers ?? [];
-  const shippingOptions = shippingData?.shippingOptions ?? [];
+  const regions = regionList.items;
+  const channels = channelList.items;
+  const customers = customerList.items;
+  const shippingOptions = shippingList.items;
   const region = regions.find((entry) => entry.id === cart.regionId);
   const channel = channels.find((entry) => entry.id === cart.salesChannelId);
   const regionLabel = regionLoading
@@ -421,6 +441,13 @@ function DraftOrderPage() {
           Channel: {channelLabel}
         </span>
       </div>
+      <LoadMoreButton
+        count={channelList.count}
+        loaded={channelList.items.length}
+        loading={channelList.isLoadingMore}
+        onLoadMore={channelList.loadMore}
+        label="sales channels"
+      />
 
       {auxiliaryErrors.length > 0 && (
         <div className="rounded-lg border border-amber-600/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
@@ -545,38 +572,48 @@ function DraftOrderPage() {
                 No shipping options are configured.
               </p>
             ) : (
-              <ul className="space-y-2">
-                {shippingOptions.map((option) => {
-                  const amount = shippingOptionAmount(option, currencyCode);
-                  const unavailable = amount === null;
-                  const selected =
-                    cart.shippingMethods.length === 1 &&
-                    cart.shippingMethods[0]?.shippingOptionId === option.id;
-                  return (
-                    <li key={option.id}>
-                      <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="draft-shipping-option"
-                            checked={selected}
-                            disabled={busy !== null || unavailable}
-                            onChange={() => void setShippingOption(option.id)}
-                          />
-                          {option.name}
-                        </span>
-                        <span className="font-medium">
-                          {unavailable
-                            ? "Unavailable"
-                            : amount === 0
-                              ? "Free"
-                              : formatMoney(amount, currencyCode)}
-                        </span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                <ul className="space-y-2">
+                  {shippingOptions.map((option) => {
+                    const amount = shippingOptionAmount(option, currencyCode);
+                    const unavailable = amount === null;
+                    const selected =
+                      cart.shippingMethods.length === 1 &&
+                      cart.shippingMethods[0]?.shippingOptionId === option.id;
+                    return (
+                      <li key={option.id}>
+                        <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="draft-shipping-option"
+                              checked={selected}
+                              disabled={busy !== null || unavailable}
+                              onChange={() => void setShippingOption(option.id)}
+                            />
+                            {option.name}
+                          </span>
+                          <span className="font-medium">
+                            {unavailable
+                              ? "Unavailable"
+                              : amount === 0
+                                ? "Free"
+                                : formatMoney(amount, currencyCode)}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <LoadMoreButton
+                  className="mt-2"
+                  count={shippingList.count}
+                  loaded={shippingOptions.length}
+                  loading={shippingList.isLoadingMore}
+                  onLoadMore={shippingList.loadMore}
+                  label="shipping options"
+                />
+              </>
             )}
 
             <form
@@ -644,32 +681,41 @@ function DraftOrderPage() {
                 className="h-8 rounded-md border bg-transparent px-2"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Customer record</span>
-              <select
-                value={customerId}
-                onChange={(event) => setCustomerId(event.target.value)}
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                <option value="">
-                  {customerLoading
-                    ? "Loading customers…"
-                    : customerError
-                      ? "Customer list unavailable"
-                      : "No linked customer"}
-                </option>
-                {customers.map((customer) => (
-                  <option key={customer.id} value={customer.id}>
-                    {customer.email ??
-                      ([customer.firstName, customer.lastName]
-                        .filter(Boolean)
-                        .join(" ")
-                        .trim() ||
-                        customer.id)}
+            <div className="flex flex-col gap-1 text-sm">
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Customer record</span>
+                <select
+                  value={customerId}
+                  onChange={(event) => setCustomerId(event.target.value)}
+                  className="h-8 rounded-md border bg-transparent px-2"
+                >
+                  <option value="">
+                    {customerLoading
+                      ? "Loading customers…"
+                      : customerError
+                        ? "Customer list unavailable"
+                        : "No linked customer"}
                   </option>
-                ))}
-              </select>
-            </label>
+                  {customers.map((customer) => (
+                    <option key={customer.id} value={customer.id}>
+                      {customer.email ??
+                        ([customer.firstName, customer.lastName]
+                          .filter(Boolean)
+                          .join(" ")
+                          .trim() ||
+                          customer.id)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <LoadMoreButton
+                count={customerList.count}
+                loaded={customerList.items.length}
+                loading={customerList.isLoadingMore}
+                onLoadMore={customerList.loadMore}
+                label="customers"
+              />
+            </div>
             <button
               type="submit"
               disabled={busy !== null}
@@ -684,27 +730,36 @@ function DraftOrderPage() {
 
           <div className="space-y-3 rounded-lg border p-4">
             <h2 className="text-sm font-semibold">Region</h2>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Region</span>
-              <select
-                value={regionId}
-                onChange={(event) => setRegionId(event.target.value)}
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                <option value="">
-                  {regionLoading
-                    ? "Loading regions…"
-                    : regionError
-                      ? "Regions unavailable"
-                      : "No region"}
-                </option>
-                {regions.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name} · {entry.currencyCode.toUpperCase()}
+            <div className="flex flex-col gap-1 text-sm">
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Region</span>
+                <select
+                  value={regionId}
+                  onChange={(event) => setRegionId(event.target.value)}
+                  className="h-8 rounded-md border bg-transparent px-2"
+                >
+                  <option value="">
+                    {regionLoading
+                      ? "Loading regions…"
+                      : regionError
+                        ? "Regions unavailable"
+                        : "No region"}
                   </option>
-                ))}
-              </select>
-            </label>
+                  {regions.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name} · {entry.currencyCode.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <LoadMoreButton
+                count={regionList.count}
+                loaded={regionList.items.length}
+                loading={regionList.isLoadingMore}
+                onLoadMore={regionList.loadMore}
+                label="regions"
+              />
+            </div>
             <p className="text-xs text-muted-foreground">
               Currency is set by the region and is currently{" "}
               {currencyCode.toUpperCase()}. Changing currency is rejected once

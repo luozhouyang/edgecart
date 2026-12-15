@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore, useUpdateStore } from "@/hooks/use-stores";
+import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
 import type { Store } from "@/types/store";
 import type {
@@ -72,6 +73,13 @@ function StoreSettingsPage() {
   const [newLocale, setNewLocale] = useState("");
   const [localeError, setLocaleError] = useState<string | null>(null);
   const [localeBusy, setLocaleBusy] = useState(false);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+  const [metafieldResetKey, setMetafieldResetKey] = useState(0);
+
+  useUnsavedChangesGuard({
+    dirty: metafieldDirty,
+    message: "Discard unsaved metafield changes and leave store settings?",
+  });
 
   const canEdit = currentRole === "owner" || currentRole === "admin";
 
@@ -163,6 +171,8 @@ function StoreSettingsPage() {
     setForm(formFromStore(currentStore!));
     setError(null);
     setMessage(null);
+    setMetafieldDirty(false);
+    setMetafieldResetKey((current) => current + 1);
   }
 
   async function addLocale(event: FormEvent<HTMLFormElement>) {
@@ -410,7 +420,12 @@ function StoreSettingsPage() {
           </CardContent>
         </Card>
 
-        <MetafieldsEditor ownerType="store" ownerId={currentStore.id} />
+        <MetafieldsEditor
+          ownerType="store"
+          ownerId={currentStore.id}
+          resetKey={metafieldResetKey}
+          onDirtyChange={setMetafieldDirty}
+        />
 
         <Card>
           <CardHeader>

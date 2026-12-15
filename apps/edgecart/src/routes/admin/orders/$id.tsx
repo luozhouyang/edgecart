@@ -12,6 +12,7 @@ import {
   useOrderPaymentCollection,
 } from "@/hooks/use-admin-orders";
 import { readPluginManifest, usePluginCatalog } from "@/hooks/use-plugins";
+import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { adminErrorMessage } from "@/lib/admin/api";
 import {
   currencyDecimals,
@@ -63,6 +64,12 @@ function OrderDetailPage() {
   const { order, error, isLoading, mutate: mutateOrder } = useAdminOrder(id);
   const { collection, mutate: mutateCollection } =
     useOrderPaymentCollection(order);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+
+  useUnsavedChangesGuard({
+    dirty: metafieldDirty,
+    message: "Discard unsaved metafield changes and leave this order?",
+  });
 
   async function refresh() {
     await Promise.all([mutateOrder(), mutateCollection()]);
@@ -232,7 +239,11 @@ function OrderDetailPage() {
         </section>
       </div>
 
-      <MetafieldsEditor ownerType="order" ownerId={order.id} />
+      <MetafieldsEditor
+        ownerType="order"
+        ownerId={order.id}
+        onDirtyChange={setMetafieldDirty}
+      />
 
       <OrderPluginPanels />
     </div>

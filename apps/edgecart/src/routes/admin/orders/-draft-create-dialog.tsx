@@ -1,4 +1,6 @@
+import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type {
@@ -14,13 +16,18 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import useSWR from "swr";
 
 interface RegionListResponse {
   regions: RegionDTO[];
+  count: number;
+  limit: number;
+  offset: number;
 }
 interface SalesChannelListResponse {
   salesChannels: SalesChannelDTO[];
+  count: number;
+  limit: number;
+  offset: number;
 }
 
 /**
@@ -39,18 +46,28 @@ export function DraftCreateDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
-  const { data: regionData, error: regionError } =
-    useSWR<RegionListResponse>(
-      currentStoreId ? ["admin-draft-create-regions", currentStoreId] : null,
-      () => request!<RegionListResponse>("/regions?limit=100"),
-      { revalidateOnFocus: false }
-    );
-  const { data: channelData, error: channelError } =
-    useSWR<SalesChannelListResponse>(
-      currentStoreId ? ["admin-draft-create-channels", currentStoreId] : null,
-      () => request!<SalesChannelListResponse>("/sales-channels?limit=100"),
-      { revalidateOnFocus: false }
-    );
+  const regionList = useLoadMoreList<RegionDTO>({
+    key: currentStoreId ? ["admin-draft-create-regions", currentStoreId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<RegionListResponse>(
+        `/regions?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.regions, count: body.count };
+    },
+  });
+  const channelList = useLoadMoreList<SalesChannelDTO>({
+    key: currentStoreId ? ["admin-draft-create-channels", currentStoreId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<SalesChannelListResponse>(
+        `/sales-channels?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.salesChannels, count: body.count };
+    },
+  });
+  const regionError = regionList.error;
+  const channelError = channelList.error;
 
   const defaultCurrency =
     currentStore?.supportedCurrencies?.find((entry) => entry.isDefault)
@@ -81,8 +98,8 @@ export function DraftCreateDialog({
     };
   }, []);
 
-  const regions = regionData?.regions ?? [];
-  const channels = (channelData?.salesChannels ?? []).filter(
+  const regions = regionList.items;
+  const channels = channelList.items.filter(
     (channel) => !channel.isDisabled
   );
 
@@ -161,37 +178,55 @@ export function DraftCreateDialog({
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Sales channel</span>
-            <select
-              value={salesChannelId}
-              onChange={(event) => setSalesChannelId(event.target.value)}
-              className="h-8 rounded-md border bg-transparent px-2"
-            >
-              <option value="">Default channel</option>
-              {channels.map((channel) => (
-                <option key={channel.id} value={channel.id}>
-                  {channel.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-col gap-1 text-sm">
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Sales channel</span>
+              <select
+                value={salesChannelId}
+                onChange={(event) => setSalesChannelId(event.target.value)}
+                className="h-8 rounded-md border bg-transparent px-2"
+              >
+                <option value="">Default channel</option>
+                {channels.map((channel) => (
+                  <option key={channel.id} value={channel.id}>
+                    {channel.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <LoadMoreButton
+              count={channelList.count}
+              loaded={channelList.items.length}
+              loading={channelList.isLoadingMore}
+              onLoadMore={channelList.loadMore}
+              label="sales channels"
+            />
+          </div>
 
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Region</span>
-            <select
-              value={regionId}
-              onChange={(event) => chooseRegion(event.target.value)}
-              className="h-8 rounded-md border bg-transparent px-2"
-            >
-              <option value="">No region</option>
-              {regions.map((region) => (
-                <option key={region.id} value={region.id}>
-                  {region.name} · {region.currencyCode.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-col gap-1 text-sm">
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Region</span>
+              <select
+                value={regionId}
+                onChange={(event) => chooseRegion(event.target.value)}
+                className="h-8 rounded-md border bg-transparent px-2"
+              >
+                <option value="">No region</option>
+                {regions.map((region) => (
+                  <option key={region.id} value={region.id}>
+                    {region.name} · {region.currencyCode.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <LoadMoreButton
+              count={regionList.count}
+              loaded={regionList.items.length}
+              loading={regionList.isLoadingMore}
+              onLoadMore={regionList.loadMore}
+              label="regions"
+            />
+          </div>
 
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted-foreground">Currency</span>

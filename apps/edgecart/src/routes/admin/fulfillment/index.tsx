@@ -1,3 +1,4 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
@@ -18,9 +19,13 @@ interface SetsResponse {
 interface ZonesResponse {
   serviceZones: ServiceZoneDTO[];
 }
+const OPTIONS_PAGE_SIZE = 100;
+
 interface OptionsResponse {
   shippingOptions: ShippingOptionDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 interface TaxRegionsResponse {
   taxRegions: TaxRegionDTO[];
@@ -50,15 +55,38 @@ function FulfillmentPage() {
     () => request!<ZonesResponse>("/service-zones"),
     { revalidateOnFocus: false }
   );
+  const [optionOffset, setOptionOffset] = useState(0);
+
+  useEffect(() => {
+    setOptionOffset(0);
+  }, [currentStoreId]);
+
   const {
     data: optionData,
     mutate: mutateOptions,
     error: optionsError,
   } = useSWR<OptionsResponse>(
-    currentStoreId ? ["admin-options", currentStoreId] : null,
-    () => request!<OptionsResponse>("/shipping-options?limit=100"),
+    currentStoreId ? ["admin-options", currentStoreId, optionOffset] : null,
+    () =>
+      request!<OptionsResponse>(
+        `/shipping-options?limit=${OPTIONS_PAGE_SIZE}&offset=${optionOffset}`
+      ),
     { revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    if (
+      optionData &&
+      optionOffset > 0 &&
+      optionOffset >= optionData.count
+    ) {
+      setOptionOffset(
+        Math.floor(
+          Math.max(0, optionData.count - 1) / OPTIONS_PAGE_SIZE
+        ) * OPTIONS_PAGE_SIZE
+      );
+    }
+  }, [optionData, optionOffset]);
   const {
     data: taxRegionData,
     mutate: mutateTaxRegions,
@@ -177,6 +205,9 @@ function FulfillmentPage() {
         },
       });
       await mutateOptions();
+      if (optionOffset !== 0) {
+        setOptionOffset(0);
+      }
     });
   }
 
@@ -400,6 +431,12 @@ function FulfillmentPage() {
             ))
           )}
         </div>
+        <ListPagination
+          count={optionData?.count ?? 0}
+          limit={OPTIONS_PAGE_SIZE}
+          offset={optionOffset}
+          onOffsetChange={setOptionOffset}
+        />
       </section>
 
       <section className="space-y-4 rounded-lg border bg-card p-5">

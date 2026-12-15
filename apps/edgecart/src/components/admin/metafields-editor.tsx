@@ -125,12 +125,15 @@ export function MetafieldsEditor({
   className,
   onDirtyChange,
   onSavingChange,
+  resetKey,
 }: {
   ownerType: MetafieldOwnerType;
   ownerId: string;
   className?: string;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
+  /** Increment to discard unsaved edits and restore the last saved values. */
+  resetKey?: number;
 }) {
   const { storeId, api } = useAdminRequest();
   const baseId = useId();
@@ -139,6 +142,7 @@ export function MetafieldsEditor({
   // cannot block the enclosing form's submit handler.
   const detachedFormId = `${baseId}-detached-metafields-form`;
   const dirtyRef = useRef(false);
+  const resetKeyRef = useRef(resetKey);
 
   const definitionsKey =
     storeId && api
@@ -207,6 +211,17 @@ export function MetafieldsEditor({
     setDraft(next);
     setFieldErrors({});
   }, [definitionsData, valuesData]);
+
+  useEffect(() => {
+    if (resetKey === undefined || resetKeyRef.current === resetKey) return;
+    resetKeyRef.current = resetKey;
+    dirtyRef.current = false;
+    setDraft(initialDraft);
+    setFieldErrors({});
+    setServerError(null);
+    setSavedMessage(null);
+    onDirtyChange?.(false);
+  }, [resetKey, initialDraft, onDirtyChange]);
 
   const definitions = definitionsData?.metafieldDefinitions ?? [];
   const storedValuesByDefinition = useMemo(
@@ -541,6 +556,7 @@ export function MetafieldsEditor({
       });
       const next = buildMetafieldFormState(definitions, savedValues);
       dirtyRef.current = false;
+      onDirtyChange?.(false);
       setInitialDraft(next);
       setDraft(next);
       setFieldErrors({});

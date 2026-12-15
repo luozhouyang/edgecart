@@ -1,7 +1,10 @@
+import { ListPagination } from "@/components/admin/list-pagination";
+import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { MetadataField } from "@/components/admin/metadata-field";
 import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { AdminRequest } from "@edgecart/admin-api";
@@ -25,23 +28,42 @@ export const Route = createFileRoute("/admin/categories/")({
   component: CategoriesPage,
 });
 
+const CATALOG_PAGE_SIZE = 100;
+
 interface CategoryListResponse {
   categories: ProductCategoryDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 
 interface CollectionListResponse {
   collections: ProductCollectionDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 
 function CategoriesPage() {
   const { currentStoreId } = useCurrentStore();
   const { request } = useAdminRequest();
+  const [categoryOffset, setCategoryOffset] = useState(0);
+  const [collectionOffset, setCollectionOffset] = useState(0);
+
+  useEffect(() => {
+    setCategoryOffset(0);
+    setCollectionOffset(0);
+  }, [currentStoreId]);
+
   const { data: categoryData, error: categoryError, mutate: mutateCategories } =
     useSWR<CategoryListResponse>(
-      currentStoreId ? ["admin-categories", currentStoreId] : null,
-      () => request!<CategoryListResponse>("/categories?limit=100"),
+      currentStoreId
+        ? ["admin-categories", currentStoreId, categoryOffset]
+        : null,
+      () =>
+        request!<CategoryListResponse>(
+          `/categories?limit=${CATALOG_PAGE_SIZE}&offset=${categoryOffset}`
+        ),
       { revalidateOnFocus: false }
     );
   const {
@@ -49,10 +71,43 @@ function CategoriesPage() {
     error: collectionError,
     mutate: mutateCollections,
   } = useSWR<CollectionListResponse>(
-    currentStoreId ? ["admin-collections", currentStoreId] : null,
-    () => request!<CollectionListResponse>("/collections?limit=100"),
+    currentStoreId
+      ? ["admin-collections", currentStoreId, collectionOffset]
+      : null,
+    () =>
+      request!<CollectionListResponse>(
+        `/collections?limit=${CATALOG_PAGE_SIZE}&offset=${collectionOffset}`
+      ),
     { revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    if (
+      categoryData &&
+      categoryOffset > 0 &&
+      categoryOffset >= categoryData.count
+    ) {
+      setCategoryOffset(
+        Math.floor(
+          Math.max(0, categoryData.count - 1) / CATALOG_PAGE_SIZE
+        ) * CATALOG_PAGE_SIZE
+      );
+    }
+  }, [categoryData, categoryOffset]);
+
+  useEffect(() => {
+    if (
+      collectionData &&
+      collectionOffset > 0 &&
+      collectionOffset >= collectionData.count
+    ) {
+      setCollectionOffset(
+        Math.floor(
+          Math.max(0, collectionData.count - 1) / CATALOG_PAGE_SIZE
+        ) * CATALOG_PAGE_SIZE
+      );
+    }
+  }, [collectionData, collectionOffset]);
 
   const [categoryName, setCategoryName] = useState("");
   const [categoryHandle, setCategoryHandle] = useState("");
@@ -86,6 +141,9 @@ function CategoriesPage() {
       setCategoryName("");
       setCategoryHandle("");
       await mutateCategories();
+      if (categoryOffset !== 0) {
+        setCategoryOffset(0);
+      }
     } catch (cause) {
       setError(adminErrorMessage(cause));
     }
@@ -107,6 +165,9 @@ function CategoriesPage() {
       setCollectionTitle("");
       setCollectionHandle("");
       await mutateCollections();
+      if (collectionOffset !== 0) {
+        setCollectionOffset(0);
+      }
     } catch (cause) {
       setError(adminErrorMessage(cause));
     }
@@ -210,6 +271,12 @@ function CategoriesPage() {
               ))
             )}
           </div>
+          <ListPagination
+            count={categoryData?.count ?? 0}
+            limit={CATALOG_PAGE_SIZE}
+            offset={categoryOffset}
+            onOffsetChange={setCategoryOffset}
+          />
         </section>
 
         <section className="space-y-4 rounded-lg border bg-card p-5">
@@ -285,13 +352,19 @@ function CategoriesPage() {
               ))
             )}
           </div>
+          <ListPagination
+            count={collectionData?.count ?? 0}
+            limit={CATALOG_PAGE_SIZE}
+            offset={collectionOffset}
+            onOffsetChange={setCollectionOffset}
+          />
         </section>
       </div>
 
       {editingCategory && request ? (
         <CategoryEditDialog
           category={editingCategory}
-          categories={categoryData?.categories ?? []}
+          storeId={currentStoreId}
           request={request}
           onClose={() => setEditingCategory(null)}
           onSaved={mutateCategories}
@@ -312,19 +385,30 @@ function CategoriesPage() {
 
 function CategoryEditDialog({
   category,
-  categories,
+  storeId,
   request,
   onClose,
   onSaved,
 }: {
   category: ProductCategoryDTO;
-  categories: ProductCategoryDTO[];
+  storeId: string;
   request: AdminRequest;
   onClose: () => void;
   onSaved: () => Promise<unknown>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const parentCategories = useLoadMoreList<ProductCategoryDTO>({
+    key: ["admin-category-parent-options", storeId],
+    pageSize: CATALOG_PAGE_SIZE,
+    fetchPage: async (offset, limit) => {
+      const body = await request<{
+        categories: ProductCategoryDTO[];
+        count: number;
+      }>(`/categories?limit=${limit}&offset=${offset}`);
+      return { items: body.categories, count: body.count };
+    },
+  });
   const [form, setForm] = useState({
     name: category.name,
     handle: category.handle,
@@ -493,25 +577,34 @@ function CategoryEditDialog({
               className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5"
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Parent category</span>
-            <select
-              value={form.parentCategoryId}
-              onChange={(event) =>
-                updateField("parentCategoryId", event.target.value)
-              }
-              className="h-8 rounded-md border bg-transparent px-2"
-            >
-              <option value="">No parent</option>
-              {categories
-                .filter((entry) => entry.id !== category.id)
-                .map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+          <div className="flex flex-col gap-1 text-sm">
+            <label className="flex flex-col gap-1">
+              <span className="text-muted-foreground">Parent category</span>
+              <select
+                value={form.parentCategoryId}
+                onChange={(event) =>
+                  updateField("parentCategoryId", event.target.value)
+                }
+                className="h-8 rounded-md border bg-transparent px-2"
+              >
+                <option value="">No parent</option>
+                {parentCategories.items
+                  .filter((entry) => entry.id !== category.id)
+                  .map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <LoadMoreButton
+              count={parentCategories.count}
+              loaded={parentCategories.items.length}
+              loading={parentCategories.isLoadingMore}
+              onLoadMore={parentCategories.loadMore}
+              label="categories"
+            />
+          </div>
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted-foreground">Rank</span>
             <input

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   isFormDirty,
+  shouldBlockNavigation,
   valuesEqual,
 } from "../../apps/edgecart/src/lib/admin/form-dirty.ts";
 
@@ -41,5 +42,39 @@ describe("admin form dirty helpers", () => {
     expect(valuesEqual(0, false)).toBe(false);
     expect(valuesEqual([1, { a: null }], [1, { a: null }])).toBe(true);
     expect(valuesEqual([1, { a: null }], [1, { a: null, b: 1 }])).toBe(false);
+  });
+
+  test("does not prompt or block navigation for clean forms", () => {
+    let prompts = 0;
+    const confirm = () => {
+      prompts += 1;
+      return false;
+    };
+    expect(
+      shouldBlockNavigation({ dirty: false, message: "Leave?", confirm })
+    ).toBe(false);
+    expect(prompts).toBe(0);
+  });
+
+  test("blocks navigation only when the leave confirmation is cancelled", () => {
+    const prompts: string[] = [];
+    expect(
+      shouldBlockNavigation({
+        dirty: true,
+        message: "Discard unsaved changes?",
+        confirm: (message) => {
+          prompts.push(message);
+          return false;
+        },
+      })
+    ).toBe(true);
+    expect(
+      shouldBlockNavigation({
+        dirty: true,
+        message: "Discard unsaved changes?",
+        confirm: () => true,
+      })
+    ).toBe(false);
+    expect(prompts).toEqual(["Discard unsaved changes?"]);
   });
 });

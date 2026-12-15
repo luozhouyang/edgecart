@@ -1,4 +1,6 @@
+import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
 import {
   currencyDecimals,
@@ -24,6 +26,9 @@ import { VariantPicker } from "./-variant-picker";
 
 interface ShippingOptionListResponse {
   shippingOptions: ShippingOptionDTO[];
+  count: number;
+  limit: number;
+  offset: number;
 }
 
 function newKey(): string {
@@ -99,16 +104,19 @@ export function OrderEditPanel({
     { revalidateOnFocus: false }
   );
 
-  const {
-    data: shippingData,
-    error: shippingError,
-    isLoading: shippingLoading,
-  } = useSWR<ShippingOptionListResponse>(
-    storeId ? ["admin-edit-shipping-options", storeId] : null,
-    () =>
-      request!<ShippingOptionListResponse>("/shipping-options?limit=100"),
-    { revalidateOnFocus: false }
-  );
+  const shippingList = useLoadMoreList<ShippingOptionDTO>({
+    key: storeId ? ["admin-edit-shipping-options", storeId] : null,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<ShippingOptionListResponse>(
+        `/shipping-options?limit=${limit}&offset=${offset}`
+      );
+      return { items: body.shippingOptions, count: body.count };
+    },
+  });
+  const shippingOptions = shippingList.items;
+  const shippingLoading = shippingList.isLoading;
+  const shippingError = shippingList.error;
 
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -166,7 +174,6 @@ export function OrderEditPanel({
   const orders = ordersApi;
 
   const blockedReason = editBlockedReason(order);
-  const shippingOptions = shippingData?.shippingOptions ?? [];
 
   /**
    * Reloads the order and current edit. Returns the refresh error so a caller
@@ -712,46 +719,56 @@ export function OrderEditPanel({
                 No shipping options are configured.
               </p>
             ) : (
-              <ul className="space-y-2">
-                {shippingOptions.map((option) => {
-                  const amount = shippingOptionAmount(option, currencyCode);
-                  const unavailable = amount === null;
-                  const selected =
-                    edit.cart.shippingMethods.length === 1 &&
-                    edit.cart.shippingMethods[0]?.shippingOptionId ===
-                      option.id;
-                  return (
-                    <li key={option.id}>
-                      <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="edit-shipping-option"
-                            checked={selected}
-                            disabled={stagingDisabled || unavailable}
-                            onChange={() =>
-                              void stage("shipping", () =>
-                                orders.edits.addAction(changeId, {
-                                  action: "set_shipping_method",
-                                  shippingOptionId: option.id,
-                                })
-                              )
-                            }
-                          />
-                          {option.name}
-                        </span>
-                        <span className="font-medium">
-                          {unavailable
-                            ? "Unavailable"
-                            : amount === 0
-                              ? "Free"
-                              : formatMoney(amount, currencyCode)}
-                        </span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                <ul className="space-y-2">
+                  {shippingOptions.map((option) => {
+                    const amount = shippingOptionAmount(option, currencyCode);
+                    const unavailable = amount === null;
+                    const selected =
+                      edit.cart.shippingMethods.length === 1 &&
+                      edit.cart.shippingMethods[0]?.shippingOptionId ===
+                        option.id;
+                    return (
+                      <li key={option.id}>
+                        <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="edit-shipping-option"
+                              checked={selected}
+                              disabled={stagingDisabled || unavailable}
+                              onChange={() =>
+                                void stage("shipping", () =>
+                                  orders.edits.addAction(changeId, {
+                                    action: "set_shipping_method",
+                                    shippingOptionId: option.id,
+                                  })
+                                )
+                              }
+                            />
+                            {option.name}
+                          </span>
+                          <span className="font-medium">
+                            {unavailable
+                              ? "Unavailable"
+                              : amount === 0
+                                ? "Free"
+                                : formatMoney(amount, currencyCode)}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <LoadMoreButton
+                  className="mt-2"
+                  count={shippingList.count}
+                  loaded={shippingOptions.length}
+                  loading={shippingList.isLoadingMore}
+                  onLoadMore={shippingList.loadMore}
+                  label="shipping options"
+                />
+              </>
             )}
           </div>
 

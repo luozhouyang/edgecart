@@ -1,8 +1,11 @@
+import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { useAdminProduct } from "@/hooks/use-admin-products";
+import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { useCurrentStore } from "@/hooks/use-stores";
+import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
 import { isProductStatus } from "@/lib/product-status";
 import { formatMoney } from "@/lib/storefront/money";
@@ -10,12 +13,13 @@ import type { InventoryItemDTO, ProductCategoryDTO, ProductCollectionDTO, Produc
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/products/$id")({
   head: () => ({ meta: [{ title: "Product — EdgeCart" }] }),
   component: ProductEditorPage,
 });
+
+const PICKER_PAGE_SIZE = 100;
 
 interface ProductFormState {
   title: string;
@@ -80,6 +84,15 @@ function ProductEditorPage() {
   const [variantMetafieldError, setVariantMetafieldError] = useState<
     string | null
   >(null);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+
+  useUnsavedChangesGuard({
+    dirty:
+      metafieldDirty ||
+      Object.values(variantMetafieldDirty).some(Boolean),
+    message:
+      "Discard unsaved metafield changes and leave the product editor?",
+  });
 
   // Prices created without an explicit currency must use the store's default,
   // otherwise a non-USD storefront cannot resolve them.
@@ -95,32 +108,42 @@ function ProductEditorPage() {
     setNewPriceCurrency(storeCurrency);
   }, [storeCurrency]);
 
-  const { data: categoryData } = useSWR<{
-    categories: ProductCategoryDTO[];
-  }>(
-    currentStoreId ? ["admin-categories", currentStoreId] : null,
-    () =>
-      request!<{ categories: ProductCategoryDTO[] }>("/categories?limit=100"),
-    { revalidateOnFocus: false }
-  );
-  const { data: collectionData } = useSWR<{
-    collections: ProductCollectionDTO[];
-  }>(
-    currentStoreId ? ["admin-collections", currentStoreId] : null,
-    () =>
-      request!<{ collections: ProductCollectionDTO[] }>(
-        "/collections?limit=100"
-      ),
-    { revalidateOnFocus: false }
-  );
-
-  const { data: inventoryData, mutate: mutateInventory } = useSWR<{
-    inventoryItems: InventoryItemDTO[];
-  }>(
-    currentStoreId ? ["admin-inventory-items", currentStoreId] : null,
-    () => request!<{ inventoryItems: InventoryItemDTO[] }>("/inventory-items?limit=100"),
-    { revalidateOnFocus: false }
-  );
+  const categoryList = useLoadMoreList<ProductCategoryDTO>({
+    key: currentStoreId ? ["admin-product-categories", currentStoreId] : null,
+    pageSize: PICKER_PAGE_SIZE,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<{
+        categories: ProductCategoryDTO[];
+        count: number;
+      }>(`/categories?limit=${limit}&offset=${offset}`);
+      return { items: body.categories, count: body.count };
+    },
+  });
+  const collectionList = useLoadMoreList<ProductCollectionDTO>({
+    key: currentStoreId ? ["admin-product-collections", currentStoreId] : null,
+    pageSize: PICKER_PAGE_SIZE,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<{
+        collections: ProductCollectionDTO[];
+        count: number;
+      }>(`/collections?limit=${limit}&offset=${offset}`);
+      return { items: body.collections, count: body.count };
+    },
+  });
+  const inventoryList = useLoadMoreList<InventoryItemDTO>({
+    key: currentStoreId ? ["admin-product-inventory-items", currentStoreId] : null,
+    pageSize: PICKER_PAGE_SIZE,
+    fetchPage: async (offset, limit) => {
+      if (!request) return { items: [], count: 0 };
+      const body = await request<{
+        inventoryItems: InventoryItemDTO[];
+        count: number;
+      }>(`/inventory-items?limit=${limit}&offset=${offset}`);
+      return { items: body.inventoryItems, count: body.count };
+    },
+  });
 
   useEffect(() => {
     if (!product) return;
@@ -326,7 +349,7 @@ function ProductEditorPage() {
       );
       setLinkInventoryItemId("");
       await mutate();
-      await mutateInventory();
+      await inventoryList.refresh();
       setMessage("Inventory item linked.");
     } catch (cause) {
       setFormError(adminErrorMessage(cause));
@@ -407,7 +430,7 @@ function ProductEditorPage() {
     if (!window.confirm("Delete this product? This is a soft delete.")) return;
     try {
       await productApi.delete(id);
-      navigate({ to: "/admin/products" });
+      navigate({ to: "/admin/products", ignoreBlocker: true });
     } catch (cause) {
       setFormError(adminErrorMessage(cause));
     }
@@ -526,35 +549,44 @@ function ProductEditorPage() {
                 className="h-9 rounded-md border bg-transparent px-2"
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Collection</span>
-              <select
-                value={form.collectionId}
-                onChange={(event) =>
-                  setForm({ ...form, collectionId: event.target.value })
-                }
-                className="h-9 rounded-md border bg-transparent px-2"
-              >
-                <option value="">None</option>
-                {(collectionData?.collections ?? []).map((collection) => (
-                  <option key={collection.id} value={collection.id}>
-                    {collection.title}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-1 text-sm">
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Collection</span>
+                <select
+                  value={form.collectionId}
+                  onChange={(event) =>
+                    setForm({ ...form, collectionId: event.target.value })
+                  }
+                  className="h-9 rounded-md border bg-transparent px-2"
+                >
+                  <option value="">None</option>
+                  {collectionList.items.map((collection) => (
+                    <option key={collection.id} value={collection.id}>
+                      {collection.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <LoadMoreButton
+                count={collectionList.count}
+                loaded={collectionList.items.length}
+                loading={collectionList.isLoadingMore}
+                onLoadMore={collectionList.loadMore}
+                label="collections"
+              />
+            </div>
           </div>
           <fieldset className="space-y-2">
             <legend className="text-sm text-muted-foreground">
               Categories
             </legend>
             <div className="flex flex-wrap gap-3">
-              {(categoryData?.categories ?? []).length === 0 ? (
+              {categoryList.items.length === 0 ? (
                 <span className="text-sm text-muted-foreground">
                   No categories yet.
                 </span>
               ) : (
-                categoryData?.categories.map((category) => (
+                categoryList.items.map((category) => (
                   <label
                     key={category.id}
                     className="flex items-center gap-1.5 text-sm"
@@ -578,6 +610,13 @@ function ProductEditorPage() {
                 ))
               )}
             </div>
+            <LoadMoreButton
+              count={categoryList.count}
+              loaded={categoryList.items.length}
+              loading={categoryList.isLoadingMore}
+              onLoadMore={categoryList.loadMore}
+              label="categories"
+            />
           </fieldset>
           <div className="flex justify-end">
             <button
@@ -881,12 +920,19 @@ function ProductEditorPage() {
               className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             >
               <option value="">Select inventory item</option>
-              {(inventoryData?.inventoryItems ?? []).map((item) => (
+              {inventoryList.items.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.title ?? item.sku ?? item.id}
                 </option>
               ))}
             </select>
+            <LoadMoreButton
+              count={inventoryList.count}
+              loaded={inventoryList.items.length}
+              loading={inventoryList.isLoadingMore}
+              onLoadMore={inventoryList.loadMore}
+              label="inventory items"
+            />
             <div className="flex gap-2">
               <input
                 value={linkQuantity}
@@ -906,7 +952,11 @@ function ProductEditorPage() {
         </div>
       </div>
 
-      <MetafieldsEditor ownerType="product" ownerId={product.id} />
+      <MetafieldsEditor
+        ownerType="product"
+        ownerId={product.id}
+        onDirtyChange={setMetafieldDirty}
+      />
     </div>
   );
 }

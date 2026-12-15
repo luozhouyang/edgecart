@@ -41,3 +41,23 @@ export function valuesEqual(left: unknown, right: unknown): boolean {
 export function isFormDirty(initial: unknown, current: unknown): boolean {
   return !valuesEqual(initial, current);
 }
+
+/**
+ * Decides whether an attempted navigation must be blocked while an editor has
+ * unsaved changes. `confirm` follows window.confirm semantics: true discards
+ * the changes and leaves, false keeps the editor open.
+ */
+export function shouldBlockNavigation({
+  dirty,
+  message,
+  confirm,
+}: {
+  dirty: boolean;
+  message: string;
+  confirm: (message: string) => boolean;
+}): boolean {
+  if (!dirty) {
+    return false;
+  }
+  return !confirm(message);
+}

@@ -1,0 +1,772 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+/**
+ * Browser E2E test for the production admin bundle.
+ *
+ * Runs real Chrome against the built Worker with a local D1 database and
+ * covers the admin flows required by the definition of done: login and
+ * unauthenticated redirect, product edit + metafield display, draft order
+ * creation and conversion, order edit confirm/cancel, and gift card issuance
+ * and code reveal.
+ *
+ * Run with `node scripts/test-admin-browser.mjs`. Set `CHROME_PATH` to use a
+ * specific Chrome installation.
+ */
+
+const repoRoot = resolve(import.meta.dirname, "..");
+const wranglerConfig = "dist/server/wrangler.json";
+
+const storeId = "str_admin_e2e";
+const regionId = "reg_admin_e2e";
+const salesChannelId = "sc_admin_e2e";
+const productId = "prod_admin_e2e";
+const variantId = "var_admin_e2e";
+const ownerEmail = "admin-e2e@example.com";
+const ownerPassword = "EdgeCart-E2E-Pass-2026!";
+// Fixed test-only key for local gift card encryption.
+const giftCardEncryptionKey = "edgecart-admin-e2e-gift-card-key";
+
+const staticSeedSql = `
+INSERT OR IGNORE INTO currency (code, symbol, symbol_native, name, decimal_digits, rounding)
+VALUES ('usd', '$', '$', 'US Dollar', 2, 0);
+
+INSERT INTO store (id, name, handle, domain, description, status, timezone, default_region_id, default_sales_channel_id)
+VALUES ('${storeId}', 'Admin E2E Store', 'admin-e2e-store', '127.0.0.1', 'Store for the admin browser E2E test.', 'active', 'UTC', '${regionId}', '${salesChannelId}');
+
+INSERT INTO store_currency (id, store_id, currency_code, is_default)
+VALUES ('stcur_admin_e2e', '${storeId}', 'usd', 1);
+
+INSERT INTO store_locale (id, store_id, locale_code, is_default)
+VALUES ('stloc_admin_e2e', '${storeId}', 'en-US', 1);
+
+INSERT INTO region (id, store_id, name, currency_code)
+VALUES ('${regionId}', '${storeId}', 'US', 'usd');
+
+INSERT INTO sales_channel (id, store_id, name)
+VALUES ('${salesChannelId}', '${storeId}', 'Storefront');
+
+INSERT INTO product (id, store_id, title, handle, description, status)
+VALUES ('${productId}', '${storeId}', 'Admin E2E Tee', 'admin-e2e-tee', 'A product seeded for the admin browser test.', 'published');
+
+INSERT INTO product_variant (id, store_id, product_id, title, manage_inventory)
+VALUES ('${variantId}', '${storeId}', '${productId}', 'Default', 0);
+
+INSERT INTO price_set (id, store_id) VALUES ('pset_admin_e2e', '${storeId}');
+
+INSERT INTO product_variant_price_set (variant_id, price_set_id)
+VALUES ('${variantId}', 'pset_admin_e2e');
+
+INSERT INTO price (id, store_id, price_set_id, currency_code, amount)
+VALUES ('price_admin_e2e', '${storeId}', 'pset_admin_e2e', 'usd', 4900);
+
+INSERT INTO product_sales_channel (product_id, sales_channel_id)
+VALUES ('${productId}', '${salesChannelId}');
+`;
+
+const memberSeedSql = `
+UPDATE user SET email_verified = 1 WHERE email = '${ownerEmail}';
+
+INSERT INTO store_member (id, store_id, user_id, role)
+SELECT 'stmem_admin_e2e', '${storeId}', id, 'owner'
+FROM user
+WHERE email = '${ownerEmail}';
+`;
+
+function wrangler(args, options = {}) {
+  return execFileSync(
+    "pnpm",
+    ["--filter", "edgecart", "exec", "wrangler", ...args],
+    {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: options.stdio ?? "pipe",
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    }
+  );
+}
+
+function executeSqlFile(sql, persistDir, filename) {
+  const file = join(persistDir, filename);
+  writeFileSync(file, sql, "utf8");
+  try {
+    wrangler(
+      [
+        "d1",
+        "execute",
+        "edgecart",
+        "--local",
+        "--persist-to",
+        persistDir,
+        "-c",
+        wranglerConfig,
+        "--file",
+        file,
+      ],
+      { stdio: "pipe" }
+    );
+  } catch (error) {
+    throw new Error(
+      `failed to apply ${filename}: ${error.stdout ?? ""}${error.stderr ?? ""}`
+    );
+  }
+}
+
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolveListen) =>
+    server.listen(0, "127.0.0.1", resolveListen)
+  );
+  const address = server.address();
+  await new Promise((resolveClose) => server.close(resolveClose));
+  if (!address || typeof address === "string") {
+    throw new Error("could not allocate a port");
+  }
+  return address.port;
+}
+
+async function waitForServer(baseUrl) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (devServer && devServer.exitCode !== null) {
+      throw new Error(
+        `admin server exited before becoming ready\n\n${serverLogs.slice(-4_000)}`
+      );
+    }
+    try {
+      const response = await fetch(`${baseUrl}/api/health`, {
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (response.ok) return;
+    } catch {
+      // The dev server is still starting.
+    }
+    await delay(250);
+  }
+  throw new Error(
+    `admin server did not become ready\n\n${serverLogs.slice(-4_000)}`
+  );
+}
+
+function monitor(page) {
+  const issues = [];
+  page.on("pageerror", (error) => {
+    issues.push(`pageerror: ${error.message}`);
+  });
+  page.on("console", (message) => {
+    const text = message.text();
+    if (/hydrat|did not match|server rendered html/i.test(text)) {
+      issues.push(`${message.type()}: ${text}`);
+      return;
+    }
+    if (
+      message.type() === "error" &&
+      !text.includes("Failed to load resource")
+    ) {
+      issues.push(`console: ${text}`);
+    }
+  });
+  page.on("requestfailed", (request) => {
+    if (/\.(?:js|css)(?:\?|$)/.test(request.url())) {
+      issues.push(
+        `requestfailed: ${request.url()} (${request.failure()?.errorText})`
+      );
+    }
+  });
+  page.on("response", (response) => {
+    if (
+      response.status() >= 400 &&
+      /\.(?:js|css)(?:\?|$)/.test(response.url())
+    ) {
+      issues.push(`asset ${response.status()}: ${response.url()}`);
+    }
+  });
+  return issues;
+}
+
+async function launchBrowser() {
+  if (process.env.CHROME_PATH) {
+    return await chromium.launch({
+      executablePath: process.env.CHROME_PATH,
+      headless: true,
+    });
+  }
+  try {
+    return await chromium.launch({ channel: "chrome", headless: true });
+  } catch (error) {
+    throw new Error(
+      "Chrome was not found. Install Google Chrome, set CHROME_PATH, or run " +
+        `\`pnpm exec playwright install chromium\`.\n${error.message}`
+    );
+  }
+}
+
+async function waitFor(check, description, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      if (await check()) return;
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(100);
+  }
+  throw new Error(
+    `timed out waiting for ${description}${
+      lastError ? `: ${lastError.message}` : ""
+    }`
+  );
+}
+
+async function waitForInputValue(locator, expected, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  let current = null;
+  while (Date.now() < deadline) {
+    try {
+      current = await locator.inputValue();
+      if (current === expected) return;
+    } catch {
+      // The field is still loading.
+    }
+    await delay(100);
+  }
+  assert.equal(current, expected, "input value should persist");
+}
+
+const persistDir = mkdtempSync(join(tmpdir(), "edgecart-admin-browser-"));
+let devServer = null;
+let serverLogs = "";
+let browser = null;
+
+function startDevServer(port, baseUrl) {
+  serverLogs = "";
+  devServer = spawn(
+    "pnpm",
+    [
+      "--filter",
+      "edgecart",
+      "exec",
+      "wrangler",
+      "dev",
+      "-c",
+      wranglerConfig,
+      "--local",
+      "--persist-to",
+      persistDir,
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--var",
+      `BETTER_AUTH_URL:${baseUrl}`,
+      "--var",
+      `TRUSTED_ORIGINS:${baseUrl}`,
+      "--var",
+      `GIFT_CARD_ENCRYPTION_KEY:${giftCardEncryptionKey}`,
+    ],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    }
+  );
+  devServer.stdout.on("data", (chunk) => {
+    serverLogs += chunk.toString();
+  });
+  devServer.stderr.on("data", (chunk) => {
+    serverLogs += chunk.toString();
+  });
+}
+
+async function stopDevServer() {
+  if (!devServer) return;
+  const proc = devServer;
+  devServer = null;
+  if (proc.exitCode !== null) return;
+  try {
+    process.kill(-proc.pid, "SIGTERM");
+  } catch {
+    proc.kill("SIGTERM");
+  }
+  for (let attempt = 0; attempt < 20 && proc.exitCode === null; attempt += 1) {
+    await delay(100);
+  }
+  if (proc.exitCode === null) {
+    try {
+      process.kill(-proc.pid, "SIGKILL");
+    } catch {
+      proc.kill("SIGKILL");
+    }
+  }
+}
+
+try {
+  console.log("• migrating the admin browser test database");
+  wrangler(
+    [
+      "d1",
+      "migrations",
+      "apply",
+      "edgecart",
+      "--local",
+      "--persist-to",
+      persistDir,
+      "-c",
+      wranglerConfig,
+    ],
+    { stdio: "ignore" }
+  );
+
+  console.log("• seeding the admin browser store and catalog");
+  executeSqlFile(staticSeedSql, persistDir, "seed-admin.sql");
+
+  const port = await freePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  console.log("• starting the built admin app for sign-up");
+  startDevServer(port, baseUrl);
+  await waitForServer(baseUrl);
+
+  console.log("• creating a Better Auth user through the HTTP sign-up route");
+  const signUpResponse = await fetch(`${baseUrl}/api/auth/sign-up/email`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: baseUrl },
+    body: JSON.stringify({
+      email: ownerEmail,
+      password: ownerPassword,
+      name: "Admin E2E",
+    }),
+  });
+  const signUpBody = await signUpResponse.text();
+  assert.equal(
+    signUpResponse.status,
+    200,
+    `sign-up failed: ${signUpBody}`
+  );
+
+  await stopDevServer();
+
+  console.log("• verifying the email and seeding the owner membership");
+  executeSqlFile(memberSeedSql, persistDir, "seed-admin-member.sql");
+
+  console.log(`• starting the admin server on ${baseUrl}`);
+  startDevServer(port, baseUrl);
+  await waitForServer(baseUrl);
+
+  console.log("• launching Chrome");
+  browser = await launchBrowser();
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+  });
+  const page = await context.newPage();
+  const issues = monitor(page);
+  const dialogs = [];
+  page.on("dialog", async (dialog) => {
+    dialogs.push(dialog.message());
+    await dialog.accept();
+  });
+
+  console.log("• checking unauthenticated /admin redirects to /login");
+  await page.goto(`${baseUrl}/admin`, { waitUntil: "networkidle" });
+  await page.waitForURL((url) => url.pathname === "/login", {
+    timeout: 15_000,
+  });
+  await page.getByText("Sign in to your account", { exact: true }).waitFor();
+
+  console.log("• signing in through the login form");
+  await page.locator("#email").fill(ownerEmail);
+  await page.locator('input[name="password"]').fill(ownerPassword);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin", {
+    timeout: 20_000,
+  });
+  await page
+    .getByRole("link", { name: "Orders", exact: true })
+    .waitFor({ timeout: 20_000 });
+  await page
+    .getByRole("heading", { name: "Dashboard", exact: true })
+    .waitFor();
+
+  console.log("• creating a product metafield definition in Custom data");
+  await page.getByRole("link", { name: "Custom data", exact: true }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/admin/settings/custom-data"
+  );
+  await page
+    .getByRole("heading", { name: "Custom data", exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "New definition" }).click();
+  const definitionDialog = page.getByRole("dialog");
+  await definitionDialog
+    .getByRole("heading", { name: "New definition" })
+    .waitFor();
+  await definitionDialog
+    .locator("#metafield-owner-type")
+    .selectOption("product");
+  await definitionDialog.locator("#metafield-namespace").fill("specs");
+  await definitionDialog.locator("#metafield-key").fill("material");
+  await definitionDialog.locator("#metafield-name").fill("Material");
+  await definitionDialog
+    .locator("#metafield-type")
+    .selectOption("single_line_text");
+  await definitionDialog
+    .locator("#metafield-visibility")
+    .selectOption("public");
+  await definitionDialog
+    .getByRole("button", { name: "Create definition" })
+    .click();
+  await definitionDialog.waitFor({ state: "hidden" });
+  const definitionRow = page
+    .locator("tr")
+    .filter({ hasText: "specs.material" });
+  await definitionRow.waitFor();
+  await definitionRow.getByText("Material", { exact: true }).waitFor();
+  await definitionRow.getByText("public", { exact: true }).waitFor();
+
+  console.log("• editing the product and saving a metafield value");
+  await page.goto(`${baseUrl}/admin/products/${productId}`, {
+    waitUntil: "networkidle",
+  });
+  await page
+    .getByRole("heading", { name: "Admin E2E Tee", exact: true })
+    .waitFor();
+  const detailsForm = page
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Save product" }) });
+  await detailsForm
+    .locator("textarea")
+    .fill("Updated in admin browser E2E.");
+  await detailsForm.getByRole("button", { name: "Save product" }).click();
+  await page.getByText("Product saved.", { exact: true }).waitFor();
+
+  const materialInput = page.getByLabel("Material", { exact: true });
+  await materialInput.waitFor();
+  await materialInput.fill("Organic cotton");
+  await page.getByRole("button", { name: "Save metafields" }).click();
+  await page.getByText("Metafields saved.", { exact: true }).waitFor();
+
+  console.log("• reloading the product page to confirm persisted values");
+  await page.reload({ waitUntil: "networkidle" });
+  await page
+    .getByRole("heading", { name: "Admin E2E Tee", exact: true })
+    .waitFor();
+  await waitForInputValue(
+    page.getByLabel("Material", { exact: true }),
+    "Organic cotton"
+  );
+  assert.equal(
+    await page
+      .locator("form")
+      .filter({ has: page.getByRole("button", { name: "Save product" }) })
+      .locator("textarea")
+      .inputValue(),
+    "Updated in admin browser E2E."
+  );
+
+  console.log("• checking the catalog category editor and store metafields load");
+  await page.getByRole("link", { name: "Catalog", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin/categories");
+  await page
+    .getByRole("heading", { name: "Catalog structure", exact: true })
+    .waitFor();
+  const categorySection = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Categories", exact: true }),
+  });
+  await categorySection.getByLabel("Name", { exact: true }).fill("Apparel");
+  await categorySection.getByRole("button", { name: "Add" }).click();
+  await categorySection.getByText("Apparel", { exact: true }).waitFor();
+  await categorySection
+    .getByRole("button", { name: "Edit Apparel" })
+    .click();
+  const categoryDialog = page.getByRole("dialog");
+  await categoryDialog
+    .getByRole("heading", { name: "Edit category" })
+    .waitFor();
+  await categoryDialog
+    .getByRole("heading", { name: "Metafields", exact: true })
+    .waitFor();
+  await categoryDialog
+    .getByText(/No metafield definitions for categories yet/)
+    .waitFor();
+  await categoryDialog.getByRole("button", { name: "Cancel" }).click();
+  await categoryDialog.waitFor({ state: "hidden" });
+
+  await page
+    .getByRole("link", { name: "Store settings", exact: true })
+    .click();
+  await page.waitForURL((url) => url.pathname === "/admin/settings/store");
+  await page
+    .getByRole("heading", { name: "Store settings", exact: true })
+    .waitFor();
+  await page
+    .getByRole("heading", { name: "Metafields", exact: true })
+    .waitFor();
+  await page
+    .getByText(/No metafield definitions for the store yet/)
+    .waitFor();
+
+  console.log("• creating a draft order, adding an item and shipping");
+  await page.getByRole("link", { name: "Orders", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin/orders");
+  await page
+    .getByRole("heading", { name: "Orders", exact: true })
+    .waitFor();
+  await page.getByRole("tab", { name: "Drafts" }).click();
+  await waitFor(
+    () => new URL(page.url()).searchParams.get("view") === "drafts",
+    "drafts tab URL"
+  );
+  await page.getByRole("button", { name: "New draft" }).click();
+  const draftDialog = page.getByRole("dialog");
+  await draftDialog
+    .getByRole("heading", { name: "New draft order" })
+    .waitFor();
+  await draftDialog
+    .getByLabel("Customer email", { exact: true })
+    .fill("draft-buyer@example.com");
+  await draftDialog
+    .locator(`select option[value="${salesChannelId}"]`)
+    .waitFor({ state: "attached" });
+  await draftDialog
+    .locator(`select option[value="${regionId}"]`)
+    .waitFor({ state: "attached" });
+  const draftSelects = draftDialog.locator("select");
+  await draftSelects.nth(0).selectOption(salesChannelId);
+  await draftSelects.nth(1).selectOption(regionId);
+  assert.equal(
+    (
+      await draftDialog.locator('input[maxlength="3"]').inputValue()
+    ).toLowerCase(),
+    "usd"
+  );
+  await draftDialog.getByRole("button", { name: "Create draft" }).click();
+  await page.waitForURL((url) =>
+    /^\/admin\/orders\/drafts\/[^/]+$/.test(url.pathname)
+  );
+  const draftId = new URL(page.url()).pathname.split("/").pop();
+  assert.ok(draftId && draftId !== "drafts", "draft id should be present");
+  await page
+    .getByRole("heading", { name: /^Draft #\d+$/ })
+    .waitFor();
+  await page.getByText("draft-buyer@example.com").first().waitFor();
+
+  await page.locator('input[placeholder^="var_"]').fill(variantId);
+  await page.getByRole("button", { name: "Add by id" }).click();
+  await page.getByText("Admin E2E Tee", { exact: true }).first().waitFor();
+  await page.getByText("$49.00").first().waitFor();
+
+  const shippingAddressForm = page.locator("form").filter({
+    has: page.getByRole("heading", { name: "Shipping address" }),
+  });
+  await shippingAddressForm.locator('input[name="firstName"]').fill("Draft");
+  await shippingAddressForm.locator('input[name="lastName"]').fill("Buyer");
+  await shippingAddressForm
+    .locator('input[name="address1"]')
+    .fill("1 Main St");
+  await shippingAddressForm.locator('input[name="city"]').fill("Austin");
+  await shippingAddressForm.locator('input[name="province"]').fill("TX");
+  await shippingAddressForm.locator('input[name="postalCode"]').fill("78701");
+  await shippingAddressForm.locator('input[name="countryCode"]').fill("US");
+  const [addressResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/orders/drafts/${draftId}` &&
+        response.request().method() === "POST"
+    ),
+    shippingAddressForm
+      .getByRole("button", { name: "Save address" })
+      .click(),
+  ]);
+  assert.equal(addressResponse.status(), 200, "shipping address should save");
+  await waitFor(
+    () =>
+      shippingAddressForm
+        .getByRole("button", { name: "Save address" })
+        .isEnabled(),
+    "shipping address form to settle"
+  );
+
+  const customShippingForm = page.locator("form").filter({
+    has: page.getByRole("button", { name: "Set custom" }),
+  });
+  await customShippingForm
+    .getByLabel("Custom name", { exact: true })
+    .fill("Express E2E");
+  await customShippingForm
+    .getByLabel("Amount", { exact: true })
+    .fill("12.50");
+  await customShippingForm.getByRole("button", { name: "Set custom" }).click();
+  await page.getByText("Express E2E").first().waitFor();
+  await page.getByText("$12.50").first().waitFor();
+  await page.getByText("$61.50").first().waitFor();
+
+  console.log("• converting the draft with manual payment");
+  await page.getByRole("button", { name: "Convert to order" }).click();
+  const convertDialog = page.getByRole("dialog");
+  await convertDialog
+    .getByRole("heading", { name: "Convert draft" })
+    .waitFor();
+  assert.equal(
+    await convertDialog.getByRole("radio").first().isChecked(),
+    true,
+    "manual payment is selected by default"
+  );
+  await convertDialog
+    .getByRole("button", { name: "Convert to order" })
+    .click();
+  await page.waitForURL((url) =>
+    /^\/admin\/orders\/[^/]+$/.test(url.pathname)
+  );
+  const orderId = new URL(page.url()).pathname.split("/").pop();
+  assert.ok(orderId && orderId !== "drafts", "order id should be present");
+  await page.getByRole("heading", { name: /^Order #\d+$/ }).waitFor();
+  await page.getByText("draft-buyer@example.com").first().waitFor();
+  await page.getByText("Version 1", { exact: true }).waitFor();
+  await page.getByText("Payment: captured", { exact: true }).waitFor();
+  await page.getByText("completed", { exact: true }).first().waitFor();
+  await page.getByText("$61.50").first().waitFor();
+
+  console.log("• editing the order, confirming, and checking the new version");
+  await page.getByRole("button", { name: "Edit order" }).click();
+  await page
+    .getByRole("heading", { name: "Editing order", exact: true })
+    .waitFor();
+  await page.getByText("staged on v1").waitFor();
+  const editRow = page
+    .locator("tr")
+    .filter({ has: page.getByRole("button", { name: "Update" }) })
+    .filter({ hasText: "Admin E2E Tee" });
+  await editRow.waitFor();
+  await editRow.locator("input").fill("2");
+  await editRow.getByRole("button", { name: "Update" }).click();
+  await page.getByText(/1 staged action/).waitFor();
+  await page.getByText("$110.50").first().waitFor();
+  await page.getByRole("button", { name: "Confirm edit" }).click();
+  await page
+    .getByText(/Edit confirmed\. Order #\d+ is now version 2/)
+    .waitFor();
+  await page.getByText("Version 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Edit order" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Editing order", exact: true })
+    .waitFor({ state: "hidden" });
+  await page.getByText("$110.50").first().waitFor();
+  await page.getByText("$98.00").first().waitFor();
+
+  console.log("• staging and canceling another order edit");
+  await page.getByRole("button", { name: "Edit order" }).click();
+  await page
+    .getByRole("heading", { name: "Editing order", exact: true })
+    .waitFor();
+  await page.getByText("staged on v2").waitFor();
+  const cancelRow = page
+    .locator("tr")
+    .filter({ has: page.getByRole("button", { name: "Update" }) })
+    .filter({ hasText: "Admin E2E Tee" });
+  await cancelRow.waitFor();
+  await cancelRow.locator("input").fill("3");
+  await cancelRow.getByRole("button", { name: "Update" }).click();
+  await page.getByText("$159.50").first().waitFor();
+  await page.getByRole("button", { name: "Cancel edit" }).click();
+  await page
+    .getByText("Edit canceled. The order was not changed.", { exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "Edit order" }).waitFor();
+  await page
+    .getByRole("heading", { name: "Editing order", exact: true })
+    .waitFor({ state: "hidden" });
+  await page.getByText("Version 2", { exact: true }).waitFor();
+  await page.getByText("$110.50").first().waitFor();
+
+  console.log("• issuing and revealing a gift card");
+  await page.getByRole("link", { name: "Gift cards", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin/gift-cards");
+  await page
+    .getByRole("heading", { name: "Gift cards", exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "Issue gift card" }).click();
+  const issueDialog = page.getByRole("dialog");
+  await issueDialog
+    .getByRole("heading", { name: "Issue gift card" })
+    .waitFor();
+  await issueDialog.getByLabel("Amount").fill("25.00");
+  await issueDialog.getByLabel("Currency").selectOption("usd");
+  await issueDialog.getByRole("button", { name: "Issue card" }).click();
+  const issuedCodeLocator = issueDialog.locator("code").first();
+  await issuedCodeLocator.waitFor({ timeout: 15_000 });
+  const issuedCode = (await issuedCodeLocator.innerText()).trim();
+  assert.match(issuedCode, /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
+  await issueDialog.getByRole("button", { name: "Done" }).click();
+  await issueDialog.waitFor({ state: "hidden" });
+
+  const last4 = issuedCode.replace(/-/g, "").slice(-4);
+  const cardRow = page.locator("tbody tr").filter({ hasText: last4 });
+  await cardRow.waitFor();
+  const cardRowText = await cardRow.innerText();
+  assert.match(cardRowText, /active/);
+  assert.match(cardRowText, /\$25\.00/);
+  await cardRow.getByRole("button", { name: "Open" }).click();
+  const detailDialog = page.getByRole("dialog");
+  await detailDialog
+    .getByRole("heading", { name: new RegExp(last4) })
+    .waitFor();
+  await detailDialog.getByRole("button", { name: "Reveal code" }).click();
+  const revealedCodeLocator = detailDialog.locator("code").first();
+  await revealedCodeLocator.waitFor();
+  const revealedCode = (await revealedCodeLocator.innerText()).trim();
+  assert.equal(revealedCode, issuedCode, "revealed code should match issued code");
+
+  console.log("• disabling and re-enabling the gift card");
+  await detailDialog.getByRole("button", { name: "Disable card" }).click();
+  await detailDialog
+    .getByRole("button", { name: "Enable card" })
+    .waitFor();
+  await detailDialog.getByText(/disabled ·/).waitFor();
+  await detailDialog.getByRole("button", { name: "Enable card" }).click();
+  await detailDialog
+    .getByRole("button", { name: "Disable card" })
+    .waitFor();
+  await detailDialog.getByRole("button", { name: "Close" }).click();
+  await detailDialog.waitFor({ state: "hidden" });
+  await page
+    .locator("tbody tr")
+    .filter({ hasText: last4 })
+    .getByText("active", { exact: true })
+    .waitFor();
+
+  assert.ok(
+    dialogs.some((message) => message.includes("Apply this edit")),
+    "confirm edit should prompt for confirmation"
+  );
+  assert.ok(
+    dialogs.some((message) => message.includes("Cancel this edit")),
+    "cancel edit should prompt for confirmation"
+  );
+
+  assert.deepEqual(
+    issues,
+    [],
+    `browser reported page or console issues:\n${issues.join("\n")}`
+  );
+
+  console.log("admin browser flow ok");
+} catch (error) {
+  if (serverLogs) {
+    console.error("--- recent admin server logs ---");
+    console.error(serverLogs.slice(-4_000));
+  }
+  throw error;
+} finally {
+  await browser?.close().catch(() => {});
+  await stopDevServer();
+  rmSync(persistDir, { recursive: true, force: true });
+}

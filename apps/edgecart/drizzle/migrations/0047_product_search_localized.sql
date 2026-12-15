@@ -61,10 +61,8 @@ WHERE d.`locale` = ''
 CREATE TRIGGER `product_search_localized_after_insert`
 AFTER INSERT ON `product`
 BEGIN
-  INSERT OR IGNORE INTO `product_search_doc` (`store_id`, `product_id`, `locale`)
-  VALUES (new.`store_id`, new.`id`, '');
-
-  -- Defensive: remove any stale base FTS terms before rewriting content.
+  -- Defensive: remove any stale base FTS terms only when the FTS row exists;
+  -- contentless FTS5 'delete' for a missing rowid corrupts the index.
   INSERT INTO `product_search_localized` (
     `product_search_localized`, `rowid`, `title`, `subtitle`, `description`, `handle`
   )
@@ -73,7 +71,29 @@ BEGIN
   JOIN `product_search_doc_content` c ON c.`rowid` = d.`id`
   WHERE d.`store_id` = new.`store_id`
     AND d.`product_id` = new.`id`
-    AND d.`locale` = '';
+    AND d.`locale` = ''
+    AND EXISTS (
+      SELECT 1 FROM `product_search_localized` f WHERE f.`rowid` = d.`id`
+    );
+
+  -- A doc with an orphan FTS row but no stored content cannot issue a valid
+  -- FTS5 delete; retire it so a fresh doc id is allocated below and the old
+  -- FTS row can never join back to a live document.
+  DELETE FROM `product_search_doc`
+  WHERE `store_id` = new.`store_id`
+    AND `product_id` = new.`id`
+    AND `locale` = ''
+    AND NOT EXISTS (
+      SELECT 1 FROM `product_search_doc_content` c
+      WHERE c.`rowid` = `product_search_doc`.`id`
+    )
+    AND EXISTS (
+      SELECT 1 FROM `product_search_localized` f
+      WHERE f.`rowid` = `product_search_doc`.`id`
+    );
+
+  INSERT OR IGNORE INTO `product_search_doc` (`store_id`, `product_id`, `locale`)
+  VALUES (new.`store_id`, new.`id`, '');
 
   UPDATE `product_search_doc_content`
   SET `title` = new.`title`,
@@ -119,7 +139,26 @@ BEGIN
   FROM `product_search_doc` d
   JOIN `product_search_doc_content` c ON c.`rowid` = d.`id`
   WHERE d.`store_id` = old.`store_id`
-    AND d.`product_id` = old.`id`;
+    AND d.`product_id` = old.`id`
+    AND EXISTS (
+      SELECT 1 FROM `product_search_localized` f WHERE f.`rowid` = d.`id`
+    );
+
+  -- A base doc with an orphan FTS row but no stored content cannot issue a
+  -- valid FTS5 delete; retire it before recreating so AUTOINCREMENT assigns
+  -- a fresh doc id and the old terms stay unjoinable.
+  DELETE FROM `product_search_doc`
+  WHERE `store_id` = old.`store_id`
+    AND `product_id` = old.`id`
+    AND `locale` = ''
+    AND NOT EXISTS (
+      SELECT 1 FROM `product_search_doc_content` c
+      WHERE c.`rowid` = `product_search_doc`.`id`
+    )
+    AND EXISTS (
+      SELECT 1 FROM `product_search_localized` f
+      WHERE f.`rowid` = `product_search_doc`.`id`
+    );
 
   -- Follow id/store changes defensively, then make sure the base doc exists.
   UPDATE `product_search_doc`
@@ -189,7 +228,10 @@ BEGIN
   FROM `product_search_doc` d
   JOIN `product_search_doc_content` c ON c.`rowid` = d.`id`
   WHERE d.`store_id` = old.`store_id`
-    AND d.`product_id` = old.`id`;
+    AND d.`product_id` = old.`id`
+    AND EXISTS (
+      SELECT 1 FROM `product_search_localized` f WHERE f.`rowid` = d.`id`
+    );
 
   DELETE FROM `product_search_doc_content`
   WHERE `rowid` IN (

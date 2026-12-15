@@ -63,6 +63,7 @@ import type {
   OrderTotalsDTO,
 } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import { buildCustomerStatsTotalAdjustmentStatement } from "@edgecart/commerce-sales";
 import {
   and,
   asc,
@@ -882,6 +883,18 @@ export async function confirmOrderEditForStore(
       },
     })
   );
+
+  if (current.customerId) {
+    // Materialized stats follow the confirmed version: only the total delta
+    // differs, and the statement is a no-op for non-default currencies.
+    statements.push(
+      buildCustomerStatsTotalAdjustmentStatement(db, {
+        storeId,
+        orderId: current.id,
+        delta: edit.total - current.total,
+      })
+    );
+  }
 
   try {
     const [firstStatement, ...restStatements] = statements;

@@ -15,6 +15,7 @@ import {
 import type { PaymentProviderOptions, CommerceDatabase } from "@edgecart/commerce-core";
 import type { CartDTO, OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import { buildCustomerStatsRecordStatement } from "@edgecart/commerce-sales";
 import { eq, and, isNull } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
@@ -363,6 +364,14 @@ async function performCheckout(
       billingAddressId,
     })
   );
+
+  if (cart.customerId) {
+    // The order and its summary are earlier statements in this batch, so the
+    // stats row sees the committed totals and currency. Guest carts skip it.
+    statements.push(
+      buildCustomerStatsRecordStatement(db, { storeId, orderId })
+    );
+  }
 
   if (existingCollection) {
     // Link the collection created for the cart to the new order and align its

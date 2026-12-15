@@ -3,6 +3,7 @@ import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerc
 import type { OrderPaymentStatus } from "@edgecart/contract";
 import type { OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { readOrderAllocations } from "./_checkout";
@@ -532,6 +533,15 @@ export async function cancelOrderForStore(
       },
     })
   );
+
+  if (orderRow.customerId) {
+    // Runs after the order update above, so the boundary recompute already
+    // excludes the canceled order. Clamped counters make the call harmless
+    // if the order was never counted.
+    statements.push(
+      buildCustomerStatsReverseStatement(db, { storeId, orderId })
+    );
+  }
 
   const [firstStatement, ...restStatements] = statements;
   if (firstStatement) {

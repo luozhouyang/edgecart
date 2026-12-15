@@ -3,7 +3,7 @@ import { createCustomerSchema, customerAddressSchema, updateCustomerSchema } fro
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { createCustomerAddress, createCustomerForStore, deletedResponse, deleteCustomerAddress, deleteCustomerForStore, entityResponse, getCustomerAddressById, getCustomerById, listCustomersForStore, listResponse, parseListParams, updateCustomerAddress, updateCustomerForStore } from "@edgecart/commerce";
+import { createCustomerAddress, createCustomerForStore, deletedResponse, deleteCustomerAddress, deleteCustomerForStore, entityResponse, getCustomerAddressById, getCustomerById, listCustomersForStore, listResponse, parseListParams, rebuildCustomerStatsForStore, updateCustomerAddress, updateCustomerForStore } from "@edgecart/commerce";
 import type { CreateCustomerRequest, CustomerAddressRequest, UpdateCustomerRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -64,6 +64,19 @@ router.post(
             c.get("session")!.user.id
         );
         return c.json(entityResponse("customer", customer), 201);
+    }
+);
+
+router.post(
+    "/customer-stats/rebuild",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const result = await rebuildCustomerStatsForStore(
+            c.get("db"),
+            c.get("storeId")!
+        );
+        return c.json(result);
     }
 );
 

@@ -468,6 +468,9 @@ importers:
       '@edgecart/commerce-observability':
         specifier: workspace:*
         version: link:../commerce-observability
+      '@edgecart/commerce-sales':
+        specifier: workspace:*
+        version: link:../commerce-sales
       '@edgecart/contract':
         specifier: workspace:*
         version: link:../contract

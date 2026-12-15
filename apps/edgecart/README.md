@@ -338,15 +338,19 @@ both localized and base search even if a document remains; restoring a
 soft-deleted product refreshes its base document through the trigger and
 rebuilds its locale documents.
 
-The legacy `product_search` table and its triggers are retained write-only for
-one release compatibility window: product triggers keep maintaining it, but
-production search (admin, no-locale storefront and base fallback) no longer
-reads it. A follow-up cleanup migration will drop the legacy table after that
-release.
+Migration `0048_drop_legacy_product_search.sql` drops the legacy
+`product_search` table and its insert/update/delete triggers. The v2 document
+tables (`product_search_doc`, `product_search_doc_content` and
+`product_search_localized`) are the only search index for production reads
+and writes. The product triggers tolerate missing or malformed index rows:
+updates and restores repair a missing base FTS row, a base document with a
+missing content row is retired under a fresh id so stale terms cannot join,
+and clearing locale documents tolerates missing locale FTS or content rows.
 
-Drift in the new document index (`product_search_doc` and
-`product_search_localized`) can be repaired by an admin with
-`POST /api/admin/search/rebuild` (admin session and `x-store-id` required).
+Drift in the document index (`product_search_doc`,
+`product_search_doc_content` and `product_search_localized`) can be repaired
+by an admin with `POST /api/admin/search/rebuild` (admin session and
+`x-store-id` required).
 Rebuild repairs both v2 base documents and locale documents, so base search
 drift (missing base document, content row or FTS row for admin/no-locale/
 fallback searches) is repaired alongside localized search drift.
@@ -355,15 +359,15 @@ body, or send `{}` for a full store rebuild of every base document and every
 active product's locale documents (stale locale documents are removed); pass
 `{"locale":"fr"}` to rebuild only that locale, leaving base documents
 untouched and removing stale documents for that locale. The body accepts only
-the `locale` key; unknown keys return 400 `invalid_data`. The locale is
-trimmed and must be a non-empty string of at most 20 characters (matching the
-translation locale limit); anything else returns 400 `invalid_data`. The
-response is `{"products": n, "locales": m}`: on a full rebuild `products`
-is the number of product rows whose base document was rebuilt (including
-soft-deleted rows) and `locales` is the number of locale documents rebuilt or
-removed; on a locale-scoped rebuild `products` is the number of active
-products whose locale document was rebuilt and `locales` is the number of
-locale documents rebuilt or removed, including stale ones. Existing FTS terms
+the `locale` key; unknown keys, malformed JSON, non-object JSON and invalid
+locales return 400 `invalid_data`. The locale is trimmed and must be a
+non-empty string of at most 20 characters (matching the translation locale
+limit). The response is `{"products": n, "locales": m}`: on a full rebuild
+`products` is the number of product rows whose base document was rebuilt
+(including soft-deleted rows) and `locales` is the number of locale documents
+rebuilt or removed; on a locale-scoped rebuild `products` is the number of
+active products whose locale document was rebuilt and `locales` is the number
+of locale documents rebuilt or removed, including stale ones. Existing FTS terms
 are removed with their stored content before rewriting, and documents whose
 FTS row is missing are repaired. Rebuilds page through products and locale
 documents in pages of 100 and flush multiple bounded D1 batches (groups of
@@ -403,8 +407,12 @@ always kept. Product and order lists accept filter operators such as
 and repeated `field[]` values). Storefront product reads apply translations
 when `x-medusa-locale` or `locale` is present; create them with
 `POST /api/translations` (`product` title/subtitle/description/handle or
-`product_variant` title). `/api/storefront-config` also returns the store's
-`supportedLocales` (from `store_locale`) default-first, following
+`product_variant` title). Translation writes trim and validate `locale` at
+the service layer as well as in HTTP: it must be a trimmed non-empty string of
+at most 20 characters, otherwise writes fail with `invalid_data`. Optional
+locale filters trim blank values to no filter, and localized product search
+documents use the normalized locale. `/api/storefront-config` also returns
+the store's `supportedLocales` (from `store_locale`) default-first, following
 `store_locale.is_default`: the locale marked default at
 `/admin/settings/store` is the storefront fallback, and the remaining locales
 follow creation order. The storefront renders a switcher that sends
@@ -487,8 +495,11 @@ same-amount refunds into one. Return/claim/exchange refunds default to a
 business key (`return:<id>`, `claim:<id>`, `exchange:<id>`), so retries replay
 and different business objects remain independent; pass an explicit key for
 additional partial refunds on the same object. The order's `paymentStatus`
-tracks
-`authorized/partially_captured/captured/partially_refunded/refunded`, and a
+tracks `not_paid`, `authorized`, `partially_authorized`,
+`partially_captured`, `captured`, `partially_refunded` and `refunded`:
+the captured and refunded counters are gross lifetime totals, so status is
+derived from net collected (`captured - refunded`) against the order total,
+and a refund that is re-collected can return the order to `captured`. A
 fully captured collection marks the order `completed`.
 
 Stripe sessions create a manual-capture PaymentIntent and return
@@ -549,7 +560,10 @@ methods and promotions are edited through the cart pricing engine
 (`POST/DELETE /api/orders/drafts/:id/items[/:lineId]`, `.../customer`,
 `.../region`, `.../shipping-methods[/:methodId]` and
 `.../promotions[/:promotionId]`). Public `/api/store/carts` routes reject
-hidden draft/edit carts. A draft can be deleted only while it has no payment
+hidden draft/edit carts. Cart item, shipping-method, address, promotion,
+customer and header mutations carry in-batch open-cart guards, so a write that
+races conversion or checkout completion is rejected with `conflict` rather
+than leaving orphan rows. A draft can be deleted only while it has no payment
 collection.
 
 `POST /api/orders/drafts/:id/convert` snapshots the draft cart into a real
@@ -606,7 +620,10 @@ with `POST /api/gift-cards/:id/disable` and
 `POST /api/gift-cards/:id/enable` (re-enabling keeps the balance, writes a
 zero-amount ledger entry and audit row, and is idempotent) and extend expiry
 with `POST /api/gift-cards/:id/extend-expiry` using a future `expiresAt`
-later than the current expiry (already-expired cards are eligible).
+later than the current expiry (already-expired cards are eligible). Every card
+state transition (disable, enable, expiry extension and code regeneration)
+guards its ledger and audit inserts in the same D1 batch as the card update,
+so concurrent or retried transitions write no orphan ledger or audit rows.
 
 `GIFT_CARD_ENCRYPTION_KEY` is **required** when selling gift-card products.
 Without it issuance fails closed with `gift_card_encryption_required` and no
@@ -731,9 +748,10 @@ restores it.
 Admin Settings → Custom data (`/admin/settings/custom-data`) manages
 definitions grouped by owner type, including validation rules and storefront
 visibility. Typed Metafields editors appear on entity pages: product and each
-variant on `/admin/products/<id>`, customer in the customer drawer, and order
-on `/admin/orders/<id>`. Collection, category and store metafields are
-managed through the API only. `storefrontVisibility` is `none` or `public`,
+variant on `/admin/products/<id>`, collection and category in their editors
+on `/admin/categories`, customer in the customer drawer, order on
+`/admin/orders/<id>`, and store on `/admin/settings/store`.
+`storefrontVisibility` is `none` or `public`,
 and only `product`, `product_variant`, `collection` and `category`
 definitions can be public: `customer`, `order` and `store` definitions are
 forced to `none` on create and update, and the public loader whitelists the
@@ -770,7 +788,10 @@ exactly-once. Refunds and returns do not reduce `total_spent`. Migration
 additively/idempotently (re-running it refreshes rows it touches but does not
 delete stale rows), and admins can recompute the whole store (atomic delete +
 recompute) with `POST /api/customer-stats/rebuild` (returns `{ customers,
-orders }`).
+orders }`; the Admin API client exposes it as
+`adminApi.customerStats.rebuild()`). `recordCustomerStatsOnOrder` recomputes
+and upserts the target customer's absolute aggregate row from all countable
+orders, so repeated or concurrent calls are idempotent.
 
 Customer segments (`customer_segment`) store a dynamic rule tree
 `{ match: "all" | "any", conditions: [...] }` and compile whitelisted fields
@@ -1105,7 +1126,7 @@ Admin pages:
   returns/claims/exchanges, and the order metafields editor.
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
   upload, variants and variant prices, and product/variant metafields editors.
-- `/admin/categories` — categories and collections.
+- `/admin/categories` — categories and collections, with metafield editors.
 - `/admin/inventory` — stock locations, inventory items (create and edit
   title/SKU/requiresShipping, with linked variants) and per-location stock
   levels.
@@ -1128,8 +1149,8 @@ Admin pages:
   (approve/reject), usage counters.
 - `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
   history and a cart simulator.
-- `/admin/settings/store` — store identity, storefront details and locales
-  (add/remove, switch the default).
+- `/admin/settings/store` — store identity, storefront details, locales
+  (add/remove, switch the default) and the store metafields editor.
 - `/admin/settings/storage` — uploaded objects and manual orphan cleanup.
 - `/admin/settings/custom-data` — metafield definitions grouped by owner type
   (create, edit, delete with force confirmation, validation rules, storefront
@@ -1476,18 +1497,19 @@ are maintained as local operator notes.
   never join back to a product; queries cannot return them and rebuild does
   not purge them. Rebuild restores base/locale documents and FTS terms for the
   products of an existing store; it does not reclaim those orphan entries.
-  All production search reads and writes use the v2 document tables
-  (`product_search_doc`/`product_search_localized`); the legacy
-  `product_search` table and triggers are maintained write-only for one release
-  compatibility window and will be removed by a follow-up cleanup migration.
+  Migration `0048_drop_legacy_product_search.sql` removes the legacy
+  `product_search` table and triggers; all production search reads and writes
+  use the v2 document tables (`product_search_doc`,
+  `product_search_doc_content` and `product_search_localized`), and product
+  triggers tolerate missing or malformed base/locale FTS and content rows as
+  described above.
 - The admin dashboard's revenue headline is computed for the store's default
   currency. Orders in other currencies are still counted in order totals but
   are excluded from that revenue number, so it is never a mixed-currency sum.
 - Customer groups are list/create/delete only in the admin; membership is
   managed through `/api/customer-groups/:id/customers`.
-- Metaobjects and metafield translations are not implemented. Collection,
-  category and store metafields have API support but no dedicated admin editor
-  section; plugins cannot read or write metafields.
+- Metaobjects and metafield translations are not implemented. Plugins cannot
+  read or write metafields.
 - Updating a metafield definition re-validates existing values and rewrites
   normalized values in one batch, but a concurrent value upsert for the same
   definition can land in the narrow window between revalidation and the
@@ -1506,29 +1528,35 @@ are maintained as local operator notes.
   list validation bounds and `minItems`/`maxItems` ≤1000, serialized
   validation config ≤16 KiB, and list values still count against the 16 KiB
   value cap.
-- Admin list views cap at 100 loaded rows with no pagination beyond that:
-  Settings → Custom data loads at most 100 definitions in total, the entity
-  metafield editor loads at most 100 definitions per owner type (showing a
-  notice with a link to Settings → Custom data when more exist), the Segments
-  page loads at most 100 segments and shows a notice when more exist, and the
-  inventory page lists at most 100 rows at a time.
-- Metafield/segment admin UX minors: unsaved metafield edits are guarded only
-  in the customer drawer; collapsing a product variant's metafield editor
-  unmounts it and discards unsaved variant edits, and the Custom data dialog
-  and Segments editor drawer do not prompt on close with unsaved changes.
+- Admin list views: Settings → Custom data, Customers → Segments and
+  Inventory (stock locations and inventory items, in both the list tabs and
+  the location-levels tab) paginate in pages of 100. The entity metafield
+  editor still loads at most 100 definitions per owner type (showing a
+  "Showing X of Y" notice with a link to Settings → Custom data when more
+  exist). Other admin lists and pickers that fetch a single page (customers,
+  customer groups, categories/collections, and selector lists such as shipping
+  options, regions, sales channels, customer pickers, and product-editor
+  category/collection/inventory-item pickers) are still capped at 100 rows.
+- Metafield/segment admin UX: unsaved metafield edits are guarded on close
+  (and blocked while saving) in the customer drawer and category/collection
+  dialogs, and product variant metafield editing prompts before collapsing or
+  switching variants and blocks while saving. The Custom data definition
+  dialog and Segments editor drawer prompt on Cancel, backdrop and Escape when
+  the form is dirty. The top-level product, order and store metafield editors
+  still do not prompt before navigating away with unsaved metafield edits.
   There is no browser-level end-to-end test for the metafield or segment admin
   UI; unit and HTTP integration tests cover the behavior.
 - Customer stats track active non-draft orders only; refunds and returns do not
   reduce `total_spent`, and `total_spent` includes only the store's default
   currency while `orders_count` counts all currencies. Guest orders are not
-  attributed to a customer. `recordCustomerStatsOnOrder` adds one order per
-  call and assumes its call sites invoke it exactly once per order; duplicate
-  or direct calls would double-count until `POST /api/customer-stats/rebuild`
-  recomputes the store. The `0046` backfill migration is additive/upsert and
-  re-running it does not delete stale stats rows; use rebuild to reconcile. A
-  resumed cancellation after the 60s claim lease may repeat the provider
-  `cancelAuthorization` call, though local effects are fenced and applied at
-  most once.
+  attributed to a customer. `recordCustomerStatsOnOrder` recomputes the
+  customer's aggregate row from all countable orders and upserts absolute
+  values, so repeated or concurrent calls are idempotent and converge with
+  `POST /api/customer-stats/rebuild`. The `0046` backfill migration is
+  additive/upsert and re-running it does not delete stale stats rows; use
+  rebuild to reconcile. A resumed cancellation after the 60s claim lease may
+  repeat the provider `cancelAuthorization` call, though local effects are
+  fenced and applied at most once.
 - Segment metafield rules are evaluated against active definitions:
   `json` supports only `exists`, boolean supports `eq/ne/in/nin`, numeric
   types support numeric comparisons plus `in/nin`, date types add

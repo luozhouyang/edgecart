@@ -10,6 +10,15 @@ import { readOrderAllocations } from "./_checkout";
 import { getOrderById } from "./reads";
 
 /**
+ * How long a claimed-but-unfinalized cancellation may be presumed to be in
+ * flight. A claim older than this is treated as a crashed worker and can be
+ * resumed: the local side effects are atomic in one batch, so the retry
+ * finalizes them exactly once (stats are recomputed, reservations/payment rows
+ * are still active until that batch commits).
+ */
+const CANCEL_FINALIZE_LEASE_MS = 60_000;
+
+/**
  * Cancels an unpaid order and releases its inventory reservations in one
  * batch. Completed orders must be returned/refunded instead.
  */
@@ -21,7 +30,13 @@ export async function cancelOrderForStore(
 ): Promise<OrderDTO> {
   const orderRow = await getOrderRowForMutation(db, storeId, orderId);
 
-  if (orderRow.status === "canceled") {
+  // A canceled order whose fulfillment was never finalized is a claim from a
+  // crashed/failed cancel attempt. Resuming it finalizes the same atomic batch;
+  // a fresh claim is still in progress and must not race.
+  const resumeCancellation =
+    orderRow.status === "canceled" &&
+    orderRow.fulfillmentStatus !== "canceled";
+  if (orderRow.status === "canceled" && !resumeCancellation) {
     throw new CommerceError("conflict", "Order is already canceled");
   }
   if (orderRow.status === "completed") {
@@ -44,6 +59,44 @@ export async function cancelOrderForStore(
   }
 
   const now = new Date();
+  let claimAt: Date | null = now;
+
+  if (resumeCancellation) {
+    // updatedAt tracks the latest claim/lease renewal, so a resume that just
+    // took the lease still blocks other attempts even though canceledAt keeps
+    // the original cancellation timestamp.
+    const leasedAt = orderRow.updatedAt.getTime();
+    if (Date.now() - leasedAt < CANCEL_FINALIZE_LEASE_MS) {
+      throw new CommerceError(
+        "conflict",
+        "Order cancellation is already in progress"
+      );
+    }
+    // Renew the lease with a CAS on the stale row so two concurrent resumes
+    // cannot both finalize the side-effect batch.
+    const [reclaimed] = await db
+      .update(order)
+      .set({ updatedAt: now })
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          eq(order.status, "canceled"),
+          eq(order.updatedAt, orderRow.updatedAt),
+          orderRow.canceledAt
+            ? eq(order.canceledAt, orderRow.canceledAt)
+            : isNull(order.canceledAt)
+        )
+      )
+      .returning({ id: order.id });
+    if (!reclaimed) {
+      throw new CommerceError(
+        "conflict",
+        "Order cancellation is already in progress"
+      );
+    }
+    claimAt = orderRow.canceledAt;
+  }
 
   // Set while a claimed transition has not committed. The helper clears it
   // right after the batch succeeds, so a post-commit read failure can never
@@ -58,6 +111,8 @@ export async function cancelOrderForStore(
       orderRow,
       options,
       now,
+      claimAt,
+      resumeCancellation,
       claimState
     );
   } catch (error) {
@@ -104,6 +159,8 @@ async function cancelClaimedOrder(
   orderRow: Awaited<ReturnType<typeof getOrderRowForMutation>>,
   options: PaymentProviderOptions,
   now: Date,
+  claimAt: Date | null,
+  alreadyClaimed: boolean,
   claimState: { rollbackPending: boolean }
 ): Promise<void> {
   const statements: BatchItem<"sqlite">[] = [];
@@ -212,7 +269,9 @@ async function cancelClaimedOrder(
       );
     }
 
-    await claimCancellation();
+    if (!alreadyClaimed) {
+      await claimCancellation();
+    }
 
     // Void uncaptured authorizations at the provider before the local rows
     // are canceled. Otherwise funds stay on hold after the order is canceled.
@@ -346,7 +405,7 @@ async function cancelClaimedOrder(
     );
 
     orderPaymentStatus = capturedTotal > 0 ? "refunded" : "canceled";
-  } else {
+  } else if (!alreadyClaimed) {
     await claimCancellation();
   }
 
@@ -618,7 +677,9 @@ async function cancelClaimedOrder(
           eq(order.id, orderId),
           eq(order.storeId, storeId),
           eq(order.status, "canceled"),
-          eq(order.canceledAt, now)
+          ...(claimAt
+            ? [eq(order.canceledAt, claimAt)]
+            : [isNull(order.canceledAt)])
         )
       ),
     buildOutboxEventStatement(db, {

@@ -34,6 +34,7 @@ import type { CommerceDatabase, OrderChangeRow, OrderExchangeRow, OrderChangeAct
 import type { OrderChangeDTO, LineTotals, TotalsSnapshot } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import {
+  buildCustomerStatsTotalAdjustmentStatement,
   getCustomerGroupIdsForCustomer,
   calculateCartTaxLinesForStore,
 } from "@edgecart/commerce-sales";
@@ -105,6 +106,9 @@ export async function confirmOrderChangeForStore(
   const statements: BatchItem<"sqlite">[] = [];
   let addedTotal = 0;
   let addedTotals: LineTotals[] = [];
+  // Only exchanges raise the order total; the stats adjustment rides the same
+  // version bump below.
+  let statsDelta = 0;
 
   if (changeRow.type === "return" || changeRow.type === "claim") {
     const items = await loadChangeEntityItems(db, storeId, changeRow);
@@ -196,6 +200,7 @@ export async function confirmOrderChangeForStore(
     changeRow.orderId
   );
   if (latestSummary) {
+    const previousTotal = latestSummary.totals.total;
     const totals: TotalsSnapshot = totalsForChangeSnapshot(
       latestSummary.totals
     );
@@ -222,6 +227,7 @@ export async function confirmOrderChangeForStore(
       totals.subtotal += itemSubtotal;
       totals.taxTotal += itemTaxTotal;
     }
+    statsDelta = totals.total - previousTotal;
     statements.push(
       db.insert(orderSummary).values({
         id: newId(ID_PREFIX.orderSummary),
@@ -259,6 +265,20 @@ export async function confirmOrderChangeForStore(
         )
       )
   );
+  if (changeRow.type === "exchange" && statsDelta !== 0) {
+    // The order version update above makes the new summary current; the
+    // adjustment is version-gated, default-currency-only and a no-op for
+    // non-countable orders.
+    statements.push(
+      buildCustomerStatsTotalAdjustmentStatement(db, {
+        storeId,
+        orderId: changeRow.orderId,
+        delta: statsDelta,
+        expectedVersion: newVersion,
+      })
+    );
+  }
+
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,

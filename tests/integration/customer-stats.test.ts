@@ -8,6 +8,7 @@ import {
   addLineItemToCart,
   addOrderEditActionForStore,
   adjustCustomerStatsOnEdit,
+  confirmOrderChangeForStore,
   archiveOrderForStore,
   cancelOrderForStore,
   cartLineItem,
@@ -16,20 +17,29 @@ import {
   convertDraftOrderForStore,
   createCartForStore,
   createDraftOrderForStore,
+  createExchangeForStore,
   createOrderEditForStore,
   currency,
   customer,
   customerStats,
   deleteOrderForStore,
   getCustomerStats,
+  getOrderById,
+  inventoryItem,
+  inventoryLevel,
   order as orderTable,
   orderSummary,
+  outboxEvent,
   paymentCollection,
   price,
+  productVariant,
+  productVariantInventoryItem,
   rebuildCustomerStatsForStore,
   recordCustomerStatsOnOrder,
   region,
+  reservationItem,
   reverseCustomerStatsOnCancel,
+  stockLocation,
   store,
   storeCurrency,
   updateDraftOrderForStore,
@@ -114,6 +124,35 @@ async function openCheckoutCart(options: CheckoutOptions = {}) {
   }
 
   return cart;
+}
+
+async function enableInventory(stockedQuantity = 10): Promise<void> {
+  await db
+    .update(productVariant)
+    .set({ manageInventory: true, allowBackorder: false })
+    .where(eq(productVariant.id, variantId));
+  await db.insert(inventoryItem).values({
+    id: "iitem_stats",
+    storeId,
+    sku: "SKU-STATS",
+  });
+  await db.insert(stockLocation).values({
+    id: "sloc_stats",
+    storeId,
+    name: "Main",
+  });
+  await db.insert(productVariantInventoryItem).values({
+    variantId,
+    inventoryItemId: "iitem_stats",
+    requiredQuantity: 1,
+  });
+  await db.insert(inventoryLevel).values({
+    id: "ilev_stats",
+    storeId,
+    inventoryItemId: "iitem_stats",
+    locationId: "sloc_stats",
+    stockedQuantity,
+  });
 }
 
 async function completeCheckout(
@@ -348,6 +387,79 @@ describe("customer stats maintenance", () => {
       ordersCount: 0,
       totalSpent: 0,
     });
+  });
+
+  test("a stale cancel claim resumes and finalizes exactly once", async () => {
+    await enableInventory();
+    const customerId = await seedCustomer("cus_stats_resume_cancel");
+    const order = await checkoutOrder({ customerId });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total,
+    });
+
+    // Simulate a worker dying after claiming the cancel: the order is marked
+    // canceled, but the final batch (fulfillment, stock, stats, outbox) never
+    // ran. The claim is old enough to be treated as abandoned.
+    const staleClaimAt = new Date(Date.now() - 61_000);
+    await db
+      .update(orderTable)
+      .set({
+        status: "canceled",
+        canceledAt: staleClaimAt,
+        updatedAt: staleClaimAt,
+      })
+      .where(eq(orderTable.id, order.id));
+    const [claimed] = await db
+      .select({
+        status: orderTable.status,
+        fulfillmentStatus: orderTable.fulfillmentStatus,
+      })
+      .from(orderTable)
+      .where(eq(orderTable.id, order.id));
+    expect(claimed?.status).toBe("canceled");
+    expect(claimed?.fulfillmentStatus).not.toBe("canceled");
+
+    const finalized = await cancelOrderForStore(db, storeId, order.id);
+    expect(finalized.status).toBe("canceled");
+    expect(finalized.fulfillmentStatus).toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+
+    const reservations = await db
+      .select()
+      .from(reservationItem)
+      .where(
+        and(
+          eq(reservationItem.storeId, storeId),
+          eq(reservationItem.lineItemId, order.items[0]!.id)
+        )
+      );
+    expect(reservations.length).toBeGreaterThan(0);
+    expect(reservations.every((row) => row.deletedAt !== null)).toBe(true);
+    const [level] = await db
+      .select()
+      .from(inventoryLevel)
+      .where(eq(inventoryLevel.id, "ilev_stats"));
+    expect(level?.reservedQuantity).toBe(0);
+
+    // Finalized claims are no longer resumable.
+    await expect(
+      cancelOrderForStore(db, storeId, order.id)
+    ).rejects.toMatchObject({ type: "conflict" });
+    const canceledEvents = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "order.canceled"),
+          eq(outboxEvent.aggregateId, order.id)
+        )
+      );
+    expect(canceledEvents).toHaveLength(1);
   });
 
   test("edit confirm applies only the total delta", async () => {
@@ -615,6 +727,129 @@ describe("customer stats maintenance", () => {
     expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
       ordersCount: 2,
       totalSpent: manual.total + pending.total,
+    });
+  });
+
+  test("exchange confirmation applies the order total delta to stats", async () => {
+    const customerId = await seedCustomer("cus_stats_exchange");
+    const order = await checkoutOrder({ customerId });
+
+    const exchange = await createExchangeForStore(db, storeId, order.id, {
+      returnItems: [{ id: order.items[0]!.id, quantity: 1 }],
+      additionalItems: [{ variantId, quantity: 1 }],
+    });
+    const change = await confirmOrderChangeForStore(
+      db,
+      storeId,
+      exchange.orderChangeId!,
+      "admin_exchange"
+    );
+    expect(change.status).toBe("confirmed");
+
+    const after = await getOrderById(db, storeId, order.id);
+    expect(after.total).toBeGreaterThan(order.total);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: after.total,
+    });
+
+    // The increment must agree with a full recompute, not drift from it.
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: after.total,
+    });
+  });
+
+  test("exchange deltas respect the default currency", async () => {
+    const customerId = await seedCustomer("cus_stats_exchange_currency");
+    await db.batch([
+      db.insert(currency).values({
+        code: "eur",
+        symbol: "EUR",
+        symbolNative: "EUR",
+        name: "Euro",
+        decimalDigits: 2,
+      }),
+      db.insert(storeCurrency).values({
+        id: "stcur_eur",
+        storeId,
+        currencyCode: "eur",
+        isDefault: false,
+      }),
+      db.insert(region).values({
+        id: "reg_eur",
+        storeId,
+        name: "EU",
+        currencyCode: "eur",
+      }),
+      db.insert(price).values({
+        id: "price_eur",
+        storeId,
+        priceSetId: "pset_test",
+        currencyCode: "eur",
+        amount: 6_000,
+      }),
+    ] as never);
+
+    const usdOrder = await checkoutOrder({ customerId });
+    const eurOrder = await checkoutOrder({ customerId, regionId: "reg_eur" });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: usdOrder.total,
+    });
+
+    const exchange = await createExchangeForStore(db, storeId, eurOrder.id, {
+      returnItems: [{ id: eurOrder.items[0]!.id, quantity: 1 }],
+      additionalItems: [{ variantId, quantity: 1 }],
+    });
+    await confirmOrderChangeForStore(
+      db,
+      storeId,
+      exchange.orderChangeId!,
+      "admin_exchange"
+    );
+    const after = await getOrderById(db, storeId, eurOrder.id);
+    expect(after.total).toBeGreaterThan(eurOrder.total);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: usdOrder.total,
+    });
+  });
+
+  test("exchanges on canceled or archived orders cannot move the stats", async () => {
+    const customerId = await seedCustomer("cus_stats_exchange_guard");
+    const order = await checkoutOrder({ customerId });
+    const exchange = await createExchangeForStore(db, storeId, order.id, {
+      returnItems: [{ id: order.items[0]!.id, quantity: 1 }],
+    });
+
+    await cancelOrderForStore(db, storeId, order.id);
+    const before = await getCustomerStats(db, storeId, customerId);
+    await expect(
+      confirmOrderChangeForStore(
+        db,
+        storeId,
+        exchange.orderChangeId!,
+        "admin_exchange"
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    await archiveOrderForStore(db, storeId, order.id);
+    await expect(
+      confirmOrderChangeForStore(
+        db,
+        storeId,
+        exchange.orderChangeId!,
+        "admin_exchange"
+      )
+    ).rejects.toMatchObject({ type: "conflict" });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: before.ordersCount,
+      totalSpent: before.totalSpent,
     });
   });
 

@@ -2,11 +2,17 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
-import {
-  giftCardLast4Label,
-  giftCardRevealErrorMessage,
-} from "@/lib/storefront/gift-card";
+import { giftCardLast4Label } from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
+import {
+  beginGiftCardReveal,
+  giftCardRevealFor,
+  hideGiftCardReveal,
+  listOrderGiftCards,
+  revealOrderGiftCardCode,
+  storeGiftCardReveal,
+  type OrderGiftCardRevealState,
+} from "@/lib/storefront/order-gift-cards";
 import {
   clearOrderTokenHash,
   getOrderToken,
@@ -15,8 +21,17 @@ import {
 } from "@/lib/storefront/session";
 import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CheckCircle2, Copy, Gift, Package, Receipt } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Gift,
+  Loader2,
+  Package,
+  Receipt,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/_storefront/order/$id")({
@@ -61,16 +76,6 @@ function paymentLabel(order: OrderDTO): string {
   }
 }
 
-interface PurchasedGiftCard {
-  card: GiftCardDTO;
-  code: string | null;
-  codeError: string | null;
-}
-
-const GIFT_CARD_UNAVAILABLE = giftCardRevealErrorMessage({
-  code: "gift_card_reveal_unavailable",
-});
-
 function OrderPage() {
   const { id } = Route.useParams();
   const { api, locale } = useStorefront();
@@ -93,46 +98,48 @@ function OrderPage() {
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
 
-  // Gift cards bought on this order, with their codes when the server can
-  // decrypt them. The list itself never carries codes; each reveal is
-  // authorized by the guest token/session and audited server-side.
-  const { data: purchasedGiftCards } = useSWR<PurchasedGiftCard[]>(
+  // Gift cards bought on this order. The list only carries card metadata;
+  // codes are revealed one card at a time from an explicit button so loading
+  // or hydrating the order page never requests a reveal or writes an audit row.
+  const { data: purchasedGiftCards } = useSWR<GiftCardDTO[]>(
     data ? ["storefront-order-gift-cards", id, token] : null,
-    async () => {
-      const listed = await api.orders.giftCards(id, {
-        guestToken: token ?? undefined,
-      });
-      return await Promise.all(
-        listed.giftCards.map(async (card) => {
-          if (!card.revealAvailable) {
-            return {
-              card,
-              code: null,
-              codeError: GIFT_CARD_UNAVAILABLE,
-            };
-          }
-          try {
-            const revealed = await api.orders.revealGiftCard(id, card.id, {
-              guestToken: token ?? undefined,
-            });
-            return {
-              card: revealed.giftCard,
-              code: revealed.code,
-              codeError: null,
-            };
-          } catch (revealError) {
-            return {
-              card,
-              code: null,
-              codeError: giftCardRevealErrorMessage(revealError),
-            };
-          }
-        })
-      );
-    },
+    () => listOrderGiftCards(api, id, { guestToken: token ?? undefined }),
     { revalidateOnFocus: false, shouldRetryOnError: false }
   );
+  const [giftCardReveals, setGiftCardReveals] =
+    useState<OrderGiftCardRevealState>({});
+  const inFlightReveals = useRef(new Set<string>());
   const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
+
+  async function revealCard(card: GiftCardDTO) {
+    if (inFlightReveals.current.has(card.id)) {
+      return;
+    }
+    inFlightReveals.current.add(card.id);
+    setGiftCardReveals((current) =>
+      beginGiftCardReveal(current, card.id)
+    );
+    try {
+      const reveal = await revealOrderGiftCardCode(
+        api,
+        id,
+        card.id,
+        { guestToken: token ?? undefined }
+      );
+      setGiftCardReveals((current) =>
+        storeGiftCardReveal(current, card.id, reveal)
+      );
+    } finally {
+      inFlightReveals.current.delete(card.id);
+    }
+  }
+
+  function hideCard(cardId: string) {
+    setGiftCardReveals((current) =>
+      hideGiftCardReveal(current, cardId)
+    );
+    setCopiedCardId((current) => (current === cardId ? null : current));
+  }
 
   if (isLoading) {
     return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
@@ -242,63 +249,122 @@ function OrderPage() {
             Gift cards
           </h2>
           <ul className="divide-y">
-            {purchasedGiftCards.map(({ card, code, codeError }) => (
-              <li key={card.id} className="space-y-1.5 px-5 py-3 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">
-                    {giftCardLast4Label(card.codeLast4)}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    {card.status !== "active" && (
-                      <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                        {card.status === "disabled"
-                          ? "Canceled / refunded"
-                          : card.status}
-                      </span>
-                    )}
-                    <span>{money(card.initialAmount)}</span>
-                  </span>
-                </div>
-                {code ? (
-                  <div className="flex items-center gap-2">
-                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
-                      {code}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(code);
-                          setCopiedCardId(card.id);
-                          window.setTimeout(() => {
-                            setCopiedCardId((current) =>
-                              current === card.id ? null : current
-                            );
-                          }, 2000);
-                        } catch {
-                          // Clipboard access can be denied; the code stays
-                          // visible so the buyer can select it manually.
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      <Copy className="h-3 w-3" />
-                      {copiedCardId === card.id ? "Copied" : "Copy code"}
-                    </button>
+            {purchasedGiftCards.map((card) => {
+              const reveal = giftCardRevealFor(giftCardReveals, card.id);
+              const cardLabel = giftCardLast4Label(card.codeLast4);
+              return (
+                <li key={card.id} className="space-y-1.5 px-5 py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{cardLabel}</span>
+                    <span className="flex items-center gap-2">
+                      {card.status !== "active" && (
+                        <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
+                          {card.status === "disabled"
+                            ? "Canceled / refunded"
+                            : card.status}
+                        </span>
+                      )}
+                      <span>{money(card.initialAmount)}</span>
+                    </span>
                   </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {codeError ?? GIFT_CARD_UNAVAILABLE}
-                  </p>
-                )}
-                {card.balance !== card.initialAmount &&
-                  card.status === "active" && (
-                    <p className="text-xs text-muted-foreground">
-                      Remaining balance: {money(card.balance)}
-                    </p>
+                  {reveal.status === "revealed" ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                        {reveal.code}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(reveal.code);
+                            setCopiedCardId(card.id);
+                            window.setTimeout(() => {
+                              setCopiedCardId((current) =>
+                                current === card.id ? null : current
+                              );
+                            }, 2000);
+                          } catch {
+                            // Clipboard access can be denied; the code stays
+                            // visible so the buyer can select it manually.
+                          }
+                        }}
+                        aria-label={
+                          copiedCardId === card.id
+                            ? `Copied code for ${cardLabel}`
+                            : `Copy code for ${cardLabel}`
+                        }
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                      >
+                        <Copy
+                          className="h-3 w-3"
+                          aria-hidden="true"
+                        />
+                        {copiedCardId === card.id ? "Copied" : "Copy code"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => hideCard(card.id)}
+                        aria-label={`Hide code for ${cardLabel}`}
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                      >
+                        <EyeOff
+                          className="h-3 w-3"
+                          aria-hidden="true"
+                        />
+                        Hide code
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void revealCard(card)}
+                        disabled={reveal.status === "loading"}
+                        aria-busy={reveal.status === "loading"}
+                        aria-label={
+                          reveal.status === "loading"
+                            ? `Revealing code for ${cardLabel}`
+                            : `Reveal code for ${cardLabel}`
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                      >
+                        {reveal.status === "loading" ? (
+                          <>
+                            <Loader2
+                              className="h-3 w-3 animate-spin"
+                              aria-hidden="true"
+                            />
+                            Revealing…
+                          </>
+                        ) : (
+                          <>
+                            <Eye
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            Reveal code
+                          </>
+                        )}
+                      </button>
+                      {reveal.status === "error" && (
+                        <p
+                          role="alert"
+                          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                        >
+                          {reveal.error}
+                        </p>
+                      )}
+                    </div>
                   )}
-              </li>
-            ))}
+                  {card.balance !== card.initialAmount &&
+                    card.status === "active" && (
+                      <p className="text-xs text-muted-foreground">
+                        Remaining balance: {money(card.balance)}
+                      </p>
+                    )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

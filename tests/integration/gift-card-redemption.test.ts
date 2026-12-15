@@ -1538,7 +1538,7 @@ describe("gift card redemption", () => {
     expect(payments[0].canceledAt).toBeNull();
   });
 
-  test("checkout completion aborts a concurrent apply after pre-read", async () => {
+  test("checkout completion rejects concurrent cart growth and a gift-card apply", async () => {
     const target = await checkoutCart(1);
     const cardA = await seedGiftCard(db, storeId, 4_000);
     await applyGiftCardToCart(db, storeId, target, { code: cardA.code });
@@ -1557,37 +1557,28 @@ describe("gift card redemption", () => {
       (value) => ({ status: "fulfilled" as const, value }),
       (reason) => ({ status: "rejected" as const, reason })
     );
-    // Checkout finished its pre-reads and is waiting to materialize.
+    // Checkout has claimed and closed the cart before its materialization
+    // batch, so a late cart mutation cannot land on a stale snapshot.
     await checkoutPaused.arrived;
 
-    // Grow the cart after checkout's pre-read so the second card can pass
-    // its own pre-read, then pause that apply's batch too.
-    await addLineItemToCart(db, storeId, target, {
-      variantId,
-      quantity: 1,
-    } as never);
+    await expect(
+      addLineItemToCart(db, storeId, target, {
+        variantId,
+        quantity: 1,
+      } as never)
+    ).rejects.toMatchObject({ type: "conflict" });
+
     const cardB = await seedGiftCard(db, storeId, 4_000);
-    const applyPaused = pauseBatch(db);
-    const applyOutcome = applyGiftCardToCart(
-      applyPaused.proxy,
-      storeId,
-      target,
-      { code: cardB.code, amount: 4_000 }
-    ).then(
-      (value) => ({ status: "fulfilled" as const, value }),
-      (reason) => ({ status: "rejected" as const, reason })
-    );
-    await applyPaused.arrived;
+    await expect(
+      applyGiftCardToCart(db, storeId, target, {
+        code: cardB.code,
+        amount: 4_000,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
 
     checkoutPaused.release();
     const checkoutResult = await checkoutOutcome;
     expect(checkoutResult.status).toBe("fulfilled");
-    applyPaused.release();
-    const applyResult = await applyOutcome;
-    expect(applyResult.status).toBe("rejected");
-    if (applyResult.status === "rejected") {
-      expect(applyResult.reason).toMatchObject({ type: "conflict" });
-    }
 
     // Checkout won: the second card was never debited or recorded.
     expect((await readCard(cardB.id)).balance).toBe(4_000);

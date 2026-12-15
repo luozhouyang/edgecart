@@ -146,6 +146,15 @@ GET/POST/DELETE     /api/customers/:id/addresses/:addressId
 GET/POST            /api/customer-groups
 GET/POST/DELETE     /api/customer-groups/:id
 GET/POST            /api/customer-groups/:id/customers
+GET/POST            /api/customer-segments
+GET/POST/DELETE     /api/customer-segments/:id        (POST updates)
+POST                /api/customer-segments/preview
+GET                 /api/customer-segments/:id/customers
+POST                /api/customer-stats/rebuild
+GET/POST            /api/metafield-definitions
+POST/DELETE         /api/metafield-definitions/:id    (DELETE supports ?force=true)
+GET/PUT             /api/metafields
+DELETE              /api/metafields/:id
 GET/POST            /api/sales-channels
 GET/POST            /api/api-keys
 GET/POST/DELETE     /api/api-keys/:id
@@ -337,7 +346,8 @@ Customers are separate from Better Auth `user`. Emails are stored lowercase
 and unique per store (partial index), and at most one address per customer can
 be the default shipping or billing address. Customer groups are store-scoped;
 membership changes are idempotent (`add`/`remove` arrays), and soft-deleted
-groups disappear from pricing context.
+groups disappear from pricing context. Materialized customer stats and
+dynamic customer segments are described below.
 
 Cart totals are computed on read (never stored). Line items snapshot product
 and variant fields, so later catalog changes do not rewrite existing carts.
@@ -598,6 +608,116 @@ limits as defense in depth, so a single run cannot exceed the Worker/D1
 request budget. There is no browser end-to-end test covering the
 storefront gift-card flow; coverage is unit and HTTP integration tests.
 
+### Metafields and custom data
+
+Metafields are typed custom data attached to commerce records, defined per
+store by `metafield_definition` and stored per owner by `metafield`. They are
+additive to `metadata` (existing metadata behavior is unchanged) and are
+never exposed to plugins.
+
+Definitions belong to one owner type: `product`, `product_variant`,
+`collection`, `category`, `customer`, `order` or `store`.
+`(ownerType, namespace, key)` is unique per store among active definitions;
+namespace and key are trimmed to 100 characters and name to 200. A definition
+has one of 12 types: `single_line_text`, `multi_line_text`, `integer`,
+`decimal`, `boolean`, `date`, `date_time`, `url`, `json`,
+`list.single_line_text`, `list.integer` and `list.decimal`. Optional
+validation rules are checked when the definition is written: text supports
+`minLength`/`maxLength`/`choices`/`regex` (regex capped at 256 characters,
+quantified groups/nested quantifiers rejected); numbers support min/max
+(integers must be safe integers, decimals finite); lists support
+`minItems`/`maxItems` and validate each item; dates are strict `YYYY-MM-DD`;
+date-times are strict ISO 8601 with a timezone, normalized to UTC; URLs must
+be http(s); JSON values must be serializable, depth ≤32 and ≤16 KiB. Values
+are validated and normalized on every write, and a value is accepted only
+when its owner row exists in the same store.
+
+`GET/POST /api/metafield-definitions`, `POST/DELETE
+/api/metafield-definitions/:id`, `GET/PUT /api/metafields` and
+`DELETE /api/metafields/:id` manage definitions and values (reads require
+viewer, mutations admin). Updating a definition re-validates existing values
+against the new type and rules and returns `conflict` if any value would no
+longer be valid. Deleting a definition is refused with `conflict` while
+active values exist unless `?force=true` is passed, which soft-deletes the
+definition and its values. Removing a single value is explicit
+(`DELETE /api/metafields/:id`); blank form inputs never silently delete a
+stored value, and upserting a definition/owner pair after a soft delete
+restores it.
+
+Admin Settings → Custom data (`/admin/settings/custom-data`) manages
+definitions grouped by owner type, including validation rules and storefront
+visibility. Typed Metafields editors appear on entity pages: product and each
+variant on `/admin/products/<id>`, customer in the customer drawer, and order
+on `/admin/orders/<id>`. Collection, category and store metafields are
+managed through the API only. Storefront responses expose only values whose
+definition has `storefrontVisibility: "public"`, keyed as
+`metafields["namespace.key"]`, on products, product variants, collections and
+categories. Customer, order and store metafields are never included in
+storefront DTOs; theme page data only passes through
+product/variant/collection/category metafields. Metaobjects and metafield
+translations are not implemented.
+
+### Customer stats and segments
+
+`customer_stats` materializes per-customer `orders_count`, `total_spent`,
+and first/last order timestamps for segment evaluation. Stats count active,
+non-draft orders in the same store (`deleted_at IS NULL`, `canceled_at IS
+NULL`, status not `canceled`/`draft`). `orders_count` counts orders in every
+currency, while `total_spent` sums only orders in the store's default currency
+(from `store_currency.is_default = 1`); mixed-currency amounts are never added
+together. Guest orders are not tracked. Stats are maintained in the same D1
+batch as checkout success, order cancellation (idempotently recomputed from
+countable orders, so retries and races cannot subtract twice), order-edit
+confirmation (total delta gated on default currency and version), draft order
+conversion (`manual` completed and `pending` paths), and deletion of terminal
+orders (reversed by recompute). Refunds and returns do not reduce
+`total_spent`. Migration `0046_customer_stats_backfill.sql` backfills
+existing orders, and admins can recompute all rows for the current store with
+`POST /api/customer-stats/rebuild` (returns `{ customers, orders }`).
+
+Customer segments (`customer_segment`) store a dynamic rule tree
+`{ match: "all" | "any", conditions: [...] }` and compile whitelisted fields
+and operators into parameterized SQL (all values bound; `in`/`nin` lists of
+up to 100 values bind as one JSON parameter expanded with `json_each`).
+Supported fields and operators:
+
+- `customer.email`, `customer.email_domain` — case-insensitive text matching
+  with `eq`, `ne`, `in`, `nin`, `contains`, `starts_with`.
+- `customer.country` — `eq`, `ne`, `in`, `nin` against
+  `customer_address.country_code`, compared uppercase and trimmed (so `us`
+  matches `US`) through correlated `EXISTS`/`NOT EXISTS` subqueries, so
+  multiple addresses never duplicate customers or counts.
+- `customer.created_at`, `customer.first_order_at`,
+  `customer.last_order_at` — `eq`, `ne`, `gt`, `gte`, `lt`, `lte`,
+  `in`, `nin`, `within_last_days` (value = number of days).
+- `customer.orders_count`, `customer.total_spent` — `eq`, `ne`, `gt`,
+  `gte`, `lt`, `lte`, `in`, `nin`; customers without a stats row are
+  coalesced to `0`, so zero-value rules match them.
+- `customer.group_ids` — `eq`, `ne`, `in`, `nin` via correlated
+  `EXISTS`/`NOT EXISTS` over active customer-group membership.
+
+Rule trees allow at most 5 nested groups beyond the root and at most 90
+conditions in total; `in`/`nin` lists are limited to 100 items. Groups must be
+non-empty, and unknown fields/operators, invalid value types and over-limit
+trees fail closed. `GET/POST /api/customer-segments`,
+`POST/DELETE /api/customer-segments/:id`, `POST
+/api/customer-segments/preview` and `GET /api/customer-segments/:id/customers`
+(default 20, max 100 members, newest first) expose segments. Customers →
+Segments (`/admin/customers/segments`) provides a rule builder with local
+validation, JSON preview, server preview count and paginated member list.
+Segments have no static membership; active names are unique per store and
+soft-deleted names can be reused.
+
+Promotions can use the `customer.segment_id` rule attribute (values are
+segment ids; `eq`/`in`/`ne`/`nin`). Creating a promotion or a promotion rule
+rejects unknown, deleted or cross-store segment ids with `invalid_data`
+(rules are replaced through the rule endpoints). Cart promotion evaluation
+resolves membership through the compiled segment rules with a per-evaluation
+cache; guests never match,
+including under negative operators. If a referenced segment is later deleted
+or unreadable, the rule is cached as an error and fails closed for every
+operator, so the promotion does not apply.
+
 ### Storefront checkout
 
 `/` renders published products for the deployment's store and keeps the
@@ -669,9 +789,10 @@ Promotions are either code-based or automatic. `applicationMethod` supports
 `percentage`/`fixed`, targets `order`/`items`/`shipping_methods`, and
 allocations `each`/`across`/`once`; fixed amounts need a `currencyCode`.
 Rules match `cart.subtotal`, `cart.total`, `cart.item_count`, `customer.id`,
-`currency_code`, `item.product_id`, `item.product_type_id`,
-`item.variant_id`, or `shipping_option.id` with
-`eq/ne/in/nin/gt/gte/lt/lte`. Apply a code with
+`customer.segment_id`, `currency_code`, `item.product_id`,
+`item.product_type_id`, `item.variant_id`, or `shipping_option.id` with
+`eq/ne/in/nin/gt/gte/lt/lte` (`customer.segment_id` supports
+`eq/ne/in/nin`; other operators fail closed). Apply a code with
 `POST /api/store/carts/:id/promotions {"code":"..."}`; automatic active
 promotions apply without one. Discounts are computed on cart reads as line and
 shipping adjustments (buyget promotions first, then code before automatic
@@ -846,15 +967,18 @@ Admin pages:
 - `/admin` — live dashboard (revenue/orders/customers/products, 14-day series,
   recent orders).
 - `/admin/orders` — order list and detail with draft orders, staged
-  order editing, payment capture/refund/manual payments, fulfillment, and
-  staged returns/claims/exchanges.
+  order editing, payment capture/refund/manual payments, fulfillment, staged
+  returns/claims/exchanges, and the order metafields editor.
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
-  upload, variants and variant prices.
+  upload, variants and variant prices, and product/variant metafields editors.
 - `/admin/categories` — categories and collections.
 - `/admin/inventory` — stock locations, inventory items (create and edit
   title/SKU/requiresShipping, with linked variants) and per-location stock
   levels.
-- `/admin/customers` — customers and customer groups.
+- `/admin/customers` — customers, customer groups and the customer metafields
+  editor.
+- `/admin/customers/segments` — dynamic customer segment list, rule builder
+  (AND/OR groups), preview count and members.
 - `/admin/promotions` — promotions and campaigns.
 - `/admin/fulfillment` — fulfillment sets, service zones, shipping options,
   tax regions and rates.
@@ -873,6 +997,9 @@ Admin pages:
 - `/admin/settings/store` — store identity, storefront details and locales
   (add/remove, switch the default).
 - `/admin/settings/storage` — uploaded objects and manual orphan cleanup.
+- `/admin/settings/custom-data` — metafield definitions grouped by owner type
+  (create, edit, delete with force confirmation, validation rules, storefront
+  visibility).
 
 Admin API (store admin session and `x-store-id` required; registry administration
 requires `PLATFORM_ADMIN_EMAILS`):
@@ -1208,6 +1335,27 @@ are maintained as local operator notes.
   are excluded from that revenue number, so it is never a mixed-currency sum.
 - Customer groups are list/create/delete only in the admin; membership is
   managed through `/api/customer-groups/:id/customers`.
+- Metaobjects and metafield translations are not implemented. Collection,
+  category and store metafields have API support but no dedicated admin editor
+  section; plugins cannot read or write metafields.
+- Updating a metafield definition re-validates existing values before writing,
+  but a concurrent value upsert for the same definition can land in the narrow
+  window between revalidation and the definition update; definitions deleted
+  without `force` are guarded by a conditional update that returns
+  `conflict` if a value appears concurrently.
+- Admin lists cap at 100 loaded rows: Settings → Custom data loads at most
+  100 definitions in total, the entity metafield editor loads at most 100
+  definitions per owner type (showing a notice with a link to Settings →
+  Custom data when more exist), the Segments page loads at most 100 segments
+  and shows a notice when more exist, and the inventory page lists at most 100
+  rows at a time. There is no browser-level end-to-end test for the metafield
+  or segment admin UI; unit and HTTP integration tests cover the behavior.
+- Customer stats track active non-draft orders only; refunds and returns do not
+  reduce `total_spent`, and `total_spent` includes only the store's default
+  currency while `orders_count` counts all currencies. Guest orders are not
+  attributed to a customer. Rebuild recomputes stats from current order rows,
+  so any order write outside the maintained hooks is reflected only after a
+  rebuild.
 - The admin customer drawer does not create or edit addresses. Create or edit
   them through the customer API (the storefront account adds and removes saved
   addresses); the drawer only selects an existing address as the default

@@ -1,7 +1,8 @@
-import { CommerceError, paymentCollection, payment, inChunks, capture, refund, paymentSession, chunk, fulfillment as fulfillmentTable, fulfillmentItem, orderItem, inventoryLevel, reservationItem, orderLineItem, orderLineItemAdjustment, orderShippingMethodAdjustment, promotion, campaign, order, outboxEvent } from "@edgecart/commerce-core";
+import { CommerceError, errorMatchesConstraint, giftCard, giftCardTransaction, ID_PREFIX, newId, paymentCollection, payment, inChunks, capture, refund, paymentSession, chunk, fulfillment as fulfillmentTable, fulfillmentItem, orderItem, inventoryLevel, reservationItem, orderLineItem, orderLineItemAdjustment, orderShippingMethodAdjustment, promotion, campaign, order, outboxEvent } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
 import type { OrderPaymentStatus } from "@edgecart/contract";
 import type { OrderDTO } from "@edgecart/contract";
+import type { Metadata } from "@edgecart/contract";
 import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -16,6 +17,56 @@ import { getOrderById } from "./reads";
  * are still active until that batch commits).
  */
 const CANCEL_FINALIZE_LEASE_MS = 60_000;
+
+const PROVIDER_CANCEL_METADATA_KEY = "edgecartProviderCancel";
+
+/**
+ * Stable idempotency identity for voiding one payment authorization as part
+ * of an order cancellation attempt. The cancellation attempt is identified by
+ * the order's preserved `canceledAt` timestamp, so a crash/lease reclaim
+ * sends the same key to the provider. The authorization target keeps keys
+ * distinct when an order has multiple authorizations.
+ */
+function cancelAuthorizationIdempotencyKey(input: {
+  storeId: string;
+  orderId: string;
+  claimAt: Date | null;
+  paymentId: string | null;
+  sessionId: string | null;
+}): string {
+  const attempt = input.claimAt ? input.claimAt.getTime() : 0;
+  const target = input.paymentId
+    ? `payment:${input.paymentId}`
+    : `session:${input.sessionId ?? "unknown"}`;
+  return `order-cancel:${input.storeId}:${input.orderId}:${attempt}:${target}`;
+}
+
+function providerCancelAlreadyCompleted(
+  metadata: Metadata | null | undefined
+): boolean {
+  const value = metadata?.[PROVIDER_CANCEL_METADATA_KEY];
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    value.completed === true
+  );
+}
+
+function markProviderCancelCompleted(
+  metadata: Metadata | null | undefined,
+  idempotencyKey: string,
+  completedAt: Date
+): Metadata {
+  return {
+    ...(metadata ?? {}),
+    [PROVIDER_CANCEL_METADATA_KEY]: {
+      completed: true,
+      idempotencyKey,
+      completedAt: completedAt.getTime(),
+    },
+  };
+}
 
 /**
  * Monotonic fencing token stored in `order.updated_at`. Each claim, reclaim,
@@ -187,6 +238,16 @@ export async function cancelOrderForStore(
         // Preserve the original error.
       }
     }
+    if (
+      errorMatchesConstraint(error, "gift_card_balance_mismatch") ||
+      errorMatchesConstraint(error, "gift_card_balance_negative")
+    ) {
+      throw new CommerceError(
+        "conflict",
+        "Purchased gift cards have already been redeemed; spent cards block full refund or cancellation",
+        "gift_card_already_redeemed"
+      );
+    }
     throw error;
   }
 
@@ -222,6 +283,77 @@ async function cancelClaimedOrder(
       and o.updated_at = ${finalToken.getTime()}
       and o.deleted_at is null
   )`;
+  // Guards local bookkeeping of a provider cancel against a stale owner whose
+  // claim was reclaimed while the external call was in flight.
+  const providerCancelOwnerFence = sql`exists (
+    select 1 from "order" o
+    where o.id = ${orderId}
+      and o.store_id = ${storeId}
+      and o.status = 'canceled'
+      and o.fulfillment_status <> 'canceled'
+      and o.updated_at = ${ownerToken.getTime()}
+      and o.deleted_at is null
+  )`;
+
+  // Atomic commit-time guard: abort the cancellation batch when any gift card
+  // purchased by this order was consumed (balance different from face value or a
+  // redeem/adjust ledger row), closing the race between the route's
+  // preflight check and a concurrent redemption. The conditional insert fires
+  // the ledger consistency trigger with balance_after = -1 only when a spent
+  // card exists; otherwise it inserts nothing and the batch proceeds.
+  const giftCardGuardId = newId(ID_PREFIX.giftCardTransaction);
+  statements.push(
+    db.insert(giftCardTransaction).select(sql`
+      SELECT
+        ${giftCardGuardId},
+        ${storeId},
+        (
+          SELECT g.id FROM gift_card g
+          WHERE g.store_id = ${storeId}
+            AND g.order_id = ${orderId}
+            AND g.line_item_id IS NOT NULL
+            AND g.sequence IS NOT NULL
+            AND g.deleted_at IS NULL
+            AND (
+              g.balance != g.initial_amount
+              OR EXISTS (
+                SELECT 1 FROM gift_card_transaction t
+                WHERE t.store_id = g.store_id
+                  AND t.gift_card_id = g.id
+                  AND t.type IN ('redeem', 'adjust')
+                  AND t.amount != 0
+              )
+            )
+          LIMIT 1
+        ),
+        ${orderId},
+        ${null},
+        'disable',
+        0,
+        -1,
+        ${null},
+        ${null},
+        (unixepoch() * 1000)
+      WHERE EXISTS (
+        SELECT 1 FROM gift_card g
+        WHERE g.store_id = ${storeId}
+          AND g.order_id = ${orderId}
+          AND g.line_item_id IS NOT NULL
+          AND g.sequence IS NOT NULL
+          AND g.deleted_at IS NULL
+          AND (
+            g.balance != g.initial_amount
+            OR EXISTS (
+              SELECT 1 FROM gift_card_transaction t
+              WHERE t.store_id = g.store_id
+                AND t.gift_card_id = g.id
+                AND t.type IN ('redeem', 'adjust')
+                AND t.amount != 0
+            )
+          )
+      )
+    `)
+  );
 
   // ------------------------------------------------------------------
   // Payments: captured money must be refunded first; authorize-only money
@@ -325,6 +457,7 @@ async function cancelClaimedOrder(
             paymentId: row.id,
             sessionId: null,
             data: row.data,
+            metadata: row.metadata,
           })),
         ...sessionRows
           .filter(
@@ -339,11 +472,24 @@ async function cancelClaimedOrder(
             paymentId: null,
             sessionId: row.id,
             data: row.data,
+            metadata: row.metadata,
           })),
       ];
 
       for (const authorization of authorizations) {
         if (authorization.providerId === "manual") {
+          continue;
+        }
+        const idempotencyKey = cancelAuthorizationIdempotencyKey({
+          storeId,
+          orderId,
+          claimAt,
+          paymentId: authorization.paymentId,
+          sessionId: authorization.sessionId,
+        });
+        // A previous attempt may have completed the provider void and then
+        // crashed before finalizing local state. Skip a repeat provider call.
+        if (providerCancelAlreadyCompleted(authorization.metadata)) {
           continue;
         }
         const provider = options.resolveProvider?.(
@@ -387,7 +533,49 @@ async function cancelClaimedOrder(
           paymentId: authorization.paymentId,
           sessionId: authorization.sessionId,
           data: authorization.data,
+          idempotencyKey,
+          metadata: {
+            reason: "order_cancel",
+            store_id: storeId,
+            order_id: orderId,
+            payment_collection_id: collection.id,
+            ...(authorization.paymentId
+              ? { payment_id: authorization.paymentId }
+              : {}),
+            ...(authorization.sessionId
+              ? { payment_session_id: authorization.sessionId }
+              : {}),
+            cancellation_epoch: claimAt ? claimAt.getTime() : 0,
+          },
         });
+        const metadata = markProviderCancelCompleted(
+          authorization.metadata,
+          idempotencyKey,
+          now
+        );
+        if (authorization.paymentId) {
+          await db
+            .update(payment)
+            .set({ metadata })
+            .where(
+              and(
+                eq(payment.id, authorization.paymentId),
+                eq(payment.storeId, storeId),
+                providerCancelOwnerFence
+              )
+            );
+        } else if (authorization.sessionId) {
+          await db
+            .update(paymentSession)
+            .set({ metadata })
+            .where(
+              and(
+                eq(paymentSession.id, authorization.sessionId),
+                eq(paymentSession.storeId, storeId),
+                providerCancelOwnerFence
+              )
+            );
+        }
       }
     }
 
@@ -395,22 +583,26 @@ async function cancelClaimedOrder(
       .filter((row) => !row.canceledAt)
       .map((row) => row.id);
 
-    if (activePaymentIds.length > 0 && capturedTotal === 0) {
-      canceledPayments = activePaymentIds.length;
-      for (const part of chunk(activePaymentIds)) {
-        statements.push(
-          db
-            .update(payment)
-            .set({ canceledAt: now })
-            .where(
-              and(
-                eq(payment.storeId, storeId),
-                inArray(payment.id, part),
-                finalizeFence
+    if (capturedTotal === 0) {
+      if (activePaymentIds.length > 0) {
+        canceledPayments = activePaymentIds.length;
+        for (const part of chunk(activePaymentIds)) {
+          statements.push(
+            db
+              .update(payment)
+              .set({ canceledAt: now })
+              .where(
+                and(
+                  eq(payment.storeId, storeId),
+                  inArray(payment.id, part),
+                  finalizeFence
+                )
               )
-            )
-        );
+          );
+        }
       }
+      // Sessions without a payment row still hold a provider authorization,
+      // so they are canceled even when no payment row exists yet.
       statements.push(
         db
           .update(paymentSession)

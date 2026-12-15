@@ -162,6 +162,15 @@ async function cancelActivePaymentSessionsWhere(
         paymentId: null,
         sessionId: session.id,
         data: session.data,
+        // Session-scoped key stays stable if a retry happens after the
+        // provider void succeeded but before the local status update ran.
+        idempotencyKey: `payment-session-cancel:${storeId}:${collection.id}:${session.id}`,
+        metadata: {
+          reason: "payment_session_cancel",
+          store_id: storeId,
+          payment_collection_id: collection.id,
+          payment_session_id: session.id,
+        },
       });
     }
 

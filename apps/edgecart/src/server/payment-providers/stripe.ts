@@ -214,7 +214,13 @@ export function createStripePaymentProvider(
                     intent.status === "requires_payment_method" ||
                     intent.status === "requires_action"
                 ) {
-                    await stripe.paymentIntents.cancel(intentId);
+                    await stripe.paymentIntents.cancel(
+                        intentId,
+                        {},
+                        context.idempotencyKey
+                            ? { idempotencyKey: context.idempotencyKey }
+                            : undefined
+                    );
                 }
             } catch (error) {
                 // A missing intent is already gone; anything else must surface

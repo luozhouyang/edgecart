@@ -74,6 +74,16 @@ export interface PaymentCancelProviderContext {
   paymentId: string | null;
   sessionId: string | null;
   data: ProviderData | null;
+  /**
+   * Stable key for provider-side idempotency. Retries and lease reclaims of
+   * the same cancellation attempt send the same key so providers that
+   * support idempotency can deduplicate the void request.
+   */
+  idempotencyKey?: string;
+  /**
+   * Optional non-sensitive context for provider logs or audit trails.
+   */
+  metadata?: Metadata | null;
 }
 
 export interface PaymentProviderOperationResult {
@@ -121,7 +131,8 @@ export interface PaymentProvider {
   /**
    * Voids an uncaptured authorization, for example when an order is canceled.
    * Called before the local cancellation batch; implementations must be
-   * idempotent for an already-canceled intent.
+   * idempotent for an already-canceled intent and should honor the optional
+   * `idempotencyKey` when the provider supports idempotency keys.
    */
   cancelAuthorization?(
     context: PaymentCancelProviderContext
@@ -152,6 +163,8 @@ export const manualPaymentProvider: PaymentProvider = {
     return { reference: context.refundId };
   },
   async cancelAuthorization() {
+    // The manual provider has no external authorization to void; ignore any
+    // idempotency/metadata context safely.
     return;
   },
 };

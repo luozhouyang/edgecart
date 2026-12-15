@@ -20,6 +20,7 @@ import {
   cartPromotion,
   cartShippingMethod,
   fulfillment,
+  idempotencyKey as idempotencyKeyTable,
   isUniqueViolation,
   newId,
   order,
@@ -78,6 +79,8 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
+  findIdempotency,
+  IDEMPOTENCY_LOCK_MS,
   orderAddressValues,
   orderLineItemValues,
   orderShippingMethodValues,
@@ -107,6 +110,8 @@ export interface ConfirmOrderEditInput {
   expectedCartUpdatedAt?: string;
   /** Allow address changes after a fulfillment shipped/was delivered. */
   acknowledgeShippedAddressChange?: boolean;
+  /** Replays the stored confirm response for retried requests. */
+  idempotencyKey?: string;
 }
 
 export async function createOrderEditForStore(
@@ -595,6 +600,95 @@ export async function confirmOrderEditForStore(
   changeId: string,
   input: ConfirmOrderEditInput
 ): Promise<OrderDTO> {
+  const key = input.idempotencyKey?.trim();
+  if (!key) {
+    return await confirmOrderEditCore(db, storeId, changeId, input);
+  }
+
+  const requestPath = `/order-edits/${changeId}/confirm`;
+  let idemId: string | null = null;
+  const existing = await findIdempotency(
+    db,
+    storeId,
+    key,
+    requestPath
+  );
+  if (existing) {
+    if (existing.responseBody) {
+      return JSON.parse(existing.responseBody) as OrderDTO;
+    }
+    const lockedAt = existing.lockedAt?.getTime() ?? 0;
+    if (Date.now() - lockedAt < IDEMPOTENCY_LOCK_MS) {
+      throw new CommerceError(
+        "conflict",
+        "A request with this Idempotency-Key is already in progress"
+      );
+    }
+    await db
+      .update(idempotencyKeyTable)
+      .set({ lockedAt: new Date() })
+      .where(eq(idempotencyKeyTable.id, existing.id));
+    idemId = existing.id;
+  } else {
+    const id = newId(ID_PREFIX.idempotencyKey);
+    try {
+      await db.insert(idempotencyKeyTable).values({
+        id,
+        storeId,
+        key,
+        requestPath,
+        requestMethod: "POST",
+        lockedAt: new Date(),
+      });
+      idemId = id;
+    } catch (error) {
+      if (!isUniqueViolation(error)) {
+        throw error;
+      }
+      const raced = await findIdempotency(db, storeId, key, requestPath);
+      if (raced?.responseBody) {
+        return JSON.parse(raced.responseBody) as OrderDTO;
+      }
+      throw new CommerceError(
+        "conflict",
+        "A request with this Idempotency-Key is already in progress"
+      );
+    }
+  }
+
+  try {
+    const result = await confirmOrderEditCore(db, storeId, changeId, input);
+    if (idemId) {
+      await db
+        .update(idempotencyKeyTable)
+        .set({
+          responseCode: 200,
+          responseBody: JSON.stringify(result),
+          lockedAt: null,
+        })
+        .where(eq(idempotencyKeyTable.id, idemId));
+    }
+    return result;
+  } catch (error) {
+    if (idemId) {
+      try {
+        await db
+          .delete(idempotencyKeyTable)
+          .where(eq(idempotencyKeyTable.id, idemId));
+      } catch {
+        // Best effort: allow the caller to retry with the same key.
+      }
+    }
+    throw error;
+  }
+}
+
+async function confirmOrderEditCore(
+  db: CommerceDatabase,
+  storeId: string,
+  changeId: string,
+  input: ConfirmOrderEditInput
+): Promise<OrderDTO> {
   const changeRow = await getChangeRow(db, storeId, changeId);
 
   if (
@@ -704,6 +798,26 @@ export async function confirmOrderEditForStore(
     nextVersion,
     differenceDue
   );
+  const nextTotals = pickTotals(edit, differenceDue, current.giftCardTotal);
+  const oldTotals = current.summary?.totals ?? totalsFromOrderDTO(current);
+  const actionRows = await db
+    .select({
+      id: orderChangeAction.id,
+      action: orderChangeAction.action,
+      reference: orderChangeAction.reference,
+      referenceId: orderChangeAction.referenceId,
+      amount: orderChangeAction.amount,
+      details: orderChangeAction.details,
+    })
+    .from(orderChangeAction)
+    .where(
+      and(
+        eq(orderChangeAction.storeId, storeId),
+        eq(orderChangeAction.orderChangeId, changeId),
+        eq(orderChangeAction.orderId, current.id)
+      )
+    )
+    .orderBy(asc(orderChangeAction.createdAt), asc(orderChangeAction.id));
 
   const shippingAddressId = resolveAddressSnapshot({
     db,
@@ -879,7 +993,17 @@ export async function confirmOrderEditForStore(
         order_id: current.id,
         change_id: changeId,
         version: nextVersion,
+        old_totals: oldTotals as unknown as Metadata,
+        new_totals: nextTotals as unknown as Metadata,
         difference_due: differenceDue,
+        actions: actionRows.map((action) => ({
+          id: action.id,
+          action: action.action,
+          reference: action.reference,
+          reference_id: action.referenceId,
+          amount: action.amount,
+          details: action.details ?? null,
+        })),
       },
     })
   );
@@ -1575,6 +1699,33 @@ function addressesEqual(
  * order's collection do not exist on the hidden cart, so the order's own
  * gift-card total must be carried forward explicitly.
  */
+function totalsFromOrderDTO(orderDto: OrderDTO): OrderTotalsDTO {
+  return {
+    itemTotal: orderDto.itemTotal,
+    itemSubtotal: orderDto.itemSubtotal,
+    itemTaxTotal: orderDto.itemTaxTotal,
+    originalItemTotal: orderDto.originalItemTotal,
+    originalItemSubtotal: orderDto.originalItemSubtotal,
+    originalItemTaxTotal: orderDto.originalItemTaxTotal,
+    shippingTotal: orderDto.shippingTotal,
+    shippingSubtotal: orderDto.shippingSubtotal,
+    shippingTaxTotal: orderDto.shippingTaxTotal,
+    originalShippingTotal: orderDto.originalShippingTotal,
+    originalShippingSubtotal: orderDto.originalShippingSubtotal,
+    originalShippingTaxTotal: orderDto.originalShippingTaxTotal,
+    discountTotal: orderDto.discountTotal,
+    discountTaxTotal: orderDto.discountTaxTotal,
+    giftCardTotal: orderDto.giftCardTotal,
+    giftCardTaxTotal: orderDto.giftCardTaxTotal,
+    total: orderDto.total,
+    subtotal: orderDto.subtotal,
+    taxTotal: orderDto.taxTotal,
+    ...(orderDto.differenceDue !== undefined
+      ? { differenceDue: orderDto.differenceDue }
+      : {}),
+  };
+}
+
 function pickTotals(
   cart: CartDTO,
   differenceDue: number,

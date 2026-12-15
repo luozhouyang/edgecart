@@ -736,6 +736,15 @@ describe("order edit confirmation", () => {
       );
     expect(events).toHaveLength(1);
     expect(events[0].payload.version).toBe(2);
+    expect(events[0].payload.old_totals).toMatchObject({ total: 4_000 });
+    expect(events[0].payload.new_totals).toMatchObject({ total: 8_000 });
+    expect(events[0].payload.difference_due).toBe(8_000);
+    expect(events[0].payload.actions).toEqual([
+      expect.objectContaining({
+        action: "set_quantity",
+        amount: null,
+      }),
+    ]);
   });
 
   test("grows the collection atomically with the new version", async () => {
@@ -1244,6 +1253,45 @@ describe("order edit confirmation", () => {
     expect(still.change.status).toBe("requested");
     const current = await getOrderById(db, storeId, order.id);
     expect(current.version).toBe(1);
+  });
+
+  test("replays a confirm response for the same idempotency key", async () => {
+    const order = await seedOrder();
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+
+    const first = await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+      idempotencyKey: "confirm-replay",
+    });
+    const replay = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      {
+        expectedVersion: order.version,
+        idempotencyKey: "confirm-replay",
+      }
+    );
+
+    expect(replay.id).toBe(first.id);
+    expect(replay.version).toBe(2);
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "order.edited")
+        )
+      );
+    expect(events).toHaveLength(1);
+
+    await expect(
+      confirmOrderEditForStore(db, storeId, edit.change.id, {
+        expectedVersion: order.version,
+        idempotencyKey: "confirm-other",
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
   });
 
   test("conflicting a second time rejects instead of writing version 3", async () => {
@@ -1942,6 +1990,7 @@ describe("order edit HTTP routes", () => {
       `/order-edits/${editBody.change.id}/confirm`,
       {
         method: "POST",
+        headers: { "Idempotency-Key": "http-confirm-1" },
         body: JSON.stringify({ expectedVersion: 1 }),
       }
     );
@@ -1966,6 +2015,21 @@ describe("order edit HTTP routes", () => {
       }
     );
     expect(second.status).toBe(409);
+
+    const replayed = await request(
+      `/order-edits/${editBody.change.id}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expectedVersion: 1,
+          idempotencyKey: "http-confirm-1",
+        }),
+      }
+    );
+    expect(replayed.status).toBe(200);
+    const replayedBody = (await replayed.json()) as { order: OrderDTO };
+    expect(replayedBody.order.id).toBe(order.id);
+    expect(replayedBody.order.version).toBe(2);
 
     const nextEdit = await request(`/orders/${order.id}/edits`, {
       method: "POST",

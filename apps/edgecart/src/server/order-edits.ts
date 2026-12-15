@@ -100,6 +100,10 @@ router.post(
                 expectedCartUpdatedAt: body.expectedCartUpdatedAt,
                 acknowledgeShippedAddressChange:
                     body.acknowledgeShippedAddressChange,
+                idempotencyKey:
+                    body.idempotencyKey ??
+                    c.req.header("Idempotency-Key") ??
+                    undefined,
             }
         );
         // An edit can remove gift-card units; disable their cards before the

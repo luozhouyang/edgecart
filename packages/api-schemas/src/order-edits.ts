@@ -108,6 +108,8 @@ export const confirmOrderEditSchema = z.object({
   expectedCartUpdatedAt: z.string().max(40).optional(),
   /** Required when changing addresses after a fulfillment shipped. */
   acknowledgeShippedAddressChange: z.boolean().optional(),
+  /** replays the stored response for a retried confirm. */
+  idempotencyKey: optionalString(255),
 });
 
 export type OrderEditActionInput = z.output<typeof orderEditActionSchema>;

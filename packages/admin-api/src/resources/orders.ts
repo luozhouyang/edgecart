@@ -167,10 +167,18 @@ export function createOrdersResource(
         return body.orderEdit;
       },
 
-      async confirm(changeId: string, input: OrderEditConfirmRequest) {
+      async confirm(
+        changeId: string,
+        input: OrderEditConfirmRequest,
+        options?: { idempotencyKey?: string }
+      ) {
         const body = await request<OrderEntityResponse>(
           `${editPath(changeId)}/confirm`,
-          { method: "POST", body: input }
+          {
+            method: "POST",
+            body: input,
+            idempotencyKey: options?.idempotencyKey,
+          }
         );
         return body.order;
       },

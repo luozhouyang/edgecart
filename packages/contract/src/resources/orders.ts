@@ -151,6 +151,8 @@ export interface OrderEditConfirmRequest {
   expectedCartUpdatedAt?: string;
   /** Required when changing addresses after a fulfillment shipped. */
   acknowledgeShippedAddressChange?: boolean;
+  /** Stable key used to replay a retried confirm response. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -168,7 +170,8 @@ export interface AdminOrderEditsResource {
   ): Promise<OrderEditDTO>;
   confirm(
     changeId: string,
-    input: OrderEditConfirmRequest
+    input: OrderEditConfirmRequest,
+    options?: AdminMutationOptions
   ): Promise<OrderDTO>;
 }
 

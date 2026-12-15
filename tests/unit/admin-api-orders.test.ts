@@ -118,9 +118,11 @@ describe("admin orders draft and edit client", () => {
     expect(stagedEdit.actions).toEqual([]);
     const canceledChange = await orders.edits.cancel("oc_1");
     expect(canceledChange.status).toBe("canceled");
-    const confirmedOrder = await orders.edits.confirm("oc_1", {
-      expectedVersion: 1,
-    });
+    const confirmedOrder = await orders.edits.confirm(
+      "oc_1",
+      { expectedVersion: 1 },
+      { idempotencyKey: "confirm_1" }
+    );
     expect(confirmedOrder.version).toBe(2);
     const manual = await orders.recordManualPayment(
       "ord_1",
@@ -180,6 +182,9 @@ describe("admin orders draft and edit client", () => {
     );
     expect(fake.calls[10].init?.body).toBe(
       JSON.stringify({ expectedVersion: 1 })
+    );
+    expect(headersOf(fake.calls[10].init)["idempotency-key"]).toBe(
+      "confirm_1"
     );
     expect(fake.calls[11].init?.body).toBe(JSON.stringify({ amount: 500 }));
     expect(headersOf(fake.calls[11].init)["idempotency-key"]).toBe("idem_1");

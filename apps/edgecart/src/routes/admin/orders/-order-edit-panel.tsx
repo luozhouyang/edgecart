@@ -125,6 +125,7 @@ export function OrderEditPanel({
   const [promotionCode, setPromotionCode] = useState("");
   const [manualAmount, setManualAmount] = useState("");
   const manualKey = useRef(newKey());
+  const confirmKey = useRef(newKey());
 
   const differenceDue = order.summary?.totals.differenceDue ?? 0;
   // Manual payments reduce the outstanding balance without rewriting the
@@ -269,9 +270,12 @@ export function OrderEditPanel({
     setActionError(null);
     setNotice(null);
     try {
-      const confirmed = await orders.edits.confirm(edit.change.id, {
-        expectedVersion: edit.change.version,
-      });
+      const confirmed = await orders.edits.confirm(
+        edit.change.id,
+        { expectedVersion: edit.change.version },
+        { idempotencyKey: confirmKey.current }
+      );
+      confirmKey.current = newKey();
       await Promise.all([mutateEdit(), onChanged()]);
       setNotice(
         `Edit confirmed. Order #${confirmed.displayId} is now version ${

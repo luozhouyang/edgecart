@@ -3,6 +3,7 @@ import {
     readTextLimited,
 } from "@/server/http";
 import { searchRebuildSchema } from "@edgecart/api-schemas";
+import { markRequestAudited } from "@/server/middlewares/observability";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -53,26 +54,31 @@ router.post(
             locale === undefined ? undefined : { locale }
         );
 
-        await recordAuditLog(db, {
-            storeId,
-            actorId: c.get("session")!.user.id,
-            actorType: "user",
-            method: "POST",
-            path: c.req.path,
-            resource: "search",
-            statusCode: 200,
-            requestId: c.get("requestId") ?? null,
-            ip:
-                c.req.header("cf-connecting-ip") ??
-                c.req.header("x-forwarded-for") ??
-                null,
-            userAgent: c.req.header("user-agent") ?? null,
-            metadata: {
-                locale: locale ?? null,
-                products: result.products,
-                locales: result.locales,
-            },
-        });
+        try {
+            await recordAuditLog(db, {
+                storeId,
+                actorId: c.get("session")!.user.id,
+                actorType: "user",
+                method: "POST",
+                path: c.req.path,
+                resource: "search",
+                statusCode: 200,
+                requestId: c.get("requestId") ?? null,
+                ip:
+                    c.req.header("cf-connecting-ip") ??
+                    c.req.header("x-forwarded-for") ??
+                    null,
+                userAgent: c.req.header("user-agent") ?? null,
+                metadata: {
+                    locale: locale ?? null,
+                    products: result.products,
+                    locales: result.locales,
+                },
+            });
+            markRequestAudited(c);
+        } catch (error) {
+            console.error("Failed to write search rebuild audit log", error);
+        }
 
         return c.json(result);
     }

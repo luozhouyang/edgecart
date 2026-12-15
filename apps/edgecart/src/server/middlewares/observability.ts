@@ -6,6 +6,18 @@ import { createMiddleware } from "hono/factory";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/**
+ * Requests whose route handler wrote its own domain audit row. The generic
+ * mutation audit middleware skips these so a single request never produces a
+ * second generic row alongside the richer route-level row.
+ */
+const explicitlyAuditedRequests = new WeakSet<object>();
+
+/** Marks a request as explicitly audited after its route-level audit write succeeds. */
+export function markRequestAudited(c: Context<HonoRuntimeContext>): void {
+    explicitlyAuditedRequests.add(c);
+}
+
 interface AuditResource {
     resource: string | null;
     resourceId: string | null;
@@ -90,6 +102,10 @@ function deriveAuditResource(
 export const auditMutations = createMiddleware<HonoRuntimeContext>(
     async (c, next) => {
         await next();
+
+        if (explicitlyAuditedRequests.has(c)) {
+            return;
+        }
 
         if (
             !MUTATING_METHODS.has(c.req.method) ||

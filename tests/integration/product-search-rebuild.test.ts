@@ -361,6 +361,18 @@ describe("admin product search rebuild", () => {
         .from(auditLog)
         .where(eq(auditLog.storeId, otherStoreId))
     ).toHaveLength(0);
+
+    // The route-level audit row suppresses the generic mutation row: exactly
+    // one audit row exists for this request path.
+    const pathAudits = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.path, "/api/admin/search/rebuild"));
+    expect(pathAudits).toHaveLength(1);
+    expect(pathAudits[0]).toMatchObject({
+      resource: "search",
+      statusCode: 200,
+    });
   });
 
   test("locale-scoped rebuild only rewrites that locale and removes stale docs", async () => {
@@ -397,7 +409,7 @@ describe("admin product search rebuild", () => {
     expect(await matchDocs("boots", "")).toEqual([boots.id]);
 
     const response = await rebuildRequest(adminCookie, storeId, {
-      body: { locale: "fr" },
+      body: { locale: " fr " },
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ products: 1, locales: 2 });
@@ -419,8 +431,10 @@ describe("admin product search rebuild", () => {
     expect(await matchDocs("cotton", "")).toEqual([]);
     expect(await matchDocs("boots", "")).toEqual([boots.id]);
 
-    // An empty JSON object means a full rebuild and restores the base doc.
-    const full = await rebuildRequest(adminCookie, storeId, { body: {} });
+    // A whitespace-only body means a full rebuild and restores the base doc.
+    const full = await rebuildRequest(adminCookie, storeId, {
+      body: "  \n\t ",
+    });
     expect(full.status).toBe(200);
     expect(await full.json()).toEqual({ products: 2, locales: 1 });
     expect(await matchDocs("cotton", "")).toEqual([shirt.id]);
@@ -433,6 +447,7 @@ describe("admin product search rebuild", () => {
         and(eq(auditLog.resource, "search"), eq(auditLog.storeId, storeId))
       );
     expect(audits).toHaveLength(2);
+    // The trimmed locale is recorded in the audit metadata.
     expect(
       audits.some(
         (row) =>
@@ -449,6 +464,12 @@ describe("admin product search rebuild", () => {
           row.metadata.locales === 1
       )
     ).toBe(true);
+    const pathAudits = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.path, "/api/admin/search/rebuild"));
+    expect(pathAudits).toHaveLength(2);
+    expect(pathAudits.every((row) => row.resource === "search")).toBe(true);
   });
 
   test("rejects invalid locale payloads and malformed bodies", async () => {
@@ -460,10 +481,15 @@ describe("admin product search rebuild", () => {
       { name: "empty locale", body: JSON.stringify({ locale: "" }) },
       { name: "blank locale", body: JSON.stringify({ locale: "   " }) },
       {
-        name: "locale over 35 characters",
-        body: JSON.stringify({ locale: "x".repeat(36) }),
+        name: "locale over 20 characters",
+        body: JSON.stringify({ locale: "x".repeat(21) }),
       },
       { name: "non-string locale", body: JSON.stringify({ locale: 42 }) },
+      { name: "unknown key", body: JSON.stringify({ local: "fr" }) },
+      {
+        name: "unknown key alongside locale",
+        body: JSON.stringify({ locale: "fr", extra: true }),
+      },
       { name: "malformed JSON", body: "{" },
       { name: "non-object JSON", body: "[]" },
     ];
@@ -480,6 +506,52 @@ describe("admin product search rebuild", () => {
       .from(auditLog)
       .where(eq(auditLog.resource, "search"));
     expect(audits).toHaveLength(0);
+    // Failed requests are still eligible for the generic mutation audit
+    // (resource "admin" when present), but never write the explicit search row.
+    const pathAudits = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.path, "/api/admin/search/rebuild"));
+    expect(pathAudits.filter((row) => row.resource === "search")).toHaveLength(0);
+    expect(
+      pathAudits.every(
+        (row) => row.resource === "admin" && row.statusCode === 400
+      )
+    ).toBe(true);
+  });
+
+  test("validates multibyte locale length consistently with translation locales", async () => {
+    const adminEmail = "search-admin-unicode@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    // 20 UTF-16 code units / 40 UTF-8 bytes is within the shared 20-char
+    // locale limit used by translations.
+    const locale = "é".repeat(20);
+    const accepted = await rebuildRequest(adminCookie, storeId, {
+      body: { locale },
+    });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ products: 0, locales: 0 });
+
+    const rejected = await rebuildRequest(adminCookie, storeId, {
+      body: { locale: "é".repeat(21) },
+    });
+    expect(rejected.status).toBe(400);
+    expect(((await rejected.json()) as { type?: string }).type).toBe(
+      "invalid_data"
+    );
+
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.resource, "search"));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.metadata).toMatchObject({
+      locale,
+      products: 0,
+      locales: 0,
+    });
   });
 
   test("requires an admin session and scopes rebuild and audit to one store", async () => {
@@ -517,6 +589,12 @@ describe("admin product search rebuild", () => {
     await removeSearchDoc(productA.id, "fr", storeId);
     await removeSearchDoc(productB.id, "", otherStoreId);
     await removeSearchDoc(productB.id, "fr", otherStoreId);
+
+    const missingStore = await rebuildRequest(ownerACookie, undefined);
+    expect(missingStore.status).toBe(400);
+    expect(((await missingStore.json()) as { type?: string }).type).toBe(
+      "invalid_data"
+    );
 
     const anonymous = await rebuildRequest(undefined, storeId);
     expect(anonymous.status).toBe(401);

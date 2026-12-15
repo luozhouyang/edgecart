@@ -386,9 +386,11 @@ export const translationSchema = z
 // Search administration
 // ---------------------------------------------------------------------------
 
-export const searchRebuildSchema = z.object({
-  locale: requiredString(35).optional(),
-});
+export const searchRebuildSchema = z
+  .object({
+    locale: requiredString(20).optional(),
+  })
+  .strict();
 
 export type SearchRebuildInput = z.output<typeof searchRebuildSchema>;
 

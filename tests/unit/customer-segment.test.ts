@@ -19,9 +19,9 @@ function ruleGroup(conditions: unknown[], match: "all" | "any" = "all") {
   return { match, conditions };
 }
 
-function nestedGroup(depth: number) {
+function nestedGroups(wrappers: number) {
   let group: unknown = ruleGroup([EMAIL_CONDITION]);
-  for (let index = 1; index < depth; index += 1) {
+  for (let index = 0; index < wrappers; index += 1) {
     group = ruleGroup([group]);
   }
   return group;
@@ -132,8 +132,8 @@ describe("segment rule validation", () => {
   });
 
   test("rejects groups nested deeper than five", () => {
-    expect(() => validateSegmentRules(nestedGroup(5))).not.toThrow();
-    expectInvalidData(() => validateSegmentRules(nestedGroup(6)));
+    expect(() => validateSegmentRules(nestedGroups(5))).not.toThrow();
+    expectInvalidData(() => validateSegmentRules(nestedGroups(6)));
   });
 
   test("rejects empty rule groups and malformed groups", () => {

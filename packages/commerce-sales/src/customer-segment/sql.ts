@@ -215,7 +215,7 @@ export function validateSegmentRules(
   if (!isPlainObject(rules)) {
     invalid("Segment rules must be an object");
   }
-  validateGroup(rules, 1);
+  validateGroup(rules, 0);
 }
 
 function validateGroup(

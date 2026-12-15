@@ -69,6 +69,10 @@ export interface AdminCustomerGroupMembersResource {
     groupId: string,
     input: UpdateCustomerGroupMembersRequest
   ): Promise<CustomerGroupDTO>;
+  remove(
+    groupId: string,
+    customerIds: string[]
+  ): Promise<CustomerGroupDTO>;
 }
 
 export interface AdminCustomerGroupsResource {

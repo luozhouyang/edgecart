@@ -292,6 +292,152 @@ describe("admin-api", () => {
     expect(headersOf(fake.calls[7].init)["idempotency-key"]).toBe("idem_1");
   });
 
+  test("customer addresses and customer group membership resources", async () => {
+    const fake = fakeFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/customers?limit=20&offset=40&q=ada")) {
+        return jsonResponse({
+          customers: [],
+          count: 0,
+          offset: 40,
+          limit: 20,
+        });
+      }
+      if (url.endsWith("/customers/cus_1/addresses")) {
+        expect(method).toBe("POST");
+        return jsonResponse({ address: { id: "cuaddr_1" } });
+      }
+      if (url.endsWith("/customers/cus_1/addresses/cuaddr_1")) {
+        if (method === "DELETE") {
+          return jsonResponse({
+            id: "cuaddr_1",
+            object: "address",
+            deleted: true,
+          });
+        }
+        if (method === "POST") {
+          return jsonResponse({
+            address: { id: "cuaddr_1", addressName: "Work" },
+          });
+        }
+        return jsonResponse({
+          address: { id: "cuaddr_1", addressName: "Home" },
+        });
+      }
+      if (url.endsWith("/customer-groups?limit=10&offset=20")) {
+        return jsonResponse({
+          customerGroups: [],
+          count: 0,
+          offset: 20,
+          limit: 10,
+        });
+      }
+      if (url.endsWith("/customer-groups/cgrp_1/customers")) {
+        if (method === "POST") {
+          const body = JSON.parse(String(init?.body)) as {
+            add?: string[];
+            remove?: string[];
+          };
+          return jsonResponse({
+            customerGroup: {
+              id: "cgrp_1",
+              customersCount: body.remove ? 0 : 1,
+            },
+          });
+        }
+        return jsonResponse({ customerIds: ["cus_1"], count: 1 });
+      }
+      return jsonResponse({});
+    });
+    const api = createAdminApi({
+      storeId: "store_1",
+      apiBaseUrl: "https://shop.test/api",
+      fetch: fake.fetch,
+    });
+
+    await expect(
+      api.customers.list({ q: "ada", limit: 20, offset: 40 })
+    ).resolves.toMatchObject({ count: 0, offset: 40, limit: 20 });
+    expect(fake.calls[0].input).toBe(
+      "https://shop.test/api/customers?limit=20&offset=40&q=ada"
+    );
+
+    const addressInput = {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      address1: "1 Main St",
+      city: "London",
+      countryCode: "GB",
+      isDefaultShipping: true,
+    };
+    await expect(
+      api.customers.addresses.create("cus_1", addressInput)
+    ).resolves.toEqual({ id: "cuaddr_1" });
+    expect(fake.calls[1].input).toBe(
+      "https://shop.test/api/customers/cus_1/addresses"
+    );
+    expect(fake.calls[1].init?.method).toBe("POST");
+    expect(fake.calls[1].init?.body).toBe(JSON.stringify(addressInput));
+
+    await expect(
+      api.customers.addresses.get("cus_1", "cuaddr_1")
+    ).resolves.toEqual({ id: "cuaddr_1", addressName: "Home" });
+    expect(fake.calls[2].input).toBe(
+      "https://shop.test/api/customers/cus_1/addresses/cuaddr_1"
+    );
+
+    await expect(
+      api.customers.addresses.update("cus_1", "cuaddr_1", addressInput)
+    ).resolves.toEqual({ id: "cuaddr_1", addressName: "Work" });
+    expect(fake.calls[3].input).toBe(
+      "https://shop.test/api/customers/cus_1/addresses/cuaddr_1"
+    );
+    expect(fake.calls[3].init?.method).toBe("POST");
+
+    await expect(
+      api.customers.addresses.delete("cus_1", "cuaddr_1")
+    ).resolves.toEqual({
+      id: "cuaddr_1",
+      object: "address",
+      deleted: true,
+    });
+    expect(fake.calls[4].init?.method).toBe("DELETE");
+
+    await expect(
+      api.customerGroups.list({ limit: 10, offset: 20 })
+    ).resolves.toMatchObject({ count: 0, offset: 20, limit: 10 });
+    expect(fake.calls[5].input).toBe(
+      "https://shop.test/api/customer-groups?limit=10&offset=20"
+    );
+
+    await expect(
+      api.customerGroups.members.list("cgrp_1")
+    ).resolves.toEqual({ customerIds: ["cus_1"], count: 1 });
+    expect(fake.calls[6].input).toBe(
+      "https://shop.test/api/customer-groups/cgrp_1/customers"
+    );
+
+    await expect(
+      api.customerGroups.members.add("cgrp_1", { add: ["cus_1"] })
+    ).resolves.toMatchObject({ id: "cgrp_1", customersCount: 1 });
+    expect(fake.calls[7].input).toBe(
+      "https://shop.test/api/customer-groups/cgrp_1/customers"
+    );
+    expect(fake.calls[7].init?.method).toBe("POST");
+    expect(fake.calls[7].init?.body).toBe(JSON.stringify({ add: ["cus_1"] }));
+
+    await expect(
+      api.customerGroups.members.remove("cgrp_1", ["cus_1"])
+    ).resolves.toMatchObject({ id: "cgrp_1", customersCount: 0 });
+    expect(fake.calls[8].input).toBe(
+      "https://shop.test/api/customer-groups/cgrp_1/customers"
+    );
+    expect(fake.calls[8].init?.method).toBe("POST");
+    expect(fake.calls[8].init?.body).toBe(
+      JSON.stringify({ remove: ["cus_1"] })
+    );
+  });
+
   test("customer stats rebuild posts to the rebuild route", async () => {
     const fake = fakeFetch((url, init) => {
       expect(url).toBe("https://shop.test/api/customer-stats/rebuild");

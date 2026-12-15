@@ -229,6 +229,16 @@ export function createCustomerGroupsResource(
         });
         return body.customerGroup;
       },
+
+      async remove(groupId: string, customerIds: string[]) {
+        const body = await request<
+          CustomerGroupEntityResponse
+        >(`${base}/${segment(groupId)}/customers`, {
+          method: "POST",
+          body: { remove: customerIds },
+        });
+        return body.customerGroup;
+      },
     },
   };
 }

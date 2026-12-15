@@ -344,7 +344,17 @@ router.post(
             storeId,
             paymentId,
             body,
-            providerOptions(c)
+            {
+                ...providerOptions(c),
+                // Local refund batches re-check consumption atomically at
+                // commit time; external provider refunds already moved money
+                // and rely on reconciliation skipping consumed cards.
+                guardPurchasedGiftCardsUnused:
+                    !existingReplay &&
+                    currentCollection.orderId !== null &&
+                    refundable > 0 &&
+                    isFullRefund,
+            }
         );
         // Reconcile after the refund commits: a full refund disables the
         // cards purchased by this order; a partial refund leaves them active.

@@ -857,12 +857,19 @@ export async function listGiftCardsForOrder(
  * refund or cancellation. Only disables cards; it never creates, re-enables or
  * re-issues a card, and never touches a card's balance.
  *
- * - A canceled order or a fully refunded order disables every active purchase
- *   card. A partial refund keeps the cards active (documented policy: the
- *   buyer keeps the face value unless the whole purchase is reversed).
+ * - A canceled order or a fully refunded order disables every unused active
+ *   purchase card. A partial refund keeps the cards active (documented policy:
+ *   the buyer keeps the face value unless the whole purchase is reversed).
+ * - Purchased cards that were already consumed (balance different from face
+ *   value or a nonzero `redeem`/`adjust` ledger entry) are never disabled: an external
+ *   provider refund cannot be rejected after the money moved, and revoking
+ *   spent cards would make the provider refund bypass the local guard. The
+ *   skipped cards stay active/usable and one system audit row is recorded per
+ *   card (`reconcile-skip-consumed`). Local admin refund/cancel paths reject
+ *   spent cards before reversing the purchase.
  * - Otherwise the current gift-card line quantities define the expected
- *   sequences. Lowering the quantity disables the highest sequences; removing
- *   a line disables every card from that line.
+ *   sequences. Lowering the quantity disables the highest unused sequences;
+ *   removing a line disables every unused card from that line.
  * - Already-issued amounts are never recalculated: a later discount or unit
  *   price change keeps the card's issue-time face value.
  * - Idempotent and store-scoped. Missing orders are a no-op so a retry after
@@ -912,6 +919,7 @@ export async function reconcileGiftCardsForOrder(
     )
     .orderBy(asc(giftCard.lineItemId), asc(giftCard.sequence));
 
+  const consumedIds = await findConsumedGiftCardIds(db, storeId, rows);
   const disabled: GiftCardDTO[] = [];
   for (const row of rows) {
     const quantity = expectedQuantities.get(row.lineItemId ?? "");
@@ -920,6 +928,34 @@ export async function reconcileGiftCardsForOrder(
       quantity !== undefined &&
       (row.sequence ?? 0) < quantity;
     if (keep) {
+      continue;
+    }
+
+    if (consumedIds.has(row.id)) {
+      // Reversing the purchase must not revoke value that was already spent
+      // (or adjusted). Leave the card active/usable and leave a durable audit
+      // trail; local admin refund/cancel paths reject spent cards instead.
+      await db
+        .insert(auditLog)
+        .values({
+          id: `${ID_PREFIX.auditLog}_gift_card_reconcile_skip_${row.id}`,
+          storeId,
+          actorId: null,
+          actorType: "system",
+          method: "POST",
+          path: `/api/gift-cards/${row.id}/reconcile`,
+          resource: "gift-cards",
+          resourceId: row.id,
+          statusCode: 200,
+          metadata: {
+            action: "reconcile-skip-consumed",
+            reason: "gift_card_already_redeemed",
+            orderId,
+            orderStatus: orderRow.status,
+            paymentStatus: orderRow.paymentStatus,
+          },
+        })
+        .onConflictDoNothing();
       continue;
     }
 
@@ -936,6 +972,43 @@ export async function reconcileGiftCardsForOrder(
   }
 
   return disabled;
+}
+
+/**
+ * Identifies purchased gift cards that were consumed: their balance differs
+ * from the issued face value, or a nonzero `redeem`/`adjust` ledger entry
+ * exists (even if a later refund restored the balance).
+ */
+async function findConsumedGiftCardIds(
+  db: CommerceDatabase,
+  storeId: string,
+  cards: Array<{ id: string; balance: number; initialAmount: number }>
+): Promise<Set<string>> {
+  const consumed = new Set<string>();
+  for (const card of cards) {
+    if (card.balance !== card.initialAmount) {
+      consumed.add(card.id);
+    }
+  }
+  const cardIds = cards.map((card) => card.id);
+  if (cardIds.length === 0) {
+    return consumed;
+  }
+  const debits = await db
+    .select({ giftCardId: giftCardTransaction.giftCardId })
+    .from(giftCardTransaction)
+    .where(
+      and(
+        eq(giftCardTransaction.storeId, storeId),
+        inArray(giftCardTransaction.giftCardId, cardIds),
+        inArray(giftCardTransaction.type, ["redeem", "adjust"]),
+        sql`${giftCardTransaction.amount} != 0`
+      )
+    );
+  for (const debit of debits) {
+    consumed.add(debit.giftCardId);
+  }
+  return consumed;
 }
 
 export async function getGiftCardForStore(
@@ -1455,27 +1528,9 @@ export async function assertPurchasedGiftCardsUnusedForOrder(
     return;
   }
 
-  let consumed = cards.some((card) => card.balance < card.initialAmount);
-  if (!consumed) {
-    const [debit] = await db
-      .select({ id: giftCardTransaction.id })
-      .from(giftCardTransaction)
-      .where(
-        and(
-          eq(giftCardTransaction.storeId, storeId),
-          inArray(
-            giftCardTransaction.giftCardId,
-            cards.map((card) => card.id)
-          ),
-          inArray(giftCardTransaction.type, ["redeem", "adjust"]),
-          sql`${giftCardTransaction.amount} < 0`
-        )
-      )
-      .limit(1);
-    consumed = Boolean(debit);
-  }
+  const consumed = await findConsumedGiftCardIds(db, storeId, cards);
 
-  if (consumed) {
+  if (consumed.size > 0) {
     throw new CommerceError(
       "conflict",
       "Purchased gift cards have already been redeemed; spent cards block full refund or cancellation",

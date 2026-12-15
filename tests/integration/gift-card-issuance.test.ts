@@ -13,7 +13,9 @@ import worker, {
 import {
   addLineItemToCart,
   addOrderEditActionForStore,
+  applyGiftCardToCart,
   assertPurchasedGiftCardsUnusedForOrder,
+  auditLog,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
   cart,
@@ -256,6 +258,30 @@ async function drainOutbox(): Promise<void> {
     ctx
   );
   await waitOnExecutionContext(ctx);
+}
+
+function stripeRefundEvent(
+  paymentId: string,
+  amount: number,
+  refundId: string
+): PaymentWebhookEvent {
+  const object = {
+    id: refundId,
+    object: "refund",
+    status: "succeeded",
+    amount,
+    payment_intent: "pi_gift_refund_unused",
+    metadata: {
+      store_id: storeId,
+      payment_id: paymentId,
+    },
+  };
+  return {
+    id: `evt_${refundId}`,
+    type: "refund.created",
+    data: { object },
+    raw: { id: `evt_${refundId}`, type: "refund.created", data: { object } },
+  };
 }
 
 function hex(bytes: ArrayBuffer): string {
@@ -1324,5 +1350,239 @@ describe("issueGiftCardsForOrder", () => {
       .where(eq(order.id, orderId));
     expect(orderRow.status).toBe("canceled");
     expect((await cardsForOrder(orderId))[0].status).toBe("disabled");
+  });
+
+  test("provider refund leaves consumed purchased cards active and disables unused siblings", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 2,
+      unitPrice: 2_500,
+      paymentStatus: "not_paid",
+      status: "pending",
+    });
+    const manual = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 5_000, idempotencyKey: "provider-refund-consumed" },
+      { giftCardEncryptionKey: ENCRYPTION_KEY }
+    );
+    const cards = await cardsForOrder(orderId);
+    expect(cards).toHaveLength(2);
+    const used = cards[0]!;
+    const unused = cards[1]!;
+
+    await applyGiftCardLedger(db, {
+      storeId,
+      giftCardId: used.id,
+      type: "redeem",
+      amount: -500,
+      idempotencyKey: "provider-refund-used-card",
+    });
+
+    // Provider-initiated refund moves money first; the local engine records it
+    // through the webhook and the outbox worker reconciles purchase cards.
+    await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      stripeRefundEvent(manual.payment.id, 5_000, "re_provider_consumed")
+    );
+
+    // Before reconciliation the unused sibling is already blocked from
+    // redemption because its order is refunded; the consumed card stays usable.
+    const unusedCode = await revealGiftCardCodeForStore(
+      db,
+      storeId,
+      unused.id,
+      { encryptionKey: ENCRYPTION_KEY }
+    );
+    const beforeDrainCart = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+    } as never);
+    await addLineItemToCart(db, storeId, beforeDrainCart.id, {
+      variantId,
+      quantity: 1,
+    } as never);
+    await expect(
+      applyGiftCardToCart(db, storeId, beforeDrainCart.id, {
+        code: unusedCode.code,
+        amount: 500,
+      })
+    ).rejects.toMatchObject({ type: "conflict" });
+
+    await drainOutbox();
+
+    const rows = await cardsForOrder(orderId);
+    expect(rows.find((row: any) => row.id === used.id)?.status).toBe("active");
+    expect(rows.find((row: any) => row.id === unused.id)?.status).toBe(
+      "disabled"
+    );
+
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.storeId, storeId),
+          eq(auditLog.resourceId, used.id)
+        )
+      );
+    expect(
+      audits.some(
+        (row: any) =>
+          row.metadata?.action === "reconcile-skip-consumed" &&
+          row.metadata?.reason === "gift_card_already_redeemed"
+      )
+    ).toBe(true);
+
+    // The spent card remains spendable after the provider refund.
+    const usedCode = await revealGiftCardCodeForStore(
+      db,
+      storeId,
+      used.id,
+      { encryptionKey: ENCRYPTION_KEY }
+    );
+    const cart = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+    } as never);
+    await addLineItemToCart(db, storeId, cart.id, {
+      variantId,
+      quantity: 1,
+    } as never);
+    const applied = await applyGiftCardToCart(db, storeId, cart.id, {
+      code: usedCode.code,
+      amount: 500,
+    });
+    expect(applied.giftCardTotal).toBe(500);
+    const [usedRow] = await db
+      .select()
+      .from(giftCard)
+      .where(eq(giftCard.id, used.id));
+    expect(usedRow.balance).toBe(1_500);
+  });
+
+  test("local full refund atomically rejects a redemption committed after preflight", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      unitPrice: 2_500,
+      paymentStatus: "not_paid",
+      status: "pending",
+    });
+    const manual = await recordManualPaymentForStore(
+      db,
+      storeId,
+      orderId,
+      { amount: 2_500, idempotencyKey: "race-refund-purchase" },
+      { giftCardEncryptionKey: ENCRYPTION_KEY }
+    );
+    const [card] = await cardsForOrder(orderId);
+
+    let injected = false;
+    const proxy = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === "batch") {
+          return async (statements: any[]) => {
+            if (!injected) {
+              injected = true;
+              // Simulate a redemption committing after the route preflight
+              // but before the refund batch.
+              await applyGiftCardLedger(target, {
+                storeId,
+                giftCardId: card!.id,
+                type: "redeem",
+                amount: -500,
+                idempotencyKey: "race-refund-redeem",
+              });
+            }
+            return await target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    await expect(
+      refundPaymentForStore(
+        proxy,
+        storeId,
+        manual.payment.id,
+        { amount: 2_500, idempotencyKey: "race-refund-key" },
+        { guardPurchasedGiftCardsUnused: true }
+      )
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_redeemed",
+    });
+    expect(injected).toBe(true);
+
+    expect(
+      await db
+        .select()
+        .from(refund)
+        .where(eq(refund.paymentId, manual.payment.id))
+    ).toHaveLength(0);
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.paymentStatus).not.toBe("refunded");
+    const [cardRow] = await db
+      .select()
+      .from(giftCard)
+      .where(eq(giftCard.id, card!.id));
+    expect(cardRow.balance).toBe(2_000);
+    expect(cardRow.status).toBe("active");
+  });
+
+  test("cancel atomically rejects a redemption committed before finalization", async () => {
+    const { orderId } = await seedOrderWithLine({
+      quantity: 1,
+      status: "pending",
+    });
+    const [card] = await issue(orderId);
+
+    let injected = false;
+    const proxy = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === "batch") {
+          return async (statements: any[]) => {
+            if (!injected) {
+              injected = true;
+              await applyGiftCardLedger(target, {
+                storeId,
+                giftCardId: card!.id,
+                type: "redeem",
+                amount: -500,
+                idempotencyKey: "race-cancel-redeem",
+              });
+            }
+            return await target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    await expect(
+      cancelOrderForStore(proxy, storeId, orderId, {})
+    ).rejects.toMatchObject({
+      type: "conflict",
+      code: "gift_card_already_redeemed",
+    });
+    expect(injected).toBe(true);
+
+    const [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, orderId));
+    expect(orderRow.status).toBe("pending");
+    expect(orderRow.canceledAt).toBeNull();
+    const [cardRow] = await db
+      .select()
+      .from(giftCard)
+      .where(eq(giftCard.id, card!.id));
+    expect(cardRow.balance).toBe(2_000);
+    expect(cardRow.status).toBe("active");
   });
 });

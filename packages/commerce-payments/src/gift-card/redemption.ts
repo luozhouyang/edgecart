@@ -34,12 +34,17 @@ import {
   stringValue,
 } from "../payment/_shared";
 import { createPaymentCollectionForStore } from "../payment/sessions";
+import { assertPurchasedGiftCardsUnusedForOrder } from "./issuance";
 import {
   assertGiftCardUsable,
   getGiftCardRow,
   hashGiftCardCode,
   normalizeGiftCardCode,
 } from "./ledger";
+import {
+  buildGiftCardPurchaseUnusedGuardStatement,
+  isGiftCardBalanceGuardError,
+} from "./purchase-guard";
 
 /**
  * Wallet-style tender recorded on the cart's payment collection. It is a
@@ -53,6 +58,13 @@ const INTERNAL_IDEMPOTENCY_PREFIX = "gift-card-remove:";
 
 /** Maximum active gift-card tenders per cart. */
 const MAX_GIFT_CARDS_PER_CART = 5;
+
+/**
+ * Refunded funds must be spendable: when a refund credits an already-expired
+ * card, its expiry is moved to one year from the refund timestamp in the same
+ * guarded update. Unexpired cards and cards without an expiry are unchanged.
+ */
+const REFUND_EXPIRY_EXTENSION_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** Payment sessions that reserve the collection's remaining amount. */
 const ACTIVE_PAYMENT_SESSION_STATUSES = [
@@ -577,6 +589,26 @@ export async function applyGiftCardToCart(
           // cart must still be open and the collection not linked to an order.
           cartIsOpenSql(storeId, cartId),
           collectionHasNoOrderSql(storeId, collection.id),
+          // Unused cards purchased by a canceled or fully refunded order are
+          // not redeemable while reconciliation disables them. Consumed
+          // purchased cards stay usable even after an external refund (the
+          // provider already moved the money; reconcile skips spent cards).
+          sql`not exists (
+            select 1 from ${order} o
+            join ${giftCard} purchased on purchased.id = ${card.id}
+            where o.store_id = ${storeId}
+              and o.id = purchased.order_id
+              and (o.status = 'canceled' or o.payment_status = 'refunded')
+              and purchased.deleted_at is null
+              and purchased.balance = purchased.initial_amount
+              and not exists (
+                select 1 from ${giftCardTransaction} t
+                where t.store_id = purchased.store_id
+                  and t.gift_card_id = purchased.id
+                  and t.type in ('redeem', 'adjust')
+                  and t.amount != 0
+              )
+          )`,
           // Re-check per-cart limits in-batch so concurrent applies cannot
           // add the same card twice or exceed the tender count.
           sql`not exists (
@@ -676,11 +708,16 @@ export async function applyGiftCardToCart(
 /**
  * Removes every active gift-card tender for `giftCardId` from the cart.
  *
- * The card is credited back and a `refund` ledger row is written in the same
- * batch that cancels the payment and rolls the collection counters back. The
- * ledger insert immediately follows the guarded relative increment and aborts
- * the batch when the payment cancel or credit guard missed (concurrent
- * removal, refund, cart completion, disable or delete). A pending provider
+ * The unrefunded portion of each tender (`amount - succeeded refunds`) is
+ * credited back to the card, while a full-refunded tender is only canceled
+ * (its refund already restored the balance, so removal credits nothing).
+ * The payment cancel, guarded relative credit, `refund` ledger row, and
+ * collection counters (including `refunded_amount` for the canceled tender)
+ * move in one D1 batch. The cancel is guarded on the observed succeeded-refund
+ * total so a refund committing after the pre-read aborts the batch; the
+ * operation then retries from fresh reads and nets against the new refund. A
+ * refund committing after the removal batch sees the canceled tender and
+ * aborts instead, so no amount can be credited twice. A pending provider
  * session is rejected (the amount due would change under it); repeating the
  * call is a no-op.
  */
@@ -721,225 +758,321 @@ export async function removeGiftCardFromCart(
     );
   }
 
-  const rows = await db
-    .select()
-    .from(payment)
-    .where(
-      and(
-        eq(payment.storeId, storeId),
-        eq(payment.paymentCollectionId, collection.id),
-        eq(payment.providerId, GIFT_CARD_PAYMENT_PROVIDER_ID)
-      )
-    )
-    .orderBy(asc(payment.createdAt));
-  const forCard = rows.filter(
-    (row) => row.metadata?.giftCardId === giftCardId
-  );
-  const active = forCard.filter((row) => row.canceledAt === null);
-
-  if (active.length === 0) {
-    if (forCard.length > 0) {
-      // Already removed: replay the request instead of failing or crediting
-      // the balance twice.
-      return cart;
-    }
-    throw new CommerceError(
-      "not_found",
-      "Gift card is not applied to this cart"
-    );
-  }
-
   await getGiftCardRow(db, storeId, giftCardId);
 
-  // A succeeded refund already credited part of this tender. Crediting the
-  // full payment amount again would return more than the customer paid, so
-  // removal is rejected until the caller reconciles the refunded tender.
-  const activePaymentIds = active.map((row) => row.id);
-  const [succeededRefund] = await db
-    .select({ id: refund.id })
-    .from(refund)
-    .where(
-      and(
-        eq(refund.storeId, storeId),
-        inArray(refund.paymentId, activePaymentIds),
-        eq(refund.status, "succeeded")
+  const loadTenders = async () => {
+    const rows = await db
+      .select()
+      .from(payment)
+      .where(
+        and(
+          eq(payment.storeId, storeId),
+          eq(payment.paymentCollectionId, collection.id),
+          eq(payment.providerId, GIFT_CARD_PAYMENT_PROVIDER_ID)
+        )
       )
-    )
-    .limit(1);
-  if (succeededRefund) {
-    throw new CommerceError(
-      "conflict",
-      "Gift card tender has succeeded refunds and cannot be removed from the cart",
-      "gift_card_refunded"
+      .orderBy(asc(payment.createdAt));
+    const forCard = rows.filter(
+      (entry) => entry.metadata?.giftCardId === giftCardId
     );
-  }
+    return {
+      forCard,
+      active: forCard.filter((entry) => entry.canceledAt === null),
+    };
+  };
 
-  const total = active.reduce((sum, row) => sum + row.amount, 0);
-  const now = new Date();
-  const statements: BatchItem<"sqlite">[] = [];
-  const transactionIds: string[] = [];
+  const REMOVAL_ATTEMPTS = 3;
+  for (let attempt = 0; attempt < REMOVAL_ATTEMPTS; attempt += 1) {
+    const { forCard, active } = await loadTenders();
+    if (active.length === 0) {
+      if (forCard.length > 0) {
+        // Already removed: replay the request instead of failing or crediting
+        // the balance twice.
+        return cart;
+      }
+      throw new CommerceError(
+        "not_found",
+        "Gift card is not applied to this cart"
+      );
+    }
 
-  for (const row of active) {
-    const transactionId = newId(ID_PREFIX.giftCardTransaction);
-    transactionIds.push(transactionId);
+    const activePaymentIds = active.map((row) => row.id);
+    const succeededRefunds = await db
+      .select({ paymentId: refund.paymentId, amount: refund.amount })
+      .from(refund)
+      .where(
+        and(
+          eq(refund.storeId, storeId),
+          inArray(refund.paymentId, activePaymentIds),
+          eq(refund.status, "succeeded")
+        )
+      );
+    const refundedByPayment = new Map<string, number>();
+    for (const entry of succeededRefunds) {
+      refundedByPayment.set(
+        entry.paymentId,
+        (refundedByPayment.get(entry.paymentId) ?? 0) + entry.amount
+      );
+    }
+
+    let totalGross = 0;
+    let totalRefunded = 0;
+    const plans = active.map((row) => {
+      const refunded = refundedByPayment.get(row.id) ?? 0;
+      const net = row.amount - refunded;
+      if (net < 0) {
+        throw new CommerceError(
+          "conflict",
+          "Gift card refunds exceed the tender amount",
+          "gift_card_conflict"
+        );
+      }
+      totalGross += row.amount;
+      totalRefunded += refunded;
+      return { row, refunded, net };
+    });
+
+    const now = new Date();
+    const statements: BatchItem<"sqlite">[] = [];
+    const transactionIds: string[] = [];
+
+    for (const { row, refunded, net } of plans) {
+      statements.push(
+        db
+          .update(payment)
+          .set({ canceledAt: now })
+          .where(
+            and(
+              eq(payment.id, row.id),
+              eq(payment.storeId, storeId),
+              isNull(payment.canceledAt),
+              // Checkout completion after the pre-read aborts the removal: the
+              // cart must still be open and the collection not linked to an
+              // order.
+              cartIsOpenSql(storeId, cartId),
+              collectionHasNoOrderSql(storeId, collection.id),
+              // A refund that lands after the pre-read changes the observed
+              // refunded total; abort so this removal retries with the new net.
+              sql`(select coalesce(sum(${refund.amount}), 0) from ${refund}
+                where ${refund.storeId} = ${storeId}
+                  and ${refund.paymentId} = ${payment.id}
+                  and ${refund.status} = 'succeeded') = ${refunded}`
+            )
+          )
+      );
+
+      if (net > 0) {
+        const transactionId = newId(ID_PREFIX.giftCardTransaction);
+        transactionIds.push(transactionId);
+        statements.push(
+          // Relative credit of only the unrefunded portion, gated on the
+          // cancel above actually applying: `changes()` still refers to the
+          // payment update. A concurrent removal that already canceled the
+          // tender matches zero rows here and the ledger sentinel aborts the
+          // batch instead of crediting twice.
+          db
+            .update(giftCard)
+            .set({
+              balance: sql`${giftCard.balance} + ${net}`,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(giftCard.storeId, storeId),
+                eq(giftCard.id, giftCardId),
+                isNull(giftCard.deletedAt),
+                sql`changes() = 1`
+              )
+            ),
+          // Must stay immediately after the credit: `changes()` is its result
+          // and the live subquery supplies the post-credit balance.
+          db.insert(giftCardTransaction).values({
+            id: transactionId,
+            storeId,
+            giftCardId,
+            paymentId: row.id,
+            type: "refund",
+            amount: net,
+            balanceAfter: guardedBalanceAfter(storeId, giftCardId),
+            // One stable key per tender makes concurrent removals serialize:
+            // the loser hits the unique index and its whole batch rolls back.
+            idempotencyKey: `${INTERNAL_IDEMPOTENCY_PREFIX}${row.id}`,
+            metadata: {
+              paymentCollectionId: collection.id,
+              grossAmount: row.amount,
+              refundedAmount: refunded,
+            },
+          })
+        );
+      } else {
+        // Fully refunded tender: no credit. This conditional insert writes a
+        // negative `balance_after` sentinel only when the preceding cancel
+        // matched no row, so the ledger trigger aborts the whole batch.
+        statements.push(
+          db.insert(giftCardTransaction).select(sql`
+            SELECT
+              ${newId(ID_PREFIX.giftCardTransaction)},
+              ${storeId},
+              ${giftCardId},
+              ${null},
+              ${row.id},
+              'refund',
+              0,
+              -1,
+              ${null},
+              ${null},
+              (unixepoch() * 1000)
+            WHERE changes() = 0
+          `)
+        );
+      }
+    }
+
     statements.push(
       db
-        .update(payment)
-        .set({ canceledAt: now })
-        .where(
-          and(
-            eq(payment.id, row.id),
-            eq(payment.storeId, storeId),
-            isNull(payment.canceledAt),
-            // Checkout completion after the pre-read aborts the removal: the
-            // cart must still be open and the collection not linked to an
-            // order.
-            cartIsOpenSql(storeId, cartId),
-            collectionHasNoOrderSql(storeId, collection.id),
-            // A refund that lands after the pre-read must invalidate this
-            // cancel; otherwise both sides would credit the refunded portion.
-            sql`not exists (
-              select 1 from ${refund}
-              where ${refund.paymentId} = ${payment.id}
-                and ${refund.status} = 'succeeded'
-            )`
-          )
-        ),
-      // Relative credit, gated on the cancel above actually applying:
-      // `changes()` still refers to the payment update. A concurrent removal
-      // that already canceled the tender matches zero rows here and the
-      // ledger sentinel aborts the batch instead of crediting twice.
-      db
-        .update(giftCard)
+        .update(paymentCollection)
         .set({
-          balance: sql`${giftCard.balance} + ${row.amount}`,
-          updatedAt: now,
+          authorizedAmount: sql`max(${paymentCollection.authorizedAmount} - ${totalGross}, 0)`,
+          capturedAmount: sql`max(${paymentCollection.capturedAmount} - ${totalGross}, 0)`,
+          refundedAmount: sql`max(${paymentCollection.refundedAmount} - ${totalRefunded}, 0)`,
+          completedAt: sql`CASE
+            WHEN ${paymentCollection.capturedAmount} - ${totalGross} >= ${paymentCollection.amount}
+            THEN ${paymentCollection.completedAt}
+            ELSE NULL
+          END`,
+          status: sql`CASE
+            WHEN ${paymentCollection.capturedAmount} - ${totalGross} >= ${paymentCollection.amount}
+            THEN 'completed'
+            WHEN ${paymentCollection.capturedAmount} - ${totalGross} > 0
+            THEN 'partially_captured'
+            WHEN ${paymentCollection.authorizedAmount} - ${totalGross} >= ${paymentCollection.amount}
+            THEN 'authorized'
+            WHEN ${paymentCollection.authorizedAmount} - ${totalGross} > 0
+            THEN 'partially_authorized'
+            ELSE 'not_paid'
+          END`,
         })
         .where(
           and(
-            eq(giftCard.storeId, storeId),
-            eq(giftCard.id, giftCardId),
-            isNull(giftCard.deletedAt),
-            sql`changes() = 1`
+            eq(paymentCollection.id, collection.id),
+            eq(paymentCollection.storeId, storeId)
           )
-        ),
-      // Must stay immediately after the credit: `changes()` is its result
-      // and the live subquery supplies the post-credit balance.
-      db.insert(giftCardTransaction).values({
-        id: transactionId,
-        storeId,
-        giftCardId,
-        paymentId: row.id,
-        type: "refund",
-        amount: row.amount,
-        balanceAfter: guardedBalanceAfter(storeId, giftCardId),
-        // One stable key per tender makes concurrent removals serialize: the
-        // loser hits the unique index and its whole batch rolls back.
-        idempotencyKey: `${INTERNAL_IDEMPOTENCY_PREFIX}${row.id}`,
-        metadata: { paymentCollectionId: collection.id },
-      })
+        )
     );
-  }
 
-  statements.push(
-    db
-      .update(paymentCollection)
-      .set({
-        authorizedAmount: sql`max(${paymentCollection.authorizedAmount} - ${total}, 0)`,
-        capturedAmount: sql`max(${paymentCollection.capturedAmount} - ${total}, 0)`,
-        completedAt: sql`CASE
-          WHEN ${paymentCollection.capturedAmount} - ${total} >= ${paymentCollection.amount}
-          THEN ${paymentCollection.completedAt}
-          ELSE NULL
-        END`,
-        status: sql`CASE
-          WHEN ${paymentCollection.capturedAmount} - ${total} >= ${paymentCollection.amount}
-          THEN 'completed'
-          WHEN ${paymentCollection.capturedAmount} - ${total} > 0
-          THEN 'partially_captured'
-          WHEN ${paymentCollection.authorizedAmount} - ${total} >= ${paymentCollection.amount}
-          THEN 'authorized'
-          WHEN ${paymentCollection.authorizedAmount} - ${total} > 0
-          THEN 'partially_authorized'
-          ELSE 'not_paid'
-        END`,
-      })
+    const [firstStatement, ...restStatements] = statements;
+    try {
+      await db.batch([firstStatement!, ...restStatements]);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        const remaining = await db
+          .select({ id: payment.id })
+          .from(payment)
+          .where(
+            and(
+              eq(payment.storeId, storeId),
+              inArray(payment.id, activePaymentIds),
+              isNull(payment.canceledAt)
+            )
+          )
+          .limit(1);
+        if (remaining.length === 0) {
+          return await getCartForStore(db, storeId, cartId);
+        }
+        if (attempt < REMOVAL_ATTEMPTS - 1) {
+          continue;
+        }
+        throw new CommerceError(
+          "conflict",
+          "Gift card removal was not applied; retry the operation",
+          "gift_card_conflict"
+        );
+      }
+      const constraint = giftCardRedemptionError(error);
+      if (constraint) {
+        // Another removal may have canceled every tender after this request
+        // read them; replay instead of surfacing a conflict. A concurrent
+        // refund changes the net credit, so retry from fresh reads.
+        const remaining = await db
+          .select({ id: payment.id })
+          .from(payment)
+          .where(
+            and(
+              eq(payment.storeId, storeId),
+              inArray(payment.id, activePaymentIds),
+              isNull(payment.canceledAt)
+            )
+          )
+          .limit(1);
+        if (remaining.length === 0) {
+          return await getCartForStore(db, storeId, cartId);
+        }
+        if (attempt < REMOVAL_ATTEMPTS - 1) {
+          continue;
+        }
+        throw constraint;
+      }
+      throw error;
+    }
+
+    const settledPayments = await db
+      .select({ id: payment.id, canceledAt: payment.canceledAt })
+      .from(payment)
       .where(
         and(
-          eq(paymentCollection.id, collection.id),
-          eq(paymentCollection.storeId, storeId)
-        )
-      )
-  );
-
-  const [firstStatement, ...restStatements] = statements;
-  try {
-    await db.batch([firstStatement!, ...restStatements]);
-  } catch (error) {
-    if (isUniqueViolation(error)) {
-      // A concurrent removal already credited the card.
-      return await getCartForStore(db, storeId, cartId);
-    }
-    const constraint = giftCardRedemptionError(error);
-    if (constraint) {
-      // Another removal may have canceled every tender after this request
-      // read them; replay instead of surfacing a conflict.
-      const [stillActive] = await db
-        .select({ id: payment.id })
-        .from(payment)
-        .where(
-          and(
-            eq(payment.storeId, storeId),
-            inArray(payment.id, activePaymentIds),
-            isNull(payment.canceledAt)
+          eq(payment.storeId, storeId),
+          inArray(
+            payment.id,
+            active.map((row) => row.id)
           )
         )
-        .limit(1);
-      if (!stillActive) {
-        return await getCartForStore(db, storeId, cartId);
-      }
-      throw constraint;
+      );
+    const settledLedger = await db
+      .select({ id: giftCardTransaction.id })
+      .from(giftCardTransaction)
+      .where(
+        and(
+          eq(giftCardTransaction.storeId, storeId),
+          inArray(giftCardTransaction.id, transactionIds)
+        )
+      );
+    const allCanceled = active.every((row) =>
+      settledPayments.some(
+        (settled) => settled.id === row.id && settled.canceledAt !== null
+      )
+    );
+    if (
+      !allCanceled ||
+      (transactionIds.length > 0 &&
+        settledLedger.length !== transactionIds.length)
+    ) {
+      throw new CommerceError(
+        "conflict",
+        "Gift card removal was not applied; retry the operation",
+        "gift_card_conflict"
+      );
     }
-    throw error;
+
+    return await getCartForStore(db, storeId, cartId);
   }
 
-  const settledPayments = await db
-    .select({ id: payment.id, canceledAt: payment.canceledAt })
-    .from(payment)
-    .where(
-      and(
-        eq(payment.storeId, storeId),
-        inArray(payment.id, active.map((row) => row.id))
-      )
-    );
-  const settledLedger = await db
-    .select({ id: giftCardTransaction.id })
-    .from(giftCardTransaction)
-    .where(
-      and(
-        eq(giftCardTransaction.storeId, storeId),
-        inArray(giftCardTransaction.id, transactionIds)
-      )
-    );
-  const allCanceled = active.every((row) =>
-    settledPayments.some(
-      (settled) => settled.id === row.id && settled.canceledAt !== null
-    )
+  throw new CommerceError(
+    "conflict",
+    "Gift card removal was not applied; retry the operation",
+    "gift_card_conflict"
   );
-  if (!allCanceled || settledLedger.length !== transactionIds.length) {
-    throw new CommerceError(
-      "conflict",
-      "Gift card removal was not applied; retry the operation",
-      "gift_card_conflict"
-    );
-  }
-
-  return await getCartForStore(db, storeId, cartId);
 }
 
 export interface RefundGiftCardPaymentOptions {
   idempotencyKey?: string | null;
   metadata?: Metadata | null;
+  /**
+   * When true, the refund batch atomically aborts if any gift cards purchased
+   * by the order were already redeemed/adjusted. Local admin full refunds set
+   * this; provider-initiated refunds rely on reconciliation skipping consumed
+   * cards instead.
+   */
+  guardPurchasedGiftCardsUnused?: boolean;
   /**
    * Extra statements appended to the same atomic D1 batch after the refund.
    * Return/claim/exchange refunds use it for their bookkeeping.
@@ -973,9 +1106,11 @@ export interface RefundGiftCardPaymentResult {
  * would create spendable value while the tender stays applied.
  *
  * Expired cards are deliberately credited: a refund must return money to its
- * source, and the merchant can extend the expiry before the customer spends
- * it. Disabled cards are rejected because their balance is intentionally
- * frozen.
+ * source. If the card is already expired when the refund commits, the same
+ * guarded update extends `expires_at` to one year after the refund so the
+ * returned balance is immediately redeemable; the extension is also recorded
+ * as an `extend_expiry` ledger row. Disabled cards are rejected because their
+ * balance is intentionally frozen.
  */
 export async function refundGiftCardPayment(
   db: CommerceDatabase,
@@ -1092,12 +1227,17 @@ export async function refundGiftCardPayment(
     storeId,
     orderId
   );
+  const guardPurchaseCards =
+    options.guardPurchasedGiftCardsUnused === true ||
+    (amount === refundable && collection.orderId !== null);
   const refundId = newId(ID_PREFIX.refund);
   // Pre-read total handed to extraStatements bookkeeping. The outbox event
   // below reads the collection's live refunded_amount in the same batch, so
   // concurrent refunds report the committed running total.
   const nextRefunded = refunded + amount;
   const now = new Date();
+  const nowMs = now.getTime();
+  const extendedExpiresAt = new Date(nowMs + REFUND_EXPIRY_EXTENSION_MS);
 
   const statements: BatchItem<"sqlite">[] = [
     db.insert(refund).values({
@@ -1115,12 +1255,50 @@ export async function refundGiftCardPayment(
         provider: GIFT_CARD_PAYMENT_PROVIDER_ID,
       },
     }),
+    // Conditional expiry-extension ledger row. It is written only when the
+    // card is expired at batch time; if the card guard below later misses,
+    // the refund ledger sentinel aborts the whole batch too.
+    db.insert(giftCardTransaction).select(sql`
+      SELECT
+        ${newId(ID_PREFIX.giftCardTransaction)},
+        ${storeId},
+        ${cardId},
+        ${null},
+        ${paymentId},
+        'extend_expiry',
+        0,
+        ${liveGiftCardBalance(storeId, cardId)},
+        ${`gift-card-refund-expiry:${refundId}`},
+        ${JSON.stringify({
+          source: "refund",
+          previousExpiresAt: card.expiresAt
+            ? card.expiresAt.toISOString()
+            : null,
+          expiresAt: extendedExpiresAt.toISOString(),
+        })},
+        (unixepoch() * 1000)
+      WHERE EXISTS (
+        SELECT 1 FROM ${giftCard}
+        WHERE ${giftCard.storeId} = ${storeId}
+          AND ${giftCard.id} = ${cardId}
+          AND ${giftCard.status} = 'active'
+          AND ${giftCard.deletedAt} IS NULL
+          AND ${giftCard.expiresAt} IS NOT NULL
+          AND ${giftCard.expiresAt} <= ${nowMs}
+      )
+    `),
     // Relative credit: concurrent refunds serialize and both land. The
-    // ledger row below is gated on this update via `changes()`.
+    // ledger row below is gated on this update via `changes()`. Expired
+    // cards get a deterministic one-year extension in the same update.
     db
       .update(giftCard)
       .set({
         balance: sql`${giftCard.balance} + ${amount}`,
+        expiresAt: sql`CASE
+          WHEN ${giftCard.expiresAt} IS NOT NULL AND ${giftCard.expiresAt} <= ${nowMs}
+          THEN ${extendedExpiresAt.getTime()}
+          ELSE ${giftCard.expiresAt}
+        END`,
         updatedAt: now,
       })
       .where(
@@ -1165,6 +1343,12 @@ export async function refundGiftCardPayment(
         )
       ),
   ];
+
+  if (guardPurchaseCards && orderId) {
+    statements.push(
+      buildGiftCardPurchaseUnusedGuardStatement(db, storeId, orderId)
+    );
+  }
 
   // Live outbox payload: total_refunded reads the collection after the
   // counter update in the same batch, so concurrent refunds each report the
@@ -1261,6 +1445,21 @@ export async function refundGiftCardPayment(
           );
         }
         return { id: replayed.id, amount: replayed.amount };
+      }
+    }
+    if (
+      guardPurchaseCards &&
+      orderId &&
+      isGiftCardBalanceGuardError(error)
+    ) {
+      let guardError: unknown = null;
+      try {
+        await assertPurchasedGiftCardsUnusedForOrder(db, storeId, orderId);
+      } catch (consumedError) {
+        guardError = consumedError;
+      }
+      if (guardError) {
+        throw guardError;
       }
     }
     const constraint = giftCardRefundError(error);

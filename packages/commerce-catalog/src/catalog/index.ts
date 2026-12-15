@@ -10,3 +10,8 @@ export {
 export type { ProductListResult, ProductListFilters } from "./products";
 export type { ProductPricingContext } from "./_hydrate";
 export * from "./variants";
+export {
+  rebuildProductSearchDoc,
+  rebuildProductLocaleSearchDocs,
+  rebuildAllProductSearchDocsForStore,
+} from "./search";

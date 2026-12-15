@@ -1,5 +1,4 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   chunk,
   CommerceError,
@@ -19,13 +18,16 @@ import type {
 } from "@edgecart/contract";
 import { TRANSLATION_FIELDS } from "@edgecart/contract";
 import type { TranslationInput } from "@edgecart/api-schemas";
+import { buildProductSearchDocStatements } from "./catalog/search";
 
 export async function upsertTranslationsForStore(
   db: CommerceDatabase,
   storeId: string,
   input: TranslationInput
 ): Promise<TranslationDTO[]> {
-  const statements: BatchItem<"sqlite">[] = [];
+  const statements: D1PreparedStatement[] = [];
+  const writtenValues: Record<string, string | undefined> = {};
+  const now = Date.now();
 
   for (const field of Object.keys(input.translations)) {
     if (!isTranslationField(field)) {
@@ -35,34 +37,49 @@ export async function upsertTranslationsForStore(
     if (value === undefined) {
       continue;
     }
+    writtenValues[field] = value;
     statements.push(
-      db
-        .insert(translation)
-        .values({
-          id: newId(ID_PREFIX.translation),
+      db.$client
+        .prepare(
+          `INSERT INTO translation (
+             id, store_id, entity_type, entity_id, locale, field, value, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(store_id, entity_type, entity_id, locale, field)
+           DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+        )
+        .bind(
+          newId(ID_PREFIX.translation),
           storeId,
-          entityType: input.entityType,
-          entityId: input.entityId,
-          locale: input.locale,
+          input.entityType,
+          input.entityId,
+          input.locale,
           field,
           value,
-        })
-        .onConflictDoUpdate({
-          target: [
-            translation.storeId,
-            translation.entityType,
-            translation.entityId,
-            translation.locale,
-            translation.field,
-          ],
-          set: { value, updatedAt: new Date() },
-        })
+          now
+        )
     );
   }
 
-  const [firstStatement, ...restStatements] = statements;
-  if (firstStatement) {
-    await db.batch([firstStatement, ...restStatements]);
+  // Product search documents are maintained in the same D1 batch as the
+  // translation rows so both commit or roll back together.
+  if (
+    input.entityType === "product" &&
+    input.locale !== "" &&
+    statements.length > 0
+  ) {
+    const docStatements = await buildProductSearchDocStatements(
+      db,
+      storeId,
+      input.entityId,
+      input.locale,
+      { overrides: writtenValues }
+    );
+    statements.push(...docStatements);
+  }
+
+  if (statements.length > 0) {
+    await db.$client.batch(statements);
   }
 
   return await listTranslationsForStore(db, storeId, {
@@ -109,7 +126,12 @@ export async function deleteTranslationForStore(
   id: string
 ): Promise<void> {
   const [row] = await db
-    .select({ id: translation.id })
+    .select({
+      id: translation.id,
+      entityType: translation.entityType,
+      entityId: translation.entityId,
+      locale: translation.locale,
+    })
     .from(translation)
     .where(
       and(eq(translation.id, id), eq(translation.storeId, storeId))
@@ -120,9 +142,26 @@ export async function deleteTranslationForStore(
     throw new CommerceError("not_found", "Translation not found");
   }
 
-  await db
-    .delete(translation)
-    .where(and(eq(translation.id, id), eq(translation.storeId, storeId)));
+  const statements: D1PreparedStatement[] = [
+    db.$client
+      .prepare("DELETE FROM translation WHERE id = ? AND store_id = ?")
+      .bind(id, storeId),
+  ];
+
+  if (row.entityType === "product" && row.locale !== "") {
+    const docStatements = await buildProductSearchDocStatements(
+      db,
+      storeId,
+      row.entityId,
+      row.locale,
+      { excludeTranslationId: row.id }
+    );
+    statements.push(...docStatements);
+  }
+
+  if (statements.length > 0) {
+    await db.$client.batch(statements);
+  }
 }
 
 export async function applyProductTranslationsForStore(

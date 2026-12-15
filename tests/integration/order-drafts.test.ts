@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
+  addDraftLineItemForStore,
   addDraftShippingMethodForStore,
   addLineItemToCart,
   applyDraftPromotionForStore,
@@ -12,9 +13,12 @@ import {
   capture,
   cart as cartTable,
   cartLineItem,
+  cartPromotion,
+  cartShippingMethod,
   convertDraftOrderForStore,
   createApiKeyForStore,
   createCampaignForStore,
+  createCommerceDatabase,
   createDraftOrderForStore,
   createPromotionForStore,
   customer,
@@ -31,7 +35,11 @@ import {
   outboxEvent,
   payment,
   paymentCollection,
+  price,
+  priceSet,
   product,
+  productVariant,
+  productVariantPriceSet,
   promotion,
   region,
   removeDraftPromotionForStore,
@@ -416,6 +424,97 @@ async function addDraftShippingAddress(draftId: string): Promise<void> {
       countryCode: "us",
     },
   });
+}
+
+/**
+ * Wraps D1 so the first standalone statement matching the pattern pauses
+ * before execution. The promise resolves once that statement has passed its
+ * pre-reads and is about to write, letting a test commit a competing claim
+ * first and then release the mutation to prove its in-batch guard sees the
+ * closed cart.
+ */
+function gateCartChildWrite(pattern: RegExp): {
+  db: CommerceDatabase;
+  arrived: Promise<void>;
+  release: () => void;
+} {
+  let signalArrived!: () => void;
+  const arrived = new Promise<void>((resolve) => {
+    signalArrived = resolve;
+  });
+  let releaseGate!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  let matched = false;
+
+  const client = new Proxy(env.DB as any, {
+    get(target, property, receiver) {
+      if (property === "prepare") {
+        return (sqlText: string) => {
+          const statement = target.prepare(sqlText);
+          if (matched || !pattern.test(sqlText)) {
+            return statement;
+          }
+          matched = true;
+          return new Proxy(statement, {
+            get(stmtTarget, stmtProperty, stmtReceiver) {
+              if (stmtProperty === "bind") {
+                return (...values: unknown[]) => {
+                  const bound = stmtTarget.bind(...values);
+                  return new Proxy(bound, {
+                    get(boundTarget, boundProperty, boundReceiver) {
+                      if (
+                        boundProperty === "all" ||
+                        boundProperty === "run" ||
+                        boundProperty === "raw" ||
+                        boundProperty === "first"
+                      ) {
+                        return async (...args: unknown[]) => {
+                          signalArrived();
+                          await gate;
+                          const method = Reflect.get(
+                            boundTarget,
+                            boundProperty,
+                            boundTarget
+                          );
+                          return await method.apply(boundTarget, args);
+                        };
+                      }
+                      const value = Reflect.get(
+                        boundTarget,
+                        boundProperty,
+                        boundTarget
+                      );
+                      return typeof value === "function"
+                        ? value.bind(boundTarget)
+                        : value;
+                    },
+                  });
+                };
+              }
+              const value = Reflect.get(
+                stmtTarget,
+                stmtProperty,
+                stmtTarget
+              );
+              return typeof value === "function"
+                ? value.bind(stmtTarget)
+                : value;
+            },
+          });
+        };
+      }
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  return {
+    db: createCommerceDatabase(client as D1Database),
+    arrived,
+    release: releaseGate,
+  };
 }
 
 describe("draft order editing", () => {
@@ -1656,6 +1755,156 @@ describe("draft order conversion", () => {
         quantity: 1,
       })
     ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("a line-item insert racing the conversion claim cannot land after the snapshot", async () => {
+    const draft = await seedConvertibleDraft();
+    const raceVariantId = "var_draft_race";
+    await db.batch([
+      db.insert(productVariant).values({
+        id: raceVariantId,
+        storeId,
+        productId: "prod_test",
+        title: "Race variant",
+        manageInventory: false,
+      }),
+      db.insert(priceSet).values({
+        id: "pset_draft_race",
+        storeId,
+      }),
+      db.insert(productVariantPriceSet).values({
+        variantId: raceVariantId,
+        priceSetId: "pset_draft_race",
+      }),
+      db.insert(price).values({
+        id: "price_draft_race",
+        storeId,
+        priceSetId: "pset_draft_race",
+        currencyCode: "usd",
+        amount: 3_500,
+      }),
+    ]);
+
+    const gated = gateCartChildWrite(/insert into "cart_line_item"/i);
+    const addPromise = addDraftLineItemForStore(
+      gated.db,
+      storeId,
+      draft.order.id,
+      { variantId: raceVariantId, quantity: 1 }
+    );
+    await gated.arrived;
+
+    const converted = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+    gated.release();
+
+    await expect(addPromise).rejects.toMatchObject({
+      type: "conflict",
+      message: "Cart is already completed",
+    });
+
+    expect(converted.status).toBe("pending");
+    expect(converted.items).toHaveLength(1);
+    expect(converted.items[0]?.variantId).toBe(variantId);
+    expect(converted.itemTotal).toBe(4_000);
+
+    const lines = await db
+      .select()
+      .from(cartLineItem)
+      .where(eq(cartLineItem.cartId, draft.cart.id));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.variantId).toBe(variantId);
+  });
+
+  test("a shipping-method insert racing the conversion claim cannot land after the snapshot", async () => {
+    const draft = await seedConvertibleDraft();
+    const gated = gateCartChildWrite(
+      /insert into "cart_shipping_method"/i
+    );
+    const addPromise = addDraftShippingMethodForStore(
+      gated.db,
+      storeId,
+      draft.order.id,
+      { name: "Express", amount: 1_500, isTaxInclusive: false }
+    );
+    await gated.arrived;
+
+    const converted = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+    gated.release();
+
+    await expect(addPromise).rejects.toMatchObject({
+      type: "conflict",
+      message: "Cart is already completed",
+    });
+
+    expect(converted.status).toBe("pending");
+    expect(converted.shippingTotal).toBe(0);
+    expect(converted.shippingMethods).toHaveLength(1);
+
+    const methods = await db
+      .select()
+      .from(cartShippingMethod)
+      .where(eq(cartShippingMethod.cartId, draft.cart.id));
+    expect(methods).toHaveLength(1);
+    expect(methods[0]?.name).toBe("Standard");
+  });
+
+  test("a promotion apply racing the conversion claim cannot land after the snapshot", async () => {
+    const draft = await seedConvertibleDraft();
+    await createPromotionForStore(
+      db,
+      storeId,
+      createPromotionSchema.parse({
+        code: "RACE10",
+        status: "active",
+        applicationMethod: {
+          type: "percentage",
+          targetType: "order",
+          value: 10,
+        },
+      })
+    );
+
+    const gated = gateCartChildWrite(/insert into "cart_promotion"/i);
+    const applyPromise = applyDraftPromotionForStore(
+      gated.db,
+      storeId,
+      draft.order.id,
+      { code: "RACE10" }
+    );
+    await gated.arrived;
+
+    const converted = await convertDraftOrderForStore(
+      db,
+      storeId,
+      draft.order.id,
+      { payment: "pending" }
+    );
+    gated.release();
+
+    await expect(applyPromise).rejects.toMatchObject({
+      type: "conflict",
+      message: "Cart is already completed",
+    });
+
+    expect(converted.status).toBe("pending");
+    expect(converted.discountTotal).toBe(0);
+    expect(converted.items).toHaveLength(1);
+
+    const links = await db
+      .select()
+      .from(cartPromotion)
+      .where(eq(cartPromotion.cartId, draft.cart.id));
+    expect(links).toHaveLength(0);
   });
 
   test("converts over HTTP and rejects a second conversion", async () => {

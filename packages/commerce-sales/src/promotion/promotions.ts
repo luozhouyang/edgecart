@@ -7,7 +7,7 @@ import type {
   PromotionRuleInput,
   UpdatePromotionInput,
 } from "@edgecart/api-schemas";
-import { eq, exists, isNull, and, asc } from "drizzle-orm";
+import { eq, exists, isNull, and, asc, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadPromotionChildren } from "./_shared";
 import { validateBuyGetApplicationMethod } from "./buy-get";
@@ -469,18 +469,32 @@ export async function addPromotionToCartForStore(
     throw new CommerceError("conflict", "Promotion usage limit reached");
   }
 
+  let inserted: Array<{ id: string }>;
   try {
-    await db.insert(cartPromotion).values({
-      id: newId(ID_PREFIX.cartPromotion),
-      storeId,
-      cartId,
-      promotionId: promotionRow.id,
-    });
+    // The guard lives in the INSERT itself: a conversion claim or checkout
+    // that closes the cart after the read above leaves this SELECT empty, so
+    // no cart promotion can be attached to a closed cart.
+    inserted = await db
+      .insert(cartPromotion)
+      .select(
+        sql`select ${newId(ID_PREFIX.cartPromotion)}, ${storeId}, ${cartId}, ${promotionRow.id}, ${Date.now()}
+          where exists (
+            select 1 from ${cart}
+            where ${cart.id} = ${cartId}
+              and ${cart.storeId} = ${storeId}
+              and ${cart.completedAt} is null
+              and ${cart.deletedAt} is null
+          )`
+      )
+      .returning({ id: cartPromotion.id });
   } catch (error) {
     if (isUniqueViolation(error)) {
       return;
     }
     throw error;
+  }
+  if (inserted.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
   }
 }
 
@@ -495,7 +509,7 @@ export async function removePromotionFromCartForStore(
     throw new CommerceError("conflict", "Cart is already completed");
   }
 
-  await db
+  const removed = await db
     .delete(cartPromotion)
     .where(
       and(
@@ -513,12 +527,24 @@ export async function removePromotionFromCartForStore(
               and(
                 eq(cart.id, cartId),
                 eq(cart.storeId, storeId),
-                isNull(cart.completedAt)
+                isNull(cart.completedAt),
+                isNull(cart.deletedAt)
               )
             )
         )
       )
-    );
+    )
+    .returning({ id: cartPromotion.id });
+
+  // A missing link is an idempotent no-op only while the cart is still open;
+  // if the cart closed after the read, the guarded delete matched nothing
+  // because the conversion/checkout won the race.
+  if (removed.length === 0) {
+    const current = await getCartRow(db, storeId, cartId);
+    if (current.completedAt) {
+      throw new CommerceError("conflict", "Cart is already completed");
+    }
+  }
 }
 
 async function validatePromotionRulesForStore(

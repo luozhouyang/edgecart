@@ -1,5 +1,17 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  inArray,
+  is,
+  isNull,
+  SQL,
+  sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import type { Column } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import {
   CommerceError,
   ID_PREFIX,
@@ -364,6 +376,7 @@ export async function updateCartForStore(
       const addressId = await upsertCartAddress(
         db,
         storeId,
+        cartId,
         row.shippingAddressId,
         row.customerId,
         input.shippingAddress,
@@ -380,6 +393,7 @@ export async function updateCartForStore(
       const addressId = await upsertCartAddress(
         db,
         storeId,
+        cartId,
         row.billingAddressId,
         row.customerId,
         input.billingAddress,
@@ -389,23 +403,48 @@ export async function updateCartForStore(
     }
   }
 
+  let cartUpdateIndex: number | null = null;
   if (Object.keys(set).length > 0) {
+    cartUpdateIndex = statements.length;
     statements.push(
       db
         .update(cart)
         .set(set)
-        .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)))
+        .where(
+          and(
+            eq(cart.id, cartId),
+            eq(cart.storeId, storeId),
+            cartIsOpenSql(storeId, cartId)
+          )
+        )
+        .returning({ id: cart.id })
+    );
+  }
+
+  if (set.customerId !== undefined || set.regionId !== undefined) {
+    statements.push(
+      ...(await buildRepriceCartLineStatements(db, storeId, {
+        id: cartId,
+        customerId:
+          set.customerId !== undefined ? set.customerId : row.customerId,
+        regionId: set.regionId !== undefined ? set.regionId : row.regionId,
+        currencyCode:
+          set.currencyCode !== undefined
+            ? set.currencyCode
+            : row.currencyCode,
+      }))
     );
   }
 
   if (statements.length > 0) {
     const [firstStatement, ...restStatements] = statements;
-    await db.batch([firstStatement, ...restStatements]);
-  }
-
-  if (set.customerId !== undefined || set.regionId !== undefined) {
-    const refreshed = await getCartRow(db, storeId, cartId);
-    await repriceCartLinesForStore(db, storeId, refreshed);
+    const results = (await db.batch([
+      firstStatement,
+      ...restStatements,
+    ])) as unknown[];
+    if (cartUpdateIndex !== null) {
+      assertGuardedCartUpdate(results, cartUpdateIndex);
+    }
   }
 
   return await getCartForStore(db, storeId, cartId);
@@ -520,15 +559,22 @@ export async function addLineItemToCart(
   }
 
   if (existing) {
-    await db
+    const updated = await db
       .update(cartLineItem)
       .set({ quantity, unitPrice: price.amount })
       .where(
         and(
           eq(cartLineItem.id, existing.id),
-          eq(cartLineItem.storeId, storeId)
+          eq(cartLineItem.storeId, storeId),
+          eq(cartLineItem.cartId, cartId),
+          isNull(cartLineItem.deletedAt),
+          cartIsOpenSql(storeId, cartId)
         )
-      );
+      )
+      .returning({ id: cartLineItem.id });
+    if (updated.length === 0) {
+      throw new CommerceError("conflict", "Cart is already completed");
+    }
     return await getCartForStore(db, storeId, cartId);
   }
 
@@ -578,40 +624,53 @@ export async function addLineItemToCart(
         .limit(1)
     : [];
 
-  await db.insert(cartLineItem).values({
-    id: newId(ID_PREFIX.cartLineItem),
-    storeId,
-    cartId,
-    title: productRow.title,
-    subtitle: productRow.subtitle ?? null,
-    thumbnail: variant.thumbnail ?? productRow.thumbnail ?? null,
-    quantity: input.quantity,
-    variantId: variant.id,
-    productId: productRow.id,
-    productTitle: productRow.title,
-    productDescription: productRow.description ?? null,
-    productSubtitle: productRow.subtitle ?? null,
-    productType: typeRow?.value ?? null,
-    productTypeId: productRow.typeId ?? null,
-    productCollection: collectionRow?.title ?? null,
-    productHandle: productRow.handle,
-    variantSku: variant.sku ?? null,
-    variantBarcode: variant.barcode ?? null,
-    variantTitle: variant.title,
-    variantOptionValues: optionValues.map((row) => ({
-      id: row.value.id,
-      optionId: row.value.optionId,
-      value: row.value.value,
-    })),
-    requiresShipping: inventory[0]?.requiresShipping ?? true,
-    isDiscountable: productRow.discountable,
-    isGiftcard: productRow.isGiftcard,
-    isTaxInclusive: false,
-    isCustomPrice: false,
-    compareAtUnitPrice: null,
-    unitPrice: price.amount,
-    metadata: input.metadata ?? null,
-  });
+  const inserted = await db
+    .insert(cartLineItem)
+    .select(
+      insertIntoOpenCartSql(
+        cartLineItem,
+        {
+          id: newId(ID_PREFIX.cartLineItem),
+          storeId,
+          cartId,
+          title: productRow.title,
+          subtitle: productRow.subtitle ?? null,
+          thumbnail: variant.thumbnail ?? productRow.thumbnail ?? null,
+          quantity: input.quantity,
+          variantId: variant.id,
+          productId: productRow.id,
+          productTitle: productRow.title,
+          productDescription: productRow.description ?? null,
+          productSubtitle: productRow.subtitle ?? null,
+          productType: typeRow?.value ?? null,
+          productTypeId: productRow.typeId ?? null,
+          productCollection: collectionRow?.title ?? null,
+          productHandle: productRow.handle,
+          variantSku: variant.sku ?? null,
+          variantBarcode: variant.barcode ?? null,
+          variantTitle: variant.title,
+          variantOptionValues: optionValues.map((row) => ({
+            id: row.value.id,
+            optionId: row.value.optionId,
+            value: row.value.value,
+          })),
+          requiresShipping: inventory[0]?.requiresShipping ?? true,
+          isDiscountable: productRow.discountable,
+          isGiftcard: productRow.isGiftcard,
+          isTaxInclusive: false,
+          isCustomPrice: false,
+          compareAtUnitPrice: null,
+          unitPrice: price.amount,
+          metadata: input.metadata ?? null,
+        },
+        storeId,
+        cartId
+      )
+    )
+    .returning({ id: cartLineItem.id });
+  if (inserted.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
 
   return await getCartForStore(db, storeId, cartId);
 }
@@ -666,16 +725,22 @@ export async function updateCartLineItem(
     unitPrice = price.amount;
   }
 
-  await db
+  const updated = await db
     .update(cartLineItem)
     .set({ quantity: input.quantity, unitPrice })
     .where(
       and(
         eq(cartLineItem.id, lineId),
         eq(cartLineItem.storeId, storeId),
-        eq(cartLineItem.cartId, cartId)
+        eq(cartLineItem.cartId, cartId),
+        isNull(cartLineItem.deletedAt),
+        cartIsOpenSql(storeId, cartId)
       )
-    );
+    )
+    .returning({ id: cartLineItem.id });
+  if (updated.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
 
   return await getCartForStore(db, storeId, cartId);
 }
@@ -690,16 +755,22 @@ export async function deleteCartLineItem(
   assertCartOpen(cartRow);
   await getLineItemRow(db, storeId, cartId, lineId);
 
-  await db
+  const deleted = await db
     .update(cartLineItem)
     .set({ deletedAt: new Date() })
     .where(
       and(
         eq(cartLineItem.id, lineId),
         eq(cartLineItem.storeId, storeId),
-        eq(cartLineItem.cartId, cartId)
+        eq(cartLineItem.cartId, cartId),
+        isNull(cartLineItem.deletedAt),
+        cartIsOpenSql(storeId, cartId)
       )
-    );
+    )
+    .returning({ id: cartLineItem.id });
+  if (deleted.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
 
   return lineId;
 }
@@ -774,18 +845,31 @@ export async function addCartShippingMethod(
     throw new CommerceError("invalid_data", "amount is required");
   }
 
-  await db.insert(cartShippingMethod).values({
-    id: newId(ID_PREFIX.cartShippingMethod),
-    storeId,
-    cartId,
-    name,
-    description: input.description ?? null,
-    amount,
-    isTaxInclusive: input.isTaxInclusive,
-    shippingOptionId: input.shippingOptionId ?? null,
-    data: shippingOptionData,
-    metadata: input.metadata ?? null,
-  });
+  const inserted = await db
+    .insert(cartShippingMethod)
+    .select(
+      insertIntoOpenCartSql(
+        cartShippingMethod,
+        {
+          id: newId(ID_PREFIX.cartShippingMethod),
+          storeId,
+          cartId,
+          name,
+          description: input.description ?? null,
+          amount,
+          isTaxInclusive: input.isTaxInclusive,
+          shippingOptionId: input.shippingOptionId ?? null,
+          data: shippingOptionData,
+          metadata: input.metadata ?? null,
+        },
+        storeId,
+        cartId
+      )
+    )
+    .returning({ id: cartShippingMethod.id });
+  if (inserted.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
 
   return await getCartForStore(db, storeId, cartId);
 }
@@ -816,10 +900,22 @@ export async function deleteCartShippingMethod(
     throw new CommerceError("not_found", "Shipping method not found");
   }
 
-  await db
+  const deleted = await db
     .update(cartShippingMethod)
     .set({ deletedAt: new Date() })
-    .where(eq(cartShippingMethod.id, methodId));
+    .where(
+      and(
+        eq(cartShippingMethod.id, methodId),
+        eq(cartShippingMethod.storeId, storeId),
+        eq(cartShippingMethod.cartId, cartId),
+        isNull(cartShippingMethod.deletedAt),
+        cartIsOpenSql(storeId, cartId)
+      )
+    )
+    .returning({ id: cartShippingMethod.id });
+  if (deleted.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
 
   return methodId;
 }
@@ -879,31 +975,54 @@ export async function setCartCustomer(
   }
 
   if (Object.keys(set).length > 0) {
-    await db
-      .update(cart)
-      .set(set)
-      .where(and(eq(cart.id, cartId), eq(cart.storeId, storeId)));
+    const statements: BatchItem<"sqlite">[] = [
+      db
+        .update(cart)
+        .set(set)
+        .where(
+          and(
+            eq(cart.id, cartId),
+            eq(cart.storeId, storeId),
+            cartIsOpenSql(storeId, cartId)
+          )
+        )
+        .returning({ id: cart.id }),
+    ];
 
     if (set.customerId !== undefined) {
-      const refreshed = await getCartRow(db, storeId, cartId);
-      await repriceCartLinesForStore(db, storeId, refreshed);
+      statements.push(
+        ...(await buildRepriceCartLineStatements(db, storeId, {
+          id: cartId,
+          customerId: set.customerId,
+          regionId: cartRow.regionId,
+          currencyCode: cartRow.currencyCode,
+        }))
+      );
     }
+
+    const [firstStatement, ...restStatements] = statements;
+    const results = (await db.batch([
+      firstStatement,
+      ...restStatements,
+    ])) as unknown[];
+    assertGuardedCartUpdate(results, 0);
   }
 
   return await getCartForStore(db, storeId, cartId);
 }
 
 /**
- * Re-resolves snapshotted line prices after the buyer or region changes, so
+ * Builds the guarded line-price updates for a buyer or region change, so
  * region/customer/customer-group price rules apply to lines added earlier.
  * Custom prices and lines whose variant no longer has an applicable price are
- * left untouched.
+ * left untouched. The caller runs these statements in the same batch as the
+ * cart-header update so a closed cart cannot be repriced.
  */
-async function repriceCartLinesForStore(
+async function buildRepriceCartLineStatements(
   db: CommerceDatabase,
   storeId: string,
-  cartRow: CartRow
-): Promise<void> {
+  cartRow: Pick<CartRow, "id" | "regionId" | "customerId" | "currencyCode">
+): Promise<BatchItem<"sqlite">[]> {
   const lines = await db
     .select()
     .from(cartLineItem)
@@ -921,7 +1040,7 @@ async function repriceCartLinesForStore(
       line.variantId !== null
   );
   if (linesWithVariants.length === 0) {
-    return;
+    return [];
   }
 
   const customerGroupIds = cartRow.customerId
@@ -958,17 +1077,17 @@ async function repriceCartLinesForStore(
           .where(
             and(
               eq(cartLineItem.id, line.id),
-              eq(cartLineItem.storeId, storeId)
+              eq(cartLineItem.storeId, storeId),
+              eq(cartLineItem.cartId, cartRow.id),
+              isNull(cartLineItem.deletedAt),
+              cartIsOpenSql(storeId, cartRow.id)
             )
           )
       );
     }
   }
 
-  if (statements.length > 0) {
-    const [firstStatement, ...restStatements] = statements;
-    await db.batch([firstStatement, ...restStatements]);
-  }
+  return statements;
 }
 
 // ---------------------------------------------------------------------------
@@ -1261,6 +1380,62 @@ function assertCartOpen(row: CartRow): void {
   }
 }
 
+/**
+ * In-batch predicate: the cart exists, belongs to the store, is not deleted
+ * and has not been completed (checkout or draft conversion claim). Child
+ * writes use this so a mutation that passed its open-cart read before the
+ * cart closed cannot still insert/update/delete rows afterwards.
+ */
+function cartIsOpenSql(storeId: string, cartId: string): SQL {
+  return sql`exists (
+    select 1 from ${cart}
+    where ${cart.id} = ${cartId}
+      and ${cart.storeId} = ${storeId}
+      and ${cart.completedAt} is null
+      and ${cart.deletedAt} is null
+  )`;
+}
+
+/**
+ * Builds an INSERT ... SELECT for a cart child row whose source SELECT only
+ * yields a row while the cart is still open. Column order follows the table
+ * definition so the typed insert-select matches every column.
+ */
+function insertIntoOpenCartSql(
+  table: SQLiteTable,
+  values: Record<string, unknown>,
+  storeId: string,
+  cartId: string
+): SQL {
+  const columns = getTableColumns(table) as Record<string, Column>;
+  const selectList = Object.entries(columns).map(([key, column]) => {
+    if (Object.prototype.hasOwnProperty.call(values, key)) {
+      const value = values[key];
+      if (value !== undefined) {
+        return sql`${sql.param(value, column)}`;
+      }
+    }
+    if (column.default !== undefined) {
+      return is(column.default, SQL)
+        ? (column.default as SQL)
+        : sql`${sql.param(column.default, column)}`;
+    }
+    return sql`null`;
+  });
+  return sql`select ${sql.join(selectList, sql`, `)} where ${cartIsOpenSql(
+    storeId,
+    cartId
+  )}`;
+}
+
+/** Verifies a guarded update's RETURNING result matched the open cart. */
+function assertGuardedCartUpdate(results: unknown[], index: number): void {
+  const result = results[index];
+  if (!Array.isArray(result) || result.length === 0) {
+    throw new CommerceError("conflict", "Cart is already completed");
+  }
+}
+
 async function getLineItemRow(
   db: CommerceDatabase,
   storeId: string,
@@ -1451,6 +1626,7 @@ async function hasLineItems(
 async function upsertCartAddress(
   db: CommerceDatabase,
   storeId: string,
+  cartId: string,
   existingAddressId: string | null,
   customerId: string | null,
   address: CartAddressInput,
@@ -1474,7 +1650,13 @@ async function upsertCartAddress(
         db
           .update(cartAddress)
           .set(address)
-          .where(eq(cartAddress.id, existingAddressId))
+          .where(
+            and(
+              eq(cartAddress.id, existingAddressId),
+              eq(cartAddress.storeId, storeId),
+              cartIsOpenSql(storeId, cartId)
+            )
+          )
       );
       return existingAddressId;
     }
@@ -1482,12 +1664,21 @@ async function upsertCartAddress(
 
   const addressId = newId(ID_PREFIX.cartAddress);
   statements.push(
-    db.insert(cartAddress).values({
-      id: addressId,
-      storeId,
-      customerId,
-      ...address,
-    })
+    db
+      .insert(cartAddress)
+      .select(
+        insertIntoOpenCartSql(
+          cartAddress,
+          {
+            id: addressId,
+            storeId,
+            customerId,
+            ...address,
+          },
+          storeId,
+          cartId
+        )
+      )
   );
   return addressId;
 }

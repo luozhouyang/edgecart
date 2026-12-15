@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,7 +30,8 @@ const productId = "prod_admin_e2e";
 const variantId = "var_admin_e2e";
 const ownerEmail = "admin-e2e@example.com";
 const ownerPassword = "EdgeCart-E2E-Pass-2026!";
-// Fixed test-only key for local gift card encryption.
+// Fixed test-only keys for local Worker runtime; none are production secrets.
+const betterAuthSecret = "edgecart-admin-e2e-better-auth-secret-2026";
 const giftCardEncryptionKey = "edgecart-admin-e2e-gift-card-key";
 
 const staticSeedSql = `
@@ -105,7 +106,7 @@ function executeSqlFile(sql, persistDir, filename) {
         "--persist-to",
         persistDir,
         "-c",
-        wranglerConfig,
+        devConfigPath,
         "--file",
         file,
       ],
@@ -116,6 +117,31 @@ function executeSqlFile(sql, persistDir, filename) {
       `failed to apply ${filename}: ${error.stdout ?? ""}${error.stderr ?? ""}`
     );
   }
+}
+
+function writeIsolatedDevConfig(directory) {
+  const sourcePath = resolve(repoRoot, "apps/edgecart", wranglerConfig);
+  const sourceDir = resolve(sourcePath, "..");
+  const config = JSON.parse(readFileSync(sourcePath, "utf8"));
+  delete config.configPath;
+  delete config.userConfigPath;
+  // The plugin kernel worker is optional for these admin flows. Removing the
+  // service binding keeps this a self-contained single-Worker run.
+  delete config.services;
+  if (typeof config.main === "string") {
+    config.main = resolve(sourceDir, config.main);
+  }
+  if (typeof config.assets?.directory === "string") {
+    config.assets.directory = resolve(sourceDir, config.assets.directory);
+  }
+  for (const database of config.d1_databases ?? []) {
+    if (typeof database.migrations_dir === "string") {
+      database.migrations_dir = resolve(sourceDir, database.migrations_dir);
+    }
+  }
+  const configPath = join(directory, "wrangler.e2e.json");
+  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
+  return configPath;
 }
 
 async function freePort() {
@@ -154,8 +180,19 @@ async function waitForServer(baseUrl) {
   );
 }
 
-function monitor(page) {
+function monitor(page, baseOrigin) {
   const issues = [];
+  const consoleErrors = [];
+  const pendingApiChecks = new Set();
+  const expectedPluginFailureUrls = new Set();
+  const expectedNoActiveEditUrls = new Set();
+  const stats = {
+    expectedPluginFailures: 0,
+    expectedPluginConsoleErrors: 0,
+    expectedNoActiveEdit404s: 0,
+    expectedNoActiveEditConsoleErrors: 0,
+  };
+
   page.on("pageerror", (error) => {
     issues.push(`pageerror: ${error.message}`);
   });
@@ -165,29 +202,143 @@ function monitor(page) {
       issues.push(`${message.type()}: ${text}`);
       return;
     }
-    if (
-      message.type() === "error" &&
-      !text.includes("Failed to load resource")
-    ) {
-      issues.push(`console: ${text}`);
-    }
+    if (message.type() !== "error") return;
+    const locationUrl = message.location()?.url ?? "";
+    consoleErrors.push({ text, locationUrl });
   });
+
+  const isLocalAsset = (url) => {
+    if (!/\.(?:js|css)(?:\?|$)/.test(url)) return false;
+    try {
+      const origin = new URL(url).origin;
+      const pageOrigin = new URL(page.url()).origin;
+      return origin === pageOrigin && origin !== "null";
+    } catch {
+      return false;
+    }
+  };
+  const isSameOriginApi = (url) => {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.origin === baseOrigin && parsed.pathname.startsWith("/api/")
+      );
+    } catch {
+      return false;
+    }
+  };
+
   page.on("requestfailed", (request) => {
-    if (/\.(?:js|css)(?:\?|$)/.test(request.url())) {
+    const url = request.url();
+    if (isLocalAsset(url)) {
       issues.push(
-        `requestfailed: ${request.url()} (${request.failure()?.errorText})`
+        `requestfailed: ${url} (${request.failure()?.errorText})`
+      );
+      return;
+    }
+    if (isSameOriginApi(url)) {
+      const parsed = new URL(url);
+      issues.push(
+        `api requestfailed: ${request.method()} ${parsed.pathname}${parsed.search} (${request.failure()?.errorText})`
       );
     }
   });
   page.on("response", (response) => {
-    if (
-      response.status() >= 400 &&
-      /\.(?:js|css)(?:\?|$)/.test(response.url())
-    ) {
-      issues.push(`asset ${response.status()}: ${response.url()}`);
+    const url = response.url();
+    const status = response.status();
+    if (status >= 400 && isLocalAsset(url)) {
+      issues.push(`asset ${status}: ${url}`);
     }
+    if (!isSameOriginApi(url) || status < 400) return;
+    const parsed = new URL(url);
+    const method = response.request().method();
+    const pathLabel = `${method} ${parsed.pathname}${parsed.search}`;
+    if (method === "GET" && parsed.pathname === "/api/plugins") {
+      const check = (async () => {
+        let bodyText = "";
+        try {
+          bodyText = await response.text();
+        } catch {
+          // If the body is unavailable, treat the response as unexpected.
+        }
+        const expectedKernelFailure =
+          (status === 400 || status === 500) &&
+          /Plugin kernel is not configured|edgecart-plugins/i.test(bodyText);
+        if (expectedKernelFailure) {
+          expectedPluginFailureUrls.add(
+            `${parsed.origin}${parsed.pathname}`
+          );
+          stats.expectedPluginFailures += 1;
+          return;
+        }
+        issues.push(
+          `api ${status}: ${pathLabel}${
+            bodyText ? ` (${bodyText.slice(0, 200)})` : ""
+          }`
+        );
+      })();
+      pendingApiChecks.add(check);
+      check.finally(() => pendingApiChecks.delete(check));
+      return;
+    }
+    if (
+      method === "GET" &&
+      status === 404 &&
+      /^\/api\/orders\/[^/]+\/edits\/current$/.test(parsed.pathname)
+    ) {
+      // The order editor treats 404 from "current edit" as "no active edit".
+      expectedNoActiveEditUrls.add(`${parsed.origin}${parsed.pathname}`);
+      stats.expectedNoActiveEdit404s += 1;
+      return;
+    }
+    issues.push(`api ${status}: ${pathLabel}`);
   });
-  return issues;
+
+  async function flush() {
+    while (pendingApiChecks.size > 0) {
+      await Promise.allSettled([...pendingApiChecks]);
+    }
+    for (const entry of consoleErrors) {
+      let expectedResourceConsole = false;
+      if (
+        entry.text.includes("Failed to load resource") &&
+        entry.locationUrl
+      ) {
+        try {
+          const parsed = new URL(entry.locationUrl);
+          const key = `${parsed.origin}${parsed.pathname}`;
+          if (parsed.origin === baseOrigin) {
+            if (
+              parsed.pathname === "/api/plugins" &&
+              expectedPluginFailureUrls.has(key)
+            ) {
+              stats.expectedPluginConsoleErrors += 1;
+              expectedResourceConsole = true;
+            } else if (
+              /^\/api\/orders\/[^/]+\/edits\/current$/.test(
+                parsed.pathname
+              ) &&
+              expectedNoActiveEditUrls.has(key)
+            ) {
+              stats.expectedNoActiveEditConsoleErrors += 1;
+              expectedResourceConsole = true;
+            }
+          }
+        } catch {
+          expectedResourceConsole = false;
+        }
+      }
+      if (expectedResourceConsole) continue;
+      issues.push(
+        `console: ${entry.text}${
+          entry.locationUrl ? ` (${entry.locationUrl})` : ""
+        }`
+      );
+    }
+    consoleErrors.length = 0;
+  }
+
+  return { issues, flush, stats };
 }
 
 async function launchBrowser() {
@@ -241,6 +392,7 @@ async function waitForInputValue(locator, expected, timeout = 15_000) {
 }
 
 const persistDir = mkdtempSync(join(tmpdir(), "edgecart-admin-browser-"));
+const devConfigPath = writeIsolatedDevConfig(persistDir);
 let devServer = null;
 let serverLogs = "";
 let browser = null;
@@ -256,7 +408,7 @@ function startDevServer(port, baseUrl) {
       "wrangler",
       "dev",
       "-c",
-      wranglerConfig,
+      devConfigPath,
       "--local",
       "--persist-to",
       persistDir,
@@ -264,6 +416,8 @@ function startDevServer(port, baseUrl) {
       "127.0.0.1",
       "--port",
       String(port),
+      "--var",
+      `BETTER_AUTH_SECRET:${betterAuthSecret}`,
       "--var",
       `BETTER_AUTH_URL:${baseUrl}`,
       "--var",
@@ -320,7 +474,7 @@ try {
       "--persist-to",
       persistDir,
       "-c",
-      wranglerConfig,
+      devConfigPath,
     ],
     { stdio: "ignore" }
   );
@@ -366,8 +520,16 @@ try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
   });
+  // The app has no favicon route; satisfy Chrome's optional icon request so
+  // it does not emit an unrelated resource console error.
+  await context.route("**/favicon.ico", (route) =>
+    route.fulfill({ status: 204 })
+  );
   const page = await context.newPage();
-  const issues = monitor(page);
+  const { issues, flush: flushMonitor, stats: monitorStats } = monitor(
+    page,
+    new URL(baseUrl).origin
+  );
   const dialogs = [];
   page.on("dialog", async (dialog) => {
     dialogs.push(dialog.message());
@@ -752,10 +914,19 @@ try {
     "cancel edit should prompt for confirmation"
   );
 
+  await page.waitForLoadState("networkidle").catch(() => {});
+  await flushMonitor();
+  assert.ok(
+    monitorStats.expectedPluginFailures > 0,
+    "the local /api/plugins kernel fallback should have been observed"
+  );
   assert.deepEqual(
     issues,
     [],
-    `browser reported page or console issues:\n${issues.join("\n")}`
+    `browser reported page, console, asset or API issues:\n${issues.join("\n")}`
+  );
+  console.log(
+    `• monitor ok (allowlisted /api/plugins fallback: ${monitorStats.expectedPluginFailures} API, ${monitorStats.expectedPluginConsoleErrors} console; allowlisted inactive edit 404: ${monitorStats.expectedNoActiveEdit404s} API, ${monitorStats.expectedNoActiveEditConsoleErrors} console)`
   );
 
   console.log("admin browser flow ok");

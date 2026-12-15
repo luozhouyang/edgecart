@@ -43,6 +43,7 @@ import {
   getCustomerGroupIdsForCustomer,
   getRegionById,
   listRegionsForStore,
+  loadPublicMetafields,
 } from "@edgecart/commerce-sales";
 
 /**
@@ -282,12 +283,21 @@ export async function listStorefrontCategories(
     .limit(params.limit)
     .offset(params.offset);
 
+  const metafields = await loadPublicMetafields(
+    db,
+    storeId,
+    "category",
+    rows.map((row) => row.id)
+  );
+
   return {
     categories: await applyCategoryTranslationsForStore(
       db,
       storeId,
       locale,
-      rows.map(toProductCategoryDTO)
+      rows.map((row) =>
+        toProductCategoryDTO(row, metafields.get(row.id) ?? {})
+      )
     ),
     count: Number(value),
   };
@@ -318,11 +328,14 @@ export async function getStorefrontCategoryByHandle(
     )
     .limit(1);
   if (!row) return null;
+  const metafields = await loadPublicMetafields(db, storeId, "category", [
+    row.id,
+  ]);
   const [translated] = await applyCategoryTranslationsForStore(
     db,
     storeId,
     locale,
-    [toProductCategoryDTO(row)]
+    [toProductCategoryDTO(row, metafields.get(row.id) ?? {})]
   );
   return translated ?? null;
 }
@@ -349,11 +362,14 @@ export async function getStorefrontCollectionByHandle(
     )
     .limit(1);
   if (!row) return null;
+  const metafields = await loadPublicMetafields(db, storeId, "collection", [
+    row.id,
+  ]);
   const [translated] = await applyCollectionTranslationsForStore(
     db,
     storeId,
     locale,
-    [toProductCollectionDTO(row)]
+    [toProductCollectionDTO(row, metafields.get(row.id) ?? {})]
   );
   return translated ?? null;
 }
@@ -431,12 +447,21 @@ export async function listStorefrontCollections(
     .limit(params.limit)
     .offset(params.offset);
 
+  const metafields = await loadPublicMetafields(
+    db,
+    storeId,
+    "collection",
+    rows.map((row) => row.id)
+  );
+
   return {
     collections: await applyCollectionTranslationsForStore(
       db,
       storeId,
       locale,
-      rows.map(toProductCollectionDTO)
+      rows.map((row) =>
+        toProductCollectionDTO(row, metafields.get(row.id) ?? {})
+      )
     ),
     count: Number(value),
   };

@@ -1,4 +1,5 @@
 import type {
+  Metadata,
   ProductCategoryDTO,
   ProductCollectionDTO,
   ProductDTO,
@@ -28,6 +29,8 @@ export interface ThemeTaxonomyPageData {
   description: string | null;
   handle: string;
   taxonomyId: string;
+  /** Public metafields of the collection or category. */
+  metafields: Metadata;
   products: ProductDTO[];
   productCount: number;
   pageSize: number;

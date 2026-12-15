@@ -1,5 +1,5 @@
 import type { InferSelectModel } from "drizzle-orm";
-import type { CalculatedPriceDTO, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductImageDTO, ProductOptionDTO, ProductOptionValueDTO, ProductTagDTO, ProductTypeDTO, ProductVariantDTO, ProductVariantInventoryItemDTO, PriceDTO } from "@edgecart/contract";
+import type { CalculatedPriceDTO, Metadata, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductImageDTO, ProductOptionDTO, ProductOptionValueDTO, ProductTagDTO, ProductTypeDTO, ProductVariantDTO, ProductVariantInventoryItemDTO, PriceDTO } from "@edgecart/contract";
 import type {
   product,
   productCategory,
@@ -40,7 +40,8 @@ export function toProductTypeDTO(row: ProductTypeRow): ProductTypeDTO {
 }
 
 export function toProductCollectionDTO(
-  row: ProductCollectionRow
+  row: ProductCollectionRow,
+  metafields: Record<string, unknown> = {}
 ): ProductCollectionDTO {
   return {
     id: row.id,
@@ -48,13 +49,15 @@ export function toProductCollectionDTO(
     handle: row.handle,
     externalId: row.externalId ?? null,
     metadata: row.metadata ?? {},
+    metafields: metafields as Metadata,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
 export function toProductCategoryDTO(
-  row: ProductCategoryRow
+  row: ProductCategoryRow,
+  metafields: Record<string, unknown> = {}
 ): ProductCategoryDTO {
   return {
     id: row.id,
@@ -68,6 +71,7 @@ export function toProductCategoryDTO(
     externalId: row.externalId ?? null,
     parentCategoryId: row.parentCategoryId ?? null,
     metadata: row.metadata ?? {},
+    metafields: metafields as Metadata,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -110,7 +114,8 @@ export function toProductVariantDTO(
   options: ProductOptionValueDTO[],
   prices: PriceDTO[] = [],
   inventoryItems: ProductVariantInventoryItemDTO[] = [],
-  calculatedPrice: CalculatedPriceDTO | null = null
+  calculatedPrice: CalculatedPriceDTO | null = null,
+  metafields: Record<string, unknown> = {}
 ): ProductVariantDTO {
   return {
     id: row.id,
@@ -133,6 +138,7 @@ export function toProductVariantDTO(
     variantRank: row.variantRank,
     thumbnail: row.thumbnail ?? null,
     metadata: row.metadata ?? {},
+    metafields: metafields as Metadata,
     options,
     prices,
     calculatedPrice: calculatedPrice,
@@ -157,6 +163,10 @@ export interface ProductRelations {
   categories: { productId: string; category: ProductCategoryRow }[];
   types: Map<string, ProductTypeRow>;
   collections: Map<string, ProductCollectionRow>;
+  metafields: Map<string, Record<string, unknown>>;
+  variantMetafields: Map<string, Record<string, unknown>>;
+  collectionMetafields: Map<string, Record<string, unknown>>;
+  categoryMetafields: Map<string, Record<string, unknown>>;
 }
 
 export function toProductDTO(
@@ -201,7 +211,8 @@ export function toProductDTO(
           .map(toProductOptionValueDTO),
         relations.variantPrices.get(variant.id) ?? [],
         relations.variantInventoryItems.get(variant.id) ?? [],
-        relations.variantCalculatedPrices.get(variant.id) ?? null
+        relations.variantCalculatedPrices.get(variant.id) ?? null,
+        relations.variantMetafields.get(variant.id) ?? {}
       );
     });
 
@@ -227,9 +238,13 @@ export function toProductDTO(
     typeId: row.typeId ?? null,
     collectionId: row.collectionId ?? null,
     metadata: row.metadata ?? {},
+    metafields: (relations.metafields.get(row.id) ?? {}) as Metadata,
     type: typeRow ? toProductTypeDTO(typeRow) : null,
     collection: collectionRow
-      ? toProductCollectionDTO(collectionRow)
+      ? toProductCollectionDTO(
+          collectionRow,
+          relations.collectionMetafields.get(collectionRow.id) ?? {}
+        )
       : null,
     options,
     images: relations.images
@@ -240,7 +255,12 @@ export function toProductDTO(
       .map((link) => toProductTagDTO(link.tag)),
     categories: relations.categories
       .filter((link) => link.productId === row.id)
-      .map((link) => toProductCategoryDTO(link.category)),
+      .map((link) =>
+        toProductCategoryDTO(
+          link.category,
+          relations.categoryMetafields.get(link.category.id) ?? {}
+        )
+      ),
     variants,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

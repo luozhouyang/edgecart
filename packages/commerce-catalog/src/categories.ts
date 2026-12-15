@@ -22,6 +22,7 @@ import {
   productCategory,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import { loadPublicMetafields } from "@edgecart/commerce-sales";
 import type { ProductCategoryDTO } from "@edgecart/contract";
 import type {
   CreateCategoryInput,
@@ -97,8 +98,17 @@ export async function listCategoriesForStore(
     .limit(params.limit)
     .offset(params.offset);
 
+  const metafields = await loadPublicMetafields(
+    db,
+    storeId,
+    "category",
+    rows.map((row) => row.id)
+  );
+
   return {
-    categories: rows.map(toProductCategoryDTO),
+    categories: rows.map((row) =>
+      toProductCategoryDTO(row, metafields.get(row.id) ?? {})
+    ),
     count: Number(value),
   };
 }
@@ -124,7 +134,11 @@ export async function getCategoryById(
     throw new CommerceError("not_found", "Category not found");
   }
 
-  return toProductCategoryDTO(row);
+  const metafields = await loadPublicMetafields(db, storeId, "category", [
+    categoryId,
+  ]);
+
+  return toProductCategoryDTO(row, metafields.get(categoryId) ?? {});
 }
 
 export async function createCategoryForStore(

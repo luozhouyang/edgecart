@@ -13,6 +13,7 @@
   "dependencies": {
     "@edgecart/api-schemas": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
+    "@edgecart/commerce-sales": "workspace:*",
     "@edgecart/contract": "workspace:*",
     "drizzle-orm": "^0.45.4"
   },

@@ -18,6 +18,8 @@ export interface ProductCollectionDTO {
   handle: string;
   externalId: string | null;
   metadata: Metadata;
+  /** Public storefront metafields keyed by `namespace.key`. */
+  metafields: Metadata;
   createdAt: string;
   updatedAt: string;
 }
@@ -34,6 +36,8 @@ export interface ProductCategoryDTO {
   externalId: string | null;
   parentCategoryId: string | null;
   metadata: Metadata;
+  /** Public storefront metafields keyed by `namespace.key`. */
+  metafields: Metadata;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +103,8 @@ export interface ProductVariantDTO {
   variantRank: number;
   thumbnail: string | null;
   metadata: Metadata;
+  /** Public storefront metafields keyed by `namespace.key`. */
+  metafields: Metadata;
   options: ProductOptionValueDTO[];
   prices: PriceDTO[];
   calculatedPrice: CalculatedPriceDTO | null;
@@ -131,6 +137,8 @@ export interface ProductDTO {
   typeId: string | null;
   collectionId: string | null;
   metadata: Metadata;
+  /** Public storefront metafields keyed by `namespace.key`. */
+  metafields: Metadata;
   type: ProductTypeDTO | null;
   collection: ProductCollectionDTO | null;
   options: ProductOptionDTO[];

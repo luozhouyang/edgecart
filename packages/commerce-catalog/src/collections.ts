@@ -11,6 +11,7 @@ import {
   productCollection,
 } from "@edgecart/commerce-core";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
+import { loadPublicMetafields } from "@edgecart/commerce-sales";
 import type { ProductCollectionDTO } from "@edgecart/contract";
 import type {
   CreateCollectionInput,
@@ -75,8 +76,17 @@ export async function listCollectionsForStore(
     .limit(params.limit)
     .offset(params.offset);
 
+  const metafields = await loadPublicMetafields(
+    db,
+    storeId,
+    "collection",
+    rows.map((row) => row.id)
+  );
+
   return {
-    collections: rows.map(toProductCollectionDTO),
+    collections: rows.map((row) =>
+      toProductCollectionDTO(row, metafields.get(row.id) ?? {})
+    ),
     count: Number(value),
   };
 }
@@ -102,7 +112,11 @@ export async function getCollectionById(
     throw new CommerceError("not_found", "Collection not found");
   }
 
-  return toProductCollectionDTO(row);
+  const metafields = await loadPublicMetafields(db, storeId, "collection", [
+    collectionId,
+  ]);
+
+  return toProductCollectionDTO(row, metafields.get(collectionId) ?? {});
 }
 
 export async function createCollectionForStore(

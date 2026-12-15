@@ -18,6 +18,7 @@ import type {
   ThemeProductPageData,
   ThemeTaxonomyPageData,
 } from "@/lib/storefront/page-data";
+import type { Metadata } from "@edgecart/contract";
 import { themePreviewSecret } from "@/server/bindings";
 import { verifyStorefrontReadToken } from "@/server/storefront-read-token";
 import { loadStorefrontPageDataCoherently } from "@/server/storefront-snapshot.server";
@@ -238,6 +239,7 @@ export async function loadTaxonomyPageData(
             handle: string;
             title: string;
             description: string | null;
+            metafields: Metadata;
           }
         | null = null;
 
@@ -254,6 +256,7 @@ export async function loadTaxonomyPageData(
             handle: found.handle,
             title: found.title,
             description: null,
+            metafields: found.metafields,
           };
         }
       } else {
@@ -269,6 +272,7 @@ export async function loadTaxonomyPageData(
             handle: found.handle,
             title: found.name,
             description: found.description,
+            metafields: found.metafields,
           };
         }
       }
@@ -292,6 +296,7 @@ export async function loadTaxonomyPageData(
         description: taxonomy.description,
         handle: taxonomy.handle,
         taxonomyId: taxonomy.id,
+        metafields: taxonomy.metafields,
         products: products.products,
         productCount: products.count,
         pageSize: 24,

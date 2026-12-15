@@ -1,3 +1,4 @@
+import { loadPublicMetafields } from "@edgecart/commerce-sales";
 import { loadVariantInventoryItems } from "../inventory";
 import { loadPricesForVariantIds, resolvePricesForVariantIds } from "../pricing";
 import type { ResolvedVariantPrice } from "../pricing";
@@ -64,10 +65,21 @@ export async function loadProductRelations(
       categories: [],
       types: new Map(),
       collections: new Map(),
+      metafields: new Map(),
+      variantMetafields: new Map(),
+      collectionMetafields: new Map(),
+      categoryMetafields: new Map(),
     };
   }
 
-  const [variants, options, images, tagRows, categoryRows] = await Promise.all([
+  const [
+    variants,
+    options,
+    images,
+    tagRows,
+    categoryRows,
+    metafields,
+  ] = await Promise.all([
     inChunks(productIds, (part) =>
       db
         .select()
@@ -137,10 +149,17 @@ export async function loadProductRelations(
           )
         )
     ),
+    loadPublicMetafields(db, storeId, "product", productIds),
   ]);
 
   const optionIds = options.map((option) => option.id);
   const variantIds = variants.map((variant) => variant.id);
+  const collectionIds = unique(
+    rows.map((row) => row.collectionId).filter(isString)
+  );
+  const categoryIds = unique(
+    categoryRows.map((row) => row.category.id)
+  );
 
   const [
     optionValues,
@@ -148,6 +167,9 @@ export async function loadProductRelations(
     variantPrices,
     variantInventoryItems,
     variantCalculatedPrices,
+    variantMetafields,
+    collectionMetafields,
+    categoryMetafields,
   ] = await Promise.all([
     inChunks(optionIds, (part) =>
       db
@@ -181,12 +203,12 @@ export async function loadProductRelations(
           pricingContext
         )
       : Promise.resolve(new Map<string, CalculatedPriceDTO>()),
+    loadPublicMetafields(db, storeId, "product_variant", variantIds),
+    loadPublicMetafields(db, storeId, "collection", collectionIds),
+    loadPublicMetafields(db, storeId, "category", categoryIds),
   ]);
 
   const typeIds = unique(rows.map((row) => row.typeId).filter(isString));
-  const collectionIds = unique(
-    rows.map((row) => row.collectionId).filter(isString)
-  );
 
   const [types, collections] = await Promise.all([
     inChunks(typeIds, (part) =>
@@ -228,6 +250,10 @@ export async function loadProductRelations(
     categories: categoryRows,
     types: new Map(types.map((row) => [row.id, row])),
     collections: new Map(collections.map((row) => [row.id, row])),
+    metafields,
+    variantMetafields,
+    collectionMetafields,
+    categoryMetafields,
   };
 }
 
@@ -367,29 +393,33 @@ export async function loadVariantDTO(
   db: CommerceDatabase,
   row: ProductVariantRow
 ): Promise<ProductVariantDTO> {
-  const [values, pricesByVariant, inventoryItemsByVariant] = await Promise.all([
-    db
-      .select({ value: productOptionValue })
-      .from(productVariantOption)
-      .innerJoin(
-        productOptionValue,
-        eq(productOptionValue.id, productVariantOption.optionValueId)
-      )
-      .where(
-        and(
-          eq(productVariantOption.variantId, row.id),
-          isNull(productOptionValue.deletedAt)
+  const [values, pricesByVariant, inventoryItemsByVariant, metafieldsByVariant] =
+    await Promise.all([
+      db
+        .select({ value: productOptionValue })
+        .from(productVariantOption)
+        .innerJoin(
+          productOptionValue,
+          eq(productOptionValue.id, productVariantOption.optionValueId)
         )
-      ),
-    loadPricesForVariantIds(db, row.storeId, [row.id]),
-    loadVariantInventoryItems(db, row.storeId, [row.id]),
-  ]);
+        .where(
+          and(
+            eq(productVariantOption.variantId, row.id),
+            isNull(productOptionValue.deletedAt)
+          )
+        ),
+      loadPricesForVariantIds(db, row.storeId, [row.id]),
+      loadVariantInventoryItems(db, row.storeId, [row.id]),
+      loadPublicMetafields(db, row.storeId, "product_variant", [row.id]),
+    ]);
 
   return toProductVariantDTO(
     row,
     values.map((item) => toProductOptionValueDTO(item.value)),
     pricesByVariant.get(row.id) ?? [],
-    inventoryItemsByVariant.get(row.id) ?? []
+    inventoryItemsByVariant.get(row.id) ?? [],
+    null,
+    metafieldsByVariant.get(row.id) ?? {}
   );
 }
 

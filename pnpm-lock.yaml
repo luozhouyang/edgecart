@@ -359,6 +359,9 @@ importers:
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core
+      '@edgecart/commerce-sales':
+        specifier: workspace:*
+        version: link:../commerce-sales
       '@edgecart/contract':
         specifier: workspace:*
         version: link:../contract

@@ -1,4 +1,5 @@
 import { FulfillmentPanel } from "@/components/admin/fulfillment-panel";
+import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { OrderChangesPanel } from "@/components/admin/order-changes-panel";
 import { OrderEditPanel } from "./-order-edit-panel";
 import {
@@ -230,6 +231,8 @@ function OrderDetailPage() {
           <OrderChangesPanel order={order} onChanged={refresh} />
         </section>
       </div>
+
+      <MetafieldsEditor ownerType="order" ownerId={order.id} />
 
       <OrderPluginPanels />
     </div>

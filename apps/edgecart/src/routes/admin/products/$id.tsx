@@ -1,3 +1,4 @@
+import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { useAdminProduct } from "@/hooks/use-admin-products";
@@ -8,7 +9,7 @@ import { formatMoney } from "@/lib/storefront/money";
 import type { InventoryItemDTO, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductStatus } from "@edgecart/contract";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/products/$id")({
@@ -67,6 +68,9 @@ function ProductEditorPage() {
   const [linkQuantity, setLinkQuantity] = useState("1");
   const [savingPrice, setSavingPrice] = useState(false);
   const [linkingInventory, setLinkingInventory] = useState(false);
+  const [expandedVariantId, setExpandedVariantId] = useState<string | null>(
+    null
+  );
 
   // Prices created without an explicit currency must use the store's default,
   // otherwise a non-USD storefront cannot resolve them.
@@ -628,33 +632,59 @@ function ProductEditorPage() {
               </thead>
               <tbody className="divide-y">
                 {product.variants.map((variant) => (
-                  <tr key={variant.id}>
-                    <td className="px-3 py-2 font-medium">{variant.title}</td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {variant.sku ?? "—"}
-                    </td>
-                    <td className="px-3 py-2">
-                      {variant.prices.length === 0
-                        ? "—"
-                        : variant.prices
-                            .map((price) =>
-                              formatMoney(price.amount, price.currencyCode)
-                            )
-                            .join(", ")}
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {variant.inventoryQuantity ?? "∞"}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => removeVariant(variant.id)}
-                        className="text-destructive hover:underline"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
+                  <Fragment key={variant.id}>
+                    <tr>
+                      <td className="px-3 py-2 font-medium">{variant.title}</td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {variant.sku ?? "—"}
+                      </td>
+                      <td className="px-3 py-2">
+                        {variant.prices.length === 0
+                          ? "—"
+                          : variant.prices
+                              .map((price) =>
+                                formatMoney(price.amount, price.currencyCode)
+                              )
+                              .join(", ")}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {variant.inventoryQuantity ?? "∞"}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <span className="inline-flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedVariantId((current) =>
+                                current === variant.id ? null : variant.id
+                              )
+                            }
+                            aria-expanded={expandedVariantId === variant.id}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            Metafields
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeVariant(variant.id)}
+                            className="text-destructive hover:underline"
+                          >
+                            Delete
+                          </button>
+                        </span>
+                      </td>
+                    </tr>
+                    {expandedVariantId === variant.id ? (
+                      <tr>
+                        <td colSpan={5} className="bg-muted/20 p-4">
+                          <MetafieldsEditor
+                            ownerType="product_variant"
+                            ownerId={variant.id}
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -791,6 +821,8 @@ function ProductEditorPage() {
           </form>
         </div>
       </div>
+
+      <MetafieldsEditor ownerType="product" ownerId={product.id} />
     </div>
   );
 }

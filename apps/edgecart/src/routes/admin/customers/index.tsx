@@ -1,4 +1,5 @@
 import { MetadataField } from "@/components/admin/metadata-field";
+import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -525,6 +526,8 @@ function CustomerEditDialog({
             onChange={(value) => updateField("metadata", value)}
             disabled={saving}
           />
+
+          <MetafieldsEditor ownerType="customer" ownerId={customer.id} />
 
           <fieldset
             className="space-y-3 rounded-md border p-3"

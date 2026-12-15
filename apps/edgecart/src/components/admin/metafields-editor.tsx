@@ -1,0 +1,610 @@
+import { Button } from "@/components/ui/button";
+import { useAdminRequest } from "@/hooks/use-admin-request";
+import { adminErrorMessage } from "@/lib/admin/api";
+import {
+  buildMetafieldFormState,
+  buildMetafieldUpsertPlan,
+  hasMetafieldChanges,
+  type MetafieldFormDraft,
+} from "@/lib/admin/metafield-form";
+import type {
+  MetafieldDefinitionDTO,
+  MetafieldDefinitionListResponse,
+  MetafieldDTO,
+  MetafieldOwnerType,
+} from "@edgecart/contract";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import useSWR from "swr";
+
+const OWNER_TYPE_LABELS: Record<MetafieldOwnerType, string> = {
+  product: "products",
+  product_variant: "product variants",
+  collection: "collections",
+  category: "categories",
+  customer: "customers",
+  order: "orders",
+  store: "the store",
+};
+
+function constraintHint(definition: MetafieldDefinitionDTO): string | null {
+  const validations = definition.validations;
+  if (!validations) return null;
+  const parts: string[] = [];
+
+  if (
+    validations.minLength !== undefined &&
+    validations.maxLength !== undefined
+  ) {
+    parts.push(
+      `${validations.minLength}–${validations.maxLength} characters`
+    );
+  } else if (validations.minLength !== undefined) {
+    parts.push(`At least ${validations.minLength} characters`);
+  } else if (validations.maxLength !== undefined) {
+    parts.push(`At most ${validations.maxLength} characters`);
+  }
+
+  if (validations.min !== undefined && validations.max !== undefined) {
+    parts.push(`Between ${validations.min} and ${validations.max}`);
+  } else if (validations.min !== undefined) {
+    parts.push(`At least ${validations.min}`);
+  } else if (validations.max !== undefined) {
+    parts.push(`At most ${validations.max}`);
+  }
+
+  if (
+    validations.minItems !== undefined &&
+    validations.maxItems !== undefined
+  ) {
+    parts.push(`${validations.minItems}–${validations.maxItems} items`);
+  } else if (validations.minItems !== undefined) {
+    parts.push(`At least ${validations.minItems} items`);
+  } else if (validations.maxItems !== undefined) {
+    parts.push(`At most ${validations.maxItems} items`);
+  }
+
+  if (validations.choices && validations.choices.length > 0) {
+    parts.push(`Choices: ${validations.choices.join(", ")}`);
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function MetafieldsSection({
+  children,
+  className,
+  onKeyDown,
+}: {
+  children: ReactNode;
+  className?: string;
+  onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+}) {
+  return (
+    <section
+      className={`space-y-4 rounded-lg border bg-card p-5 ${
+        className ?? ""
+      }`.trim()}
+      onKeyDown={onKeyDown}
+    >
+      <div>
+        <h2 className="text-base font-semibold">Metafields</h2>
+        <p className="text-xs text-muted-foreground">
+          Custom data for this record. Only changed values are saved.
+        </p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function MetafieldsEditor({
+  ownerType,
+  ownerId,
+  className,
+}: {
+  ownerType: MetafieldOwnerType;
+  ownerId: string;
+  className?: string;
+}) {
+  const { storeId, api } = useAdminRequest();
+  const baseId = useId();
+
+  const definitionsKey =
+    storeId && api
+      ? (["admin-metafield-definitions", storeId, ownerType] as const)
+      : null;
+  const valuesKey =
+    storeId && api && ownerId
+      ? (["admin-metafields", storeId, ownerType, ownerId] as const)
+      : null;
+
+  const {
+    data: definitionsData,
+    error: definitionsError,
+    mutate: mutateDefinitions,
+  } = useSWR<MetafieldDefinitionListResponse>(
+    definitionsKey,
+    () =>
+      api!.metafields.listDefinitions({
+        ownerType,
+        limit: 100,
+        order: "name",
+      }),
+    { revalidateOnFocus: false }
+  );
+
+  const {
+    data: valuesData,
+    error: valuesError,
+    mutate: mutateValues,
+  } = useSWR<MetafieldDTO[]>(
+    valuesKey,
+    () => api!.metafields.listValues({ ownerType, ownerId }),
+    { revalidateOnFocus: false }
+  );
+
+  const [initialDraft, setInitialDraft] = useState<MetafieldFormDraft | null>(
+    null
+  );
+  const [draft, setDraft] = useState<MetafieldFormDraft | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setInitialDraft(null);
+    setDraft(null);
+    setFieldErrors({});
+    setServerError(null);
+    setSavedMessage(null);
+  }, [ownerType, ownerId]);
+
+  useEffect(() => {
+    if (!definitionsData || !valuesData) return;
+    const next = buildMetafieldFormState(
+      definitionsData.metafieldDefinitions,
+      valuesData
+    );
+    setInitialDraft(next);
+    setDraft(next);
+    setFieldErrors({});
+  }, [definitionsData, valuesData]);
+
+  const definitions = definitionsData?.metafieldDefinitions ?? [];
+
+  const changed = useMemo(() => {
+    if (!initialDraft || !draft) return false;
+    return hasMetafieldChanges(definitions, initialDraft, draft);
+  }, [definitions, initialDraft, draft]);
+
+  if (!storeId || !api) {
+    return null;
+  }
+
+  if (!definitionsData && !definitionsError) {
+    return (
+      <MetafieldsSection className={className}>
+        <div
+          aria-label="Loading metafields"
+          className="h-20 animate-pulse rounded-md bg-muted"
+        />
+      </MetafieldsSection>
+    );
+  }
+
+  if (definitionsError) {
+    return (
+      <MetafieldsSection className={className}>
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          Metafield definitions could not be loaded:{" "}
+          {adminErrorMessage(definitionsError)}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void mutateDefinitions()}
+        >
+          Retry
+        </Button>
+      </MetafieldsSection>
+    );
+  }
+
+  if (definitions.length === 0) {
+    return (
+      <MetafieldsSection className={className}>
+        <p className="text-sm text-muted-foreground">
+          No metafield definitions for{" "}
+          {OWNER_TYPE_LABELS[ownerType] ?? ownerType} yet.{" "}
+          <Link
+            to="/admin/settings/custom-data"
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Define them in Settings → Custom data
+          </Link>
+          .
+        </p>
+      </MetafieldsSection>
+    );
+  }
+
+  if (valuesError) {
+    return (
+      <MetafieldsSection className={className}>
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          Metafield values could not be loaded:{" "}
+          {adminErrorMessage(valuesError)}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void mutateValues()}
+        >
+          Retry
+        </Button>
+      </MetafieldsSection>
+    );
+  }
+
+  if (!valuesData || !initialDraft || !draft) {
+    return (
+      <MetafieldsSection className={className}>
+        <div
+          aria-label="Loading metafield values"
+          className="h-20 animate-pulse rounded-md bg-muted"
+        />
+      </MetafieldsSection>
+    );
+  }
+
+  function updateField(definitionId: string, value: string) {
+    setDraft((current) =>
+      current ? { ...current, [definitionId]: value } : current
+    );
+    setFieldErrors((current) => {
+      if (!(definitionId in current)) return current;
+      const next = { ...current };
+      delete next[definitionId];
+      return next;
+    });
+    setSavedMessage(null);
+    setServerError(null);
+  }
+
+  function fieldId(definitionId: string): string {
+    return `${baseId}-${definitionId}`;
+  }
+
+  function renderControl(definition: MetafieldDefinitionDTO) {
+    const id = fieldId(definition.id);
+    const value = draft?.[definition.id] ?? "";
+    const validations = definition.validations ?? {};
+    const disabled = saving;
+    const inputClass =
+      "h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50";
+    const textareaClass =
+      "w-full rounded-md border bg-transparent px-2 py-1.5 text-sm disabled:opacity-50";
+    const onChange = (next: string) => updateField(definition.id, next);
+
+    if (definition.type.startsWith("list.")) {
+      const itemType = definition.type.slice(5);
+      const isTextList = itemType === "single_line_text";
+      return (
+        <textarea
+          id={id}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          rows={isTextList ? 3 : 2}
+          disabled={disabled}
+          spellCheck={false}
+          placeholder={
+            isTextList
+              ? "One item per line"
+              : "Comma or newline separated values"
+          }
+          aria-describedby={
+            fieldErrors[definition.id] ? `${id}-error` : undefined
+          }
+          className={textareaClass}
+        />
+      );
+    }
+
+    switch (definition.type) {
+      case "single_line_text":
+        return (
+          <input
+            id={id}
+            type="text"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            maxLength={validations.maxLength}
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "multi_line_text":
+        return (
+          <textarea
+            id={id}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            rows={4}
+            maxLength={validations.maxLength}
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={textareaClass}
+          />
+        );
+      case "integer":
+        return (
+          <input
+            id={id}
+            type="number"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            step={1}
+            min={validations.min}
+            max={validations.max}
+            inputMode="numeric"
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "decimal":
+        return (
+          <input
+            id={id}
+            type="number"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            step="any"
+            min={validations.min}
+            max={validations.max}
+            inputMode="decimal"
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "boolean":
+        return (
+          <label className="inline-flex items-center gap-2 text-sm">
+            <input
+              id={id}
+              type="checkbox"
+              checked={value === "true"}
+              onChange={(event) =>
+                onChange(event.target.checked ? "true" : "false")
+              }
+              disabled={disabled}
+              aria-describedby={
+                fieldErrors[definition.id] ? `${id}-error` : undefined
+              }
+              className="h-4 w-4"
+            />
+            <span className="text-muted-foreground">
+              {value === "true" ? "True" : "False"}
+            </span>
+          </label>
+        );
+      case "date":
+        return (
+          <input
+            id={id}
+            type="date"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "date_time":
+        return (
+          <input
+            id={id}
+            type="datetime-local"
+            step={1}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "url":
+        return (
+          <input
+            id={id}
+            type="url"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder="https://example.com"
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={inputClass}
+          />
+        );
+      case "json":
+        return (
+          <textarea
+            id={id}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            rows={5}
+            spellCheck={false}
+            placeholder={'{"key": "value"}'}
+            disabled={disabled}
+            aria-describedby={
+              fieldErrors[definition.id] ? `${id}-error` : undefined
+            }
+            className={`${textareaClass} font-mono text-xs`}
+          />
+        );
+      default:
+        return null;
+    }
+  }
+
+  async function handleSave() {
+    if (!api || !initialDraft || !draft || saving) return;
+    setServerError(null);
+    setSavedMessage(null);
+
+    const plan = buildMetafieldUpsertPlan(definitions, initialDraft, draft);
+    if (Object.keys(plan.errors).length > 0) {
+      setFieldErrors(plan.errors);
+      return;
+    }
+    setFieldErrors({});
+    if (plan.values.length === 0) {
+      setSavedMessage("No changes to save.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await api.metafields.upsertValues({
+        ownerType,
+        ownerId,
+        values: plan.values,
+      });
+      setSavedMessage("Metafields saved.");
+      await Promise.allSettled([mutateValues(), mutateDefinitions()]);
+    } catch (cause) {
+      setServerError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <MetafieldsSection
+      className={className}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        const target = event.target as HTMLElement;
+        if (target.tagName === "INPUT" || target.tagName === "SELECT") {
+          // This editor is embedded inside other forms (customer drawer);
+          // Enter should not submit the surrounding form.
+          event.preventDefault();
+        }
+      }}
+    >
+      <div className="space-y-4">
+        {definitions.map((definition) => {
+          const id = fieldId(definition.id);
+          const hint = constraintHint(definition);
+          const fieldError = fieldErrors[definition.id];
+          const isPublic = definition.storefrontVisibility === "public";
+          return (
+            <div key={definition.id} className="space-y-1.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <label
+                    htmlFor={id}
+                    className="block text-sm font-medium"
+                  >
+                    {definition.name}
+                  </label>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {definition.namespace}.{definition.key}
+                  </p>
+                </div>
+                <span
+                  title={
+                    isPublic
+                      ? "Visible to the storefront"
+                      : "Not exposed to the storefront"
+                  }
+                  className={
+                    isPublic
+                      ? "shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                      : "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                  }
+                >
+                  {isPublic ? "Public" : "Private"}
+                </span>
+              </div>
+              {definition.description ? (
+                <p className="text-xs text-muted-foreground">
+                  {definition.description}
+                </p>
+              ) : null}
+              {renderControl(definition)}
+              {hint ? (
+                <p className="text-xs text-muted-foreground">{hint}</p>
+              ) : null}
+              {fieldError ? (
+                <p
+                  id={`${id}-error`}
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {fieldError}
+                </p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {serverError ? (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {serverError}
+        </p>
+      ) : null}
+
+      <div className="flex items-center justify-end gap-3">
+        {savedMessage ? (
+          <span
+            role="status"
+            className="text-xs text-emerald-700 dark:text-emerald-300"
+          >
+            {savedMessage}
+          </span>
+        ) : null}
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void handleSave()}
+          disabled={saving || !changed}
+        >
+          {saving ? "Saving…" : "Save metafields"}
+        </Button>
+      </div>
+    </MetafieldsSection>
+  );
+}
+
+export default MetafieldsEditor;

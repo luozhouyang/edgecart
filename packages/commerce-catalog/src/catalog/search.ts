@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { CommerceError } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
 
 const MAX_STATEMENTS_PER_BATCH = 40;
@@ -497,7 +498,11 @@ export async function rebuildAllProductSearchDocsForStore(
   storeId: string,
   options: { locale?: string } = {}
 ): Promise<{ products: number; locales: number }> {
-  const targetLocale = options.locale?.trim() || undefined;
+  const trimmedLocale = options.locale?.trim();
+  if (options.locale !== undefined && trimmedLocale === "") {
+    throw new CommerceError("invalid_data", "Locale must not be blank");
+  }
+  const targetLocale = trimmedLocale || undefined;
   const writer = new ProductSearchBatchWriter(db);
   let products = 0;
   let locales = 0;

@@ -800,6 +800,30 @@ describe("product search document rebuild helpers", () => {
     await assertFtsIntegrity();
   });
 
+  test("rebuildAllProductSearchDocsForStore trims locales and rejects blank locales", async () => {
+    const created = await createProduct({
+      title: "Locale Trim Jacket",
+      handle: "locale-trim-jacket",
+    });
+    await translateProduct(created.id, "fr", { title: "Veste" });
+
+    await expect(
+      rebuildAllProductSearchDocsForStore(db, storeId, { locale: "" })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+    await expect(
+      rebuildAllProductSearchDocsForStore(db, storeId, { locale: "   " })
+    ).rejects.toMatchObject({ type: "invalid_data" });
+
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+
+    const result = await rebuildAllProductSearchDocsForStore(db, storeId, {
+      locale: "  fr  ",
+    });
+    expect(result).toEqual({ products: 1, locales: 1 });
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    expect(await findDoc(created.id, "")).not.toBeNull();
+  });
+
   test("sync statements built before writes use live translation state", async () => {
     const created = await createProduct({
       title: "Live Jacket",

@@ -1,19 +1,26 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { env } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 
+import app from "../../apps/edgecart/src/server/app.ts";
 import {
+  addDraftShippingMethodForStore,
   addLineItemToCart,
   addOrderEditActionForStore,
   adjustCustomerStatsOnEdit,
+  archiveOrderForStore,
   cancelOrderForStore,
   cartLineItem,
   completeCartForStore,
   confirmOrderEditForStore,
+  convertDraftOrderForStore,
   createCartForStore,
+  createDraftOrderForStore,
   createOrderEditForStore,
   currency,
   customer,
   customerStats,
+  deleteOrderForStore,
   getCustomerStats,
   order as orderTable,
   orderSummary,
@@ -25,8 +32,10 @@ import {
   reverseCustomerStatsOnCancel,
   store,
   storeCurrency,
+  updateDraftOrderForStore,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
+import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 let db: CommerceDatabase;
@@ -123,6 +132,38 @@ async function checkoutOrder(options: CheckoutOptions = {}) {
   return await completeCheckout(cart, options.idempotencyKey);
 }
 
+async function convertDraft(
+  customerId: string,
+  payment: "manual" | "pending"
+) {
+  const draft = await createDraftOrderForStore(db, storeId, {
+    regionId,
+    currencyCode: "usd",
+    customerId,
+    email: "buyer@example.com",
+  });
+  await addLineItemToCart(db, storeId, draft.order.cartId, {
+    variantId,
+    quantity: 1,
+  });
+  await updateDraftOrderForStore(db, storeId, draft.order.id, {
+    shippingAddress: {
+      firstName: "Buyer",
+      address1: "10 Test Ave",
+      city: "Test",
+      countryCode: "us",
+    },
+  });
+  await addDraftShippingMethodForStore(db, storeId, draft.order.id, {
+    name: "Standard",
+    amount: 0,
+    isTaxInclusive: false,
+  });
+  return await convertDraftOrderForStore(db, storeId, draft.order.id, {
+    payment,
+  });
+}
+
 async function seedSecondStoreOrder(): Promise<void> {
   const otherStoreId = "str_other";
   await db.batch([
@@ -208,6 +249,56 @@ describe("customer stats maintenance", () => {
     });
   });
 
+  test("repeat reverse recomputes instead of subtracting again", async () => {
+    const customerId = await seedCustomer("cus_stats_repeat_reverse");
+    const first = await checkoutOrder({ customerId });
+    const second = await checkoutOrder({ customerId });
+
+    await cancelOrderForStore(db, storeId, first.id);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: second.total,
+    });
+
+    // A repeated reverse (or a racing duplicate cancel) must not subtract the
+    // first order a second time.
+    await reverseCustomerStatsOnCancel(db, storeId, first.id);
+    await reverseCustomerStatsOnCancel(db, storeId, first.id);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: second.total,
+    });
+
+    await cancelOrderForStore(db, storeId, second.id);
+    await reverseCustomerStatsOnCancel(db, storeId, second.id);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+      firstOrderAt: null,
+      lastOrderAt: null,
+    });
+  });
+
+  test("concurrent double cancel has one winner and stable stats", async () => {
+    const customerId = await seedCustomer("cus_stats_race");
+    const order = await checkoutOrder({ customerId });
+
+    const results = await Promise.allSettled([
+      cancelOrderForStore(db, storeId, order.id),
+      cancelOrderForStore(db, storeId, order.id),
+    ]);
+    expect(results.filter((entry) => entry.status === "fulfilled")).toHaveLength(
+      1
+    );
+    expect(results.filter((entry) => entry.status === "rejected")).toHaveLength(
+      1
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+  });
+
   test("edit confirm applies only the total delta", async () => {
     const customerId = await seedCustomer("cus_stats_edit");
     const order = await checkoutOrder({ customerId });
@@ -250,6 +341,52 @@ describe("customer stats maintenance", () => {
     expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
       ordersCount: 1,
       totalSpent: afterDecrease.total,
+    });
+  });
+
+  test("edit with a zero total delta leaves the stats row untouched", async () => {
+    const customerId = await seedCustomer("cus_stats_zero_edit");
+    const order = await checkoutOrder({ customerId });
+    const frozen = new Date("2026-01-01T00:00:00Z");
+    await db
+      .update(customerStats)
+      .set({ updatedAt: frozen })
+      .where(
+        and(
+          eq(customerStats.storeId, storeId),
+          eq(customerStats.customerId, customerId)
+        )
+      );
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_email",
+      email: "changed@example.com",
+    });
+    const after = await confirmOrderEditForStore(db, storeId, edit.change.id, {
+      expectedVersion: order.version,
+    });
+
+    expect(after.total).toBe(order.total);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total,
+      updatedAt: frozen.toISOString(),
+    });
+  });
+
+  test("stale edit versions cannot move the stats", async () => {
+    const customerId = await seedCustomer("cus_stats_stale_edit");
+    const order = await checkoutOrder({ customerId });
+
+    expect(
+      await adjustCustomerStatsOnEdit(db, storeId, order.id, 5_000, {
+        expectedVersion: order.version + 9,
+      })
+    ).toBe(false);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total,
     });
   });
 
@@ -362,6 +499,147 @@ describe("customer stats maintenance", () => {
     expect(await db.select().from(customerStats)).toHaveLength(1);
   });
 
+  test("archived canceled orders stay excluded", async () => {
+    const customerId = await seedCustomer("cus_stats_archive_canceled");
+    const first = await checkoutOrder({ customerId });
+    const second = await checkoutOrder({ customerId });
+
+    await cancelOrderForStore(db, storeId, first.id);
+    await archiveOrderForStore(db, storeId, first.id);
+
+    // cancel -> archive must not resurrect the order in the aggregates, and a
+    // later cancel of another order must recompute from the same predicate.
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: second.total,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+
+    await cancelOrderForStore(db, storeId, second.id);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 0,
+      orders: 0,
+    });
+  });
+
+  test("deleting an archived completed order reverses its stats", async () => {
+    const customerId = await seedCustomer("cus_stats_delete");
+    const completed = await convertDraft(customerId, "manual");
+    expect(completed.status).toBe("completed");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: completed.total,
+    });
+
+    await archiveOrderForStore(db, storeId, completed.id);
+    await deleteOrderForStore(db, storeId, completed.id);
+
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+      firstOrderAt: null,
+      lastOrderAt: null,
+    });
+  });
+
+  test("draft conversion records manual and pending orders", async () => {
+    const customerId = await seedCustomer("cus_stats_draft");
+
+    const manual = await convertDraft(customerId, "manual");
+    expect(manual.status).toBe("completed");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: manual.total,
+    });
+
+    const pending = await convertDraft(customerId, "pending");
+    expect(pending.status).toBe("pending");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: manual.total + pending.total,
+    });
+  });
+
+  test("migration backfill reconstructs stats from existing orders", async () => {
+    const customerId = await seedCustomer("cus_stats_backfill");
+    const counted = await checkoutOrder({ customerId });
+    const removed = await checkoutOrder({ customerId });
+    await cancelOrderForStore(db, storeId, removed.id);
+    await archiveOrderForStore(db, storeId, removed.id);
+    await checkoutOrder();
+
+    // Simulate a database that predates the materialization hooks.
+    await db.delete(customerStats);
+
+    const migration = env.TEST_MIGRATIONS.find((entry) =>
+      entry.name.includes("customer_stats_backfill")
+    );
+    expect(migration).toBeDefined();
+    const statements = migration!.queries
+      .map((statement) => statement.trim())
+      .filter(Boolean);
+
+    // The backfill is idempotent: apply it twice.
+    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement)));
+    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement)));
+
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: counted.total,
+    });
+    expect(await db.select().from(customerStats)).toHaveLength(1);
+  });
+
+  test("HTTP rebuild is admin-only and store scoped", async () => {
+    const customerId = await seedCustomer("cus_stats_http");
+    const order = await checkoutOrder({ customerId });
+    await seedSecondStoreOrder();
+    await rebuildCustomerStatsForStore(db, "str_other");
+
+    const adminEmail = "stats-admin@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    const viewerEmail = "stats-viewer@example.com";
+    const viewerCookie = await signUpAndSignIn(viewerEmail);
+    await addStoreMember(storeId, viewerEmail, "viewer");
+
+    async function rebuildRequest(cookie?: string): Promise<Response> {
+      const headers = new Headers();
+      if (cookie) {
+        headers.set("cookie", cookie);
+      }
+      headers.set("x-store-id", storeId);
+      return await app.request(
+        "http://localhost/api/customer-stats/rebuild",
+        { method: "POST", headers },
+        env
+      );
+    }
+
+    expect((await rebuildRequest()).status).toBe(401);
+    expect((await rebuildRequest(viewerCookie)).status).toBe(404);
+
+    const response = await rebuildRequest(adminCookie);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ customers: 1, orders: 1 });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total,
+    });
+    // Only the requested store is rebuilt.
+    expect(await getCustomerStats(db, "str_other", "cus_other")).toMatchObject(
+      { ordersCount: 1, totalSpent: 7_000 }
+    );
+  });
+
   test("checkout retries with the same idempotency key count once", async () => {
     const customerId = await seedCustomer("cus_stats_retry");
     const cart = await openCheckoutCart({ customerId });
@@ -414,6 +692,13 @@ describe("customer stats maintenance", () => {
         version: 1,
         totals: { total: 9_000 } as never,
       }),
+      // A forged row the cross-store order must never be able to touch.
+      db.insert(customerStats).values({
+        storeId: "str_cross",
+        customerId,
+        ordersCount: 42,
+        totalSpent: 9_999,
+      }),
     ] as never);
 
     expect(
@@ -423,7 +708,9 @@ describe("customer stats maintenance", () => {
       await reverseCustomerStatsOnCancel(db, "str_cross", "ord_cross")
     ).toBe(false);
     expect(
-      await adjustCustomerStatsOnEdit(db, "str_cross", "ord_cross", 1_000)
+      await adjustCustomerStatsOnEdit(db, "str_cross", "ord_cross", 1_000, {
+        expectedVersion: 1,
+      })
     ).toBe(false);
 
     // The legitimate row in the owning store is untouched.
@@ -431,9 +718,10 @@ describe("customer stats maintenance", () => {
       ordersCount: before.ordersCount,
       totalSpent: before.totalSpent,
     });
+    // The forged row in the other store is untouched too.
     expect(await getCustomerStats(db, "str_cross", customerId)).toMatchObject({
-      ordersCount: 0,
-      totalSpent: 0,
+      ordersCount: 42,
+      totalSpent: 9_999,
     });
   });
 

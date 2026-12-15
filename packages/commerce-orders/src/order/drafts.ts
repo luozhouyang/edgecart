@@ -40,6 +40,7 @@ import type {
 } from "@edgecart/api-schemas";
 import type { CartDTO, Metadata, OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import { buildCustomerStatsRecordStatement } from "@edgecart/commerce-sales";
 import {
   and,
   asc,
@@ -842,6 +843,17 @@ async function performDraftConversion(
         billingAddressId,
       })
     );
+
+    if (cart.customerId) {
+      // The materializer above moved the order from draft to pending/completed
+      // in this batch, so the converted draft now counts for the customer.
+      statements.push(
+        buildCustomerStatsRecordStatement(db, {
+          storeId,
+          orderId: draft.id,
+        })
+      );
+    }
 
     if (shippingAddressId && cart.shippingAddress) {
       statements.push(

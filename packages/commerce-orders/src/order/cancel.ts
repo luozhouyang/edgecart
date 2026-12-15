@@ -44,7 +44,90 @@ export async function cancelOrderForStore(
   }
 
   const now = new Date();
+
+  const claimState = { claimed: false };
+
+  try {
+    return await cancelClaimedOrder(
+      db,
+      storeId,
+      orderId,
+      orderRow,
+      options,
+      now,
+      claimState
+    );
+  } catch (error) {
+    // The claim is taken inside after the refund guard. Only release a claim
+    // this call actually made; a losing racer must never revert the winner's
+    // transition. Nothing in the batch committed unless the call returned.
+    if (claimState.claimed) {
+      try {
+        await db
+          .update(order)
+          .set({
+            status: orderRow.status,
+            canceledAt: orderRow.canceledAt ?? null,
+          })
+          .where(
+            and(
+              eq(order.id, orderId),
+              eq(order.storeId, storeId),
+              eq(order.status, "canceled"),
+              eq(order.canceledAt, now)
+            )
+          );
+      } catch {
+        // Preserve the original error.
+      }
+    }
+    throw error;
+  }
+}
+
+/**
+ * Applies a cancellation after the status transition is claimed. Kept separate
+ * so a failure anywhere in the payment, fulfillment or batch work can release
+ * the claim in one place.
+ */
+async function cancelClaimedOrder(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string,
+  orderRow: Awaited<ReturnType<typeof getOrderRowForMutation>>,
+  options: PaymentProviderOptions,
+  now: Date,
+  claimState: { claimed: boolean }
+): Promise<OrderDTO> {
   const statements: BatchItem<"sqlite">[] = [];
+
+  // Claim the transition after the no-side-effect refund guard but before any
+  // provider call or local write. A concurrent cancel reads the same
+  // pre-cancel row but its CAS matches 0 rows, so only the winner can void
+  // payments, release reservations or reverse stats. D1 batches do not abort
+  // on 0-row updates, so this cannot be left inside the batch.
+  const claimCancellation = async (): Promise<void> => {
+    const [claimed] = await db
+      .update(order)
+      .set({ status: "canceled", canceledAt: now })
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          eq(order.status, orderRow.status),
+          isNull(order.deletedAt)
+        )
+      )
+      .returning({ id: order.id });
+
+    if (!claimed) {
+      throw new CommerceError(
+        "conflict",
+        "Order was canceled by another request"
+      );
+    }
+    claimState.claimed = true;
+  };
 
   // ------------------------------------------------------------------
   // Payments: captured money must be refunded first; authorize-only money
@@ -121,6 +204,8 @@ export async function cancelOrderForStore(
         "Refund captured payments before canceling the order"
       );
     }
+
+    await claimCancellation();
 
     // Void uncaptured authorizations at the provider before the local rows
     // are canceled. Otherwise funds stay on hold after the order is canceled.
@@ -254,6 +339,8 @@ export async function cancelOrderForStore(
     );
 
     orderPaymentStatus = capturedTotal > 0 ? "refunded" : "canceled";
+  } else {
+    await claimCancellation();
   }
 
   // ------------------------------------------------------------------
@@ -509,16 +596,24 @@ export async function cancelOrderForStore(
     }
   }
 
+  // The CAS claim already wrote status/canceled_at; rewriting them here would
+  // trip the canceled->canceled state guard. This statement adds the remaining
+  // terminal fields atomically with the side-effect releases.
   statements.push(
     db
       .update(order)
       .set({
-        status: "canceled",
-        canceledAt: now,
         fulfillmentStatus: "canceled",
         ...(orderPaymentStatus ? { paymentStatus: orderPaymentStatus } : {}),
       })
-      .where(and(eq(order.id, orderId), eq(order.storeId, storeId))),
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          eq(order.status, "canceled"),
+          eq(order.canceledAt, now)
+        )
+      ),
     buildOutboxEventStatement(db, {
       storeId,
       eventType: "order.canceled",
@@ -535,9 +630,8 @@ export async function cancelOrderForStore(
   );
 
   if (orderRow.customerId) {
-    // Runs after the order update above, so the boundary recompute already
-    // excludes the canceled order. Clamped counters make the call harmless
-    // if the order was never counted.
+    // Recomputes from countable orders after the claim excluded this one, so
+    // a repeated or racing cancel cannot subtract the order twice.
     statements.push(
       buildCustomerStatsReverseStatement(db, { storeId, orderId })
     );

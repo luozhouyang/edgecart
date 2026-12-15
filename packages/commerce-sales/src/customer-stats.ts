@@ -30,8 +30,20 @@ export interface RebuildCustomerStatsResult {
   orders: number;
 }
 
-/** Orders that never contribute to customer stats. */
+/** Canonical countable-order predicate: live, not canceled, not draft. */
 const EXCLUDED_ORDER_STATUSES = sql`('canceled', 'draft')`;
+
+/**
+ * The canonical predicate also checks `canceled_at`: a canceled order can be
+ * archived (status `archived`) and must stay out of every aggregate.
+ */
+const COUNTABLE_ORDER_SQL = sql`${order.deletedAt} is null
+  and ${order.canceledAt} is null
+  and ${order.status} not in ${EXCLUDED_ORDER_STATUSES}`;
+
+const COUNTABLE_ORDER_ALIAS_SQL = sql`o.deleted_at is null
+  and o.canceled_at is null
+  and o.status not in ${EXCLUDED_ORDER_STATUSES}`;
 
 const DEFAULT_CURRENCY_SQL = (storeId: string) => sql`(
   select sc.currency_code
@@ -40,50 +52,25 @@ const DEFAULT_CURRENCY_SQL = (storeId: string) => sql`(
   limit 1
 )`;
 
-/**
- * The order's latest summary total, gated to the store's default currency.
- * Reading it from the order/summary rows keeps the statement self-contained
- * inside the checkout/cancel batch.
- */
-const ORDER_CONTRIBUTION_SQL = (storeId: string, orderId: string) => sql`case
-  when (
-    select o.currency_code from "order" o
-    where o.id = ${orderId} and o.store_id = ${storeId}
-  ) = ${DEFAULT_CURRENCY_SQL(storeId)}
-    then coalesce((
-      select json_extract(os.totals, '$.total')
-      from order_summary os
-      where os.store_id = ${storeId} and os.order_id = ${orderId}
-      order by os.version desc
-      limit 1
-    ), 0)
-  else 0
-end`;
-
-/** Correlated contribution used by the rebuild aggregate. */
-const CORRELATED_ORDER_CONTRIBUTION_SQL = sql`case
-  when ${order.currencyCode} = (
+/** Correlated contribution used by aggregates over the `o` alias. */
+const ALIAS_ORDER_CONTRIBUTION_SQL = sql`case
+  when o.currency_code = (
     select sc.currency_code
     from store_currency sc
-    where sc.store_id = ${order.storeId} and sc.is_default = 1
+    where sc.store_id = o.store_id and sc.is_default = 1
     limit 1
   )
     then coalesce((
       select json_extract(os.totals, '$.total')
       from order_summary os
-      where os.store_id = ${order.storeId} and os.order_id = ${order.id}
+      where os.store_id = o.store_id and os.order_id = o.id
       order by os.version desc
       limit 1
     ), 0)
   else 0
 end`;
 
-/** The order row's customer must live in the same store. */
-const ORDER_CUSTOMER_OWNED_SQL = sql`exists (
-  select 1 from customer c
-  where c.id = ${order.customerId} and c.store_id = ${order.storeId}
-)`;
-
+/** The selected order's customer must live in the same store. */
 const ORDER_CUSTOMER_OWNED_BY_ID_SQL = (storeId: string, orderId: string) => sql`exists (
   select 1
   from "order" o
@@ -136,10 +123,10 @@ export async function getCustomerStats(
 
 /**
  * Statement that counts one order once. It selects from `order` so it is
- * safe inside the checkout batch after the order/summary rows were written;
- * guest, draft, canceled, deleted and cross-store-customer orders contribute
- * nothing. `updated_at` is written explicitly because the upsert does not
- * run Drizzle's `$onUpdate` hook.
+ * safe inside the checkout/draft-conversion batch after the order/summary rows
+ * were written; guest, draft, canceled, deleted and cross-store-customer
+ * orders contribute nothing. `updated_at` is written explicitly because the
+ * upsert does not run Drizzle's `$onUpdate` hook.
  */
 export function buildCustomerStatsRecordStatement(
   db: CommerceDatabase,
@@ -151,7 +138,17 @@ export function buildCustomerStatsRecordStatement(
       storeId: order.storeId,
       customerId: sql<string>`${order.customerId}`.as("customer_id"),
       ordersCount: sql<number>`1`.as("orders_count"),
-      totalSpent: sql<number>`${ORDER_CONTRIBUTION_SQL(input.storeId, input.orderId)}`.as("total_spent"),
+      totalSpent: sql<number>`case
+        when ${order.currencyCode} = ${DEFAULT_CURRENCY_SQL(input.storeId)}
+          then coalesce((
+            select json_extract(os.totals, '$.total')
+            from order_summary os
+            where os.store_id = ${sql`"order"."store_id"`} and os.order_id = ${sql`"order"."id"`}
+            order by os.version desc
+            limit 1
+          ), 0)
+        else 0
+      end`.as("total_spent"),
       firstOrderAt: order.createdAt,
       lastOrderAt: order.createdAt,
       updatedAt: sql<Date>`${now.getTime()}`.as("updated_at"),
@@ -162,9 +159,11 @@ export function buildCustomerStatsRecordStatement(
         eq(order.id, input.orderId),
         eq(order.storeId, input.storeId),
         sql`${order.customerId} is not null`,
-        isNull(order.deletedAt),
-        sql`${order.status} not in ${EXCLUDED_ORDER_STATUSES}`,
-        ORDER_CUSTOMER_OWNED_SQL
+        COUNTABLE_ORDER_SQL,
+        sql`exists (
+          select 1 from customer c
+          where c.id = ${order.customerId} and c.store_id = ${order.storeId}
+        )`
       )
     );
 
@@ -190,60 +189,28 @@ export function buildCustomerStatsRecordStatement(
 }
 
 /**
- * Statement that removes one order's contribution. The counters are clamped at
- * zero; first/last order timestamps are recomputed only when the removed order
- * was the boundary, so repeat calls cannot drift them.
+ * Statement that recomputes one customer's row from their countable orders.
+ *
+ * Recomputing (instead of subtracting) makes reversals idempotent: a repeated
+ * cancel, a delete after cancel, or two cancellations racing cannot subtract
+ * the same order twice. Call it after the order state change in the batch.
  */
 export function buildCustomerStatsReverseStatement(
   db: CommerceDatabase,
   input: { storeId: string; orderId: string }
 ) {
-  const orderCreatedAt = sql`(
-    select o.created_at from "order" o
-    where o.id = ${input.orderId} and o.store_id = ${input.storeId}
-  )`;
-  const remainingMin = sql`(
-    select min(o.created_at) from "order" o
+  const countableOrders = sql`from "order" o
     where o.store_id = ${input.storeId}
       and o.customer_id = customer_stats.customer_id
-      and o.id <> ${input.orderId}
-      and o.deleted_at is null
-      and o.status not in ${EXCLUDED_ORDER_STATUSES}
-  )`;
-  const remainingMax = sql`(
-    select max(o.created_at) from "order" o
-    where o.store_id = ${input.storeId}
-      and o.customer_id = customer_stats.customer_id
-      and o.id <> ${input.orderId}
-      and o.deleted_at is null
-      and o.status not in ${EXCLUDED_ORDER_STATUSES}
-  )`;
+      and ${COUNTABLE_ORDER_ALIAS_SQL}`;
 
   return db
     .update(customerStats)
     .set({
-      ordersCount: sql`max(0, ${customerStats.ordersCount} - 1)`,
-      totalSpent: sql`max(
-        0,
-        ${customerStats.totalSpent} - ${ORDER_CONTRIBUTION_SQL(
-          input.storeId,
-          input.orderId
-        )}
-      )`,
-      firstOrderAt: sql`case
-        when ${customerStats.ordersCount} - 1 <= 0 then null
-        when ${customerStats.firstOrderAt} is null then ${remainingMin}
-        when ${customerStats.firstOrderAt} >= coalesce(${orderCreatedAt}, ${customerStats.firstOrderAt})
-          then ${remainingMin}
-        else ${customerStats.firstOrderAt}
-      end`,
-      lastOrderAt: sql`case
-        when ${customerStats.ordersCount} - 1 <= 0 then null
-        when ${customerStats.lastOrderAt} is null then ${remainingMax}
-        when ${customerStats.lastOrderAt} <= coalesce(${orderCreatedAt}, ${customerStats.lastOrderAt})
-          then ${remainingMax}
-        else ${customerStats.lastOrderAt}
-      end`,
+      ordersCount: sql`(select count(*) ${countableOrders})`,
+      totalSpent: sql`(select coalesce(sum(${ALIAS_ORDER_CONTRIBUTION_SQL}), 0) ${countableOrders})`,
+      firstOrderAt: sql`(select min(o.created_at) ${countableOrders})`,
+      lastOrderAt: sql`(select max(o.created_at) ${countableOrders})`,
       updatedAt: new Date(),
     })
     .where(
@@ -259,14 +226,25 @@ export function buildCustomerStatsReverseStatement(
 }
 
 /**
- * Statement that applies an order-edit total delta. The delta only reaches
- * `total_spent` when the order uses the store's default currency; edits that
- * leave the total unchanged do not touch the row.
+ * Statement that applies an order-edit total delta. It only runs when the
+ * order still exists in the store with the confirmed version, is countable,
+ * uses the default currency, and the delta is non-zero. This keeps the stats
+ * in step with the order UPDATE in the same batch.
  */
 export function buildCustomerStatsTotalAdjustmentStatement(
   db: CommerceDatabase,
-  input: { storeId: string; orderId: string; delta: number }
+  input: {
+    storeId: string;
+    orderId: string;
+    delta: number;
+    expectedVersion?: number;
+  }
 ) {
+  const expectedVersionSql =
+    input.expectedVersion === undefined
+      ? sql``
+      : sql`and o.version = ${input.expectedVersion}`;
+
   return db
     .update(customerStats)
     .set({
@@ -280,12 +258,19 @@ export function buildCustomerStatsTotalAdjustmentStatement(
           select o.customer_id from "order" o
           where o.id = ${input.orderId} and o.store_id = ${input.storeId}
         )`,
-        ORDER_CUSTOMER_OWNED_BY_ID_SQL(input.storeId, input.orderId),
         sql`${input.delta} <> 0`,
-        sql`(
-          select o.currency_code from "order" o
-          where o.id = ${input.orderId} and o.store_id = ${input.storeId}
-        ) = ${DEFAULT_CURRENCY_SQL(input.storeId)}`
+        sql`exists (
+          select 1
+          from "order" o
+          join customer c on c.id = o.customer_id and c.store_id = o.store_id
+          where o.id = ${input.orderId}
+            and o.store_id = ${input.storeId}
+            and o.deleted_at is null
+            and o.canceled_at is null
+            and o.status in ('pending', 'completed')
+            ${expectedVersionSql}
+            and o.currency_code = ${DEFAULT_CURRENCY_SQL(input.storeId)}
+        )`
       )
     );
 }
@@ -303,7 +288,7 @@ export async function recordCustomerStatsOnOrder(
   return appliedRowCount(result) > 0;
 }
 
-/** Reverses one order's contribution after it is canceled. */
+/** Recomputes one order's contribution; idempotent under repeat cancellation. */
 export async function reverseCustomerStatsOnCancel(
   db: CommerceDatabase,
   storeId: string,
@@ -316,17 +301,19 @@ export async function reverseCustomerStatsOnCancel(
   return appliedRowCount(result) > 0;
 }
 
-/** Applies an order total delta (default currency only). */
+/** Applies an order total delta (default currency, countable order only). */
 export async function adjustCustomerStatsOnEdit(
   db: CommerceDatabase,
   storeId: string,
   orderId: string,
-  delta: number
+  delta: number,
+  options: { expectedVersion?: number } = {}
 ): Promise<boolean> {
   const result = await buildCustomerStatsTotalAdjustmentStatement(db, {
     storeId,
     orderId,
     delta,
+    expectedVersion: options.expectedVersion,
   });
   return appliedRowCount(result) > 0;
 }
@@ -345,7 +332,17 @@ export async function rebuildCustomerStatsForStore(
       storeId: order.storeId,
       customerId: sql<string>`${order.customerId}`.as("customer_id"),
       ordersCount: sql<number>`count(*)`.as("orders_count"),
-      totalSpent: sql<number>`coalesce(sum(${CORRELATED_ORDER_CONTRIBUTION_SQL}), 0)`.as("total_spent"),
+      totalSpent: sql<number>`coalesce(sum(case
+        when ${order.currencyCode} = ${DEFAULT_CURRENCY_SQL(storeId)}
+          then coalesce((
+            select json_extract(os.totals, '$.total')
+            from order_summary os
+            where os.store_id = ${sql`"order"."store_id"`} and os.order_id = ${sql`"order"."id"`}
+            order by os.version desc
+            limit 1
+          ), 0)
+        else 0
+      end), 0)`.as("total_spent"),
       firstOrderAt: sql<Date>`min(${order.createdAt})`.as("first_order_at"),
       lastOrderAt: sql<Date>`max(${order.createdAt})`.as("last_order_at"),
       updatedAt: sql<Date>`${now.getTime()}`.as("updated_at"),
@@ -354,9 +351,8 @@ export async function rebuildCustomerStatsForStore(
     .where(
       and(
         eq(order.storeId, storeId),
-        isNull(order.deletedAt),
         sql`${order.customerId} is not null`,
-        sql`${order.status} not in ${EXCLUDED_ORDER_STATUSES}`,
+        COUNTABLE_ORDER_SQL,
         sql`exists (
           select 1 from customer c
           where c.id = ${order.customerId} and c.store_id = ${order.storeId}

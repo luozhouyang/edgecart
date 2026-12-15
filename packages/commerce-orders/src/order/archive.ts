@@ -7,7 +7,9 @@ import {
 import type { CommerceDatabase } from "@edgecart/commerce-core";
 import type { OrderDTO } from "@edgecart/contract";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
+import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, isNull } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { getOrderRowForMutation } from "./cancel";
 import { getOrderById } from "./reads";
 
@@ -60,7 +62,11 @@ export async function deleteOrderForStore(
   orderId: string
 ): Promise<void> {
   const [row] = await db
-    .select({ id: order.id, status: order.status })
+    .select({
+      id: order.id,
+      status: order.status,
+      customerId: order.customerId,
+    })
     .from(order)
     .where(
       and(
@@ -104,14 +110,26 @@ export async function deleteOrderForStore(
     );
   }
 
-  await db
-    .update(order)
-    .set({ deletedAt: new Date() })
-    .where(
-      and(
-        eq(order.id, orderId),
-        eq(order.storeId, storeId),
-        isNull(order.deletedAt)
-      )
+  const statements: BatchItem<"sqlite">[] = [
+    db
+      .update(order)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          isNull(order.deletedAt)
+        )
+      ),
+  ];
+
+  if (row.customerId) {
+    // Deleting an archived completed order removes a countable order; the
+    // recompute runs after the soft delete in the same batch.
+    statements.push(
+      buildCustomerStatsReverseStatement(db, { storeId, orderId })
     );
+  }
+
+  await db.batch(statements as never);
 }

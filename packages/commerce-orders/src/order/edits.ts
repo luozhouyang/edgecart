@@ -892,6 +892,9 @@ export async function confirmOrderEditForStore(
         storeId,
         orderId: current.id,
         delta: edit.total - current.total,
+        // The order UPDATE in this batch bumps the version; a stale or
+        // non-countable order must not move the stats.
+        expectedVersion: nextVersion,
       })
     );
   }

@@ -397,7 +397,42 @@ describe("customer segment HTTP API", () => {
       body: JSON.stringify({ rules: VIP_RULES }),
     });
     expect(preview.status).toBe(200);
-    expect(await preview.json()).toEqual({ count: 1 });
+    const previewBody = (await preview.json()) as {
+      count: number;
+      sample: {
+        id: string;
+        email: string | null;
+        firstName: string | null;
+        lastName: string | null;
+      }[];
+    };
+    expect(previewBody.count).toBe(1);
+    expect(previewBody.sample).toEqual([
+      {
+        id: "cus_new",
+        email: "vip@example.com",
+        firstName: "Vip",
+        lastName: "Buyer",
+      },
+    ]);
+
+    const metafieldPreview = await adminRequest("/customer-segments/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        rules: {
+          match: "all",
+          conditions: [
+            {
+              field: "customer.metafield.profile.tier",
+              operator: "eq",
+              value: "vip",
+            },
+          ],
+        },
+      }),
+    });
+    expect(metafieldPreview.status).toBe(200);
+    expect(await metafieldPreview.json()).toEqual({ count: 0, sample: [] });
 
     const invalidPreview = await adminRequest("/customer-segments/preview", {
       method: "POST",

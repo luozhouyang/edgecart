@@ -235,13 +235,36 @@ export async function previewCustomerSegmentForStore(
   // compileSegmentRules already constrains customer.store_id, so adding a
   // second store predicate would only duplicate a bound parameter.
   const condition = compileSegmentRules(storeId, rules);
-  const [row] = await db
-    .select({ value: count() })
-    .from(customer)
-    .leftJoin(customerStats, customerStatsJoinCondition)
-    .where(and(isNull(customer.deletedAt), condition));
+  const where = and(isNull(customer.deletedAt), condition);
+  const [[row], sampleRows] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(customer)
+      .leftJoin(customerStats, customerStatsJoinCondition)
+      .where(where),
+    db
+      .select({
+        id: customer.id,
+        email: customer.email,
+        firstName: customer.firstName,
+        lastName: customer.lastName,
+      })
+      .from(customer)
+      .leftJoin(customerStats, customerStatsJoinCondition)
+      .where(where)
+      .orderBy(desc(customer.createdAt), desc(customer.id))
+      .limit(10),
+  ]);
 
-  return { count: Number(row?.value ?? 0) };
+  return {
+    count: Number(row?.value ?? 0),
+    sample: sampleRows.map((sample) => ({
+      id: sample.id,
+      email: sample.email ?? null,
+      firstName: sample.firstName ?? null,
+      lastName: sample.lastName ?? null,
+    })),
+  };
 }
 
 /**
@@ -292,9 +315,11 @@ export async function listCustomerSegmentMembersForStore(
 }
 
 /**
- * Boolean predicate for pricing and promotion evaluation. A missing or
- * deleted segment simply does not match; invalid stored rules still fail
- * closed by throwing, so corrupt data is visible to callers.
+ * Boolean predicate for pricing and promotion evaluation. The segment is
+ * read once; a missing, deleted or cross-store segment throws `not_found`
+ * rather than returning false, so callers fail closed for every operator
+ * (including ne/nin) instead of treating a missing segment as a non-match.
+ * Invalid stored rules also throw.
  */
 export async function customerMatchesSegmentForStore(
   db: CommerceDatabase,
@@ -315,7 +340,7 @@ export async function customerMatchesSegmentForStore(
     .limit(1);
 
   if (!segment) {
-    return false;
+    throw new CommerceError("not_found", "Customer segment not found");
   }
 
   const condition = compileSegmentRules(storeId, segment.rules);

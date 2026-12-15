@@ -12,6 +12,8 @@ import {
   deleteCustomerSegmentForStore,
   getCustomerSegmentForStore,
   listCustomerSegmentMembersForStore,
+  metafield,
+  metafieldDefinition,
   previewCustomerSegmentForStore,
   store,
   updateCustomerSegmentForStore,
@@ -34,6 +36,7 @@ beforeEach(async () => {
   const seeded = await seedPricedVariant();
   storeId = seeded.storeId;
   await seedCustomers(storeId);
+  await seedCustomerMetafields(storeId);
 });
 
 async function seedCustomers(targetStoreId: string): Promise<void> {
@@ -43,6 +46,7 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
       storeId: targetStoreId,
       email: "alice@example.com",
       firstName: "Alice",
+      lastName: "Smith",
       createdAt: new Date(NOW - 10 * DAY),
     },
     {
@@ -50,6 +54,7 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
       storeId: targetStoreId,
       email: "bob@other.org",
       firstName: "Bob",
+      lastName: "Jones",
       createdAt: new Date(NOW - 5 * DAY),
     },
     {
@@ -57,12 +62,15 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
       storeId: targetStoreId,
       email: null,
       firstName: "Carol",
+      lastName: "Lee",
       createdAt: new Date(NOW - 1 * DAY),
     },
   ]);
 
-  // Alice has two US addresses and one Canadian address: rules must use
-  // EXISTS rather than a join, so the duplicate country never multiplies her.
+  // Alice has a default US shipping address, a non-default FR address that
+  // is also her default billing address, and a non-default CA address.
+  // Country rules must inspect only the default address and must use an
+  // EXISTS subquery so extra addresses never multiply her.
   await db.insert(customerAddress).values([
     {
       id: "addr_alice_us_1",
@@ -70,13 +78,15 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
       customerId: "cus_alice",
       address1: "1 Main St",
       countryCode: "US",
+      isDefaultShipping: true,
     },
     {
-      id: "addr_alice_us_2",
+      id: "addr_alice_fr",
       storeId: targetStoreId,
       customerId: "cus_alice",
       address1: "2 Main St",
-      countryCode: "US",
+      countryCode: "FR",
+      isDefaultBilling: true,
     },
     {
       id: "addr_alice_ca",
@@ -91,6 +101,7 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
       customerId: "cus_bob",
       address1: "4 Main St",
       countryCode: "DE",
+      isDefaultShipping: true,
     },
   ]);
 
@@ -114,6 +125,200 @@ async function seedCustomers(targetStoreId: string): Promise<void> {
   ]);
 }
 
+
+async function seedCustomerMetafields(targetStoreId: string): Promise<void> {
+  await db.insert(metafieldDefinition).values([
+    {
+      id: "mfdef_profile_tier",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "tier",
+      name: "Tier",
+      type: "single_line_text",
+    },
+    {
+      id: "mfdef_profile_points",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "points",
+      name: "Points",
+      type: "integer",
+    },
+    {
+      id: "mfdef_profile_spend",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "spend",
+      name: "Spend",
+      type: "decimal",
+    },
+    {
+      id: "mfdef_profile_newsletter",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "newsletter",
+      name: "Newsletter",
+      type: "boolean",
+    },
+    {
+      id: "mfdef_profile_anniversary",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "anniversary",
+      name: "Anniversary",
+      type: "date",
+    },
+    {
+      id: "mfdef_profile_joined_at",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "joined_at",
+      name: "Joined at",
+      type: "date_time",
+    },
+    {
+      id: "mfdef_profile_tags",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "tags",
+      name: "Tags",
+      type: "list.single_line_text",
+    },
+    {
+      id: "mfdef_profile_scores",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "scores",
+      name: "Scores",
+      type: "list.integer",
+    },
+    {
+      id: "mfdef_profile_meta",
+      storeId: targetStoreId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "meta",
+      name: "Meta",
+      type: "json",
+    },
+  ]);
+
+  await db.insert(metafield).values([
+    {
+      id: "mf_alice_tier",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_tier",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: "VIP",
+    },
+    {
+      id: "mf_alice_points",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_points",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: 500,
+    },
+    {
+      id: "mf_alice_spend",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_spend",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: 99.5,
+    },
+    {
+      id: "mf_alice_newsletter",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_newsletter",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: true,
+    },
+    {
+      id: "mf_alice_anniversary",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_anniversary",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: "2026-01-15",
+    },
+    {
+      id: "mf_alice_joined_at",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_joined_at",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: "2026-01-15T10:00:00.000Z",
+    },
+    {
+      id: "mf_alice_tags",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_tags",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: ["Wholesale", "priority"],
+    },
+    {
+      id: "mf_alice_scores",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_scores",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: [10, 20],
+    },
+    {
+      id: "mf_alice_meta",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_meta",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: { source: "import" },
+    },
+    {
+      id: "mf_bob_tier",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_tier",
+      ownerType: "customer",
+      ownerId: "cus_bob",
+      value: "basic",
+    },
+    {
+      id: "mf_bob_points",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_points",
+      ownerType: "customer",
+      ownerId: "cus_bob",
+      value: 100,
+    },
+    {
+      id: "mf_bob_newsletter",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_newsletter",
+      ownerType: "customer",
+      ownerId: "cus_bob",
+      value: false,
+    },
+    {
+      id: "mf_bob_tags",
+      storeId: targetStoreId,
+      definitionId: "mfdef_profile_tags",
+      ownerType: "customer",
+      ownerId: "cus_bob",
+      value: ["retail"],
+    },
+  ]);
+}
+
 function rules(
   conditions: CustomerSegmentRules["conditions"],
   match: "all" | "any" = "all"
@@ -122,9 +327,7 @@ function rules(
 }
 
 test("previews stats, email and country rules without row amplification", async () => {
-  expect(await previewCustomerSegmentForStore(db, storeId, countryUs)).toEqual({
-    count: 1,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, countryUs)).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -138,7 +341,7 @@ test("previews stats, email and country rules without row amplification", async 
         },
       ])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -146,7 +349,7 @@ test("previews stats, email and country rules without row amplification", async 
       storeId,
       rules([{ field: "customer.country", operator: "ne", value: "US" }])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -154,7 +357,7 @@ test("previews stats, email and country rules without row amplification", async 
       storeId,
       rules([{ field: "customer.orders_count", operator: "gte", value: 2 }])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -162,7 +365,7 @@ test("previews stats, email and country rules without row amplification", async 
       storeId,
       rules([{ field: "customer.total_spent", operator: "gt", value: 1_000 }])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -172,7 +375,7 @@ test("previews stats, email and country rules without row amplification", async 
         { field: "customer.email_domain", operator: "eq", value: "example.com" },
       ])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -180,7 +383,7 @@ test("previews stats, email and country rules without row amplification", async 
       storeId,
       rules([{ field: "customer.email", operator: "contains", value: "LIC" }])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -190,7 +393,7 @@ test("previews stats, email and country rules without row amplification", async 
         { field: "customer.email", operator: "starts_with", value: "bob@" },
       ])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -204,7 +407,7 @@ test("previews stats, email and country rules without row amplification", async 
         },
       ])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -218,7 +421,7 @@ test("previews stats, email and country rules without row amplification", async 
         },
       ])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -232,7 +435,7 @@ test("previews stats, email and country rules without row amplification", async 
         },
       ])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -246,7 +449,7 @@ test("previews stats, email and country rules without row amplification", async 
         },
       ])
     )
-  ).toEqual({ count: 0 });
+  ).toMatchObject({ count: 0 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -260,7 +463,7 @@ test("previews stats, email and country rules without row amplification", async 
         "all"
       )
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -274,7 +477,7 @@ test("previews stats, email and country rules without row amplification", async 
         "any"
       )
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 });
 
 test("matches country rules case-insensitively", async () => {
@@ -289,11 +492,10 @@ test("matches country rules case-insensitively", async () => {
     storeId,
     customerId: "cus_lower",
     countryCode: "us",
+    isDefaultShipping: true,
   });
 
-  expect(await previewCustomerSegmentForStore(db, storeId, countryUs)).toEqual({
-    count: 2,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, countryUs)).toMatchObject({ count: 2 });
   expect(
     await previewCustomerSegmentForStore(
       db,
@@ -302,14 +504,14 @@ test("matches country rules case-insensitively", async () => {
         { field: "customer.country", operator: "in", value: ["us", "CA"] },
       ])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
   expect(
     await previewCustomerSegmentForStore(
       db,
       storeId,
       rules([{ field: "customer.country", operator: "ne", value: "US" }])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 
   const segment = await createCustomerSegmentForStore(db, storeId, {
     name: "US buyers",
@@ -337,9 +539,7 @@ test("executes 100-value and multi-list rules under D1's parameter limit", async
     { field: "customer.email", operator: "in", value: emails },
   ]);
 
-  expect(await previewCustomerSegmentForStore(db, storeId, hundredRule)).toEqual({
-    count: 1,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, hundredRule)).toMatchObject({ count: 1 });
   const segment = await createCustomerSegmentForStore(db, storeId, {
     name: "Hundred emails",
     rules: hundredRule,
@@ -373,7 +573,7 @@ test("executes 100-value and multi-list rules under D1's parameter limit", async
   ]);
   expect(
     await previewCustomerSegmentForStore(db, storeId, multiListRule)
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
   const multiSegment = await createCustomerSegmentForStore(db, storeId, {
     name: "Multi list",
     rules: multiListRule,
@@ -400,16 +600,14 @@ test("treats customers without a stats row as zero for numeric rules", async () 
   const zeroOrders = rules([
     { field: "customer.orders_count", operator: "eq", value: 0 },
   ]);
-  expect(await previewCustomerSegmentForStore(db, storeId, zeroOrders)).toEqual({
-    count: 1,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, zeroOrders)).toMatchObject({ count: 1 });
   expect(
     await previewCustomerSegmentForStore(
       db,
       storeId,
       rules([{ field: "customer.total_spent", operator: "lte", value: 0 }])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   const segment = await createCustomerSegmentForStore(db, storeId, {
     name: "Never ordered",
@@ -512,6 +710,20 @@ test("defaults member pages to 20 and caps them at 100", async () => {
   expect(firstPage.customers).toHaveLength(20);
   expect(firstPage.customers[0]?.id).toBe("cus_bulk_0");
 
+  const preview = await previewCustomerSegmentForStore(
+    db,
+    storeId,
+    segment.rules
+  );
+  expect(preview.count).toBe(25);
+  expect(preview.sample).toHaveLength(10);
+  expect(preview.sample[0]).toEqual({
+    id: "cus_bulk_0",
+    email: "bulk-0@bulk.test",
+    firstName: null,
+    lastName: null,
+  });
+
   const fullPage = await listCustomerSegmentMembersForStore(
     db,
     storeId,
@@ -527,6 +739,515 @@ test("defaults member pages to 20 and caps them at 100", async () => {
   }
   await expect(
     listCustomerSegmentMembersForStore(db, storeId, segment.id, { offset: -1 })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+});
+
+
+test("country uses the default shipping address with billing fallback", async () => {
+  // Alice's default shipping is US; her FR address is only the default billing.
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([{ field: "customer.country", operator: "eq", value: "FR" }])
+    )
+  ).toMatchObject({ count: 0 });
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([{ field: "customer.country", operator: "in", value: ["CA", "FR"] }])
+    )
+  ).toMatchObject({ count: 0 });
+
+  // A customer with only a default billing address falls back to billing.
+  await db.insert(customer).values({
+    id: "cus_billing_only",
+    storeId,
+    email: "billing@example.com",
+    firstName: "Bill",
+    lastName: "Only",
+    createdAt: new Date(NOW),
+  });
+  await db.insert(customerAddress).values({
+    id: "addr_billing_only_fr",
+    storeId,
+    customerId: "cus_billing_only",
+    countryCode: "fr",
+    isDefaultBilling: true,
+  });
+
+  const frRules = rules([
+    { field: "customer.country", operator: "eq", value: "FR" },
+  ]);
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, frRules)
+  ).toMatchObject({ count: 1 });
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "FR default",
+    rules: frRules,
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id
+  );
+  expect(members.customers.map((row) => row.id)).toEqual(["cus_billing_only"]);
+});
+
+test("matches text fields case-insensitively and supports new operators", async () => {
+  await db.insert(customer).values({
+    id: "cus_mixed",
+    storeId,
+    email: "Mixed.Case@Example.COM",
+    firstName: "MiXeD",
+    lastName: "Case",
+    createdAt: new Date(NOW),
+  });
+
+  const countFor = async (
+    condition: CustomerSegmentRules["conditions"][number]
+  ) =>
+    (
+      await previewCustomerSegmentForStore(db, storeId, rules([condition]))
+    ).count;
+
+  expect(
+    await countFor({
+      field: "customer.email",
+      operator: "eq",
+      value: "mixed.case@example.com",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.email",
+      operator: "contains",
+      value: "MIXED.CASE",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.email",
+      operator: "ends_with",
+      value: "@example.com",
+    })
+  ).toBe(2);
+  expect(
+    await countFor({
+      field: "customer.email_domain",
+      operator: "eq",
+      value: "example.com",
+    })
+  ).toBe(2);
+  expect(
+    await countFor({
+      field: "customer.first_name",
+      operator: "eq",
+      value: "ALICE",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.last_name",
+      operator: "starts_with",
+      value: "SM",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.last_name",
+      operator: "ends_with",
+      value: "ITH",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({ field: "customer.first_name", operator: "exists" })
+  ).toBe(4);
+  expect(
+    await countFor({ field: "customer.email", operator: "exists" })
+  ).toBe(3);
+  expect(
+    await countFor({
+      field: "customer.created_at",
+      operator: "before",
+      value: new Date(NOW - 6 * DAY).toISOString(),
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.created_at",
+      operator: "after",
+      value: new Date(NOW - 2 * DAY).toISOString(),
+    })
+  ).toBe(2);
+  expect(
+    await countFor({
+      field: "customer.first_order_at",
+      operator: "exists",
+    })
+  ).toBe(2);
+});
+
+test("matches customer metafield rules by definition type", async () => {
+  const countFor = async (
+    condition: CustomerSegmentRules["conditions"][number]
+  ) =>
+    (
+      await previewCustomerSegmentForStore(db, storeId, rules([condition]))
+    ).count;
+
+  // Text (case-insensitive) and typeless scalar comparisons.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tier",
+      operator: "eq",
+      value: "vip",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tier",
+      operator: "ends_with",
+      value: "IP",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tier",
+      operator: "in",
+      value: ["basic"],
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tier",
+      operator: "ne",
+      value: "vip",
+    })
+  ).toBe(1);
+
+  // Numeric definitions use numeric comparison.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.points",
+      operator: "gte",
+      value: 400,
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.points",
+      operator: "in",
+      value: [100],
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.spend",
+      operator: "gt",
+      value: 99,
+    })
+  ).toBe(1);
+
+  // Boolean definitions.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.newsletter",
+      operator: "eq",
+      value: true,
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.newsletter",
+      operator: "eq",
+      value: "false",
+    })
+  ).toBe(1);
+
+  // Date and date_time definitions.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.anniversary",
+      operator: "before",
+      value: "2026-02-01",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.anniversary",
+      operator: "after",
+      value: "2026-02-01",
+    })
+  ).toBe(0);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.joined_at",
+      operator: "after",
+      value: "2026-01-01T00:00:00Z",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.anniversary",
+      operator: "within_last_days",
+      value: 3650,
+    })
+  ).toBe(1);
+
+  // List definitions use membership semantics.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tags",
+      operator: "contains",
+      value: "WHOLESALE",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tags",
+      operator: "eq",
+      value: "priority",
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tags",
+      operator: "nin",
+      value: ["wholesale"],
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.scores",
+      operator: "gte",
+      value: 15,
+    })
+  ).toBe(1);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.scores",
+      operator: "in",
+      value: [10],
+    })
+  ).toBe(1);
+
+  // Exists semantics.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.tier",
+      operator: "exists",
+    })
+  ).toBe(2);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.meta",
+      operator: "exists",
+    })
+  ).toBe(1);
+
+  // Unknown definitions and type mismatches fail safe, including negative ops.
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.missing",
+      operator: "eq",
+      value: "x",
+    })
+  ).toBe(0);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.missing",
+      operator: "ne",
+      value: "x",
+    })
+  ).toBe(0);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.missing",
+      operator: "nin",
+      value: ["x"],
+    })
+  ).toBe(0);
+  expect(
+    await countFor({
+      field: "customer.metafield.profile.points",
+      operator: "contains",
+      value: "5",
+    })
+  ).toBe(0);
+
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "Metafield VIP",
+    rules: rules([
+      {
+        field: "customer.metafield.profile.tier",
+        operator: "eq",
+        value: "vip",
+      },
+    ]),
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id
+  );
+  expect(members.count).toBe(1);
+  expect(members.customers[0]?.id).toBe("cus_alice");
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_alice")
+  ).resolves.toBe(true);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_bob")
+  ).resolves.toBe(false);
+});
+
+test("metafield rules are store scoped and ignore deleted definitions and values", async () => {
+  await db.insert(metafieldDefinition).values([
+    {
+      id: "mfdef_profile_badge",
+      storeId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "badge",
+      name: "Badge",
+      type: "single_line_text",
+    },
+    {
+      id: "mfdef_profile_retired",
+      storeId,
+      ownerType: "customer",
+      namespace: "profile",
+      key: "retired",
+      name: "Retired",
+      type: "single_line_text",
+    },
+  ]);
+  await db.insert(metafield).values([
+    {
+      id: "mf_alice_badge",
+      storeId,
+      definitionId: "mfdef_profile_badge",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: "gold",
+    },
+    {
+      id: "mf_alice_retired",
+      storeId,
+      definitionId: "mfdef_profile_retired",
+      ownerType: "customer",
+      ownerId: "cus_alice",
+      value: "old",
+    },
+  ]);
+
+  const badgeRules = rules([
+    {
+      field: "customer.metafield.profile.badge",
+      operator: "eq",
+      value: "gold",
+    },
+  ]);
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, badgeRules)
+  ).toMatchObject({ count: 1 });
+
+  await db.insert(store).values({
+    id: "str_other",
+    name: "Other store",
+    handle: "other-store",
+  });
+  await db.insert(metafieldDefinition).values({
+    id: "mfdef_other_badge",
+    storeId: "str_other",
+    ownerType: "customer",
+    namespace: "profile",
+    key: "badge",
+    name: "Badge",
+    type: "single_line_text",
+  });
+  await db.insert(customer).values({
+    id: "cus_other",
+    storeId: "str_other",
+    email: "other@example.com",
+    createdAt: new Date(NOW),
+  });
+  await db.insert(metafield).values({
+    id: "mf_other_badge",
+    storeId: "str_other",
+    definitionId: "mfdef_other_badge",
+    ownerType: "customer",
+    ownerId: "cus_other",
+    value: "gold",
+  });
+
+  const mainPreview = await previewCustomerSegmentForStore(
+    db,
+    storeId,
+    badgeRules
+  );
+  expect(mainPreview).toMatchObject({ count: 1 });
+  expect(mainPreview.sample[0]?.id).toBe("cus_alice");
+  const otherPreview = await previewCustomerSegmentForStore(
+    db,
+    "str_other",
+    badgeRules
+  );
+  expect(otherPreview).toMatchObject({ count: 1 });
+  expect(otherPreview.sample[0]?.id).toBe("cus_other");
+
+  await db
+    .update(metafield)
+    .set({ deletedAt: new Date() })
+    .where(eq(metafield.id, "mf_alice_badge"));
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, badgeRules)
+  ).toMatchObject({ count: 0 });
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([
+        {
+          field: "customer.metafield.profile.badge",
+          operator: "ne",
+          value: "gold",
+        },
+      ])
+    )
+  ).toMatchObject({ count: 0 });
+
+  const retiredExists = rules([
+    {
+      field: "customer.metafield.profile.retired",
+      operator: "exists",
+    },
+  ]);
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, retiredExists)
+  ).toMatchObject({ count: 1 });
+  await db
+    .update(metafieldDefinition)
+    .set({ deletedAt: new Date() })
+    .where(eq(metafieldDefinition.id, "mfdef_profile_retired"));
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, retiredExists)
+  ).toMatchObject({ count: 0 });
+
+  await expect(
+    previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([
+        {
+          field:
+            "customer.metafield.profile.badge'; drop table metafield; --" as never,
+          operator: "eq",
+          value: "gold",
+        },
+      ])
+    )
   ).rejects.toMatchObject({ type: "invalid_data" });
 });
 
@@ -546,9 +1267,7 @@ test("matches group membership through EXISTS and ignores deleted groups", async
   const inGroup = rules([
     { field: "customer.group_ids", operator: "eq", value: "cusgrp_vip" },
   ]);
-  expect(await previewCustomerSegmentForStore(db, storeId, inGroup)).toEqual({
-    count: 1,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, inGroup)).toMatchObject({ count: 1 });
 
   expect(
     await previewCustomerSegmentForStore(
@@ -562,16 +1281,14 @@ test("matches group membership through EXISTS and ignores deleted groups", async
         },
       ])
     )
-  ).toEqual({ count: 2 });
+  ).toMatchObject({ count: 2 });
 
   await db
     .update(customerGroup)
     .set({ deletedAt: new Date() })
     .where(eq(customerGroup.id, "cusgrp_vip"));
 
-  expect(await previewCustomerSegmentForStore(db, storeId, inGroup)).toEqual({
-    count: 0,
-  });
+  expect(await previewCustomerSegmentForStore(db, storeId, inGroup)).toMatchObject({ count: 0 });
 });
 
 test("creates, updates, soft deletes and scopes segments per store", async () => {
@@ -636,6 +1353,9 @@ test("creates, updates, soft deletes and scopes segments per store", async () =>
   await deleteCustomerSegmentForStore(db, storeId, created.id);
   await expect(
     getCustomerSegmentForStore(db, storeId, created.id)
+  ).rejects.toMatchObject({ type: "not_found" });
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, created.id, "cus_alice")
   ).rejects.toMatchObject({ type: "not_found" });
 
   const recreated = await createCustomerSegmentForStore(db, storeId, {
@@ -723,7 +1443,7 @@ test("customerMatchesSegmentForStore is store scoped and cache friendly", async 
   ).resolves.toBe(false);
   await expect(
     customerMatchesSegmentForStore(db, storeId, "cusseg_missing", "cus_alice")
-  ).resolves.toBe(false);
+  ).rejects.toMatchObject({ type: "not_found" });
 
   await db.insert(store).values({
     id: "str_other",
@@ -749,7 +1469,7 @@ test("customerMatchesSegmentForStore is store scoped and cache friendly", async 
       storeId,
       rules([{ field: "customer.orders_count", operator: "gte", value: 2 }])
     )
-  ).toEqual({ count: 1 });
+  ).toMatchObject({ count: 1 });
 
   const otherSegment = await createCustomerSegmentForStore(db, "str_other", {
     name: "Other repeat buyers",
@@ -770,7 +1490,7 @@ test("customerMatchesSegmentForStore is store scoped and cache friendly", async 
       otherSegment.id,
       "cus_other"
     )
-  ).resolves.toBe(false);
+  ).rejects.toMatchObject({ type: "not_found" });
   await expect(
     listCustomerSegmentMembersForStore(db, storeId, otherSegment.id)
   ).rejects.toMatchObject({ type: "not_found" });

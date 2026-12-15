@@ -266,6 +266,8 @@ export const CUSTOMER_SEGMENT_RULE_MATCHES = [
 export const CUSTOMER_SEGMENT_RULE_FIELDS = [
   "customer.email",
   "customer.email_domain",
+  "customer.first_name",
+  "customer.last_name",
   "customer.country",
   "customer.created_at",
   "customer.orders_count",
@@ -286,8 +288,30 @@ export const CUSTOMER_SEGMENT_RULE_OPERATORS = [
   "nin",
   "contains",
   "starts_with",
+  "ends_with",
+  "before",
+  "after",
   "within_last_days",
+  "exists",
 ] as const satisfies readonly CustomerSegmentRuleOperator[];
+
+/**
+ * Metafield rule fields are `customer.metafield.<namespace>.<key>` with
+ * strict identifier parts (letters, digits, underscore, hyphen). Invalid or
+ * extra separators fail closed.
+ */
+export const CUSTOMER_SEGMENT_METAFIELD_FIELD_PATTERN =
+  /^customer\.metafield\.([A-Za-z0-9_-]{1,100})\.([A-Za-z0-9_-]{1,100})$/;
+
+export function parseCustomerSegmentMetafieldField(
+  field: string
+): { namespace: string; key: string } | null {
+  const match = CUSTOMER_SEGMENT_METAFIELD_FIELD_PATTERN.exec(field);
+  if (!match) {
+    return null;
+  }
+  return { namespace: match[1]!, key: match[2]! };
+}
 
 export const PROMOTION_RULE_OPERATORS = [
   "eq",

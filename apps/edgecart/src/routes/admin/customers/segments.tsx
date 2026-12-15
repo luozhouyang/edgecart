@@ -5,10 +5,12 @@ import type { AdminRequest } from "@edgecart/admin-api";
 import {
   CUSTOMER_SEGMENT_RULE_FIELDS,
   CUSTOMER_SEGMENT_RULE_OPERATORS,
+  parseCustomerSegmentMetafieldField,
 } from "@edgecart/contract";
 import type {
   CustomerDTO,
   CustomerSegmentDTO,
+  CustomerSegmentPreviewCustomerDTO,
   CustomerSegmentRuleCondition,
   CustomerSegmentRuleField,
   CustomerSegmentRuleGroup,
@@ -49,12 +51,15 @@ interface SegmentMembersResponse {
 
 interface PreviewResponse {
   count: number;
+  sample: CustomerSegmentPreviewCustomerDTO[];
 }
 
-const FIELD_LABELS: Record<CustomerSegmentRuleField, string> = {
+const FIELD_LABELS: Record<string, string> = {
   "customer.email": "Email",
   "customer.email_domain": "Email domain",
-  "customer.country": "Country",
+  "customer.first_name": "First name",
+  "customer.last_name": "Last name",
+  "customer.country": "Country (default address)",
   "customer.created_at": "Created at",
   "customer.orders_count": "Orders count",
   "customer.total_spent": "Total spent (minor units)",
@@ -62,6 +67,8 @@ const FIELD_LABELS: Record<CustomerSegmentRuleField, string> = {
   "customer.last_order_at": "Last order at",
   "customer.group_ids": "Customer group id",
 };
+
+const METAFIELD_FIELD_OPTION = "customer.metafield";
 
 const OPERATOR_LABELS: Record<CustomerSegmentRuleOperator, string> = {
   eq: "equals",
@@ -74,7 +81,11 @@ const OPERATOR_LABELS: Record<CustomerSegmentRuleOperator, string> = {
   nin: "not in list",
   contains: "contains",
   starts_with: "starts with",
+  ends_with: "ends with",
+  before: "before",
+  after: "after",
   within_last_days: "within last days",
+  exists: "exists",
 };
 
 const TEXT_OPERATORS: CustomerSegmentRuleOperator[] = [
@@ -84,6 +95,8 @@ const TEXT_OPERATORS: CustomerSegmentRuleOperator[] = [
   "nin",
   "contains",
   "starts_with",
+  "ends_with",
+  "exists",
 ];
 const COUNTRY_OPERATORS: CustomerSegmentRuleOperator[] = [
   "eq",
@@ -110,7 +123,10 @@ const TIMESTAMP_OPERATORS: CustomerSegmentRuleOperator[] = [
   "lte",
   "in",
   "nin",
+  "before",
+  "after",
   "within_last_days",
+  "exists",
 ];
 const GROUP_OPERATORS: CustomerSegmentRuleOperator[] = [
   "eq",
@@ -119,12 +135,15 @@ const GROUP_OPERATORS: CustomerSegmentRuleOperator[] = [
   "nin",
 ];
 
-const OPERATORS_BY_FIELD: Record<
-  CustomerSegmentRuleField,
-  CustomerSegmentRuleOperator[]
-> = {
+const METAFIELD_OPERATORS: CustomerSegmentRuleOperator[] = [
+  ...CUSTOMER_SEGMENT_RULE_OPERATORS,
+];
+
+const OPERATORS_BY_FIELD: Record<string, CustomerSegmentRuleOperator[]> = {
   "customer.email": TEXT_OPERATORS,
   "customer.email_domain": TEXT_OPERATORS,
+  "customer.first_name": TEXT_OPERATORS,
+  "customer.last_name": TEXT_OPERATORS,
   "customer.country": COUNTRY_OPERATORS,
   "customer.created_at": TIMESTAMP_OPERATORS,
   "customer.orders_count": NUMBER_OPERATORS,
@@ -134,9 +153,18 @@ const OPERATORS_BY_FIELD: Record<
   "customer.group_ids": GROUP_OPERATORS,
 };
 
-type FieldKind = "text" | "country" | "number" | "timestamp" | "groups";
+type FieldKind =
+  | "text"
+  | "country"
+  | "number"
+  | "timestamp"
+  | "groups"
+  | "metafield";
 
-function fieldKind(field: CustomerSegmentRuleField): FieldKind {
+function fieldKind(field: string): FieldKind {
+  if (field === METAFIELD_FIELD_OPTION || field.startsWith("customer.metafield.")) {
+    return "metafield";
+  }
   if (field === "customer.country") return "country";
   if (field === "customer.orders_count" || field === "customer.total_spent") {
     return "number";
@@ -150,6 +178,27 @@ function fieldKind(field: CustomerSegmentRuleField): FieldKind {
   }
   if (field === "customer.group_ids") return "groups";
   return "text";
+}
+
+function fieldLabel(field: string): string {
+  if (FIELD_LABELS[field]) {
+    return FIELD_LABELS[field]!;
+  }
+  if (field === METAFIELD_FIELD_OPTION) {
+    return "Metafield";
+  }
+  const metafield = parseCustomerSegmentMetafieldField(field);
+  if (metafield) {
+    return `Metafield ${metafield.namespace}.${metafield.key}`;
+  }
+  return field;
+}
+
+function operatorsForField(field: string): CustomerSegmentRuleOperator[] {
+  if (field === METAFIELD_FIELD_OPTION || fieldKind(field) === "metafield") {
+    return METAFIELD_OPERATORS;
+  }
+  return OPERATORS_BY_FIELD[field] ?? TEXT_OPERATORS;
 }
 
 const MAX_DEPTH = 5;
@@ -167,7 +216,9 @@ function nextEditorId(prefix: string): string {
 interface EditorCondition {
   kind: "condition";
   id: string;
-  field: CustomerSegmentRuleField;
+  field: string;
+  metafieldNamespace: string;
+  metafieldKey: string;
   operator: CustomerSegmentRuleOperator;
   value: string;
 }
@@ -186,6 +237,8 @@ function newCondition(): EditorCondition {
     kind: "condition",
     id: nextEditorId("cond"),
     field: "customer.email",
+    metafieldNamespace: "",
+    metafieldKey: "",
     operator: "eq",
     value: "",
   };
@@ -207,10 +260,13 @@ function isRuleGroup(
 }
 
 function formatEditorValue(
-  field: CustomerSegmentRuleField,
+  field: string,
   operator: CustomerSegmentRuleOperator,
   value: unknown
 ): string {
+  if (operator === "exists") {
+    return "";
+  }
   if (operator === "in" || operator === "nin") {
     return Array.isArray(value) ? value.map(String).join(", ") : "";
   }
@@ -229,10 +285,13 @@ function rulesToEditor(rules: CustomerSegmentRules): EditorGroup {
       if (isRuleGroup(entry)) {
         return rulesToEditor(entry);
       }
+      const metafield = parseCustomerSegmentMetafieldField(entry.field);
       return {
         kind: "condition",
         id: nextEditorId("cond"),
-        field: entry.field,
+        field: metafield ? METAFIELD_FIELD_OPTION : entry.field,
+        metafieldNamespace: metafield?.namespace ?? "",
+        metafieldKey: metafield?.key ?? "",
         operator: entry.operator,
         value: formatEditorValue(entry.field, entry.operator, entry.value),
       };
@@ -240,14 +299,27 @@ function rulesToEditor(rules: CustomerSegmentRules): EditorGroup {
   };
 }
 
+function conditionField(condition: EditorCondition): CustomerSegmentRuleField {
+  if (condition.field !== METAFIELD_FIELD_OPTION) {
+    return condition.field as CustomerSegmentRuleField;
+  }
+  const candidate = `customer.metafield.${condition.metafieldNamespace.trim()}.${condition.metafieldKey.trim()}`;
+  if (!parseCustomerSegmentMetafieldField(candidate)) {
+    throw new Error(
+      "Metafield namespace and key must use letters, digits, underscores or hyphens (1-100 characters)."
+    );
+  }
+  return candidate as CustomerSegmentRuleField;
+}
+
 function parseScalarValue(
-  field: CustomerSegmentRuleField,
+  field: string,
   operator: CustomerSegmentRuleOperator,
   raw: string
 ): string | number {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error(`${FIELD_LABELS[field]} needs a value.`);
+    throw new Error(`${fieldLabel(field)} needs a value.`);
   }
   if (operator === "within_last_days") {
     const days = Number(trimmed);
@@ -260,10 +332,10 @@ function parseScalarValue(
   if (kind === "number") {
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-      throw new Error(`${FIELD_LABELS[field]} must be an integer.`);
+      throw new Error(`${fieldLabel(field)} must be an integer.`);
     }
     if (parsed < 0) {
-      throw new Error(`${FIELD_LABELS[field]} cannot be negative.`);
+      throw new Error(`${fieldLabel(field)} cannot be negative.`);
     }
     return parsed;
   }
@@ -276,7 +348,7 @@ function parseScalarValue(
     }
     return trimmed;
   }
-  if (kind === "timestamp") {
+  if (kind === "timestamp" || operator === "before" || operator === "after") {
     const parsed = /^\d+$/.test(trimmed)
       ? new Date(Number(trimmed))
       : new Date(trimmed);
@@ -296,12 +368,15 @@ function parseScalarValue(
 function editorConditionToRule(
   condition: EditorCondition
 ): CustomerSegmentRuleCondition {
-  if (
-    !OPERATORS_BY_FIELD[condition.field].includes(condition.operator)
-  ) {
+  const field = conditionField(condition);
+  const operators = operatorsForField(condition.field);
+  if (!operators.includes(condition.operator)) {
     throw new Error(
-      `Operator ${condition.operator} is not valid for ${FIELD_LABELS[condition.field]}.`
+      `Operator ${condition.operator} is not valid for ${fieldLabel(condition.field)}.`
     );
+  }
+  if (condition.operator === "exists") {
+    return { field, operator: condition.operator };
   }
   if (condition.operator === "in" || condition.operator === "nin") {
     const parts = condition.value
@@ -310,30 +385,26 @@ function editorConditionToRule(
       .filter((part) => part.length > 0);
     if (parts.length === 0) {
       throw new Error(
-        `${FIELD_LABELS[condition.field]} needs at least one list value.`
+        `${fieldLabel(condition.field)} needs at least one list value.`
       );
     }
     if (parts.length > MAX_IN_VALUES) {
       throw new Error(
-        `${FIELD_LABELS[condition.field]} accepts at most ${MAX_IN_VALUES} values.`
+        `${fieldLabel(condition.field)} accepts at most ${MAX_IN_VALUES} values.`
       );
     }
     return {
-      field: condition.field,
+      field,
       operator: condition.operator,
       value: parts.map((part) =>
-        parseScalarValue(condition.field, "eq", part)
+        parseScalarValue(field, "eq", part)
       ),
     };
   }
   return {
-    field: condition.field,
+    field,
     operator: condition.operator,
-    value: parseScalarValue(
-      condition.field,
-      condition.operator,
-      condition.value
-    ),
+    value: parseScalarValue(field, condition.operator, condition.value),
   };
 }
 
@@ -691,6 +762,9 @@ function SegmentDialog({
     segment ? rulesToEditor(segment.rules) : newGroup()
   );
   const [previewCount, setPreviewCount] = useState<number | null>(null);
+  const [previewSample, setPreviewSample] = useState<
+    CustomerSegmentPreviewCustomerDTO[]
+  >([]);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -728,6 +802,7 @@ function SegmentDialog({
     previewRequestId.current += 1;
     setRoot(next);
     setPreviewCount(null);
+    setPreviewSample([]);
     setPreviewError(null);
     setPreviewing(false);
   }
@@ -751,6 +826,7 @@ function SegmentDialog({
         cause instanceof Error ? cause.message : "Invalid segment rules."
       );
       setPreviewCount(null);
+      setPreviewSample([]);
       return;
     }
     setPreviewError(null);
@@ -762,9 +838,11 @@ function SegmentDialog({
       );
       if (requestId !== previewRequestId.current) return;
       setPreviewCount(result.count);
+      setPreviewSample(result.sample ?? []);
     } catch (cause) {
       if (requestId !== previewRequestId.current) return;
       setPreviewCount(null);
+      setPreviewSample([]);
       setPreviewError(adminErrorMessage(cause));
     } finally {
       if (requestId === previewRequestId.current) {
@@ -906,13 +984,39 @@ function SegmentDialog({
                 {previewError ? (
                   <p className="text-xs text-destructive">{previewError}</p>
                 ) : previewCount !== null ? (
-                  <p className="text-sm">
-                    <span className="font-semibold">{previewCount}</span>{" "}
-                    matching customer{previewCount === 1 ? "" : "s"}
-                  </p>
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      <span className="font-semibold">{previewCount}</span>{" "}
+                      matching customer{previewCount === 1 ? "" : "s"}
+                    </p>
+                    {previewSample.length > 0 ? (
+                      <ul className="space-y-1 text-xs text-muted-foreground">
+                        {previewSample.map((customer) => {
+                          const name = [customer.firstName, customer.lastName]
+                            .filter(Boolean)
+                            .join(" ");
+                          return (
+                            <li key={customer.id} className="truncate">
+                              <span className="text-foreground">
+                                {name || customer.email || customer.id}
+                              </span>
+                              {name && customer.email
+                                ? ` · ${customer.email}`
+                                : ""}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+                    {previewCount > previewSample.length ? (
+                      <p className="text-xs text-muted-foreground">
+                        Showing first {previewSample.length} of {previewCount}.
+                      </p>
+                    ) : null}
+                  </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Count customers matching the current rules.
+                    Count customers and show a sample of the first 10 matches.
                   </p>
                 )}
               </div>
@@ -1067,10 +1171,12 @@ function ConditionEditor({
   onChange: (next: EditorCondition) => void;
   onRemove?: () => void;
 }) {
-  const operators = OPERATORS_BY_FIELD[condition.field];
+  const operators = operatorsForField(condition.field);
   const isList =
     condition.operator === "in" || condition.operator === "nin";
   const kind = fieldKind(condition.field);
+  const isMetafield = kind === "metafield";
+  const needsValue = condition.operator !== "exists";
   const placeholder = isList
     ? kind === "number"
       ? "1, 2, 3"
@@ -1081,78 +1187,121 @@ function ConditionEditor({
         ? "2"
         : kind === "country"
           ? "US"
-          : kind === "timestamp"
+          : kind === "timestamp" ||
+              condition.operator === "before" ||
+              condition.operator === "after"
             ? "2026-01-01T00:00:00.000Z"
             : kind === "groups"
               ? "cusgrp_..."
-              : "value";
+              : isMetafield
+                ? "value (definition type decides comparison)"
+                : "value";
 
   return (
-    <div className="grid gap-2 rounded-md border bg-muted/20 p-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]">
-      <select
-        value={condition.field}
-        onChange={(event) => {
-          const field = event.target.value as CustomerSegmentRuleField;
-          const nextOperators = OPERATORS_BY_FIELD[field];
-          onChange({
-            ...condition,
-            field,
-            operator: nextOperators.includes(condition.operator)
-              ? condition.operator
-              : nextOperators[0]!,
-            value: "",
-          });
-        }}
-        aria-label="Rule field"
-        className="h-8 rounded-md border bg-background px-2 text-sm"
-      >
-        {CUSTOMER_SEGMENT_RULE_FIELDS.map((field) => (
-          <option key={field} value={field}>
-            {FIELD_LABELS[field]} ({field})
+    <div className="space-y-2 rounded-md border bg-muted/20 p-2">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]">
+        <select
+          value={condition.field}
+          onChange={(event) => {
+            const field = event.target.value;
+            const nextOperators = operatorsForField(field);
+            onChange({
+              ...condition,
+              field,
+              metafieldNamespace:
+                field === METAFIELD_FIELD_OPTION
+                  ? condition.metafieldNamespace
+                  : "",
+              metafieldKey:
+                field === METAFIELD_FIELD_OPTION ? condition.metafieldKey : "",
+              operator: nextOperators.includes(condition.operator)
+                ? condition.operator
+                : nextOperators[0]!,
+              value: "",
+            });
+          }}
+          aria-label="Rule field"
+          className="h-8 rounded-md border bg-background px-2 text-sm"
+        >
+          {CUSTOMER_SEGMENT_RULE_FIELDS.map((field) => (
+            <option key={field} value={field}>
+              {fieldLabel(field)} ({field})
+            </option>
+          ))}
+          <option value={METAFIELD_FIELD_OPTION}>
+            Metafield (customer.metafield.namespace.key)
           </option>
-        ))}
-      </select>
+        </select>
 
-      <select
-        value={condition.operator}
-        onChange={(event) =>
-          onChange({
-            ...condition,
-            operator: event.target.value as CustomerSegmentRuleOperator,
-            value: "",
-          })
-        }
-        aria-label="Rule operator"
-        className="h-8 rounded-md border bg-background px-2 text-sm"
-      >
-        {CUSTOMER_SEGMENT_RULE_OPERATORS.filter((operator) =>
-          operators.includes(operator)
-        ).map((operator) => (
-          <option key={operator} value={operator}>
-            {OPERATOR_LABELS[operator]} ({operator})
-          </option>
-        ))}
-      </select>
+        <select
+          value={condition.operator}
+          onChange={(event) =>
+            onChange({
+              ...condition,
+              operator: event.target.value as CustomerSegmentRuleOperator,
+              value: "",
+            })
+          }
+          aria-label="Rule operator"
+          className="h-8 rounded-md border bg-background px-2 text-sm"
+        >
+          {CUSTOMER_SEGMENT_RULE_OPERATORS.filter((operator) =>
+            operators.includes(operator)
+          ).map((operator) => (
+            <option key={operator} value={operator}>
+              {OPERATOR_LABELS[operator]} ({operator})
+            </option>
+          ))}
+        </select>
 
-      <input
-        value={condition.value}
-        onChange={(event) =>
-          onChange({ ...condition, value: event.target.value })
-        }
-        placeholder={placeholder}
-        aria-label="Rule value"
-        className="h-8 rounded-md border bg-background px-2 text-sm"
-      />
+        <input
+          value={needsValue ? condition.value : ""}
+          onChange={(event) =>
+            onChange({ ...condition, value: event.target.value })
+          }
+          disabled={!needsValue}
+          placeholder={needsValue ? placeholder : "no value needed"}
+          aria-label="Rule value"
+          className="h-8 rounded-md border bg-background px-2 text-sm disabled:opacity-50"
+        />
 
-      <button
-        type="button"
-        onClick={onRemove}
-        disabled={!onRemove}
-        className="h-8 rounded-md border px-2 text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
-        aria-label="Remove condition"
-      >
-        Remove
-      </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={!onRemove}
+          className="h-8 rounded-md border px-2 text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+          aria-label="Remove condition"
+        >
+          Remove
+        </button>
+      </div>
+      {condition.field === METAFIELD_FIELD_OPTION ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input
+            value={condition.metafieldNamespace}
+            onChange={(event) =>
+              onChange({
+                ...condition,
+                metafieldNamespace: event.target.value,
+              })
+            }
+            placeholder="namespace"
+            aria-label="Metafield namespace"
+            maxLength={100}
+            className="h-8 rounded-md border bg-background px-2 text-sm"
+          />
+          <input
+            value={condition.metafieldKey}
+            onChange={(event) =>
+              onChange({ ...condition, metafieldKey: event.target.value })
+            }
+            placeholder="key"
+            aria-label="Metafield key"
+            maxLength={100}
+            className="h-8 rounded-md border bg-background px-2 text-sm"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

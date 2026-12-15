@@ -80,42 +80,33 @@ function inspectSql(value: unknown): { raw: string; params: unknown[] } {
 
 describe("segment rule validation", () => {
   test("accepts every whitelisted field with a supported operator", () => {
-    const cases: Array<{ field: string; operator: string; value: unknown }> = [
-      { field: "customer.email", operator: "eq", value: "buyer@example.com" },
-      {
-        field: "customer.email_domain",
-        operator: "starts_with",
-        value: "example",
-      },
+    const cases: Array<{ field: string; operator: string; value?: unknown }> = [
+      { field: "customer.email", operator: "ends_with", value: "@example.com" },
+      { field: "customer.email_domain", operator: "starts_with", value: "example" },
+      { field: "customer.first_name", operator: "eq", value: "Buyer" },
+      { field: "customer.last_name", operator: "contains", value: "name" },
       { field: "customer.country", operator: "in", value: ["US", "CA"] },
-      {
-        field: "customer.created_at",
-        operator: "within_last_days",
-        value: 30,
-      },
+      { field: "customer.created_at", operator: "before", value: "2026-01-01T00:00:00Z" },
       { field: "customer.orders_count", operator: "gte", value: 2 },
       { field: "customer.total_spent", operator: "gt", value: 1000 },
-      {
-        field: "customer.first_order_at",
-        operator: "lt",
-        value: "2026-01-01T00:00:00Z",
-      },
-      {
-        field: "customer.last_order_at",
-        operator: "gte",
-        value: Date.now() - 86_400_000,
-      },
-      {
-        field: "customer.group_ids",
-        operator: "nin",
-        value: ["cusgrp_1", "cusgrp_2"],
-      },
+      { field: "customer.first_order_at", operator: "exists" },
+      { field: "customer.last_order_at", operator: "after", value: Date.now() - 86_400_000 },
+      { field: "customer.group_ids", operator: "nin", value: ["cusgrp_1", "cusgrp_2"] },
+      { field: "customer.metafield.profile.tier", operator: "eq", value: "vip" },
+      { field: "customer.metafield.profile.points", operator: "gte", value: 50 },
+      { field: "customer.metafield.profile.newsletter", operator: "eq", value: true },
+      { field: "customer.metafield.profile.tags", operator: "in", value: ["a", "b"] },
+      { field: "customer.metafield.profile.anniversary", operator: "before", value: "2026-02-01" },
+      { field: "customer.metafield.profile.tier", operator: "exists" },
     ];
 
     for (const entry of cases) {
       expect(() => validateSegmentRules(ruleGroup([entry]))).not.toThrow();
     }
-    expect(SEGMENT_RULE_FIELDS).toHaveLength(cases.length);
+    expect(SEGMENT_RULE_FIELDS).toHaveLength(11);
+    expect(() =>
+      validateSegmentRules(ruleGroup([{ field: "customer.email", operator: "exists" }]))
+    ).not.toThrow();
   });
 
   test("rejects unknown fields and injection attempts", () => {
@@ -139,6 +130,18 @@ describe("segment rule validation", () => {
     expectInvalidData(() =>
       validateSegmentRules(ruleGroup([{ field: "customer.email", operator: "sql", value: "x" }]))
     );
+    for (const field of [
+      "customer.metafield.profile",
+      "customer.metafield.profile.tier.extra",
+      "customer.metafield.profile.tier;drop",
+      "customer.metafield..tier",
+      "customer.metafield.profile.tier'",
+      "customer.metafield.profile.tier\"; drop table metafield",
+    ]) {
+      expectInvalidData(() =>
+        validateSegmentRules(ruleGroup([{ field, operator: "eq", value: "x" }]))
+      );
+    }
 
     expect(() => validateSegmentRules(ruleGroup([EMAIL_CONDITION]))).not.toThrow();
   });
@@ -209,6 +212,20 @@ describe("segment rule validation", () => {
     ).not.toThrow();
     expectInvalidData(() =>
       validateSegmentRules(ruleGroup(conditions(SEGMENT_RULE_MAX_CONDITIONS + 1)))
+    );
+
+    // Metafield conditions consume more of the bound-parameter budget.
+    const metafieldConditions = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        field: `customer.metafield.profile.attr${index}`,
+        operator: "eq",
+        value: "x",
+      }));
+    expect(() =>
+      validateSegmentRules(ruleGroup(metafieldConditions(9)))
+    ).not.toThrow();
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup(metafieldConditions(10)))
     );
   });
 
@@ -285,6 +302,37 @@ describe("segment rule validation", () => {
     expectInvalidData(() =>
       validateSegmentRules(
         ruleGroup([{ field: "customer.group_ids", operator: "eq", value: "" }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.country", operator: "exists" }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([{ field: "customer.orders_count", operator: "ends_with", value: "2" }])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.metafield.profile.tier", operator: "contains", value: 5 },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.metafield.profile.tier", operator: "eq", value: null },
+        ])
+      )
+    );
+    expectInvalidData(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.metafield.profile.tier", operator: "within_last_days", value: -1 },
+        ])
       )
     );
   });

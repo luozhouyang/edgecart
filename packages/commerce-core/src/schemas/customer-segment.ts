@@ -14,7 +14,8 @@ import { store } from "./store";
 export interface SegmentRuleCondition {
   field: CustomerSegmentRuleField;
   operator: CustomerSegmentRuleOperator;
-  value: unknown;
+  /** Omitted for `exists`. */
+  value?: unknown;
 }
 
 export interface SegmentRuleGroup {

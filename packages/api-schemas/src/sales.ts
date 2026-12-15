@@ -14,8 +14,12 @@ import {
   PROMOTION_TYPES,
   STORE_STATUSES,
   TAX_RATE_RULE_REFERENCES,
+  parseCustomerSegmentMetafieldField,
 } from "@edgecart/contract";
-import type { CustomerSegmentRules } from "@edgecart/contract";
+import type {
+  CustomerSegmentRuleField,
+  CustomerSegmentRules,
+} from "@edgecart/contract";
 import {
   idSchema,
   isoDateSchema,
@@ -202,15 +206,34 @@ export const updateCustomerGroupMembersSchema = z.object({
   remove: z.array(z.string().min(1)).max(200).default([]).transform(uniqueStrings),
 });
 
-const customerSegmentRuleScalarSchema = z.union([z.string(), z.number()]);
+const customerSegmentRuleScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+]);
+
+const customerSegmentRuleFieldSchema = z
+  .string()
+  .refine(
+    (value) =>
+      (CUSTOMER_SEGMENT_RULE_FIELDS as readonly string[]).includes(value) ||
+      parseCustomerSegmentMetafieldField(value) !== null,
+    { message: "Unsupported customer segment rule field" }
+  )
+  .transform((value) => value as CustomerSegmentRuleField);
 
 const customerSegmentRuleConditionSchema = z.object({
-  field: z.enum(CUSTOMER_SEGMENT_RULE_FIELDS),
+  field: customerSegmentRuleFieldSchema,
   operator: z.enum(CUSTOMER_SEGMENT_RULE_OPERATORS),
-  value: z.union([
-    customerSegmentRuleScalarSchema,
-    z.array(customerSegmentRuleScalarSchema),
-  ]),
+  // `exists` has no meaningful value; other operators require one and the
+  // service validator rejects missing/invalid values fail-closed.
+  value: z
+    .union([
+      customerSegmentRuleScalarSchema,
+      z.array(customerSegmentRuleScalarSchema),
+    ])
+    .nullable()
+    .optional(),
 });
 
 const customerSegmentRuleGroupSchema: z.ZodType<CustomerSegmentRules> = z.lazy(

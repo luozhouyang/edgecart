@@ -50,16 +50,22 @@ export interface CustomerDTO {
 
 export type CustomerSegmentRuleMatch = "all" | "any";
 
+export type CustomerSegmentMetafieldField =
+  `customer.metafield.${string}.${string}`;
+
 export type CustomerSegmentRuleField =
   | "customer.email"
   | "customer.email_domain"
+  | "customer.first_name"
+  | "customer.last_name"
   | "customer.country"
   | "customer.created_at"
   | "customer.orders_count"
   | "customer.total_spent"
   | "customer.first_order_at"
   | "customer.last_order_at"
-  | "customer.group_ids";
+  | "customer.group_ids"
+  | CustomerSegmentMetafieldField;
 
 export type CustomerSegmentRuleOperator =
   | "eq"
@@ -72,12 +78,17 @@ export type CustomerSegmentRuleOperator =
   | "nin"
   | "contains"
   | "starts_with"
-  | "within_last_days";
+  | "ends_with"
+  | "before"
+  | "after"
+  | "within_last_days"
+  | "exists";
 
 export interface CustomerSegmentRuleCondition {
   field: CustomerSegmentRuleField;
   operator: CustomerSegmentRuleOperator;
-  value: unknown;
+  /** Omitted for `exists`. Values are validated by field/metafield type. */
+  value?: unknown;
 }
 
 /**
@@ -100,8 +111,17 @@ export interface CustomerSegmentDTO {
   updatedAt: string;
 }
 
+export interface CustomerSegmentPreviewCustomerDTO {
+  id: string;
+  email: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}
+
 export interface CustomerSegmentPreviewDTO {
   count: number;
+  /** First 10 matching customers, newest first. */
+  sample: CustomerSegmentPreviewCustomerDTO[];
 }
 
 export type CustomerSegmentMembersResult = ListResponse<

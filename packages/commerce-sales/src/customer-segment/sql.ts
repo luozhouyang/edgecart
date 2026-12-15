@@ -1,7 +1,9 @@
 import type {
+  CustomerSegmentMetafieldField,
   CustomerSegmentRuleField,
   CustomerSegmentRuleOperator,
 } from "@edgecart/contract";
+import { parseCustomerSegmentMetafieldField } from "@edgecart/contract";
 import {
   and,
   eq,
@@ -23,6 +25,8 @@ import {
   customerGroup,
   customerGroupCustomer,
   customerStats,
+  metafield,
+  metafieldDefinition,
 } from "@edgecart/commerce-core";
 import type {
   SegmentRuleCondition,
@@ -34,27 +38,41 @@ import type {
  * Dynamic segment rule compiler.
  *
  * Rules are stored as JSON and compiled into parameterized SQL. Only the
- * fields and operators listed here are allowed; anything else fails closed
- * instead of falling back to raw SQL.
+ * static fields and the strict `customer.metafield.<namespace>.<key>` field
+ * shape are allowed; anything else fails closed instead of falling back to
+ * raw SQL.
  */
 
 export const SEGMENT_RULE_MAX_DEPTH = 5;
 export const SEGMENT_RULE_MAX_IN_VALUES = 100;
 /**
- * Bound-parameter budget. Every leaf binds one value (in/nin lists bind a
- * single JSON parameter), and fixed query parameters add at most three more,
- * staying below D1's 100-parameter limit.
+ * Condition budget from the acceptance criteria.
  */
 export const SEGMENT_RULE_MAX_CONDITIONS = 90;
+/**
+ * Bound-parameter budget for rule values. Static conditions bind one value
+ * (in/nin lists bind a single JSON parameter), metafield conditions bind a
+ * few more for their typed branches, and fixed query parameters add at most
+ * three more, staying below D1's 100-parameter limit.
+ */
+export const SEGMENT_RULE_MAX_PARAMETERS = 90;
 
+const METAFIELD_CONDITION_PARAMETER_COST = 10;
+const METAFIELD_EXISTS_PARAMETER_COST = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TEXT_VALUE_LENGTH = 320;
 
 type SegmentOperator = CustomerSegmentRuleOperator;
+type StaticField = Exclude<
+  CustomerSegmentRuleField,
+  CustomerSegmentMetafieldField
+>;
 
-export const SEGMENT_RULE_FIELDS: readonly CustomerSegmentRuleField[] = [
+export const SEGMENT_RULE_FIELDS: readonly StaticField[] = [
   "customer.email",
   "customer.email_domain",
+  "customer.first_name",
+  "customer.last_name",
   "customer.country",
   "customer.created_at",
   "customer.orders_count",
@@ -75,10 +93,20 @@ export const SEGMENT_RULE_OPERATORS: readonly SegmentOperator[] = [
   "nin",
   "contains",
   "starts_with",
+  "ends_with",
+  "before",
+  "after",
   "within_last_days",
+  "exists",
 ];
 
-type FieldKind = "text" | "country" | "number" | "timestamp" | "groups";
+type FieldKind =
+  | "text"
+  | "country"
+  | "number"
+  | "timestamp"
+  | "groups"
+  | "metafield";
 
 type FieldExpression = SQL | SQLiteColumn;
 
@@ -87,6 +115,7 @@ interface FieldDefinition {
   /** Null for fields compiled to EXISTS subqueries. */
   expression: FieldExpression | null;
   operators: ReadonlySet<SegmentOperator>;
+  metafield?: { namespace: string; key: string };
 }
 
 const TEXT_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
@@ -96,6 +125,8 @@ const TEXT_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
   "nin",
   "contains",
   "starts_with",
+  "ends_with",
+  "exists",
 ]);
 const COUNTRY_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
   "eq",
@@ -122,7 +153,10 @@ const TIMESTAMP_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
   "lte",
   "in",
   "nin",
+  "before",
+  "after",
   "within_last_days",
+  "exists",
 ]);
 const GROUP_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
   "eq",
@@ -130,18 +164,34 @@ const GROUP_OPERATORS: ReadonlySet<SegmentOperator> = new Set([
   "in",
   "nin",
 ]);
+const METAFIELD_OPERATORS: ReadonlySet<SegmentOperator> = new Set(
+  SEGMENT_RULE_OPERATORS
+);
 
-const emailDomainExpression = sql`substr(${customer.email}, instr(${customer.email}, '@') + 1)`;
+const emailExpression = sql`lower(trim(${customer.email}))`;
+const emailDomainExpression = sql`case when instr(trim(${customer.email}), '@') > 0 then lower(trim(substr(trim(${customer.email}), instr(trim(${customer.email}), '@') + 1))) else null end`;
+const firstNameExpression = sql`lower(trim(${customer.firstName}))`;
+const lastNameExpression = sql`lower(trim(${customer.lastName}))`;
 
-const FIELD_DEFINITIONS: Record<CustomerSegmentRuleField, FieldDefinition> = {
+const FIELD_DEFINITIONS: Record<StaticField, FieldDefinition> = {
   "customer.email": {
     kind: "text",
-    expression: customer.email,
+    expression: emailExpression,
     operators: TEXT_OPERATORS,
   },
   "customer.email_domain": {
     kind: "text",
     expression: emailDomainExpression,
+    operators: TEXT_OPERATORS,
+  },
+  "customer.first_name": {
+    kind: "text",
+    expression: firstNameExpression,
+    operators: TEXT_OPERATORS,
+  },
+  "customer.last_name": {
+    kind: "text",
+    expression: lastNameExpression,
     operators: TEXT_OPERATORS,
   },
   "customer.country": {
@@ -209,6 +259,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+function resolveFieldDefinition(field: string): FieldDefinition | null {
+  if (hasOwn(FIELD_DEFINITIONS, field)) {
+    return FIELD_DEFINITIONS[field as StaticField];
+  }
+  const parsed = parseCustomerSegmentMetafieldField(field);
+  if (!parsed) {
+    return null;
+  }
+  return {
+    kind: "metafield",
+    expression: null,
+    operators: METAFIELD_OPERATORS,
+    metafield: parsed,
+  };
+}
+
+interface ValidationState {
+  conditions: number;
+  parameters: number;
+}
+
 /**
  * Validates a stored or incoming rule tree.
  *
@@ -221,13 +292,13 @@ export function validateSegmentRules(
   if (!isPlainObject(rules)) {
     invalid("Segment rules must be an object");
   }
-  validateGroup(rules, 0, { conditions: 0 });
+  validateGroup(rules, 0, { conditions: 0, parameters: 0 });
 }
 
 function validateGroup(
   group: Record<string, unknown>,
   depth: number,
-  state: { conditions: number }
+  state: ValidationState
 ): void {
   if (depth > SEGMENT_RULE_MAX_DEPTH) {
     invalid(
@@ -259,7 +330,7 @@ function validateGroup(
 
 function validateCondition(
   condition: Record<string, unknown>,
-  state: { conditions: number }
+  state: ValidationState
 ): void {
   state.conditions += 1;
   if (state.conditions > SEGMENT_RULE_MAX_CONDITIONS) {
@@ -268,10 +339,13 @@ function validateCondition(
     );
   }
   const field = condition.field;
-  if (typeof field !== "string" || !hasOwn(FIELD_DEFINITIONS, field)) {
+  if (typeof field !== "string") {
     invalid(`Unsupported segment rule field: ${String(field)}`);
   }
-  const definition = FIELD_DEFINITIONS[field as CustomerSegmentRuleField];
+  const definition = resolveFieldDefinition(field);
+  if (!definition) {
+    invalid(`Unsupported segment rule field: ${field}`);
+  }
   const operator = condition.operator;
   if (
     typeof operator !== "string" ||
@@ -281,22 +355,44 @@ function validateCondition(
       `Unsupported segment rule operator for ${field}: ${String(operator)}`
     );
   }
+
+  const parameterCost =
+    definition.kind === "metafield"
+      ? operator === "exists"
+        ? METAFIELD_EXISTS_PARAMETER_COST
+        : METAFIELD_CONDITION_PARAMETER_COST
+      : operator === "exists"
+        ? 0
+        : 1;
+  state.parameters += parameterCost;
+  if (state.parameters > SEGMENT_RULE_MAX_PARAMETERS) {
+    invalid(
+      `Segment rules exceed the ${SEGMENT_RULE_MAX_PARAMETERS}-parameter budget`
+    );
+  }
+
+  if (operator === "exists") {
+    return;
+  }
   if (!hasOwn(condition, "value")) {
     invalid("Segment rule condition is missing a value");
   }
   validateConditionValue(
-    field as CustomerSegmentRuleField,
+    definition,
     operator as SegmentOperator,
     condition.value
   );
 }
 
 function validateConditionValue(
-  field: CustomerSegmentRuleField,
+  definition: FieldDefinition,
   operator: SegmentOperator,
   value: unknown
 ): void {
-  const definition = FIELD_DEFINITIONS[field];
+  if (definition.kind === "metafield") {
+    validateMetafieldRuleValue(operator, value);
+    return;
+  }
 
   if (operator === "in" || operator === "nin") {
     if (!Array.isArray(value)) {
@@ -314,7 +410,7 @@ function validateConditionValue(
       if (Array.isArray(entry) || isPlainObject(entry)) {
         invalid(`Segment rule ${operator} values must be scalars`);
       }
-      normalizeScalar(field, definition.kind, operator, entry);
+      normalizeScalar(definition.kind, operator, entry);
     }
     return;
   }
@@ -322,11 +418,86 @@ function validateConditionValue(
   if (Array.isArray(value) || isPlainObject(value)) {
     invalid(`Segment rule ${operator} values must be scalars`);
   }
-  normalizeScalar(field, definition.kind, operator, value);
+  normalizeScalar(definition.kind, operator, value);
+}
+
+function validateMetafieldRuleValue(
+  operator: SegmentOperator,
+  value: unknown
+): void {
+  if (operator === "in" || operator === "nin") {
+    if (!Array.isArray(value)) {
+      invalid(`Segment rule ${operator} values must be an array`);
+    }
+    if (value.length === 0) {
+      invalid(`Segment rule ${operator} requires at least one value`);
+    }
+    if (value.length > SEGMENT_RULE_MAX_IN_VALUES) {
+      invalid(
+        `Segment rule ${operator} accepts at most ${SEGMENT_RULE_MAX_IN_VALUES} values`
+      );
+    }
+    for (const entry of value) {
+      if (!isMetafieldScalar(entry)) {
+        invalid(`Segment rule ${operator} values must be scalars`);
+      }
+    }
+    return;
+  }
+
+  if (Array.isArray(value) || isPlainObject(value)) {
+    invalid(`Segment rule ${operator} values must be scalars`);
+  }
+  if (
+    operator === "contains" ||
+    operator === "starts_with" ||
+    operator === "ends_with"
+  ) {
+    if (typeof value !== "string" || value.trim().length === 0) {
+      invalid(`Segment metafield ${operator} requires a text value`);
+    }
+    return;
+  }
+  if (operator === "within_last_days") {
+    if (daysValue(value) === null) {
+      invalid("Segment within_last_days values must be integers from 0 to 3650");
+    }
+    return;
+  }
+  if (
+    operator === "gt" ||
+    operator === "gte" ||
+    operator === "lt" ||
+    operator === "lte"
+  ) {
+    if (numericRuleValue(value) === null) {
+      invalid("Segment metafield numeric comparisons require a finite number");
+    }
+    return;
+  }
+  if (operator === "before" || operator === "after") {
+    if (dateRuleValue(value, "date_time") === null) {
+      invalid("Segment metafield date comparisons require a valid date");
+    }
+    return;
+  }
+  if (!isMetafieldScalar(value)) {
+    invalid("Segment metafield values must be scalar strings, numbers or booleans");
+  }
+}
+
+function isMetafieldScalar(value: unknown): boolean {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed.length <= MAX_TEXT_VALUE_LENGTH;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  return typeof value === "boolean";
 }
 
 function normalizeScalar(
-  field: CustomerSegmentRuleField,
   kind: FieldKind,
   operator: SegmentOperator,
   value: unknown
@@ -337,13 +508,15 @@ function normalizeScalar(
     case "country":
       return normalizeCountryValue(value);
     case "number":
-      return normalizeNumberValue(field, value);
+      return normalizeNumberValue(value);
     case "timestamp":
       return operator === "within_last_days"
         ? normalizeDaysValue(value)
         : normalizeTimestampValue(value);
     case "groups":
       return normalizeGroupValue(value);
+    case "metafield":
+      return normalizeTextValue(value);
   }
 }
 
@@ -370,10 +543,7 @@ function normalizeCountryValue(value: unknown): string {
   return value.trim().toUpperCase();
 }
 
-function normalizeNumberValue(
-  field: CustomerSegmentRuleField,
-  value: unknown
-): number {
+function normalizeNumberValue(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     invalid("Segment number values must be finite numbers");
   }
@@ -381,7 +551,7 @@ function normalizeNumberValue(
     invalid("Segment number values must be integers");
   }
   if (value < 0) {
-    invalid(`Segment field ${field} cannot be negative`);
+    invalid("Segment number values cannot be negative");
   }
   return value;
 }
@@ -417,15 +587,26 @@ function normalizeTimestampValue(value: unknown): Date {
 }
 
 function normalizeDaysValue(value: unknown): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 0 ||
-    value > 3650
-  ) {
+  const days = daysValue(value);
+  if (days === null) {
     invalid("Segment within_last_days values must be integers from 0 to 3650");
   }
-  return value;
+  return days;
+}
+
+function daysValue(value: unknown): number | null {
+  let numeric: number;
+  if (typeof value === "number") {
+    numeric = value;
+  } else if (typeof value === "string" && value.trim() !== "") {
+    numeric = Number(value.trim());
+  } else {
+    return null;
+  }
+  if (!Number.isInteger(numeric) || numeric < 0 || numeric > 3650) {
+    return null;
+  }
+  return numeric;
 }
 
 function normalizeGroupValue(value: unknown): string {
@@ -437,6 +618,62 @@ function normalizeGroupValue(value: unknown): string {
     invalid("Segment group id values must be 1 to 128 characters");
   }
   return trimmed;
+}
+
+function numericRuleValue(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function booleanRuleValue(value: unknown): 0 | 1 | null {
+  if (typeof value === "boolean") {
+    return value ? 1 : 0;
+  }
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true") return 1;
+    if (normalized === "false") return 0;
+  }
+  return null;
+}
+
+function metafieldTextValue(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized.length === 0 || normalized.length > MAX_TEXT_VALUE_LENGTH) {
+    return null;
+  }
+  return normalized;
+}
+
+function dateRuleValue(
+  value: unknown,
+  kind: "date" | "date_time"
+): string | null {
+  let parsed: Date;
+  if (value instanceof Date) {
+    parsed = value;
+  } else if (typeof value === "number" && Number.isFinite(value)) {
+    parsed = new Date(value);
+  } else if (typeof value === "string" && value.trim() !== "") {
+    parsed = new Date(value.trim());
+  } else {
+    return null;
+  }
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return kind === "date"
+    ? parsed.toISOString().slice(0, 10)
+    : parsed.toISOString();
 }
 
 /**
@@ -474,8 +711,10 @@ function isGroupEntry(
 }
 
 function buildCondition(condition: SegmentRuleCondition): SQL {
-  const field = condition.field as CustomerSegmentRuleField;
-  const definition = FIELD_DEFINITIONS[field];
+  const definition = resolveFieldDefinition(condition.field);
+  if (!definition) {
+    invalid(`Unsupported segment rule field: ${condition.field}`);
+  }
   const operator = condition.operator as SegmentOperator;
 
   switch (definition.kind) {
@@ -488,11 +727,17 @@ function buildCondition(condition: SegmentRuleCondition): SQL {
     case "country":
       return buildCountryCondition(operator, condition.value);
     case "number":
-      return buildNumberCondition(field, definition, operator, condition.value);
+      return buildNumberCondition(definition, operator, condition.value);
     case "timestamp":
-      return buildTimestampCondition(field, definition, operator, condition.value);
+      return buildTimestampCondition(definition, operator, condition.value);
     case "groups":
       return buildGroupCondition(operator, condition.value);
+    case "metafield":
+      return buildMetafieldCondition(
+        definition.metafield!,
+        operator,
+        condition.value
+      );
   }
 }
 
@@ -501,13 +746,15 @@ function buildTextCondition(
   operator: SegmentOperator,
   value: unknown
 ): SQL {
-  if (operator === "contains") {
-    const needle = normalizeTextValue(value);
-    return sql`instr(${expression}, ${needle}) > 0`;
+  if (operator === "exists") {
+    return sql`${expression} is not null and ${expression} <> ''`;
   }
-  if (operator === "starts_with") {
-    const prefix = normalizeTextValue(value);
-    return sql`substr(${expression}, 1, ${prefix.length}) = ${prefix}`;
+  if (
+    operator === "contains" ||
+    operator === "starts_with" ||
+    operator === "ends_with"
+  ) {
+    return buildTextMatch(expression, operator, normalizeTextValue(value));
   }
   if (operator === "in" || operator === "nin") {
     const values = (value as unknown[]).map((entry) =>
@@ -518,13 +765,27 @@ function buildTextCondition(
   return compare(operator, expression, normalizeTextValue(value));
 }
 
+function buildTextMatch(
+  expression: SQL | SQLiteColumn,
+  operator: "contains" | "starts_with" | "ends_with",
+  normalized: string
+): SQL {
+  if (operator === "contains") {
+    return sql`instr(${expression}, ${normalized}) > 0`;
+  }
+  if (operator === "starts_with") {
+    return sql`substr(${expression}, 1, ${normalized.length}) = ${normalized}`;
+  }
+  return sql`length(${expression}) >= ${normalized.length} and substr(${expression}, ${-normalized.length}) = ${normalized}`;
+}
+
 /**
  * Binds a list as one JSON parameter and expands it with json_each. This
  * keeps a 100-value in/nin list to a single bound parameter, well below
  * D1's 100-parameter statement limit.
  */
 function jsonListCondition(
-  expression: FieldExpression,
+  expression: FieldExpression | SQL,
   values: readonly (string | number)[],
   positive: boolean
 ): SQL {
@@ -535,7 +796,6 @@ function jsonListCondition(
 }
 
 function buildNumberCondition(
-  field: CustomerSegmentRuleField,
   definition: FieldDefinition,
   operator: SegmentOperator,
   value: unknown
@@ -543,20 +803,22 @@ function buildNumberCondition(
   const expression = definition.expression as FieldExpression;
   if (operator === "in" || operator === "nin") {
     const values = (value as unknown[]).map((entry) =>
-      normalizeNumberValue(field, entry)
+      normalizeNumberValue(entry)
     );
     return jsonListCondition(expression, values, operator === "in");
   }
-  return compare(operator, expression, normalizeNumberValue(field, value));
+  return compare(operator, expression, normalizeNumberValue(value));
 }
 
 function buildTimestampCondition(
-  field: CustomerSegmentRuleField,
   definition: FieldDefinition,
   operator: SegmentOperator,
   value: unknown
 ): SQL {
   const expression = definition.expression as FieldExpression;
+  if (operator === "exists") {
+    return sql`${expression} is not null`;
+  }
   if (operator === "within_last_days") {
     const days = normalizeDaysValue(value);
     return gte(expression as never, new Date(Date.now() - days * DAY_MS));
@@ -567,13 +829,22 @@ function buildTimestampCondition(
     );
     return jsonListCondition(expression, values, operator === "in");
   }
+  const mapped =
+    operator === "before" ? "lt" : operator === "after" ? "gt" : operator;
   return compare(
-    operator,
+    mapped as SegmentOperator,
     expression,
     normalizeTimestampValue(value) as never
   );
 }
 
+/**
+ * Customer country uses the default address. We prefer the active default
+ * shipping address and fall back to the active default billing address when
+ * no default shipping address exists (unique partial indexes keep both
+ * deterministic). The address is part of an EXISTS subquery so it can never
+ * amplify customer rows.
+ */
 function buildCountryCondition(
   operator: SegmentOperator,
   value: unknown
@@ -595,10 +866,19 @@ function buildCountryCondition(
           true
         );
 
+  const hasDefaultShipping = sql`exists (select 1 from ${customerAddress} where ${and(
+    eq(customerAddress.storeId, customer.storeId),
+    eq(customerAddress.customerId, customer.id),
+    isNull(customerAddress.deletedAt),
+    sql`${customerAddress.isDefaultShipping} = 1`
+  )!})`;
+  const isDefaultAddress = sql`(${customerAddress.isDefaultShipping} = 1 or (${customerAddress.isDefaultBilling} = 1 and not ${hasDefaultShipping}))`;
+
   const subquery = sql`select 1 from ${customerAddress} where ${and(
     eq(customerAddress.storeId, customer.storeId),
     eq(customerAddress.customerId, customer.id),
     isNull(customerAddress.deletedAt),
+    isDefaultAddress,
     inner
   )!}`;
 
@@ -641,11 +921,433 @@ function buildGroupCondition(
     : sql`not exists (${subquery})`;
 }
 
+// ---------------------------------------------------------------------------
+// Metafields
+// ---------------------------------------------------------------------------
+
+function buildMetafieldCondition(
+  identifier: { namespace: string; key: string },
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  const rawValue = sql`json_extract(${metafield.value}, '$')`;
+  const base = and(
+    eq(metafield.storeId, customer.storeId),
+    eq(metafield.ownerType, "customer"),
+    eq(metafield.ownerId, customer.id),
+    isNull(metafield.deletedAt),
+    eq(metafieldDefinition.storeId, customer.storeId),
+    eq(metafieldDefinition.ownerType, "customer"),
+    eq(metafieldDefinition.namespace, identifier.namespace),
+    eq(metafieldDefinition.key, identifier.key),
+    isNull(metafieldDefinition.deletedAt)
+  )!;
+
+  const predicate =
+    operator === "exists"
+      ? and(
+          sql`${rawValue} is not null`,
+          sql`(${metafieldDefinition.type} not like 'list.%' or json_array_length(${rawValue}) > 0)`
+        )!
+      : buildMetafieldValuePredicate(rawValue, operator, value);
+
+  const where = and(base, predicate)!;
+  return sql`exists (select 1 from ${metafield} inner join ${metafieldDefinition} on ${eq(
+    metafield.definitionId,
+    metafieldDefinition.id
+  )} where ${where})`;
+}
+
+function buildMetafieldValuePredicate(
+  rawValue: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  const branches: SQL[] = [];
+
+  const numericOperator = [
+    "eq",
+    "ne",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "in",
+    "nin",
+  ].includes(operator);
+  const equalityOperator = ["eq", "ne", "in", "nin"].includes(operator);
+  const rangeOperator = [
+    "eq",
+    "ne",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "before",
+    "after",
+    "in",
+    "nin",
+    "within_last_days",
+  ].includes(operator);
+  const textOperator = [
+    "eq",
+    "ne",
+    "in",
+    "nin",
+    "contains",
+    "starts_with",
+    "ends_with",
+  ].includes(operator);
+
+  if (numericOperator) {
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} in ('integer', 'decimal')`,
+        buildMetafieldNumericPredicate(
+          sql`cast(${rawValue} as numeric)`,
+          operator,
+          value
+        )
+      )!
+    );
+  }
+  if (equalityOperator) {
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} = 'boolean'`,
+        buildMetafieldBooleanPredicate(rawValue, operator, value)
+      )!
+    );
+  }
+  if (rangeOperator) {
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} = 'date'`,
+        buildMetafieldDatePredicate(rawValue, "date", operator, value)
+      )!,
+      and(
+        sql`${metafieldDefinition.type} = 'date_time'`,
+        buildMetafieldDatePredicate(rawValue, "date_time", operator, value)
+      )!
+    );
+  }
+  if (textOperator) {
+    const textExpression = sql`lower(trim(cast(${rawValue} as text)))`;
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} in ('single_line_text', 'multi_line_text', 'url')`,
+        buildMetafieldTextPredicate(textExpression, operator, value)
+      )!
+    );
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} = 'list.single_line_text'`,
+        sql`json_type(${rawValue}) = 'array'`,
+        buildMetafieldListTextPredicate(rawValue, operator, value)
+      )!
+    );
+  }
+  if (numericOperator) {
+    branches.push(
+      and(
+        sql`${metafieldDefinition.type} in ('list.integer', 'list.decimal')`,
+        sql`json_type(${rawValue}) = 'array'`,
+        buildMetafieldListNumericPredicate(rawValue, operator, value)
+      )!
+    );
+  }
+
+  return branches.length > 0 ? or(...branches)! : sql`0`;
+}
+
+function buildMetafieldNumericPredicate(
+  expression: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      numericRuleValue(entry)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    return jsonListCondition(
+      expression,
+      values as number[],
+      operator === "in"
+    );
+  }
+  if (
+    operator === "eq" ||
+    operator === "ne" ||
+    operator === "gt" ||
+    operator === "gte" ||
+    operator === "lt" ||
+    operator === "lte"
+  ) {
+    const numeric = numericRuleValue(value);
+    if (numeric === null) {
+      return sql`0`;
+    }
+    return scalarSqlComparison(expression, operator, numeric);
+  }
+  return sql`0`;
+}
+
+function buildMetafieldBooleanPredicate(
+  rawValue: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      booleanRuleValue(entry)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    return jsonListCondition(
+      rawValue,
+      values as number[],
+      operator === "in"
+    );
+  }
+  if (operator === "eq" || operator === "ne") {
+    const boolean = booleanRuleValue(value);
+    if (boolean === null) {
+      return sql`0`;
+    }
+    return scalarSqlComparison(rawValue, operator, boolean);
+  }
+  return sql`0`;
+}
+
+function buildMetafieldDatePredicate(
+  rawValue: SQL,
+  kind: "date" | "date_time",
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  if (operator === "within_last_days") {
+    const days = daysValue(value);
+    if (days === null) {
+      return sql`0`;
+    }
+    const cutoff = new Date(Date.now() - days * DAY_MS);
+    const boundary =
+      kind === "date"
+        ? cutoff.toISOString().slice(0, 10)
+        : cutoff.toISOString();
+    return sql`${rawValue} >= ${boundary}`;
+  }
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      dateRuleValue(entry, kind)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    return jsonListCondition(
+      rawValue,
+      values as string[],
+      operator === "in"
+    );
+  }
+  if (
+    operator === "eq" ||
+    operator === "ne" ||
+    operator === "gt" ||
+    operator === "gte" ||
+    operator === "lt" ||
+    operator === "lte" ||
+    operator === "before" ||
+    operator === "after"
+  ) {
+    const normalized = dateRuleValue(value, kind);
+    if (normalized === null) {
+      return sql`0`;
+    }
+    return scalarSqlComparison(rawValue, operator, normalized);
+  }
+  return sql`0`;
+}
+
+function buildMetafieldTextPredicate(
+  expression: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  if (
+    operator === "contains" ||
+    operator === "starts_with" ||
+    operator === "ends_with"
+  ) {
+    const text = metafieldTextValue(value);
+    if (text === null) {
+      return sql`0`;
+    }
+    return buildTextMatch(expression, operator, text);
+  }
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      metafieldTextValue(entry)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    return jsonListCondition(
+      expression,
+      values as string[],
+      operator === "in"
+    );
+  }
+  if (operator === "eq" || operator === "ne") {
+    const text = metafieldTextValue(value);
+    if (text === null) {
+      return sql`0`;
+    }
+    return scalarSqlComparison(expression, operator, text);
+  }
+  return sql`0`;
+}
+
+function buildMetafieldListTextElementPredicate(
+  element: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL | null {
+  if (
+    operator === "contains" ||
+    operator === "starts_with" ||
+    operator === "ends_with"
+  ) {
+    const text = metafieldTextValue(value);
+    return text === null ? null : buildTextMatch(element, operator, text);
+  }
+  if (operator === "eq" || operator === "ne") {
+    const text = metafieldTextValue(value);
+    return text === null ? null : scalarSqlComparison(element, "eq", text);
+  }
+  return null;
+}
+
+function buildMetafieldListTextPredicate(
+  rawValue: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  const element = sql`lower(trim(cast(je.value as text)))`;
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      metafieldTextValue(entry)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    const match = jsonListCondition(element, values as string[], true);
+    return operator === "in"
+      ? existsJsonEach(rawValue, match)
+      : sql`not ${existsJsonEach(rawValue, match)}`;
+  }
+  if (operator === "ne") {
+    const predicate = buildMetafieldListTextElementPredicate(
+      element,
+      "eq",
+      value
+    );
+    if (!predicate) {
+      return sql`0`;
+    }
+    return sql`not ${existsJsonEach(rawValue, predicate)}`;
+  }
+  const predicate = buildMetafieldListTextElementPredicate(
+    element,
+    operator,
+    value
+  );
+  if (!predicate) {
+    return sql`0`;
+  }
+  return existsJsonEach(rawValue, predicate);
+}
+
+function buildMetafieldListNumericPredicate(
+  rawValue: SQL,
+  operator: SegmentOperator,
+  value: unknown
+): SQL {
+  const element = sql`je.value`;
+  if (operator === "in" || operator === "nin") {
+    const values = (value as unknown[]).map((entry) =>
+      numericRuleValue(entry)
+    );
+    if (values.some((entry) => entry === null)) {
+      return sql`0`;
+    }
+    const match = jsonListCondition(element, values as number[], true);
+    return operator === "in"
+      ? existsJsonEach(rawValue, match)
+      : sql`not ${existsJsonEach(rawValue, match)}`;
+  }
+  if (
+    operator === "eq" ||
+    operator === "ne" ||
+    operator === "gt" ||
+    operator === "gte" ||
+    operator === "lt" ||
+    operator === "lte"
+  ) {
+    const numeric = numericRuleValue(value);
+    if (numeric === null) {
+      return sql`0`;
+    }
+    const match = scalarSqlComparison(element, operator, numeric);
+    if (operator === "ne") {
+      return sql`not ${existsJsonEach(rawValue, match)}`;
+    }
+    return existsJsonEach(rawValue, match);
+  }
+  return sql`0`;
+}
+
+function existsJsonEach(rawValue: SQL, predicate: SQL): SQL {
+  return sql`exists (select 1 from json_each(${rawValue}) as je where ${predicate})`;
+}
+
+function scalarSqlComparison(
+  expression: SQL,
+  operator: SegmentOperator,
+  value: string | number
+): SQL {
+  switch (operator) {
+    case "eq":
+      return sql`${expression} = ${value}`;
+    case "ne":
+      return sql`${expression} <> ${value}`;
+    case "gt":
+    case "after":
+      return sql`${expression} > ${value}`;
+    case "gte":
+      return sql`${expression} >= ${value}`;
+    case "lt":
+    case "before":
+      return sql`${expression} < ${value}`;
+    case "lte":
+      return sql`${expression} <= ${value}`;
+    default:
+      invalid(`Unsupported segment rule operator: ${operator}`);
+  }
+}
+
 /**
  * Scalar comparisons follow SQL NULL semantics: `ne` on a nullable column
  * (a customer without email or stats) is false, not true. Country and group
- * negation are different by design: they compile to NOT EXISTS, so a
- * customer with no matching address or membership satisfies ne/nin.
+ * negation are different by design: they compile to NOT EXISTS over the
+ * default address / membership, so a customer with no matching default
+ * address or membership satisfies ne/nin. Metafield negation still proves a
+ * definition and value exist before comparing, so missing or deleted
+ * metafields never match a negative rule.
  */
 function compare(
   operator: SegmentOperator,

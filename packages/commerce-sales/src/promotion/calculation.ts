@@ -12,7 +12,7 @@ import type { PromotionType, ApplicationMethodType, ApplicationAllocation, CartA
 import { and, eq, asc, inArray, isNull, or } from "drizzle-orm";
 import { loadPromotionChildren } from "./_shared";
 import { computeBuyGetDiscounts } from "./buy-get";
-import { customerMatchesSegmentForStore, getCustomerSegmentForStore } from "../customer-segment";
+import { customerMatchesSegmentForStore } from "../customer-segment";
 
 type CartRow = typeof cart.$inferSelect;
 
@@ -164,11 +164,9 @@ export async function calculateCartPromotionsForStore(
       return cached;
     }
     try {
-      // `customerMatchesSegmentForStore` returns false for a missing or
-      // deleted segment, which is indistinguishable from a non-match. Resolve
-      // existence first so deleted/cross-store segments fail closed for every
-      // operator, including ne/nin.
-      await getCustomerSegmentForStore(db, storeId, segmentId);
+      // Single read: a missing, deleted, cross-store or corrupt segment
+      // throws and is cached as an error, so every operator (including
+      // ne/nin) fails closed instead of treating it as a non-match.
       const matched = await customerMatchesSegmentForStore(
         db,
         storeId,

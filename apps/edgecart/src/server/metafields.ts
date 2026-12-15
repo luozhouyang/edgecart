@@ -2,8 +2,8 @@ import { parseRequest, readJsonWithSchema } from "@/server/http";
 import {
   createMetafieldDefinitionSchema,
   deleteMetafieldDefinitionQuerySchema,
+  listMetafieldDefinitionsQuerySchema,
   listMetafieldsQuerySchema,
-  metafieldOwnerTypeSchema,
   updateMetafieldDefinitionSchema,
   upsertMetafieldsSchema,
 } from "@edgecart/api-schemas";
@@ -23,19 +23,9 @@ import {
   updateMetafieldDefinitionForStore,
   upsertMetafieldsForOwner,
 } from "@edgecart/commerce";
-import type { MetafieldOwnerType } from "@edgecart/contract";
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
-
-function readOwnerTypeFilter(
-  value: string | undefined
-): MetafieldOwnerType | undefined {
-  if (!value) {
-    return undefined;
-  }
-  return parseRequest(metafieldOwnerTypeSchema, value);
-}
 
 function readForce(value: string | undefined): boolean {
   if (value === undefined || value === "") {
@@ -50,7 +40,8 @@ router.get(
   requireSession,
   requireStore("header", "viewer"),
   async (c) => {
-    const params = parseListParams(c.req.query(), {
+    const rawQuery = c.req.query();
+    const params = parseListParams(rawQuery, {
       defaultLimit: 20,
       allowedOrder: [
         "created_at",
@@ -61,14 +52,15 @@ router.get(
       ],
       defaultOrder: { field: "created_at", direction: "desc" },
     });
+    const query = parseRequest(listMetafieldDefinitionsQuerySchema, rawQuery);
     const result = await listMetafieldDefinitionsForStore(
       c.get("db"),
       c.get("storeId")!,
       params,
       {
-        ownerType: readOwnerTypeFilter(c.req.query("ownerType")),
-        namespace: c.req.query("namespace") || undefined,
-        key: c.req.query("key") || undefined,
+        ownerType: query.ownerType,
+        namespace: query.namespace || undefined,
+        key: query.key || undefined,
       }
     );
     return c.json(

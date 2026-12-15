@@ -7,6 +7,7 @@ import {
   inArray,
   isNull,
   like,
+  notExists,
   or,
 } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
@@ -691,15 +692,58 @@ export async function deleteMetafieldDefinitionForStore(
   force = false
 ): Promise<string> {
   await getMetafieldDefinitionRow(db, storeId, id);
-  const valueCount = await countDefinitionValues(db, storeId, id);
-  if (valueCount > 0 && !force) {
-    throw new CommerceError(
-      "conflict",
-      "Metafield definition has values; pass force to delete it and its values"
-    );
-  }
 
   const now = new Date();
+  if (!force) {
+    // Guard the definition soft-delete in the same statement so a value
+    // inserted after the existence check cannot be silently orphaned.
+    const [removed] = await db
+      .update(metafieldDefinition)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(metafieldDefinition.id, id),
+          eq(metafieldDefinition.storeId, storeId),
+          isNull(metafieldDefinition.deletedAt),
+          notExists(
+            db
+              .select({ id: metafield.id })
+              .from(metafield)
+              .where(
+                and(
+                  eq(metafield.storeId, storeId),
+                  eq(metafield.definitionId, id),
+                  isNull(metafield.deletedAt)
+                )
+              )
+          )
+        )
+      )
+      .returning({ id: metafieldDefinition.id });
+
+    if (!removed) {
+      const [active] = await db
+        .select({ id: metafieldDefinition.id })
+        .from(metafieldDefinition)
+        .where(
+          and(
+            eq(metafieldDefinition.id, id),
+            eq(metafieldDefinition.storeId, storeId),
+            isNull(metafieldDefinition.deletedAt)
+          )
+        )
+        .limit(1);
+      if (active) {
+        throw new CommerceError(
+          "conflict",
+          "Metafield definition has values; pass force to delete it and its values"
+        );
+      }
+      throw new CommerceError("not_found", "Metafield definition not found");
+    }
+    return id;
+  }
+
   await db.batch([
     db
       .update(metafieldDefinition)

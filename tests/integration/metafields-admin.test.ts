@@ -295,6 +295,82 @@ test("updates and deletes definitions with store scoping", async () => {
   expect(recreated.id).not.toBe(other.id);
 });
 
+test("revalidates existing values on definition updates and leaves state unchanged on conflict", async () => {
+  const definition = await createDefinition({
+    key: "weight",
+    name: "Weight",
+    type: "integer",
+    storefrontVisibility: "none",
+  });
+  await upsertMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+    values: [{ definitionId: definition.id, value: 5 }],
+  });
+
+  await expect(
+    updateMetafieldDefinitionForStore(db, storeId, definition.id, {
+      type: "single_line_text",
+    })
+  ).rejects.toMatchObject({ type: "conflict" });
+  await expect(
+    updateMetafieldDefinitionForStore(db, storeId, definition.id, {
+      validations: { min: 6, max: 10 },
+    })
+  ).rejects.toMatchObject({ type: "conflict" });
+
+  const afterFailed = await listMetafieldDefinitionsForStore(
+    db,
+    storeId,
+    defaultListParams()
+  );
+  expect(afterFailed.metafieldDefinitions[0]).toMatchObject({
+    id: definition.id,
+    type: "integer",
+    validations: null,
+    storefrontVisibility: "none",
+    valueCount: 1,
+  });
+  const valuesAfterFailed = await listMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+  });
+  expect(valuesAfterFailed).toHaveLength(1);
+  expect(valuesAfterFailed[0]).toMatchObject({ type: "integer", value: 5 });
+
+  const updated = await updateMetafieldDefinitionForStore(
+    db,
+    storeId,
+    definition.id,
+    {
+      validations: { min: 0, max: 6 },
+      storefrontVisibility: "public",
+    }
+  );
+  expect(updated).toMatchObject({
+    validations: { min: 0, max: 6 },
+    storefrontVisibility: "public",
+    valueCount: 1,
+  });
+
+  const retyped = await updateMetafieldDefinitionForStore(
+    db,
+    storeId,
+    definition.id,
+    { type: "decimal" }
+  );
+  expect(retyped).toMatchObject({
+    type: "decimal",
+    validations: { min: 0, max: 6 },
+    valueCount: 1,
+  });
+  const finalValues = await listMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+  });
+  expect(finalValues[0]).toMatchObject({ type: "decimal", value: 5 });
+});
+
 test("deleting a definition with values requires force and soft-deletes both", async () => {
   const definition = await createDefinition();
   const values = await upsertMetafieldsForOwner(db, storeId, {
@@ -314,6 +390,10 @@ test("deleting a definition with values requires force and soft-deletes both", a
       ownerId: productId,
     })
   ).toHaveLength(1);
+  const rawDefinitionBeforeForce = await db.select().from(metafieldDefinition);
+  const rawValueBeforeForce = await db.select().from(metafield);
+  expect(rawDefinitionBeforeForce[0]?.deletedAt).toBeNull();
+  expect(rawValueBeforeForce.find((row) => row.id === valueId)?.deletedAt).toBeNull();
 
   await deleteMetafieldDefinitionForStore(db, storeId, definition.id, true);
   const definitionRows = await db.select().from(metafieldDefinition);
@@ -577,6 +657,17 @@ describe("admin metafield HTTP", () => {
 
     const invalidOwner = await req("/metafield-definitions?ownerType=nope");
     expect(invalidOwner.status).toBe(400);
+
+    const trimmedFilter = await req(
+      "/metafield-definitions?namespace=%20specs%20&key=%20material%20"
+    );
+    expect(trimmedFilter.status).toBe(200);
+    expect(
+      ((await trimmedFilter.json()) as { count: number }).count
+    ).toBe(1);
+    const blankFilter = await req("/metafield-definitions?namespace=%20%20");
+    expect(blankFilter.status).toBe(200);
+    expect(((await blankFilter.json()) as { count: number }).count).toBe(1);
 
     const upsert = await req("/metafields", {
       method: "PUT",

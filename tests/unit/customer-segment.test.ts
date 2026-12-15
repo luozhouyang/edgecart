@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { CommerceError } from "../../packages/commerce-core/src/index.ts";
 import {
   SEGMENT_RULE_FIELDS,
+  SEGMENT_RULE_MAX_CONDITIONS,
   SEGMENT_RULE_MAX_IN_VALUES,
   compileSegmentRules,
   listCustomerSegmentMembersForStore,
@@ -49,6 +50,17 @@ function inspectSql(value: unknown): { raw: string; params: unknown[] } {
     }
     if (node instanceof Param) {
       params.push(node.value);
+      return;
+    }
+    // Drizzle binds raw primitive chunks (for example values compared to a
+    // SQL expression without a column encoder) as parameters when building
+    // the final query, without wrapping them in a Param object.
+    if (
+      typeof node === "string" ||
+      typeof node === "number" ||
+      typeof node === "boolean"
+    ) {
+      params.push(node);
       return;
     }
     if (Array.isArray(node)) {
@@ -185,6 +197,21 @@ describe("segment rule validation", () => {
     );
   });
 
+  test("caps the total condition count below D1's parameter limit", () => {
+    const conditions = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        field: "customer.email",
+        operator: "eq",
+        value: `buyer${index}@example.com`,
+      }));
+    expect(() =>
+      validateSegmentRules(ruleGroup(conditions(SEGMENT_RULE_MAX_CONDITIONS)))
+    ).not.toThrow();
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup(conditions(SEGMENT_RULE_MAX_CONDITIONS + 1)))
+    );
+  });
+
   test("rejects unsupported operator and value combinations", () => {
     expectInvalidData(() =>
       validateSegmentRules(
@@ -278,6 +305,31 @@ describe("segment rule validation", () => {
     expect(inspected.params).toContain(payload);
     expect(inspected.params).toContain("str_test");
     expect(inspected.params).toContain(2);
+  });
+
+  test("binds in and nin lists as one JSON parameter", () => {
+    const values = Array.from(
+      { length: SEGMENT_RULE_MAX_IN_VALUES },
+      (_, index) => `buyer${index}@example.com`
+    );
+    const condition = compileSegmentRules("str_test", {
+      match: "all",
+      conditions: [
+        { field: "customer.email", operator: "in", value: values },
+        {
+          field: "customer.orders_count",
+          operator: "nin",
+          value: [1, 2, 3],
+        },
+      ],
+    });
+    const inspected = inspectSql(condition);
+
+    expect(inspected.raw).toContain("json_each");
+    expect(inspected.params).toContain(JSON.stringify(values));
+    expect(inspected.params).toContain(JSON.stringify([1, 2, 3]));
+    // storeId + one JSON parameter per list, not 100+ bound values.
+    expect(inspected.params).toHaveLength(3);
   });
 });
 

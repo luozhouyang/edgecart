@@ -5,11 +5,15 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type {
+  CustomerSegmentRuleField,
+  CustomerSegmentRuleOperator,
+} from "@edgecart/contract";
 import { store } from "./store";
 
 export interface SegmentRuleCondition {
-  field: string;
-  operator: string;
+  field: CustomerSegmentRuleField;
+  operator: CustomerSegmentRuleOperator;
   value: unknown;
 }
 

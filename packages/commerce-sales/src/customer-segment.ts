@@ -40,6 +40,7 @@ import {
 
 export {
   SEGMENT_RULE_FIELDS,
+  SEGMENT_RULE_MAX_CONDITIONS,
   SEGMENT_RULE_MAX_DEPTH,
   SEGMENT_RULE_MAX_IN_VALUES,
   SEGMENT_RULE_OPERATORS,
@@ -180,18 +181,14 @@ export async function previewCustomerSegmentForStore(
   storeId: string,
   rules: SegmentRules
 ): Promise<CustomerSegmentPreviewDTO> {
+  // compileSegmentRules already constrains customer.store_id, so adding a
+  // second store predicate would only duplicate a bound parameter.
   const condition = compileSegmentRules(storeId, rules);
   const [row] = await db
     .select({ value: count() })
     .from(customer)
     .leftJoin(customerStats, customerStatsJoinCondition)
-    .where(
-      and(
-        eq(customer.storeId, storeId),
-        isNull(customer.deletedAt),
-        condition
-      )
-    );
+    .where(and(isNull(customer.deletedAt), condition));
 
   return { count: Number(row?.value ?? 0) };
 }
@@ -210,11 +207,7 @@ export async function listCustomerSegmentMembersForStore(
   const offset = normalizeMembersOffset(params.offset);
   const segment = await getCustomerSegmentRow(db, storeId, segmentId);
   const condition = compileSegmentRules(storeId, segment.rules);
-  const where = and(
-    eq(customer.storeId, storeId),
-    isNull(customer.deletedAt),
-    condition
-  );
+  const where = and(isNull(customer.deletedAt), condition);
 
   const [countRow] = await db
     .select({ value: count() })
@@ -280,12 +273,7 @@ export async function customerMatchesSegmentForStore(
     .from(customer)
     .leftJoin(customerStats, customerStatsJoinCondition)
     .where(
-      and(
-        eq(customer.id, customerId),
-        eq(customer.storeId, storeId),
-        isNull(customer.deletedAt),
-        condition
-      )
+      and(eq(customer.id, customerId), isNull(customer.deletedAt), condition)
     )
     .limit(1);
 

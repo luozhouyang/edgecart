@@ -277,6 +277,159 @@ test("previews stats, email and country rules without row amplification", async 
   ).toEqual({ count: 2 });
 });
 
+test("matches country rules case-insensitively", async () => {
+  await db.insert(customer).values({
+    id: "cus_lower",
+    storeId,
+    email: "lower@example.com",
+    createdAt: new Date(NOW),
+  });
+  await db.insert(customerAddress).values({
+    id: "addr_lower_us",
+    storeId,
+    customerId: "cus_lower",
+    countryCode: "us",
+  });
+
+  expect(await previewCustomerSegmentForStore(db, storeId, countryUs)).toEqual({
+    count: 2,
+  });
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([
+        { field: "customer.country", operator: "in", value: ["us", "CA"] },
+      ])
+    )
+  ).toEqual({ count: 2 });
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([{ field: "customer.country", operator: "ne", value: "US" }])
+    )
+  ).toEqual({ count: 2 });
+
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "US buyers",
+    rules: countryUs,
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id
+  );
+  expect(members.count).toBe(2);
+  expect(members.customers.map((row) => row.id).sort()).toEqual([
+    "cus_alice",
+    "cus_lower",
+  ]);
+});
+
+test("executes 100-value and multi-list rules under D1's parameter limit", async () => {
+  const emails = Array.from(
+    { length: 100 },
+    (_, index) => `filler${index}@example.com`
+  );
+  emails[0] = "alice@example.com";
+  const hundredRule = rules([
+    { field: "customer.email", operator: "in", value: emails },
+  ]);
+
+  expect(await previewCustomerSegmentForStore(db, storeId, hundredRule)).toEqual({
+    count: 1,
+  });
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "Hundred emails",
+    rules: hundredRule,
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id,
+    { limit: 100, offset: 0 }
+  );
+  expect(members.count).toBe(1);
+  expect(members.customers[0]?.id).toBe("cus_alice");
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_alice")
+  ).resolves.toBe(true);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_bob")
+  ).resolves.toBe(false);
+
+  const multiListRule = rules([
+    {
+      field: "customer.email",
+      operator: "in",
+      value: ["alice@example.com", "bob@other.org"],
+    },
+    {
+      field: "customer.orders_count",
+      operator: "in",
+      value: [1, 3],
+    },
+  ]);
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, multiListRule)
+  ).toEqual({ count: 2 });
+  const multiSegment = await createCustomerSegmentForStore(db, storeId, {
+    name: "Multi list",
+    rules: multiListRule,
+  });
+  const multiMembers = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    multiSegment.id
+  );
+  expect(multiMembers.count).toBe(2);
+  expect(multiMembers.customers.map((row) => row.id).sort()).toEqual([
+    "cus_alice",
+    "cus_bob",
+  ]);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, multiSegment.id, "cus_alice")
+  ).resolves.toBe(true);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, multiSegment.id, "cus_carol")
+  ).resolves.toBe(false);
+});
+
+test("treats customers without a stats row as zero for numeric rules", async () => {
+  const zeroOrders = rules([
+    { field: "customer.orders_count", operator: "eq", value: 0 },
+  ]);
+  expect(await previewCustomerSegmentForStore(db, storeId, zeroOrders)).toEqual({
+    count: 1,
+  });
+  expect(
+    await previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([{ field: "customer.total_spent", operator: "lte", value: 0 }])
+    )
+  ).toEqual({ count: 1 });
+
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "Never ordered",
+    rules: zeroOrders,
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id
+  );
+  expect(members.count).toBe(1);
+  expect(members.customers[0]?.id).toBe("cus_carol");
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_carol")
+  ).resolves.toBe(true);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_alice")
+  ).resolves.toBe(false);
+});
+
 test("lists members newest first with a bounded page size", async () => {
   const segment = await createCustomerSegmentForStore(db, storeId, {
     name: "US buyers",

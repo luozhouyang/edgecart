@@ -7,12 +7,10 @@ import {
   eq,
   gt,
   gte,
-  inArray,
   isNull,
   lt,
   lte,
   ne,
-  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -42,6 +40,12 @@ import type {
 
 export const SEGMENT_RULE_MAX_DEPTH = 5;
 export const SEGMENT_RULE_MAX_IN_VALUES = 100;
+/**
+ * Bound-parameter budget. Every leaf binds one value (in/nin lists bind a
+ * single JSON parameter), and fixed query parameters add at most three more,
+ * staying below D1's 100-parameter limit.
+ */
+export const SEGMENT_RULE_MAX_CONDITIONS = 90;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TEXT_VALUE_LENGTH = 320;
@@ -152,12 +156,14 @@ const FIELD_DEFINITIONS: Record<CustomerSegmentRuleField, FieldDefinition> = {
   },
   "customer.orders_count": {
     kind: "number",
-    expression: customerStats.ordersCount,
+    // A customer with no orders has no customer_stats row; coalesce so
+    // zero-value rules (eq 0, lte 0) still match them.
+    expression: sql`coalesce(${customerStats.ordersCount}, 0)`,
     operators: NUMBER_OPERATORS,
   },
   "customer.total_spent": {
     kind: "number",
-    expression: customerStats.totalSpent,
+    expression: sql`coalesce(${customerStats.totalSpent}, 0)`,
     operators: NUMBER_OPERATORS,
   },
   "customer.first_order_at": {
@@ -215,12 +221,13 @@ export function validateSegmentRules(
   if (!isPlainObject(rules)) {
     invalid("Segment rules must be an object");
   }
-  validateGroup(rules, 0);
+  validateGroup(rules, 0, { conditions: 0 });
 }
 
 function validateGroup(
   group: Record<string, unknown>,
-  depth: number
+  depth: number,
+  state: { conditions: number }
 ): void {
   if (depth > SEGMENT_RULE_MAX_DEPTH) {
     invalid(
@@ -243,14 +250,23 @@ function validateGroup(
       invalid("Segment rule conditions must be objects");
     }
     if (hasOwn(entry, "conditions") || hasOwn(entry, "match")) {
-      validateGroup(entry, depth + 1);
+      validateGroup(entry, depth + 1, state);
       continue;
     }
-    validateCondition(entry);
+    validateCondition(entry, state);
   }
 }
 
-function validateCondition(condition: Record<string, unknown>): void {
+function validateCondition(
+  condition: Record<string, unknown>,
+  state: { conditions: number }
+): void {
+  state.conditions += 1;
+  if (state.conditions > SEGMENT_RULE_MAX_CONDITIONS) {
+    invalid(
+      `Segment rules must contain at most ${SEGMENT_RULE_MAX_CONDITIONS} conditions`
+    );
+  }
   const field = condition.field;
   if (typeof field !== "string" || !hasOwn(FIELD_DEFINITIONS, field)) {
     invalid(`Unsupported segment rule field: ${String(field)}`);
@@ -497,11 +513,25 @@ function buildTextCondition(
     const values = (value as unknown[]).map((entry) =>
       normalizeTextValue(entry)
     );
-    return operator === "in"
-      ? inArray(expression as never, values as never)
-      : notInArray(expression as never, values as never);
+    return jsonListCondition(expression, values, operator === "in");
   }
   return compare(operator, expression, normalizeTextValue(value));
+}
+
+/**
+ * Binds a list as one JSON parameter and expands it with json_each. This
+ * keeps a 100-value in/nin list to a single bound parameter, well below
+ * D1's 100-parameter statement limit.
+ */
+function jsonListCondition(
+  expression: FieldExpression,
+  values: readonly (string | number)[],
+  positive: boolean
+): SQL {
+  const json = JSON.stringify(values);
+  return positive
+    ? sql`${expression} in (select value from json_each(${json}))`
+    : sql`${expression} not in (select value from json_each(${json}))`;
 }
 
 function buildNumberCondition(
@@ -515,9 +545,7 @@ function buildNumberCondition(
     const values = (value as unknown[]).map((entry) =>
       normalizeNumberValue(field, entry)
     );
-    return operator === "in"
-      ? inArray(expression as never, values as never)
-      : notInArray(expression as never, values as never);
+    return jsonListCondition(expression, values, operator === "in");
   }
   return compare(operator, expression, normalizeNumberValue(field, value));
 }
@@ -535,11 +563,9 @@ function buildTimestampCondition(
   }
   if (operator === "in" || operator === "nin") {
     const values = (value as unknown[]).map((entry) =>
-      normalizeTimestampValue(entry)
+      normalizeTimestampValue(entry).getTime()
     );
-    return operator === "in"
-      ? inArray(expression as never, values as never)
-      : notInArray(expression as never, values as never);
+    return jsonListCondition(expression, values, operator === "in");
   }
   return compare(
     operator,
@@ -557,12 +583,16 @@ function buildCountryCondition(
     invalid(`Unsupported segment country operator: ${operator}`);
   }
 
+  // Storefront account writes can persist lowercase country codes, so rule
+  // values (already uppercased) compare against upper(trim(stored value)).
+  const countryExpression = sql`upper(trim(${customerAddress.countryCode}))`;
   const inner =
     operator === "eq" || operator === "ne"
-      ? eq(customerAddress.countryCode, normalizeCountryValue(value))
-      : inArray(
-          customerAddress.countryCode,
-          (value as unknown[]).map((entry) => normalizeCountryValue(entry)) as never
+      ? eq(countryExpression, normalizeCountryValue(value))
+      : jsonListCondition(
+          countryExpression,
+          (value as unknown[]).map((entry) => normalizeCountryValue(entry)),
+          true
         );
 
   const subquery = sql`select 1 from ${customerAddress} where ${and(
@@ -589,9 +619,10 @@ function buildGroupCondition(
   const inner =
     operator === "eq" || operator === "ne"
       ? eq(customerGroupCustomer.customerGroupId, normalizeGroupValue(value))
-      : inArray(
+      : jsonListCondition(
           customerGroupCustomer.customerGroupId,
-          (value as unknown[]).map((entry) => normalizeGroupValue(entry)) as never
+          (value as unknown[]).map((entry) => normalizeGroupValue(entry)),
+          true
         );
 
   const subquery = sql`select 1 from ${customerGroupCustomer} inner join ${customerGroup} on ${eq(
@@ -610,6 +641,12 @@ function buildGroupCondition(
     : sql`not exists (${subquery})`;
 }
 
+/**
+ * Scalar comparisons follow SQL NULL semantics: `ne` on a nullable column
+ * (a customer without email or stats) is false, not true. Country and group
+ * negation are different by design: they compile to NOT EXISTS, so a
+ * customer with no matching address or membership satisfies ne/nin.
+ */
 function compare(
   operator: SegmentOperator,
   expression: FieldExpression,

@@ -749,36 +749,67 @@ async function cancelClaimedOrder(
     );
 
   // Deterministic id makes the cancel event idempotent even if two owners
-  // race; the conflict clause keeps it to exactly one row per order.
+  // race. The INSERT ... SELECT is fenced on the same finalToken as the
+  // order update, so a stale owner that lost the claim inserts nothing.
+  const eventAt = Date.now();
   statements.push(
     db
       .insert(outboxEvent)
-      .values({
-        id: `outbox_cancel_${orderId}`,
-        storeId,
-        eventType: "order.canceled",
-        aggregateType: "order",
-        aggregateId: orderId,
-        payload: {
-          order_id: orderId,
-          canceled_payments: canceledPayments,
-          canceled_fulfillments: fulfillmentRows.length,
-          restored_allocations: restoredAllocations,
-          released_reservations: reservations.length,
-        },
-      })
+      .select(
+        db
+          .select({
+            id: sql`${"outbox_cancel_" + orderId}`.as("id"),
+            storeId: sql`${storeId}`.as("storeId"),
+            eventType: sql`${"order.canceled"}`.as("eventType"),
+            aggregateType: sql`${"order"}`.as("aggregateType"),
+            aggregateId: sql`${orderId}`.as("aggregateId"),
+            payload: sql`json_object(
+              'order_id', ${orderId},
+              'canceled_payments', ${canceledPayments},
+              'canceled_fulfillments', ${fulfillmentRows.length},
+              'restored_allocations', ${restoredAllocations},
+              'released_reservations', ${reservations.length}
+            )`.as("payload"),
+            status: sql`'pending'`.as("status"),
+            attempts: sql`0`.as("attempts"),
+            availableAt: sql`${eventAt}`.as("availableAt"),
+            processedAt: sql`NULL`.as("processedAt"),
+            error: sql`NULL`.as("error"),
+            metadata: sql`NULL`.as("metadata"),
+            createdAt: sql`${eventAt}`.as("createdAt"),
+            updatedAt: sql`${eventAt}`.as("updatedAt"),
+          })
+          .from(sql`(select 1)`)
+          .where(finalizeFence)
+      )
       .onConflictDoNothing()
   );
 
   if (orderRow.customerId) {
     // Recomputes from countable orders after the claim excluded this one, so
-    // a repeated or racing cancel cannot subtract the order twice.
+    // a repeated or racing cancel cannot subtract the order twice. Fenced on
+    // finalToken so a stale owner's batch does not touch the stats row.
     statements.push(
-      buildCustomerStatsReverseStatement(db, { storeId, orderId })
+      buildCustomerStatsReverseStatement(db, {
+        storeId,
+        orderId,
+        fence: finalizeFence,
+      })
     );
   }
 
-  await db.batch([finalizeOrder, ...statements]);
+  const results = (await db.batch([finalizeOrder, ...statements])) as Array<{
+    meta?: { changes?: number };
+  }>;
+  // A 0-row finalize means another owner reclaimed the claim (or finalized
+  // it) before this batch ran. Every fenced side effect was a no-op; surface
+  // the conflict instead of reporting success.
+  if (results[0]?.meta?.changes === 0) {
+    throw new CommerceError(
+      "conflict",
+      "Order cancellation was taken over by another request"
+    );
+  }
 }
 
 /**

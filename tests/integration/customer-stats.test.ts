@@ -623,9 +623,12 @@ describe("customer stats maintenance", () => {
       return await db.batch(items as never);
     });
 
-    const result = await cancelOrderForStore(staleDb, storeId, order.id);
-    expect(result.status).toBe("canceled");
-    expect(result.fulfillmentStatus).toBe("canceled");
+    await expect(
+      cancelOrderForStore(staleDb, storeId, order.id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: "Order cancellation was taken over by another request",
+    });
     expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
       ordersCount: 0,
       totalSpent: 0,
@@ -652,6 +655,179 @@ describe("customer stats maintenance", () => {
         )
       );
     expect(events).toHaveLength(1);
+  });
+
+  test("stale owner batch after reclaim but before finalization is a fenced no-op", async () => {
+    const customerId = await seedCustomer("cus_stats_fence_prefinalize");
+    const order = await checkoutOrder({ customerId });
+    await seedPromotionUsage(order.id, order.items[0]!.id);
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.orderId, order.id)
+        )
+      );
+    await db.insert(payment).values({
+      id: "pay_stats_fence_prefinalize",
+      storeId,
+      paymentCollectionId: collection!.id,
+      amount: order.total,
+      currencyCode: "usd",
+      providerId: "manual",
+    });
+
+    // B's resumed cancel reclaims the stale lease, then holds right before its
+    // finalization batch so A's stale batch can run in between.
+    let signalBReached!: () => void;
+    const bReached = new Promise<void>((resolve) => {
+      signalBReached = resolve;
+    });
+    let releaseB!: () => void;
+    const bReleased = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    let gatedB = false;
+    const bDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (items: unknown[]) => {
+            if (!gatedB) {
+              gatedB = true;
+              signalBReached();
+              await bReleased;
+            }
+            return await target.batch(items as never);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as CommerceDatabase;
+
+    let bFinalize: Promise<unknown> | undefined;
+    const staleDb = interceptFirstBatch(db, async (items) => {
+      const [claimed] = await db
+        .select({ updatedAt: orderTable.updatedAt })
+        .from(orderTable)
+        .where(eq(orderTable.id, order.id));
+      // Lease expired while A stalled; make sure the clock is strictly past
+      // A's claim token before B reclaims so the tokens cannot collide.
+      await db
+        .update(orderTable)
+        .set({ updatedAt: new Date(Date.now() - 61_000) })
+        .where(eq(orderTable.id, order.id));
+      while (Date.now() <= claimed!.updatedAt.getTime()) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      bFinalize = cancelOrderForStore(bDb, storeId, order.id);
+      await bReached;
+
+      // A's stale batch runs while B owns the claim but has not finalized.
+      const staleResults = (await db.batch(items as never)) as Array<{
+        meta?: { changes?: number };
+      }>;
+
+      const [midRow] = await db
+        .select({
+          status: orderTable.status,
+          fulfillmentStatus: orderTable.fulfillmentStatus,
+        })
+        .from(orderTable)
+        .where(eq(orderTable.id, order.id));
+      expect(midRow?.status).toBe("canceled");
+      expect(midRow?.fulfillmentStatus).not.toBe("canceled");
+      expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+        ordersCount: 1,
+        totalSpent: order.total,
+      });
+      const midEvents = await db
+        .select()
+        .from(outboxEvent)
+        .where(
+          and(
+            eq(outboxEvent.storeId, storeId),
+            eq(outboxEvent.eventType, "order.canceled"),
+            eq(outboxEvent.aggregateId, order.id)
+          )
+        );
+      expect(midEvents).toHaveLength(0);
+      const [midPromotion] = await db
+        .select()
+        .from(promotion)
+        .where(eq(promotion.id, "promo_fence"));
+      expect(midPromotion?.used).toBe(2);
+      const [midCampaign] = await db
+        .select()
+        .from(campaign)
+        .where(eq(campaign.id, "camp_fence"));
+      expect(midCampaign?.budgetUsed).toBe(500);
+      const [midPayment] = await db
+        .select()
+        .from(payment)
+        .where(eq(payment.id, "pay_stats_fence_prefinalize"));
+      expect(midPayment?.canceledAt).toBeNull();
+      expect(staleResults[0]?.meta?.changes).toBe(0);
+
+      // Let B finalize its reclaimed claim once.
+      releaseB();
+      await bFinalize;
+      return staleResults;
+    });
+
+    await expect(
+      cancelOrderForStore(staleDb, storeId, order.id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: "Order cancellation was taken over by another request",
+    });
+
+    const [row] = await db
+      .select({
+        status: orderTable.status,
+        fulfillmentStatus: orderTable.fulfillmentStatus,
+      })
+      .from(orderTable)
+      .where(eq(orderTable.id, order.id));
+    expect(row?.status).toBe("canceled");
+    expect(row?.fulfillmentStatus).toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+    const [promotionRow] = await db
+      .select()
+      .from(promotion)
+      .where(eq(promotion.id, "promo_fence"));
+    expect(promotionRow?.used).toBe(1);
+    const [campaignRow] = await db
+      .select()
+      .from(campaign)
+      .where(eq(campaign.id, "camp_fence"));
+    expect(campaignRow?.budgetUsed).toBe(400);
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "order.canceled"),
+          eq(outboxEvent.aggregateId, order.id)
+        )
+      );
+    expect(events).toHaveLength(1);
+    expect(events[0]?.payload).toMatchObject({
+      order_id: order.id,
+      canceled_payments: 1,
+    });
+    const [canceledPayment] = await db
+      .select()
+      .from(payment)
+      .where(eq(payment.id, "pay_stats_fence_prefinalize"));
+    expect(canceledPayment?.canceledAt).not.toBeNull();
   });
 
   test("validation failures happen before the cancel claim", async () => {

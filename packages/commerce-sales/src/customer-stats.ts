@@ -1,4 +1,5 @@
 import { and, count, eq, isNull, sum } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { appliedRowCount, customerStats, order } from "@edgecart/commerce-core";
 import type { CommerceDatabase } from "@edgecart/commerce-core";
@@ -197,7 +198,7 @@ export function buildCustomerStatsRecordStatement(
  */
 export function buildCustomerStatsReverseStatement(
   db: CommerceDatabase,
-  input: { storeId: string; orderId: string }
+  input: { storeId: string; orderId: string; fence?: SQL }
 ) {
   const countableOrders = sql`from "order" o
     where o.store_id = ${input.storeId}
@@ -220,7 +221,8 @@ export function buildCustomerStatsReverseStatement(
           select o.customer_id from "order" o
           where o.id = ${input.orderId} and o.store_id = ${input.storeId}
         )`,
-        ORDER_CUSTOMER_OWNED_BY_ID_SQL(input.storeId, input.orderId)
+        ORDER_CUSTOMER_OWNED_BY_ID_SQL(input.storeId, input.orderId),
+        ...(input.fence ? [input.fence] : [])
       )
     );
 }

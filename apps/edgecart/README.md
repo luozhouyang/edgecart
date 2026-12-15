@@ -305,18 +305,19 @@ safe FTS5 terms, matched with the porter stemmer (so "boot" finds "boots")
 and the last token is a prefix, so incremental typing works. Results cover
 title, subtitle, description and handle.
 
-Storefront product search is locale-aware. When `x-medusa-locale` or the
-`locale` query parameter is present, the storefront searches the localized
-index (`product_search_localized` joined to `product_search_doc` for that
-store and locale) first, ranked by bm25 then the requested sort, and only
-falls back to the base index when no visible product matches that locale.
+All production search reads use the v2 document tables
+(`product_search_doc` + contentless FTS5 `product_search_localized`).
+Admin searches and no-locale storefront queries read base documents
+(`locale = ''`). Storefront product search is locale-aware: when
+`x-medusa-locale` or the `locale` query parameter is present, the storefront
+searches the localized index (joined to `product_search_doc` for that store
+and locale) first, ranked by bm25 then the requested sort, and falls back to
+the base document index only when no visible product matches that locale.
 Sales-channel, published, soft-delete, filter and pagination behavior are
 unchanged; if a page is past the end of the localized matches the localized
-count is kept rather than falling back. Admin searches and the storefront base
-fallback still read the legacy `product_search` index during the one-release
-compatibility window (admin searches never pass a locale); localized matches
-read the new document tables. Storefront product reads still apply field
-translations after the match when `x-medusa-locale` or `locale` is present.
+count is kept rather than falling back. Storefront product reads still apply
+field translations after the match when `x-medusa-locale` or `locale` is
+present.
 
 Localized search documents (`product_search_doc`,
 `product_search_doc_content` and contentless FTS5
@@ -337,15 +338,18 @@ both localized and base search even if a document remains; restoring a
 soft-deleted product refreshes its base document through the trigger and
 rebuilds its locale documents.
 
-The legacy `product_search` table and its triggers remain the base-fallback
-and admin-search index during this one-release compatibility window and are
-still maintained by product triggers; the new document tables are written
-alongside it, and a follow-up cleanup migration will move base reads fully to
-the new tables and drop the legacy table after that release.
+The legacy `product_search` table and its triggers are retained write-only for
+one release compatibility window: product triggers keep maintaining it, but
+production search (admin, no-locale storefront and base fallback) no longer
+reads it. A follow-up cleanup migration will drop the legacy table after that
+release.
 
 Drift in the new document index (`product_search_doc` and
 `product_search_localized`) can be repaired by an admin with
 `POST /api/admin/search/rebuild` (admin session and `x-store-id` required).
+Rebuild repairs both v2 base documents and locale documents, so base search
+drift (missing base document, content row or FTS row for admin/no-locale/
+fallback searches) is repaired alongside localized search drift.
 The JSON body is optional: omit `locale`, send an empty or whitespace-only
 body, or send `{}` for a full store rebuild of every base document and every
 active product's locale documents (stale locale documents are removed); pass
@@ -361,10 +365,11 @@ removed; on a locale-scoped rebuild `products` is the number of active
 products whose locale document was rebuilt and `locales` is the number of
 locale documents rebuilt or removed, including stale ones. Existing FTS terms
 are removed with their stored content before rewriting, and documents whose
-FTS row is missing are repaired. Rebuilds run as multiple bounded D1 batches
-(groups of statements) and are not atomic across the store: a failure part-way
-can leave some documents rebuilt and others untouched. Re-running the endpoint
-is safe and idempotent, so a retry converges the document set. Rebuild only
+FTS row is missing are repaired. Rebuilds page through products and locale
+documents in pages of 100 and flush multiple bounded D1 batches (groups of
+statements); they are not atomic across the store, so a failure part-way can
+leave some documents rebuilt and others untouched. Re-running the endpoint is
+safe and idempotent, so a retry converges the document set. Rebuild only
 repairs documents and FTS terms for products belonging to the selected existing
 store; orphaned FTS5 rowids left by directly hard-deleting a whole store are
 unreachable and are not purged by rebuild. Each successful rebuild writes
@@ -1471,9 +1476,10 @@ are maintained as local operator notes.
   never join back to a product; queries cannot return them and rebuild does
   not purge them. Rebuild restores base/locale documents and FTS terms for the
   products of an existing store; it does not reclaim those orphan entries.
-  The legacy `product_search` table and triggers remain for one release period
-  (still backing admin searches and base fallback) and will be removed by a
-  follow-up cleanup migration.
+  All production search reads and writes use the v2 document tables
+  (`product_search_doc`/`product_search_localized`); the legacy
+  `product_search` table and triggers are maintained write-only for one release
+  compatibility window and will be removed by a follow-up cleanup migration.
 - The admin dashboard's revenue headline is computed for the store's default
   currency. Orders in other currencies are still counted in order totals but
   are excluded from that revenue number, so it is never a mixed-currency sum.

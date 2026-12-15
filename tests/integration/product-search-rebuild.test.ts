@@ -239,6 +239,29 @@ async function rebuildRequest(
   );
 }
 
+async function adminProductSearchIds(
+  cookie: string,
+  q: string,
+  targetStoreId = storeId
+): Promise<string[]> {
+  const response = await app.request(
+    `http://localhost/api/products?q=${encodeURIComponent(q)}&limit=20`,
+    {
+      method: "GET",
+      headers: {
+        cookie,
+        "x-store-id": targetStoreId,
+      },
+    },
+    env
+  );
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as {
+    products: { id: string }[];
+  };
+  return body.products.map((product) => product.id);
+}
+
 async function userId(email: string): Promise<string> {
   const row = await env.DB.prepare("SELECT id FROM user WHERE email = ?")
     .bind(email)
@@ -652,5 +675,151 @@ describe("admin product search rebuild", () => {
         )
       );
     expect(auditsB).toHaveLength(0);
+  });
+
+  test("rebuild repairs base search used by admin product list API", async () => {
+    const adminEmail = "search-admin-base-api@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    const shirt = await createProduct({
+      title: "Blue Cotton Shirt",
+      subtitle: "Summer collection",
+      description: "A lightweight shirt for warm days",
+      handle: "blue-cotton-shirt",
+    });
+
+    expect(await adminProductSearchIds(adminCookie, "cotton")).toEqual([
+      shirt.id,
+    ]);
+
+    // Remove only the v2 base FTS terms; the doc/content row remains so a
+    // rebuild repairs the base index in place.
+    await removeFtsOnly(shirt.id, "");
+    expect(await adminProductSearchIds(adminCookie, "cotton")).toEqual([]);
+
+    const response = await rebuildRequest(adminCookie, storeId);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ products: 1, locales: 0 });
+    expect(await adminProductSearchIds(adminCookie, "cotton")).toEqual([
+      shirt.id,
+    ]);
+  });
+
+  test("falls back to generic audit row when explicit search audit write fails", async () => {
+    const adminEmail = "search-admin-audit-fallback@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    const shirt = await createProduct({
+      title: "Blue Cotton Shirt",
+      description: "A lightweight shirt for warm days",
+      handle: "blue-cotton-shirt",
+    });
+
+    await env.DB.prepare(
+      `CREATE TRIGGER fail_search_audit
+       BEFORE INSERT ON audit_log
+       WHEN NEW.resource = 'search'
+       BEGIN
+         SELECT RAISE(ABORT, 'search audit failed');
+       END`
+    ).run();
+
+    try {
+      const response = await rebuildRequest(adminCookie, storeId, {
+        headers: { "x-request-id": "req-search-audit-fallback" },
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ products: 1, locales: 0 });
+
+      const rows = await db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.path, "/api/admin/search/rebuild"));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        storeId,
+        method: "POST",
+        path: "/api/admin/search/rebuild",
+        resource: "admin",
+        statusCode: 200,
+        requestId: "req-search-audit-fallback",
+      });
+      expect(rows[0]?.metadata ?? null).toBeNull();
+      expect(rows.some((row) => row.resource === "search")).toBe(false);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS fail_search_audit").run();
+    }
+  });
+
+  test("full rebuild paginates across more than 100 products and repairs all base docs", async () => {
+    const adminEmail = "search-admin-bulk@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    const statements: D1PreparedStatement[] = [];
+    for (let index = 0; index < 105; index += 1) {
+      const id = `prod_bulk_${String(index).padStart(3, "0")}`;
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO product (
+             id, store_id, title, handle, status, description
+           ) VALUES (?, ?, ?, ?, 'published', ?)`
+        ).bind(
+          id,
+          storeId,
+          `Bulk Search Product ${index}`,
+          `bulk-search-product-${index}`,
+          index === 104 ? "last bulk item" : "bulk item"
+        )
+      );
+    }
+    for (let index = 0; index < statements.length; index += 50) {
+      await env.DB.batch(statements.slice(index, index + 50));
+    }
+
+    // Break every v2 base document and FTS row for the store.
+    await env.DB.prepare(
+      "INSERT INTO product_search_localized(product_search_localized) VALUES('delete-all')"
+    ).run();
+    await env.DB.prepare(
+      "DELETE FROM product_search_doc_content WHERE rowid IN (SELECT id FROM product_search_doc WHERE store_id = ?)"
+    )
+      .bind(storeId)
+      .run();
+    await env.DB.prepare("DELETE FROM product_search_doc WHERE store_id = ?")
+      .bind(storeId)
+      .run();
+    const before = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE store_id = ?"
+    )
+      .bind(storeId)
+      .first<{ n: number }>();
+    expect(before!.n).toBe(0);
+
+    const response = await rebuildRequest(adminCookie, storeId);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ products: 105, locales: 0 });
+
+    const docs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE store_id = ? AND locale = ''"
+    )
+      .bind(storeId)
+      .first<{ n: number }>();
+    expect(docs!.n).toBe(105);
+
+    const matched = await matchDocs("bulk", "", storeId);
+    expect(matched).toHaveLength(105);
+    expect(matched[0]).toBe("prod_bulk_000");
+    expect(matched[matched.length - 1]).toBe("prod_bulk_104");
+
+    const lastDoc = await findDoc("prod_bulk_104", "");
+    expect(lastDoc).not.toBeNull();
+    expect(await findContent(lastDoc!.id)).toMatchObject({
+      title: "Bulk Search Product 104",
+      description: "last bulk item",
+      handle: "bulk-search-product-104",
+    });
   });
 });

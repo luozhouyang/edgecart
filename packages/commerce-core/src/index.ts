@@ -35,6 +35,7 @@ export * from "./dto/store";
 export * from "./dto/tax";
 export * from "./dto/translation";
 export * from "./dto/webhook";
+export * from "./metafield/validation";
 export * from "./schemas";
 export * from "./services/currency";
 export * from "./services/payment-provider";

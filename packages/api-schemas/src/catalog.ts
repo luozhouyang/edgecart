@@ -383,6 +383,16 @@ export const translationSchema = z
   });
 
 // ---------------------------------------------------------------------------
+// Search administration
+// ---------------------------------------------------------------------------
+
+export const searchRebuildSchema = z.object({
+  locale: requiredString(35).optional(),
+});
+
+export type SearchRebuildInput = z.output<typeof searchRebuildSchema>;
+
+// ---------------------------------------------------------------------------
 // Inventory
 // ---------------------------------------------------------------------------
 

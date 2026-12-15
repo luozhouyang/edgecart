@@ -120,6 +120,7 @@ the public marketplace plan.
 GET/POST            /api/stores
 GET/POST            /api/products
 GET/POST/DELETE     /api/products/:id
+POST                /api/products/:id/restore
 GET/POST/DELETE     /api/products/:id/variants/:variantId   (POST updates)
 GET/POST            /api/categories
 GET/POST/DELETE     /api/categories/:id
@@ -227,6 +228,7 @@ POST                /api/order-changes/:id/decline
 POST                /api/order-changes/:id/cancel
 GET/POST            /api/translations
 DELETE              /api/translations/:id
+POST                /api/admin/search/rebuild
 GET                 /api/health
 GET                 /api/dashboard
 POST                /api/uploads
@@ -300,11 +302,66 @@ handles/SKUs can be reused.
 
 Product lists accept `q` for full-text search. The query is normalized to
 safe FTS5 terms, matched with the porter stemmer (so "boot" finds "boots")
-and the last token is a prefix, so incremental typing works. Admin and
-storefront lists share the same index, which covers title, subtitle,
-description and handle. D1 applies the FTS5 migration; existing products are
-backfilled and the triggers maintain the index for inserts, updates, soft
-deletes and restores.
+and the last token is a prefix, so incremental typing works. Results cover
+title, subtitle, description and handle.
+
+Storefront product search is locale-aware. When `x-medusa-locale` or the
+`locale` query parameter is present, the storefront searches the localized
+index (`product_search_localized` joined to `product_search_doc` for that
+store and locale) first, ranked by bm25 then the requested sort, and only
+falls back to the base index when no visible product matches that locale.
+Sales-channel, published, soft-delete, filter and pagination behavior are
+unchanged; if a page is past the end of the localized matches the localized
+count is kept rather than falling back. Admin searches always use base
+documents. Storefront product reads still apply field translations after the
+match when `x-medusa-locale` or `locale` is present.
+
+Localized search documents (`product_search_doc`,
+`product_search_doc_content` and contentless FTS5
+`product_search_localized`, keyed by `(store_id, product_id, locale)`) are
+maintained alongside translations:
+`POST /api/translations` rebuilds the affected product+locale document in the
+same D1 batch as the translation rows using the product's base title,
+subtitle, description and handle with that locale's product overrides; only
+product fields affect the search document (variant translations do not).
+`DELETE /api/translations/:id` rebuilds the document without the deleted row
+and removes the locale document once no product field translation remains, so
+search falls back to base. Base documents (`locale = ''`) are maintained by
+product triggers on insert, update and hard delete. The product UPDATE trigger
+clears that product's locale documents to avoid stale hits; the application
+then rebuilds them from stored translations after product updates and after
+`POST /api/products/:id/restore`. Soft-deleted products stay excluded from
+both localized and base search even if a document remains; restoring a
+soft-deleted product refreshes its base document through the trigger and
+rebuilds its locale documents.
+
+The legacy `product_search` table and its triggers remain the base-fallback
+index during this one-release compatibility window and are still maintained by
+product triggers; the new document tables are written alongside it, and a
+follow-up cleanup migration will move base reads fully to the new tables and
+drop the legacy table after that release.
+
+Drift in the new document index (`product_search_doc` and
+`product_search_localized`) can be repaired by an admin with
+`POST /api/admin/search/rebuild` (admin session and `x-store-id` required).
+The JSON body is optional: omit `locale`, send an empty body, or send `{}`
+for a full store rebuild of every base document and every active product's
+locale documents (stale locale documents are removed); pass
+`{"locale":"fr"}` to rebuild only that locale, leaving base documents
+untouched and removing stale documents for that locale. The locale must be a
+non-empty string of at most 35 characters; anything else returns 400
+`invalid_data`. The response is `{"products": n, "locales": m}`: on a full
+rebuild `products` is the number of product rows whose base document was
+rebuilt (including soft-deleted rows) and `locales` is the number of locale
+documents rebuilt or removed; on a locale-scoped rebuild `products` is the
+number of active products whose locale document was rebuilt and `locales` is
+the number of locale documents rebuilt or removed, including stale ones.
+Existing FTS terms are removed with their stored content before rewriting, and
+documents whose FTS row is missing are repaired. Each successful rebuild
+writes a store-scoped `audit_log` row with resource `search`, method `POST`,
+path `/api/admin/search/rebuild`, status 200, actor/request/IP/user-agent
+details, and metadata `{ locale, products, locales }` (`locale` is `null`
+for a full rebuild).
 
 Images can be uploaded through `POST /api/uploads` (admin session and
 `x-store-id`, raw binary body, PNG/JPEG/GIF/WebP/AVIF, 5 MiB maximum). The
@@ -1386,10 +1443,20 @@ are maintained as local operator notes.
 - Cart line prices are snapshotted when the line is added or updated, and when
   the cart customer or region changes. Other catalog or price-list changes do
   not retroactively reprice existing lines.
-- Product full-text search indexes the base title/subtitle/description/handle.
-  Storefront reads apply locale translations after the match, so a query in a
-  translated language only finds products whose base fields contain that
-  language; translated search is future work.
+- Product full-text search is D1 FTS5 only (porter stemmer, last-token prefix,
+  bm25 ranking for localized matches); there is no external search service,
+  synonym or typo-tolerance layer. A localized query falls back to base only
+  when it has no visible localized matches. The product UPDATE trigger clears
+  locale documents and the application rebuilds them from translations after
+  product updates/restores; direct SQL updates that bypass the application
+  path can therefore leave locale documents missing or stale until
+  `POST /api/admin/search/rebuild` runs. Direct hard deletion of a whole store
+  can cascade-delete `product_search_doc` rows before product delete triggers
+  remove their FTS terms, leaving orphaned FTS entries that never join back to
+  a product (queries cannot return them; rebuilding the store restores its
+  documents). The legacy `product_search` table and triggers remain for one
+  release period (still backing base fallback) and will be removed by a
+  follow-up cleanup migration.
 - The admin dashboard's revenue headline is computed for the store's default
   currency. Orders in other currencies are still counted in order totals but
   are excluded from that revenue number, so it is never a mixed-currency sum.

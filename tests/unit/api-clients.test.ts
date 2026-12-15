@@ -291,6 +291,27 @@ describe("admin-api", () => {
     );
     expect(headersOf(fake.calls[7].init)["idempotency-key"]).toBe("idem_1");
   });
+
+  test("customer stats rebuild posts to the rebuild route", async () => {
+    const fake = fakeFetch((url, init) => {
+      expect(url).toBe("https://shop.test/api/customer-stats/rebuild");
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBeUndefined();
+      return jsonResponse({ customers: 2, orders: 5 });
+    });
+    const api = createAdminApi({
+      storeId: "store_1",
+      apiBaseUrl: "https://shop.test/api",
+      fetch: fake.fetch,
+    });
+
+    await expect(api.customerStats.rebuild()).resolves.toEqual({
+      customers: 2,
+      orders: 5,
+    });
+    expect(fake.calls).toHaveLength(1);
+    expect(headersOf(fake.calls[0].init)["x-store-id"]).toBe("store_1");
+  });
 });
 
 describe("storefront-api", () => {

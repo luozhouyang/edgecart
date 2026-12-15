@@ -35,6 +35,8 @@ export const METAFIELD_OWNER_TYPES = [
 
 export type MetafieldOwnerType = (typeof METAFIELD_OWNER_TYPES)[number];
 
+export const METAFIELD_STOREFRONT_VISIBILITIES = ["none", "public"] as const;
+
 export interface MetafieldValidations {
   minLength?: number;
   maxLength?: number;

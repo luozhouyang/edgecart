@@ -1,7 +1,15 @@
 import { expect, test } from "vitest";
 import {
+  METAFIELD_OWNER_TYPES as CONTRACT_METAFIELD_OWNER_TYPES,
+  METAFIELD_STOREFRONT_VISIBILITIES as CONTRACT_METAFIELD_STOREFRONT_VISIBILITIES,
+  METAFIELD_TYPES as CONTRACT_METAFIELD_TYPES,
+} from "../../packages/contract/src/index.ts";
+import {
   MAX_METAFIELD_JSON_BYTES,
   MAX_METAFIELD_VALUE_BYTES,
+  METAFIELD_OWNER_TYPES,
+  METAFIELD_PUBLIC_OWNER_TYPES,
+  METAFIELD_STOREFRONT_VISIBILITIES,
   METAFIELD_TYPES,
   normalizeMetafieldValue,
   validateMetafieldValue,
@@ -22,6 +30,19 @@ test("exposes all metafield types", () => {
     "list.integer",
     "list.decimal",
   ]);
+});
+
+test("contract metafield enums match commerce validation runtime lists", () => {
+  expect([...CONTRACT_METAFIELD_TYPES]).toEqual([...METAFIELD_TYPES]);
+  expect([...CONTRACT_METAFIELD_OWNER_TYPES]).toEqual([...METAFIELD_OWNER_TYPES]);
+  expect([...CONTRACT_METAFIELD_STOREFRONT_VISIBILITIES]).toEqual([
+    ...METAFIELD_STOREFRONT_VISIBILITIES,
+  ]);
+  expect(
+    METAFIELD_PUBLIC_OWNER_TYPES.every((ownerType) =>
+      (CONTRACT_METAFIELD_OWNER_TYPES as readonly string[]).includes(ownerType)
+    )
+  ).toBe(true);
 });
 
 test("validates text length and integer ranges", () => {

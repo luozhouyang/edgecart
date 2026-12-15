@@ -17,6 +17,7 @@ import {
   ID_PREFIX,
   METAFIELD_IDENTIFIER_PATTERN,
   METAFIELD_OWNER_TYPES,
+  METAFIELD_STOREFRONT_VISIBILITIES,
   METAFIELD_TYPES,
   MAX_METAFIELD_CHOICES,
   MAX_METAFIELD_CHOICE_LENGTH,
@@ -177,10 +178,13 @@ function hasNestedQuantifier(pattern: string): boolean {
 function assertStorefrontVisibility(
   value: unknown
 ): asserts value is "none" | "public" {
-  if (value !== "none" && value !== "public") {
+  if (
+    typeof value !== "string" ||
+    !(METAFIELD_STOREFRONT_VISIBILITIES as readonly string[]).includes(value)
+  ) {
     throw new CommerceError(
       "invalid_data",
-      "storefrontVisibility must be one of: none, public"
+      `storefrontVisibility must be one of: ${METAFIELD_STOREFRONT_VISIBILITIES.join(", ")}`
     );
   }
 }

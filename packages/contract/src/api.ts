@@ -6,6 +6,7 @@ import type { AdminCurrenciesResource } from "./resources/currencies";
 import type {
   AdminCustomerGroupsResource,
   AdminCustomerSegmentsResource,
+  AdminCustomerStatsResource,
   AdminCustomersResource,
 } from "./resources/customers";
 import type { AdminDashboardResource } from "./resources/dashboard";
@@ -77,6 +78,7 @@ export interface AdminApi {
   customers: AdminCustomersResource;
   customerGroups: AdminCustomerGroupsResource;
   customerSegments: AdminCustomerSegmentsResource;
+  customerStats: AdminCustomerStatsResource;
   campaigns: AdminCampaignsResource;
   promotions: AdminPromotionsResource;
   translations: AdminTranslationsResource;

@@ -1,10 +1,16 @@
 import { Param, StringChunk } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
+import {
+  CUSTOMER_SEGMENT_RULE_FIELDS,
+  CUSTOMER_SEGMENT_RULE_MATCHES,
+  CUSTOMER_SEGMENT_RULE_OPERATORS,
+} from "../../packages/contract/src/index.ts";
 import { CommerceError } from "../../packages/commerce-core/src/index.ts";
 import {
   SEGMENT_RULE_FIELDS,
   SEGMENT_RULE_MAX_CONDITIONS,
   SEGMENT_RULE_MAX_IN_VALUES,
+  SEGMENT_RULE_OPERATORS,
   compileSegmentRules,
   listCustomerSegmentMembersForStore,
   validateSegmentRules,
@@ -79,6 +85,22 @@ function inspectSql(value: unknown): { raw: string; params: unknown[] } {
 }
 
 describe("segment rule validation", () => {
+  test("contract segment enums match compiler runtime lists", () => {
+    expect([...CUSTOMER_SEGMENT_RULE_FIELDS]).toEqual([...SEGMENT_RULE_FIELDS]);
+    expect([...CUSTOMER_SEGMENT_RULE_OPERATORS]).toEqual([
+      ...SEGMENT_RULE_OPERATORS,
+    ]);
+    expect([...CUSTOMER_SEGMENT_RULE_MATCHES]).toEqual(["all", "any"]);
+    for (const match of CUSTOMER_SEGMENT_RULE_MATCHES) {
+      expect(() =>
+        validateSegmentRules(ruleGroup([EMAIL_CONDITION], match))
+      ).not.toThrow();
+    }
+    expectInvalidData(() =>
+      validateSegmentRules({ match: "none", conditions: [EMAIL_CONDITION] })
+    );
+  });
+
   test("accepts every whitelisted field with a supported operator", () => {
     const cases: Array<{ field: string; operator: string; value?: unknown }> = [
       { field: "customer.email", operator: "ends_with", value: "@example.com" },

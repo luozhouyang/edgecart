@@ -472,6 +472,7 @@
     "METAFIELD_IDENTIFIER_PATTERN",
     "METAFIELD_OWNER_TYPES",
     "METAFIELD_PUBLIC_OWNER_TYPES",
+    "METAFIELD_STOREFRONT_VISIBILITIES",
     "METAFIELD_TYPES",
     "metafieldDefinition",
     "MetafieldDefinitionListFilters",

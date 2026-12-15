@@ -38,6 +38,18 @@ export interface AdminCustomerAddressesResource {
   delete(customerId: string, addressId: string): Promise<DeletedResponse>;
 }
 
+export interface CustomerStatsRebuildResult {
+  /** Customer rows materialized for the store. */
+  customers: number;
+  /** Orders counted across those rows. */
+  orders: number;
+}
+
+export interface AdminCustomerStatsResource {
+  /** Recomputes all materialized customer stats for the current store. */
+  rebuild(): Promise<CustomerStatsRebuildResult>;
+}
+
 export interface AdminCustomersResource {
   list(
     query?: CustomerListQuery

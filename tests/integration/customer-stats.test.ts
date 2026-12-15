@@ -1354,6 +1354,91 @@ describe("customer stats maintenance", () => {
     });
   });
 
+  test("record is idempotent across sequential calls and matches rebuild", async () => {
+    const customerId = await seedCustomer("cus_stats_record_seq");
+    const first = await checkoutOrder({ customerId });
+    const second = await checkoutOrder({ customerId, quantity: 2 });
+    const canceled = await checkoutOrder({ customerId });
+    await cancelOrderForStore(db, storeId, canceled.id);
+
+    const snapshot = (
+      stats: Awaited<ReturnType<typeof getCustomerStats>>
+    ) => ({
+      ordersCount: stats.ordersCount,
+      totalSpent: stats.totalSpent,
+      firstOrderAt: stats.firstOrderAt,
+      lastOrderAt: stats.lastOrderAt,
+    });
+    const before = snapshot(await getCustomerStats(db, storeId, customerId));
+    expect(before).toMatchObject({
+      ordersCount: 2,
+      totalSpent: first.total + second.total,
+    });
+
+    expect(await recordCustomerStatsOnOrder(db, storeId, first.id)).toBe(true);
+    expect(await recordCustomerStatsOnOrder(db, storeId, first.id)).toBe(true);
+    expect(snapshot(await getCustomerStats(db, storeId, customerId))).toEqual(
+      before
+    );
+
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 2,
+    });
+    expect(snapshot(await getCustomerStats(db, storeId, customerId))).toEqual(
+      before
+    );
+  });
+
+  test("concurrent record calls converge on the rebuilt stats", async () => {
+    const customerId = await seedCustomer("cus_stats_record_race");
+    const first = await checkoutOrder({ customerId });
+    const second = await checkoutOrder({ customerId, quantity: 2 });
+    const canceled = await checkoutOrder({ customerId });
+    await cancelOrderForStore(db, storeId, canceled.id);
+
+    // Remove the materialized row so concurrent calls race on the insert too.
+    await db
+      .delete(customerStats)
+      .where(
+        and(
+          eq(customerStats.storeId, storeId),
+          eq(customerStats.customerId, customerId)
+        )
+      );
+
+    const results = await Promise.all([
+      recordCustomerStatsOnOrder(db, storeId, first.id),
+      recordCustomerStatsOnOrder(db, storeId, second.id),
+      recordCustomerStatsOnOrder(db, storeId, first.id),
+      recordCustomerStatsOnOrder(db, storeId, second.id),
+    ]);
+    expect(results.every(Boolean)).toBe(true);
+
+    const concurrent = await getCustomerStats(db, storeId, customerId);
+    expect(concurrent).toMatchObject({
+      ordersCount: 2,
+      totalSpent: first.total + second.total,
+    });
+
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 2,
+    });
+    const rebuilt = await getCustomerStats(db, storeId, customerId);
+    expect({
+      ordersCount: concurrent.ordersCount,
+      totalSpent: concurrent.totalSpent,
+      firstOrderAt: concurrent.firstOrderAt,
+      lastOrderAt: concurrent.lastOrderAt,
+    }).toEqual({
+      ordersCount: rebuilt.ordersCount,
+      totalSpent: rebuilt.totalSpent,
+      firstOrderAt: rebuilt.firstOrderAt,
+      lastOrderAt: rebuilt.lastOrderAt,
+    });
+  });
+
   test("rejects customers that belong to another store", async () => {
     const customerId = await seedCustomer("cus_stats_cross_owner");
     const order = await checkoutOrder({ customerId });

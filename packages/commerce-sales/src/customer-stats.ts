@@ -123,23 +123,46 @@ export async function getCustomerStats(
 }
 
 /**
- * Statement that counts one order once. It selects from `order` so it is
- * safe inside the checkout/draft-conversion batch after the order/summary rows
- * were written; guest, draft, canceled, deleted and cross-store-customer
- * orders contribute nothing. `updated_at` is written explicitly because the
- * upsert does not run Drizzle's `$onUpdate` hook.
+ * Statement that records one countable order without double-counting.
+ *
+ * Instead of adding an order's contribution, it recomputes the target
+ * customer's aggregate row from all of their canonical countable orders and
+ * upserts those absolute values. Repeating the statement (or running it
+ * concurrently) therefore converges on the same row as
+ * `rebuildCustomerStatsForStore`, while a single batch still sees the
+ * order/summary rows written earlier in the batch.
+ *
+ * The target-order guard makes non-countable, deleted, guest, and
+ * cross-store-customer orders a no-op. The aggregate is bounded to the
+ * customer's orders and uses `ix_order_store_customer_created`; the
+ * per-version summary lookup uses the order_summary unique index.
+ * `updated_at` is written explicitly because the upsert does not run
+ * Drizzle's `$onUpdate` hook.
  */
 export function buildCustomerStatsRecordStatement(
   db: CommerceDatabase,
   input: { storeId: string; orderId: string }
 ) {
   const now = new Date();
+  const targetCustomer = sql`(
+    select t.customer_id
+    from "order" t
+    join customer c
+      on c.id = t.customer_id and c.store_id = t.store_id
+    where t.id = ${input.orderId}
+      and t.store_id = ${input.storeId}
+      and t.customer_id is not null
+      and t.deleted_at is null
+      and t.canceled_at is null
+      and t.status not in ${EXCLUDED_ORDER_STATUSES}
+  )`;
+
   const rows = db
     .select({
       storeId: order.storeId,
       customerId: sql<string>`${order.customerId}`.as("customer_id"),
-      ordersCount: sql<number>`1`.as("orders_count"),
-      totalSpent: sql<number>`case
+      ordersCount: sql<number>`count(*)`.as("orders_count"),
+      totalSpent: sql<number>`coalesce(sum(case
         when ${order.currencyCode} = ${DEFAULT_CURRENCY_SQL(input.storeId)}
           then coalesce((
             select json_extract(os.totals, '$.total')
@@ -149,24 +172,20 @@ export function buildCustomerStatsRecordStatement(
             limit 1
           ), 0)
         else 0
-      end`.as("total_spent"),
-      firstOrderAt: order.createdAt,
-      lastOrderAt: order.createdAt,
+      end), 0)`.as("total_spent"),
+      firstOrderAt: sql<Date>`min(${order.createdAt})`.as("first_order_at"),
+      lastOrderAt: sql<Date>`max(${order.createdAt})`.as("last_order_at"),
       updatedAt: sql<Date>`${now.getTime()}`.as("updated_at"),
     })
     .from(order)
     .where(
       and(
-        eq(order.id, input.orderId),
         eq(order.storeId, input.storeId),
-        sql`${order.customerId} is not null`,
-        COUNTABLE_ORDER_SQL,
-        sql`exists (
-          select 1 from customer c
-          where c.id = ${order.customerId} and c.store_id = ${order.storeId}
-        )`
+        sql`${order.customerId} = ${targetCustomer}`,
+        COUNTABLE_ORDER_SQL
       )
-    );
+    )
+    .groupBy(order.storeId, order.customerId);
 
   return db
     .insert(customerStats)
@@ -174,16 +193,10 @@ export function buildCustomerStatsRecordStatement(
     .onConflictDoUpdate({
       target: [customerStats.storeId, customerStats.customerId],
       set: {
-        ordersCount: sql`${customerStats.ordersCount} + 1`,
-        totalSpent: sql`${customerStats.totalSpent} + excluded.total_spent`,
-        firstOrderAt: sql`min(
-          coalesce(${customerStats.firstOrderAt}, excluded.first_order_at),
-          excluded.first_order_at
-        )`,
-        lastOrderAt: sql`max(
-          coalesce(${customerStats.lastOrderAt}, excluded.last_order_at),
-          excluded.last_order_at
-        )`,
+        ordersCount: sql`excluded.orders_count`,
+        totalSpent: sql`excluded.total_spent`,
+        firstOrderAt: sql`excluded.first_order_at`,
+        lastOrderAt: sql`excluded.last_order_at`,
         updatedAt: now,
       },
     });

@@ -1,4 +1,4 @@
-import type { AdminCustomerGroupsResource, AdminCustomerSegmentsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CreateCustomerSegmentRequest, CustomerAddressRequest, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, UpdateCustomerSegmentRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse, CustomerSegmentEntityResponse, CustomerSegmentListResponse, CustomerSegmentMembersResult, CustomerSegmentPreviewDTO } from "@edgecart/contract";
+import type { AdminCustomerGroupsResource, AdminCustomerSegmentsResource, AdminCustomerStatsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CreateCustomerSegmentRequest, CustomerAddressRequest, CustomerStatsRebuildResult, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, UpdateCustomerSegmentRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse, CustomerSegmentEntityResponse, CustomerSegmentListResponse, CustomerSegmentMembersResult, CustomerSegmentPreviewDTO } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -82,6 +82,19 @@ export function createCustomersResource(
           { method: "DELETE" }
         );
       },
+    },
+  };
+}
+
+export function createCustomerStatsResource(
+  request: AdminRequest
+): AdminCustomerStatsResource {
+  return {
+    async rebuild() {
+      return await request<CustomerStatsRebuildResult>(
+        "/customer-stats/rebuild",
+        { method: "POST" }
+      );
     },
   };
 }

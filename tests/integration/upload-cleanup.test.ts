@@ -9,6 +9,7 @@ import {
 } from "../../packages/commerce-observability/src/index.ts";
 import {
   inventoryItem,
+  outboxEvent,
   product,
   productImage,
   productVariant,
@@ -91,6 +92,56 @@ test("deletes unreferenced objects older than 24h and keeps fresh ones", async (
     .from(uploadObject)
     .where(eq(uploadObject.id, fresh.id));
   expect(freshRow[0]?.deletedAt).toBeNull();
+
+  const events = await db
+    .select()
+    .from(outboxEvent)
+    .where(eq(outboxEvent.storeId, storeId));
+  expect(
+    events.filter(
+      (event: any) => event.eventType === "upload.cleanup_completed"
+    )
+  ).toEqual([
+    expect.objectContaining({
+      aggregateType: "upload",
+      aggregateId: storeId,
+      payload: expect.objectContaining({
+        store_id: storeId,
+        scanned: 1,
+        deleted: 1,
+        kept: 0,
+      }),
+    }),
+  ]);
+});
+
+test("dry-run reports eligible candidates without deleting or mutating rows", async () => {
+  const old = await recordOld("dry-run.png");
+  const bucket = fakeBucket();
+  const result = await cleanupOrphanUploads(
+    db,
+    bucket,
+    new Date(),
+    50,
+    undefined,
+    { dryRun: true }
+  );
+  expect(result).toEqual({ scanned: 1, deleted: 0, kept: 1 });
+  expect(bucket.delete).not.toHaveBeenCalled();
+  const [row] = await db
+    .select()
+    .from(uploadObject)
+    .where(eq(uploadObject.id, old.id));
+  expect(row?.deletedAt).toBeNull();
+  const events = await db
+    .select()
+    .from(outboxEvent)
+    .where(eq(outboxEvent.storeId, storeId));
+  expect(
+    events.find(
+      (event: any) => event.eventType === "upload.cleanup_completed"
+    )?.payload
+  ).toMatchObject({ scanned: 1, deleted: 0, kept: 1, dry_run: true });
 });
 
 test("keeps an old upload referenced by the store logo", async () => {

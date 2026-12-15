@@ -312,6 +312,24 @@ test("scheduled handler deletes orphaned uploads older than 24 hours", async () 
     .first<{ deleted_at: number | null }>();
   expect(row?.deleted_at).not.toBeNull();
   expect(await env.UPLOADS.get(key)).toBeNull();
+
+  const events = await env.DB.prepare(
+    "select aggregate_type, aggregate_id, payload from outbox_event where store_id = ? and event_type = ?"
+  )
+    .bind("store_cleanup", "upload.cleanup_completed")
+    .all<{ aggregate_type: string; aggregate_id: string; payload: string }>();
+  expect(events.results).toHaveLength(1);
+  expect(events.results[0]).toMatchObject({
+    aggregate_type: "upload",
+    aggregate_id: "store_cleanup",
+  });
+  expect(JSON.parse(events.results[0]!.payload)).toMatchObject({
+    store_id: "store_cleanup",
+    scanned: 1,
+    deleted: 1,
+    kept: 0,
+    dry_run: false,
+  });
 });
 
 test("scheduled handler queues and sends the order confirmation email", async () => {

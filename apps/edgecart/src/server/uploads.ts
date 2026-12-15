@@ -1,4 +1,5 @@
 import { uploadsBucket } from "@/server/bindings";
+import { env as workerEnv } from "cloudflare:workers";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -217,12 +218,21 @@ router.post(
     requireSession,
     requireStore("header", "admin"),
     async (c) => {
+        const dryRun =
+            String(
+                (
+                    (c.env ?? workerEnv) as {
+                        UPLOAD_CLEANUP_DRY_RUN?: string;
+                    }
+                ).UPLOAD_CLEANUP_DRY_RUN ?? "true"
+            ) !== "false";
         const cleanup = await cleanupOrphanUploads(
             c.get("db"),
             bucket(c.env),
             new Date(),
             UPLOAD_CLEANUP_BATCH,
-            c.get("storeId")!
+            c.get("storeId")!,
+            { dryRun }
         );
         return c.json({ cleanup });
     }

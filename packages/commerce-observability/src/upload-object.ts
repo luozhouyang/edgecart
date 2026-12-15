@@ -6,6 +6,7 @@ import {
   ID_PREFIX,
   inventoryItem,
   newId,
+  outboxEvent,
   product,
   productImage,
   productVariant,
@@ -298,8 +299,10 @@ export async function cleanupOrphanUploads(
   bucket: R2Bucket,
   now: Date,
   limit = UPLOAD_CLEANUP_BATCH,
-  storeId?: string
+  storeId?: string,
+  options: { dryRun?: boolean } = {}
 ): Promise<CleanupOrphanUploadsResult> {
+  const dryRun = options.dryRun === true;
   const bounded = Math.min(Math.max(limit, 1), UPLOAD_CLEANUP_BATCH);
   const cutoff = new Date(now.getTime() - UPLOAD_ORPHAN_MAX_AGE_MS);
   const candidateUrl = uploadUrlPathExpression(uploadUrlExpression());
@@ -381,10 +384,20 @@ export async function cleanupOrphanUploads(
     .limit(bounded);
 
   let deleted = 0;
+  const scannedByStore = new Map<string, number>();
+  const deletedByStore = new Map<string, number>();
   for (const candidate of candidates) {
+    scannedByStore.set(
+      candidate.storeId,
+      (scannedByStore.get(candidate.storeId) ?? 0) + 1
+    );
     // Second guard: a reference may have been created after the candidate
     // query ran.
     if (await hasLiveReference(db, candidate)) {
+      continue;
+    }
+    if (dryRun) {
+      // Dry-run counts eligible objects without deleting or mutating rows.
       continue;
     }
 
@@ -412,12 +425,49 @@ export async function cleanupOrphanUploads(
         )
       )
       .run();
-    deleted += appliedRowCount(result);
+    const removed = appliedRowCount(result);
+    if (removed > 0) {
+      deleted += removed;
+      deletedByStore.set(
+        candidate.storeId,
+        (deletedByStore.get(candidate.storeId) ?? 0) + removed
+      );
+    }
   }
 
-  return {
+  for (const [eventStoreId, scanned] of scannedByStore) {
+    const deletedForStore = deletedByStore.get(eventStoreId) ?? 0;
+    await db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId: eventStoreId,
+      eventType: "upload.cleanup_completed",
+      aggregateType: "upload",
+      aggregateId: eventStoreId,
+      payload: {
+        store_id: eventStoreId,
+        scanned,
+        deleted: deletedForStore,
+        kept: scanned - deletedForStore,
+        batch_limit: bounded,
+        dry_run: dryRun,
+      },
+    });
+  }
+
+  const result = {
     scanned: candidates.length,
     deleted,
     kept: candidates.length - deleted,
   };
+  console.info(
+    JSON.stringify({
+      event: "upload.cleanup_completed",
+      store_id: storeId ?? null,
+      scanned: result.scanned,
+      deleted: result.deleted,
+      kept: result.kept,
+      dry_run: dryRun,
+    })
+  );
+  return result;
 }

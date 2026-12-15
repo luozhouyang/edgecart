@@ -73,6 +73,7 @@ export default defineConfig({
           bindings: {
             TEST_MIGRATIONS: migrations,
             EMAIL_FROM: "orders@example.com",
+            UPLOAD_CLEANUP_DRY_RUN: "false",
             THEME_PREVIEW_SECRET: "test-theme-preview-secret",
             // Lets the buyer order-page reveal test exercise the configured-
             // encryption path end to end.

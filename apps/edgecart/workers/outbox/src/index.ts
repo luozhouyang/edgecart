@@ -68,6 +68,8 @@ export type OutboxWorkerEnv = Omit<Env, "PLUGIN_KERNEL"> &
      * `wrangler types` is rerun after adding the binding.
      */
     UPLOADS?: R2Bucket;
+    /** When unset or not "false", cleanup counts candidates without deleting. */
+    UPLOAD_CLEANUP_DRY_RUN?: string;
   };
 
 type ValidatedOutboxMessage = OutboxEventDTO;
@@ -503,7 +505,9 @@ export default {
           db,
           env.UPLOADS,
           new Date(),
-          50
+          50,
+          undefined,
+          { dryRun: String(env.UPLOAD_CLEANUP_DRY_RUN ?? "true") !== "false" }
         );
         console.log(
           JSON.stringify({

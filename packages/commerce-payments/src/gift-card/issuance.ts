@@ -973,13 +973,59 @@ function nextGiftCardStateUpdatedAt(previous: Date): Date {
 }
 
 /**
+ * Inserts a gift-card ledger row only when the immediately preceding guarded
+ * card UPDATE changed a row (`changes() = 1`). A lost compare-and-set inserts
+ * nothing, so a crash after batch commit can never leave a bogus transition
+ * row with an idempotency key behind. Columns follow the `gift_card_transaction`
+ * schema order, and `balance_after` reads the stored balance live inside the
+ * batch so the 0043 trigger validates the post-update balance.
+ */
+function insertGiftCardTransactionIfCardUpdated(
+  db: CommerceDatabase,
+  values: {
+    id: string;
+    storeId: string;
+    giftCardId: string;
+    type: GiftCardTransactionRow["type"];
+    amount: number;
+    idempotencyKey: string;
+    metadata: Record<string, string> | null;
+  }
+) {
+  return db.insert(giftCardTransaction).select(
+    db
+      .select({
+        id: sql`${values.id}`.as("id"),
+        storeId: sql`${values.storeId}`.as("storeId"),
+        giftCardId: sql`${values.giftCardId}`.as("giftCardId"),
+        orderId: sql`NULL`.as("orderId"),
+        paymentId: sql`NULL`.as("paymentId"),
+        type: sql`${values.type}`.as("type"),
+        amount: sql`${values.amount}`.as("amount"),
+        balanceAfter: sql`(SELECT ${giftCard.balance} FROM ${giftCard} WHERE ${giftCard.id} = ${values.giftCardId} AND ${giftCard.storeId} = ${values.storeId})`.as(
+          "balanceAfter"
+        ),
+        idempotencyKey: sql`${values.idempotencyKey}`.as("idempotencyKey"),
+        metadata: (values.metadata
+          ? sql`${JSON.stringify(values.metadata)}`
+          : sql`NULL`
+        ).as("metadata"),
+        createdAt: sql`(unixepoch() * 1000)`.as("createdAt"),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 1`)
+  );
+}
+
+/**
  * Disables a card without touching its balance. The zero-amount `disable`
- * ledger row is written once per transition; a repeated call on the same
- * disabled state is an idempotent no-op. The internal ledger key includes the
- * observed `updatedAt`, and state timestamps advance monotonically, so a
- * disable after a later re-enable is a fresh transition instead of a key
- * collision. A concurrent balance movement still aborts the batch through
- * the ledger trigger and retries from a fresh read.
+ * ledger row is written once per transition, in the same batch and only when
+ * the guarded card UPDATE matched a row; a repeated call on the same disabled
+ * state is an idempotent no-op. The internal ledger key includes the observed
+ * `updatedAt`, and state timestamps advance monotonically, so a disable after
+ * a later re-enable is a fresh transition instead of a key collision. A
+ * concurrent balance or state movement misses the guard, inserts no ledger
+ * row and retries from a fresh read.
  */
 export async function disableGiftCardForStore(
   db: CommerceDatabase,
@@ -1014,25 +1060,24 @@ export async function disableGiftCardForStore(
             )
           )
           .returning({ id: giftCard.id }),
-        db.insert(giftCardTransaction).values({
+        // Must stay immediately after the guarded update: `changes()` is its
+        // result, so a lost CAS inserts no ledger row at all.
+        insertGiftCardTransactionIfCardUpdated(db, {
           id: ledgerId,
           storeId,
           giftCardId: id,
           type: "disable",
           amount: 0,
-          balanceAfter: card.balance,
           idempotencyKey: ledgerKey,
+          metadata: null,
         }),
       ]);
 
       const updatedRows =
         (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
       if (updatedRows.length === 0) {
-        // The card changed between the read and the batch. Remove the ledger
-        // row this attempt inserted (a no-op if it never landed) and retry.
-        await db
-          .delete(giftCardTransaction)
-          .where(eq(giftCardTransaction.id, ledgerId));
+        // The card changed between the read and the batch; the guarded insert
+        // also matched zero rows, so retry from a fresh read.
         continue;
       }
 
@@ -1097,12 +1142,47 @@ function giftCardAuditValues(
   };
 }
 
+/**
+ * Inserts an audit row only when the immediately preceding guarded mutation
+ * changed a row (`changes() = 1`), so a lost compare-and-set cannot leave an
+ * orphaned audit row behind. Columns follow the `audit_log` schema order.
+ */
+function insertGiftCardAuditIfPreviousChanged(
+  db: CommerceDatabase,
+  values: ReturnType<typeof giftCardAuditValues>
+) {
+  return db.insert(auditLog).select(
+    db
+      .select({
+        id: sql`${values.id}`.as("id"),
+        storeId: sql`${values.storeId}`.as("storeId"),
+        actorId: (values.actorId === null
+          ? sql`NULL`
+          : sql`${values.actorId}`
+        ).as("actorId"),
+        actorType: sql`${values.actorType}`.as("actorType"),
+        method: sql`${values.method}`.as("method"),
+        path: sql`${values.path}`.as("path"),
+        resource: sql`${values.resource}`.as("resource"),
+        resourceId: sql`${values.resourceId}`.as("resourceId"),
+        statusCode: sql`${values.statusCode}`.as("statusCode"),
+        requestId: sql`NULL`.as("requestId"),
+        ip: sql`NULL`.as("ip"),
+        userAgent: sql`NULL`.as("userAgent"),
+        metadata: sql`${JSON.stringify(values.metadata)}`.as("metadata"),
+        createdAt: sql`(unixepoch() * 1000)`.as("createdAt"),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 1`)
+  );
+}
+
 const STATE_CHANGE_ATTEMPTS = 3;
 
 /**
  * Re-enables a disabled card without touching its balance. Writes one
- * `enable` ledger row and one audit row in the same batch; repeated calls are
- * an idempotent no-op.
+ * `enable` ledger row and one audit row in the same batch only when the
+ * guarded card UPDATE matched a row; repeated calls are an idempotent no-op.
  */
 export async function enableGiftCardForStore(
   db: CommerceDatabase,
@@ -1136,36 +1216,36 @@ export async function enableGiftCardForStore(
             )
           )
           .returning({ id: giftCard.id }),
-        db.insert(giftCardTransaction).values({
+        // Must stay immediately after the guarded update: `changes()` is its
+        // result, so a lost CAS inserts no ledger row at all.
+        insertGiftCardTransactionIfCardUpdated(db, {
           id: ledgerId,
           storeId,
           giftCardId: id,
           type: "enable",
           amount: 0,
-          balanceAfter: card.balance,
           idempotencyKey: ledgerKey,
           metadata: { previousStatus: "disabled" },
         }),
-        db
-          .insert(auditLog)
-          .values(
-            giftCardAuditValues(
-              auditId,
-              storeId,
-              id,
-              "enable",
-              options.actorId
-            )
-          ),
+        // Gated on the guarded ledger insert above (`changes() = 1`), which is
+        // itself gated on the card update.
+        insertGiftCardAuditIfPreviousChanged(
+          db,
+          giftCardAuditValues(
+            auditId,
+            storeId,
+            id,
+            "enable",
+            options.actorId
+          )
+        ),
       ]);
 
       const updatedRows =
         (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
       if (updatedRows.length === 0) {
-        await db
-          .delete(giftCardTransaction)
-          .where(eq(giftCardTransaction.id, ledgerId));
-        await db.delete(auditLog).where(eq(auditLog.id, auditId));
+        // The card changed between the read and the batch; the guarded inserts
+        // also matched zero rows, so retry from a fresh read.
         continue;
       }
 
@@ -1211,7 +1291,8 @@ export async function enableGiftCardForStore(
 /**
  * Extends a card's expiry to a future date later than its current expiry.
  * Works for already-expired cards, writes one `extend_expiry` ledger row and
- * one audit row in the same batch, and replays the same target as a no-op.
+ * one audit row in the same batch only when the guarded card UPDATE matched a
+ * row, and replays the same target as a no-op.
  */
 export async function extendGiftCardExpiryForStore(
   db: CommerceDatabase,
@@ -1269,17 +1350,21 @@ export async function extendGiftCardExpiryForStore(
           )
         )
         .returning({ id: giftCard.id }),
-      db.insert(giftCardTransaction).values({
+      // Must stay immediately after the guarded update: `changes()` is its
+      // result, so a lost CAS inserts no ledger row at all.
+      insertGiftCardTransactionIfCardUpdated(db, {
         id: ledgerId,
         storeId,
         giftCardId: id,
         type: "extend_expiry",
         amount: 0,
-        balanceAfter: card.balance,
         idempotencyKey: ledgerKey,
         metadata: { previousExpiresAt, expiresAt: nextExpiresAt },
       }),
-      db.insert(auditLog).values(
+      // Gated on the guarded ledger insert above (`changes() = 1`), which is
+      // itself gated on the card update.
+      insertGiftCardAuditIfPreviousChanged(
+        db,
         giftCardAuditValues(
           auditId,
           storeId,
@@ -1294,10 +1379,15 @@ export async function extendGiftCardExpiryForStore(
     const updatedRows =
       (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
     if (updatedRows.length === 0) {
-      await db
-        .delete(giftCardTransaction)
-        .where(eq(giftCardTransaction.id, ledgerId));
-      await db.delete(auditLog).where(eq(auditLog.id, auditId));
+      // A concurrent request may have moved the expiry to the same target; a
+      // replay of that committed transition is an idempotent no-op, while any
+      // other concurrent change surfaces as a conflict.
+      const current = await getGiftCardRow(db, storeId, id);
+      if (current.expiresAt?.getTime() === nextExpiry.getTime()) {
+        return toGiftCardDTO(current, {
+          revealAvailable: await isRevealable(current, options),
+        });
+      }
       throw new CommerceError(
         "conflict",
         "Gift card changed concurrently; retry the operation",
@@ -1430,27 +1520,23 @@ export async function regenerateGiftCardCodeForStore(
         )
       )
       .returning({ id: giftCard.id }),
-    db
-      .insert(auditLog)
-      .values(
-        giftCardAuditValues(
-          auditId,
-          storeId,
-          id,
-          "regenerate-code",
-          options.actorId
-        )
-      ),
+    // Must stay immediately after the guarded update: `changes()` is its
+    // result, so a lost CAS inserts no audit row at all.
+    insertGiftCardAuditIfPreviousChanged(
+      db,
+      giftCardAuditValues(
+        auditId,
+        storeId,
+        id,
+        "regenerate-code",
+        options.actorId
+      )
+    ),
   ]);
 
   const updatedRows =
     (results[0] as unknown as Array<{ id: string }> | undefined) ?? [];
   if (updatedRows.length === 0) {
-    try {
-      await db.delete(auditLog).where(eq(auditLog.id, auditId));
-    } catch (cleanupError) {
-      console.error("Failed to clean up stale gift card audit row", cleanupError);
-    }
     throw new CommerceError(
       "conflict",
       "Gift card changed concurrently; retry the operation",

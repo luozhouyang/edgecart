@@ -332,11 +332,20 @@ and removes the locale document once no product field translation remains, so
 search falls back to base. Base documents (`locale = ''`) are maintained by
 product triggers on insert, update and hard delete. The product UPDATE trigger
 clears that product's locale documents to avoid stale hits; the application
-then rebuilds them from stored translations after product updates and after
-`POST /api/products/:id/restore`. Soft-deleted products stay excluded from
-both localized and base search even if a document remains; restoring a
-soft-deleted product refreshes its base document through the trigger and
-rebuilds its locale documents.
+rebuilds all of that product's locale documents from live translation rows in
+the same D1 batch as `updateProductForStore` and after
+`POST /api/products/:id/restore`, so application updates/restores are atomic
+and never expose a missing-or-stale locale-document window (a failure rolls
+back product fields, child rows, base-trigger changes and locale documents
+together). Soft-deleted products stay excluded from both localized and base
+search even if a document remains; restoring a soft-deleted product refreshes
+its base document through the trigger and rebuilds its locale documents. A
+`BEFORE DELETE ON store` trigger added by migration
+`0049_product_search_store_delete.sql` issues guarded contentless FTS
+deletes for each store's docs with stored content before cascade, so a normal
+hard store delete removes its FTS terms and tolerates missing FTS rows without
+corrupting the index; existing product delete-trigger guards prevent double
+deletes.
 
 Migration `0048_drop_legacy_product_search.sql` drops the legacy
 `product_search` table and its insert/update/delete triggers. The v2 document
@@ -375,8 +384,7 @@ statements); they are not atomic across the store, so a failure part-way can
 leave some documents rebuilt and others untouched. Re-running the endpoint is
 safe and idempotent, so a retry converges the document set. Rebuild only
 repairs documents and FTS terms for products belonging to the selected existing
-store; orphaned FTS5 rowids left by directly hard-deleting a whole store are
-unreachable and are not purged by rebuild. Each successful rebuild writes
+store. Each successful rebuild writes
 exactly one store-scoped `audit_log` row (the generic mutation audit row is
 suppressed) with resource `search`, method `POST`, path
 `/api/admin/search/rebuild`, status 200, actor/request/IP/user-agent details,
@@ -453,9 +461,21 @@ signed-in buyer (guests simply have no customer context). Changing a cart's
 customer or region re-resolves existing non-custom line prices so region,
 customer, and group rules take effect on lines added earlier.
 
-Checkout (`POST /api/store/carts/:id/complete`) writes the cart completion,
-order rows and inventory reservations in one atomic D1 batch. `(store_id,
-cart_id)` is unique, so concurrent/repeated completions return the same order.
+Checkout (`POST /api/store/carts/:id/complete`) takes a recoverable cart claim
+(5-minute TTL) that closes the cart before taking its materialization
+snapshot. Only the post-claim snapshot is validated and materialized, so cart
+item, shipping-method, address, promotion, customer and header mutations that
+race the claim are rejected with `conflict` instead of being lost. A live
+claim conflicts; a crashed stale claim can be reclaimed after the TTL, while a
+completed cart with no order and no recoverable own claim marker (for example
+a legacy wedge) stays `conflict` and is not reopened. Validation, payment or
+pre-batch failures release the claim and reopen the cart for edit and retry
+(as does a rolled-back batch). The final batch starts with a
+token/timestamp/header-guarded finalization
+statement and writes cart completion, order rows and inventory reservations
+atomically; `(store_id, cart_id)` is unique, so concurrent/repeated
+completions return the same order. Checkout and draft conversion share this
+recoverable claim machinery while keeping separate claim markers.
 Pass `Idempotency-Key` to replay the exact stored response; the key row is
 removed if checkout fails so it can be retried. `display_id` is allocated per
 store from `store_sequence`, starting at 1. Guest checkouts return a
@@ -521,7 +541,16 @@ succeeded refunds, and a `payment.refund_reversed` (or `payment.refund_failed`
 for an attempt that never succeeded) event is written to the outbox. Replays
 of the same failure are no-ops. Canceling an order voids uncaptured Stripe
 authorizations before the local cancellation batch, and late authorization
-webhooks cannot resurrect a canceled/completed collection.
+webhooks cannot resurrect a canceled/completed collection. Provider cancel
+calls receive optional `idempotencyKey` and `metadata`
+(`PaymentCancelProviderContext`): order cancellation derives a deterministic
+key from store, order, preserved `canceledAt` epoch and payment/session
+target reused across lease reclaims, and records a fenced
+`metadata.edgecartProviderCancel` marker (`{ completed, idempotencyKey,
+completedAt }`) on the payment or session after confirmed provider success so
+crash recovery skips a repeat call. Stripe forwards the key to PaymentIntent
+cancel; the manual provider is a no-op. Session cancellation sends a stable
+session-scoped key.
 
 A payment collection is resized to the cart total at checkout, never below
 the authorized/captured floor. When the amount actually changes, active
@@ -562,9 +591,9 @@ methods and promotions are edited through the cart pricing engine
 `.../promotions[/:promotionId]`). Public `/api/store/carts` routes reject
 hidden draft/edit carts. Cart item, shipping-method, address, promotion,
 customer and header mutations carry in-batch open-cart guards, so a write that
-races conversion or checkout completion is rejected with `conflict` rather
-than leaving orphan rows. A draft can be deleted only while it has no payment
-collection.
+races draft conversion or a checkout claim is rejected with `conflict`
+rather than leaving orphan rows. A draft can be deleted only while it has no
+payment collection.
 
 `POST /api/orders/drafts/:id/convert` snapshots the draft cart into a real
 order. `payment` is `manual` (records a full offline capture and completes
@@ -634,29 +663,44 @@ them. To rotate keys, keep old codes decryptable by setting
 `GIFT_CARD_ENCRYPTION_KEY_PREVIOUS` to a comma-separated list of predecessor
 keys until old cards are regenerated with the new key; decrypting with an
 unknown key fails with `gift_card_key_mismatch`. The confirmation email shows
-only the amount and last four digits; the buyer's order page reveals the code.
-The confirmation email is queued when the order is created, so a later Stripe
-capture can complete after that email was sent: the order page, not the email,
-is the reliable place to reveal cards for such purchases. No list endpoint
-ever includes a card code.
+only the amount and last four digits; the buyer's order page reveals the code
+only after an explicit per-card Reveal code action. The confirmation email is
+queued when the order is created, so a later Stripe capture can complete after
+that email was sent: the order page, not the email, is the reliable place to
+reveal cards for such purchases. No list endpoint ever includes a card code.
 
 Storefront buyers apply or remove cards on the cart and checkout pages
 (`POST /api/store/gift-cards/redeem`,
 `DELETE /api/store/carts/:id/gift-cards/:giftCardId`); the cart exposes
 `giftCardTotal` and the UI shows the remaining amount due. A cart can carry
 at most 5 active gift-card tenders (`gift_card_limit`), and the same card
-cannot be applied twice (`gift_card_already_applied`). Gift-card changes
-must be made before a Stripe session is created: while an active session
-exists, tender edits are locked, and the checkout's reset-payment control
+cannot be applied twice (`gift_card_already_applied`). Removing a tender
+nets any already-succeeded refunds on that payment: a partial refund credits
+only the remaining `amount - succeededRefunds`, and a fully refunded tender
+is canceled with zero credit and no extra refund ledger credit because the
+refund already restored the card balance. Collection `authorized_amount`,
+`captured_amount` and `refunded_amount` roll back for the canceled tender in
+the same atomic batch with status recomputed from live counters; a refund
+racing removal aborts or forces removal to retry from fresh reads, and replays
+are no-ops. Gift-card changes must be made before a Stripe session is created:
+while an active session exists, tender edits are locked, and the checkout's
+reset-payment control
 calls `POST /api/store/carts/:id/gift-cards/clear-payment-sessions` to cancel
 the active sessions at the provider and locally before rebuilding a session
 for the new remaining amount. The recovery control cannot clear an
 already-authorized provider payment, so edits stay blocked for that cart until
 the payment is completed or canceled. On the buyer's order page,
 `GET /api/store/orders/:id/gift-cards` (guest token or signed-in owner auth)
-returns purchased cards without codes, and
-`POST /api/store/orders/:id/gift-cards/:giftCardId/reveal` reveals a full
-code to the same buyer; both responses send `Cache-Control: no-store`.
+returns purchased-card metadata without codes; loading, hydration and SWR
+revalidation never call reveal or write reveal audit rows. Each purchased card
+renders an explicit per-card Reveal code button that calls
+`POST /api/store/orders/:id/gift-cards/:giftCardId/reveal` for that card only
+(guest tokens are forwarded; signed-in owners use session auth), shows the
+code with client-side Copy code / Hide code controls, and audits each explicit
+reveal server-side. Hide clears only local UI state; a later re-reveal is a
+new explicit action audited again. In-flight reveal clicks for the same card
+are deduplicated, and per-card loading/error states are tracked independently.
+Both responses send `Cache-Control: no-store`.
 
 Gift-card redemption is failure-rate-limited in the store-scoped
 `storefront_rate_limit` table: 10 failed attempts per cart and 30 failed
@@ -667,18 +711,29 @@ only the hashed IP and error type/code. Because the per-IP bucket is shared,
 buyers behind the same NAT or egress IP can exhaust each other's budget.
 
 Gift-card refunds require a completed order; cart-level or still-open
-collection refunds are rejected with `gift_card_refund_requires_order`. A
-full refund or cancel of an order whose purchased cards have already been
-redeemed (balance below face value or a negative `redeem`/`adjust` ledger
-entry) is rejected with `gift_card_already_redeemed`. A canceled order or a
-fully refunded order disables its active purchased cards. An order edit that
-lowers a gift-card line quantity disables the
-highest sequences; removing the line disables all of its cards. An edit that
-would drop the order total below the gift-card tender already carried by the
-order is rejected with `gift_card_total_exceeded`, so a shrink cannot leave
-money over-tendered without a refund. A partial refund leaves the cards active.
-Reconciliation only disables cards: it never reissues, re-enables or restores
-a card balance that was already spent. Discount and unit-price changes after
+collection refunds are rejected with `gift_card_refund_requires_order`.
+Refunding a card that is expired at commit time (`expires_at <= now`) moves
+its expiry to `now + 365 days` in the same guarded balance update and writes
+an `extend_expiry` ledger row, so the refunded balance is immediately
+usable; unexpired and no-expiry cards are untouched, and disabled cards still
+require admin enable before refund. A local admin full refund or cancel of an
+order whose purchased cards have already been consumed (balance differs from
+face value or any nonzero `redeem`/`adjust` ledger entry, even if later
+refunded back to face value) is rejected with `gift_card_already_redeemed`,
+with atomic commit-time sentinels on local refund/cancel batches guarding
+races. Provider-initiated refunds reconcile instead: unused active purchased
+cards are disabled, while consumed cards stay active and usable and get a
+deterministic idempotent system audit row (`reconcile-skip-consumed`, reason
+`gift_card_already_redeemed`). Unused cards from a canceled or fully
+refunded order are blocked when redeemed; consumed cards remain redeemable. An
+order edit that lowers a gift-card line quantity disables the highest
+sequences; removing the line disables all of its cards. An edit that would
+drop the order total below the gift-card tender already carried by the order
+is rejected with `gift_card_total_exceeded`, so a shrink cannot leave money
+over-tendered without a refund; order-edit confirmation does not auto-rebalance
+tenders, so remove or adjust tenders manually first. A partial refund leaves
+purchase cards active. Reconciliation never reissues, re-enables or restores a
+card balance that was already spent. Discount and unit-price changes after
 issuance do not alter already-issued cards; they keep the face value from the
 moment they were issued.
 
@@ -748,6 +803,18 @@ definition and its values. Removing a single value is explicit
 stored value, and upserting a definition/owner pair after a soft delete
 restores it.
 
+Definition updates and value upserts serialize through compare-and-set on
+`metafield_definition.updated_at`: a definition update re-checks its observed
+version and rolls back the definition plus normalized value rewrites together
+in the same batch on a concurrent change, and each value write re-checks and
+touches the active definition version before writing so a concurrent
+definition update or delete rolls back every value write in the request,
+returning `conflict`. Non-force definition deletion keeps its conditional
+active-value guard. Sequential writes do not conflict; concurrent value
+upserts for the same definition are serialized conservatively (one may
+receive a retryable `conflict`), and value upserts advance the definition's
+`updatedAt` CAS token.
+
 Admin Settings → Custom data (`/admin/settings/custom-data`) manages
 definitions grouped by owner type, including validation rules and storefront
 visibility. Typed Metafields editors appear on entity pages: product and each
@@ -773,28 +840,47 @@ and first/last order timestamps for segment evaluation. The canonical
 countable predicate is `deleted_at IS NULL`, `canceled_at IS NULL` and status
 not in `canceled`/`draft` in the same store, so canceled orders stay
 excluded even after archiving. `orders_count` counts countable orders in
-every currency, while `total_spent` sums only orders in the store's default
-currency (from `store_currency.is_default = 1`); mixed-currency amounts are
-never added together. Guest orders are not tracked. Stats are maintained for
-checkout success, order-edit confirmation (total delta gated on default
-currency and version), exchange confirmation when the exchange changes the
-order total, draft order conversion (`manual` completed and `pending` paths),
-and soft deletion of terminal (canceled/archived) orders (recomputed after
-the soft delete in the same batch). Cancellation first takes a lease/CAS
-claim and then finalizes all local side effects, including the customer-stats
-recompute, in one fenced D1 batch after the claim: only the current owner can
-commit, the lease is 60 seconds, a crashed claim can be resumed after the
-lease with a renewed monotonic fencing token, and a resumed cancellation may
-repeat a provider `cancelAuthorization` call while local effects remain
-exactly-once. Refunds and returns do not reduce `total_spent`. Migration
+every currency. `total_spent` counts only countable orders in the store's
+default currency (from `store_currency.is_default = 1`) and uses the net
+order contribution `max(0, latest order_summary total - matching
+payment_collection.refunded_amount - non-canceled return/claim/exchange
+manual_refund_amount sums)`: succeeded payment refunds are deducted when the
+linked collection currency matches the order currency, manual
+return/claim/exchange refunds are deducted, and entity `refund_amount` is not
+subtracted separately (it already includes linked payment refunds, avoiding
+double counting). Mixed-currency amounts are never added together and guest
+orders are not tracked. Stats are maintained on checkout success, order-edit
+confirmation (adjustment recomputes the absolute net total with
+default-currency and version guards), exchange confirmation when the exchange
+changes the order total, draft order conversion (`manual` completed and
+`pending` paths), payment refunds (admin refund and gift-card wrapper, Stripe
+refund webhook success/reversal/late-success/duplicates), manual
+return/claim/exchange refunds, payment-linked return/claim/exchange refunds,
+and soft deletion of terminal (canceled/archived) orders; all recomputes are
+idempotent absolute upserts that converge with rebuild.
+Cancellation first takes a lease/CAS claim and then finalizes all local side
+effects, including the customer-stats recompute, in one fenced D1 batch after
+the claim: only the current owner can commit, the lease is 60 seconds, a
+crashed claim can be resumed after the lease with a renewed monotonic fencing
+token, and local effects remain exactly-once. Provider void calls accept an
+optional `idempotencyKey`/`metadata`; order cancellation derives a
+deterministic key from store, order, preserved `canceledAt` epoch and
+payment/session target reused across reclaims, and a fenced
+`metadata.edgecartProviderCancel` completion marker on the payment/session
+skips a repeat provider call after confirmed success (Stripe forwards the key
+to PaymentIntent cancel; the manual provider is a no-op). Migration
 `0046_customer_stats_backfill.sql` backfills existing orders
 additively/idempotently (re-running it refreshes rows it touches but does not
-delete stale rows), and admins can recompute the whole store (atomic delete +
-recompute) with `POST /api/customer-stats/rebuild` (returns `{ customers,
-orders }`; the Admin API client exposes it as
-`adminApi.customerStats.rebuild()`). `recordCustomerStatsOnOrder` recomputes
-and upserts the target customer's absolute aggregate row from all countable
-orders, so repeated or concurrent calls are idempotent.
+delete stale rows; it predates net-spend deductions and is left immutable),
+and admins can recompute the whole store (atomic delete + recompute) with
+`POST /api/customer-stats/rebuild` (returns `{ customers, orders }`; the
+Admin API client exposes it as `adminApi.customerStats.rebuild()`). Existing
+databases with historical refunds or returns can run rebuild to materialize
+net values. `recordCustomerStatsOnOrder` recomputes and upserts the target
+customer's absolute aggregate row from all countable orders, so repeated or
+concurrent calls are idempotent; refund/return/claim/exchange hooks update
+existing rows, and a missing row (for example on an unbackfilled older
+database) requires rebuild.
 
 Customer segments (`customer_segment`) store a dynamic rule tree
 `{ match: "all" | "any", conditions: [...] }` and compile whitelisted fields
@@ -979,10 +1065,17 @@ changes without polling.
 
 `GET /api/dashboard` powers the admin overview: order and revenue counts for
 the current and previous 30 days, customer/product totals, a 14-day revenue
-series and recent orders. Order counts include every currency; revenue is
-summed from the current `order_summary` version in the store's default
-currency only, so canceled orders are excluded and mixed-currency amounts are
-never added together.
+series, recent orders and a `revenueByCurrency` breakdown. Order counts
+include every currency. The headline `revenue` metric and `series` stay in
+the store's default currency (with all-currency order counts in the series);
+`revenueByCurrency` always lists the default currency first (even with zero
+activity) followed by other currencies sorted by code, each with
+`currencyCode`, current/previous `orders` and `revenue` metrics and its own
+14-day `series`. Canceled and soft-deleted orders are excluded and
+mixed-currency amounts are never added together. The admin page labels the
+headline as default-currency revenue, orders as all currencies, and renders a
+"Revenue by currency" card with per-currency rows, a chart currency selector
+when multiple currencies exist and formatted per-currency tooltips.
 
 Buyers can create a storefront account with the existing Better Auth flow.
 `POST /api/store/customer` links the signed-in auth user to a customer row in
@@ -1122,24 +1215,27 @@ token, CORS surface or asset origin is required.
 
 Admin pages:
 
-- `/admin` — live dashboard (revenue/orders/customers/products, 14-day series,
-  recent orders).
+- `/admin` — live dashboard (default-currency revenue headline with
+  per-currency breakdown, all-currency orders, customers/products, 14-day
+  series, recent orders).
 - `/admin/orders` — order list and detail with draft orders, staged
   order editing, payment capture/refund/manual payments, fulfillment, staged
   returns/claims/exchanges, and the order metafields editor.
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
   upload, variants and variant prices, and product/variant metafields editors.
-- `/admin/categories` — categories and collections, with metafield editors.
+- `/admin/categories` — paginated categories and collections, with metafield
+  editors and a load-more parent-category selector.
 - `/admin/inventory` — stock locations, inventory items (create and edit
   title/SKU/requiresShipping, with linked variants) and per-location stock
   levels.
-- `/admin/customers` — customers, customer groups and the customer metafields
-  editor.
+- `/admin/customers` — paginated customers (search, customer drawer with
+  address add/edit/delete and metafields editor) and paginated customer groups
+  with a member management dialog (searchable paginated customer picker).
 - `/admin/customers/segments` — dynamic customer segment list, rule builder
   (AND/OR groups), preview count/sample and members.
 - `/admin/promotions` — promotions and campaigns.
-- `/admin/fulfillment` — fulfillment sets, service zones, shipping options,
-  tax regions and rates.
+- `/admin/fulfillment` — fulfillment sets, service zones, paginated shipping
+  options, tax regions and rates.
 - `/admin/plugins` — install with a full-capability consent dialog, enable or
   disable, edit schema-driven settings, uninstall, view invocation logs, and
   open a plugin's console.
@@ -1487,37 +1583,32 @@ are maintained as local operator notes.
 - Product full-text search is D1 FTS5 only (porter stemmer, last-token prefix,
   bm25 ranking for localized matches); there is no external search service,
   synonym or typo-tolerance layer. A localized query falls back to base only
-  when it has no visible localized matches. The product UPDATE trigger clears
-  locale documents and the application rebuilds them from translations after
-  product updates/restores; direct SQL updates that bypass the application
-  path can therefore leave locale documents missing or stale until
-  `POST /api/admin/search/rebuild` runs. A store-wide or locale-scoped rebuild
-  runs as multiple D1 batches and is not atomic across the store; a partial
-  failure can leave some documents updated and others not, but re-running the
-  rebuild is safe and idempotent and converges the index. Direct hard deletion
-  of a whole store can cascade-delete `product_search_doc` rows before product
-  delete triggers remove their FTS terms, leaving orphaned FTS5 rowids that
-  never join back to a product; queries cannot return them and rebuild does
-  not purge them. Rebuild restores base/locale documents and FTS terms for the
-  products of an existing store; it does not reclaim those orphan entries.
-  Migration `0048_drop_legacy_product_search.sql` removes the legacy
-  `product_search` table and triggers; all production search reads and writes
-  use the v2 document tables (`product_search_doc`,
+  when it has no visible localized matches. Product updates and restores
+  rebuild locale documents atomically in the application batch as described
+  above, and migration 0049's store delete trigger cleans FTS terms on hard
+  store delete; direct SQL updates to product or translation rows that bypass
+  the application path can still leave base/locale documents missing or stale
+  until `POST /api/admin/search/rebuild` runs. A store-wide or locale-scoped
+  rebuild runs as multiple D1 batches and is not atomic across the store; a
+  partial failure can leave some documents updated and others not, but
+  re-running the rebuild is safe and idempotent and converges the index.
+  Rebuild restores base/locale documents and FTS terms for products of an
+  existing store. Migration `0048_drop_legacy_product_search.sql` removes the
+  legacy `product_search` table and triggers; all production search reads and
+  writes use the v2 document tables (`product_search_doc`,
   `product_search_doc_content` and `product_search_localized`), and product
   triggers tolerate missing or malformed base/locale FTS and content rows as
   described above.
-- The admin dashboard's revenue headline is computed for the store's default
-  currency. Orders in other currencies are still counted in order totals but
-  are excluded from that revenue number, so it is never a mixed-currency sum.
-- Customer groups are list/create/delete only in the admin; membership is
-  managed through `/api/customer-groups/:id/customers`.
+- Gift-card order-edit rebalancing is manual: confirming an edit that drops
+  the order total below the carried gift-card total fails closed with
+  `conflict` / `gift_card_total_exceeded`; remove or adjust the tender before
+  confirming. External Stripe admin refunds move money at the provider before
+  the local batch, so a redemption racing such a refund can consume an unused
+  purchased card before local refund guards run; local manual/gift-card
+  refunds, cancellation guards and provider-initiated reconciliation are
+  atomic.
 - Metaobjects and metafield translations are not implemented. Plugins cannot
   read or write metafields.
-- Updating a metafield definition re-validates existing values and rewrites
-  normalized values in one batch, but a concurrent value upsert for the same
-  definition can land in the narrow window between revalidation and the
-  definition update. Non-force definition deletion is guarded by a conditional
-  update that returns `conflict` if a value appears concurrently.
 - Metafield identifier and size limits apply to new writes only: legacy
   definitions created before the identifier tightening may have dotted,
   uppercase or overly long namespace/key/name/description values and need
@@ -1531,38 +1622,51 @@ are maintained as local operator notes.
   list validation bounds and `minItems`/`maxItems` ≤1000, serialized
   validation config ≤16 KiB, and list values still count against the 16 KiB
   value cap.
-- Admin list views: Settings → Custom data, Customers → Segments and
-  Inventory (stock locations and inventory items, in both the list tabs and
-  the location-levels tab) paginate in pages of 100. The entity metafield
-  editor still loads at most 100 definitions per owner type (showing a
-  "Showing X of Y" notice with a link to Settings → Custom data when more
-  exist). Other admin lists and pickers that fetch a single page (customers,
-  customer groups, categories/collections, and selector lists such as shipping
-  options, regions, sales channels, customer pickers, and product-editor
-  category/collection/inventory-item pickers) are still capped at 100 rows.
-- Metafield/segment admin UX: unsaved metafield edits are guarded on close
-  (and blocked while saving) in the customer drawer and category/collection
-  dialogs, and product variant metafield editing prompts before collapsing or
-  switching variants and blocks while saving. The Custom data definition
-  dialog and Segments editor drawer prompt on Cancel, backdrop and Escape when
-  the form is dirty. The top-level product, order and store metafield editors
-  still do not prompt before navigating away with unsaved metafield edits.
-  The admin browser E2E suite covers Custom Data definition creation, product
-  metafield value persistence across reloads, and smoke checks that the
-  category editor and store settings metafield sections load (not save
-  assertions); segment admin flows and other metafield editors are covered by
-  unit and HTTP integration tests.
-- Customer stats track active non-draft orders only; refunds and returns do not
-  reduce `total_spent`, and `total_spent` includes only the store's default
-  currency while `orders_count` counts all currencies. Guest orders are not
-  attributed to a customer. `recordCustomerStatsOnOrder` recomputes the
-  customer's aggregate row from all countable orders and upserts absolute
-  values, so repeated or concurrent calls are idempotent and converge with
-  `POST /api/customer-stats/rebuild`. The `0046` backfill migration is
-  additive/upsert and re-running it does not delete stale stats rows; use
-  rebuild to reconcile. A resumed cancellation after the 60s claim lease may
-  repeat the provider `cancelAuthorization` call, though local effects are
-  fenced and applied at most once.
+- Admin lists/pickers: Settings → Custom data, Customers → Segments and
+  Inventory (stock locations and inventory items in both the list tabs and
+  the location-levels tab) paginate in 100-row pages; Categories/Collections
+  and the shipping-options management list paginate in 100-row pages; Customers
+  and customer groups paginate in 20-row pages (with a searchable 10-row-page
+  group member picker); product-editor category/collection/inventory-item
+  selectors and order/draft shipping-option, region, sales-channel and
+  customer pickers load more in 100-row pages. Remaining intentional caps: the
+  entity metafield editor still loads at most 100 definitions per owner type
+  (showing a "Showing X of Y" notice with a link to Settings → Custom data
+  when more exist), and the order-edit variant product search stays a
+  `limit=10` search picker with raw variant-id fallback. Controlled pickers
+  keep a selected id beyond the first loaded page in form state and save it
+  unchanged, but its matching option/label appears only after clicking Load
+  more.
+- Metafield/segment admin UX: unsaved edits are guarded across editors.
+  Close/save in the customer drawer and category/collection dialogs blocks
+  while saving and confirms discard, and product variant metafield editing
+  prompts before collapsing/switching variants and blocks while saving. The
+  top-level product (including expanded variants), order and store metafield
+  editors register a TanStack Router navigation blocker plus `beforeunload`
+  guard: internal links, history back/forward, imperative navigation and hard
+  reloads prompt, and Store settings Reset clears the dirty state. The Custom
+  data definition dialog and Segments editor drawer prompt on Cancel, backdrop
+  and Escape when the form is dirty. The admin browser E2E suite covers Custom
+  Data definition creation, product metafield value persistence across
+  reloads, and smoke checks that the category editor and store settings
+  metafield sections load (not save assertions); segment admin flows and other
+  metafield editors are covered by unit and HTTP integration tests.
+- Customer stats track countable non-canceled, non-deleted, non-draft orders
+  only; `total_spent` is default-currency net spend (clamped at zero per order
+  after succeeded payment refunds and non-canceled manual return/claim/exchange
+  refunds), while `orders_count` counts all currencies. Guest orders are not
+  attributed to a customer. `recordCustomerStatsOnOrder` recomputes absolute
+  aggregates so repeated/concurrent calls are idempotent and converge with
+  `POST /api/customer-stats/rebuild`; refund/return hooks update existing rows
+  only, so run rebuild to reconcile older databases or missing rows. The
+  `0046` backfill migration is additive/upsert and re-running it does not
+  delete stale stats rows; because it predates net-spend deductions, use
+  rebuild to materialize net values for historical refunds/returns. Order
+  cancellation's 60s claim lease can be reclaimed with a renewed monotonic
+  fencing token; reclaimed provider voids reuse the deterministic
+  `idempotencyKey` and skip repeats after a confirmed `edgecartProviderCancel`
+  marker on the payment/session (Stripe forwards the key; manual is a no-op),
+  while local effects stay exactly-once.
 - Segment metafield rules are evaluated against active definitions:
   `json` supports only `exists`, boolean supports `eq/ne/in/nin`, numeric
   types support numeric comparisons plus `in/nin`, date types add
@@ -1570,13 +1674,10 @@ are maintained as local operator notes.
   matching; unsupported operator/type combinations fail closed. Segment
   preview and member queries are evaluated synchronously without materialized
   membership, targeting up to ~100k customers and ~500k orders per store.
-- The admin customer drawer does not create or edit addresses. Create or edit
-  them through the customer API (the storefront account adds and removes saved
-  addresses); the drawer only selects an existing address as the default
-  shipping or billing address. Inventory items can be created and edited
-  (title, SKU, `requiresShipping`) at `/admin/inventory`; variant links are
-  still made from the product editor, and the inventory page reads every link
-  through the store-scoped reverse variant endpoint.
+- Inventory items can be created and edited (title, SKU, `requiresShipping`)
+  at `/admin/inventory`; variant links are still made from the product
+  editor, and the inventory page reads every link through the store-scoped
+  reverse variant endpoint.
 - The admin product editor creates prices and links existing inventory items;
   create stock locations and inventory items first at `/admin/inventory`.
 - Uploads use a random UUID key and are served with immutable caching. The

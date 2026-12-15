@@ -361,13 +361,15 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                 const customerId = c.get("customerId");
                 // Carts started as a guest (or before sign-in) are claimed by
                 // the signed-in buyer at completion. Never move a cart that
-                // already belongs to another customer.
+                // already belongs to another customer. This hook runs under the
+                // checkout claim, so the cart is already closed.
                 if (customerId && !prepared.customerId) {
                     prepared = await setCartCustomer(
                         c.get("db"),
                         storeId,
                         prepared.id,
-                        { customerId }
+                        { customerId },
+                        { allowClosedUnderClaim: true }
                     );
                 }
                 return applyPluginCartHooks(c.env, {

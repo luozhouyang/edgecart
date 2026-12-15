@@ -949,10 +949,13 @@ export async function setCartCustomer(
   db: CommerceDatabase,
   storeId: string,
   cartId: string,
-  input: CartCustomerInput
+  input: CartCustomerInput,
+  options?: { allowClosedUnderClaim?: boolean }
 ): Promise<CartDTO> {
   const cartRow = await getCartRow(db, storeId, cartId);
-  assertCartOpen(cartRow);
+  if (!options?.allowClosedUnderClaim) {
+    assertCartOpen(cartRow);
+  }
 
   const set: Partial<typeof cart.$inferInsert> = {};
   if (input.customerId !== undefined) {
@@ -983,7 +986,11 @@ export async function setCartCustomer(
           and(
             eq(cart.id, cartId),
             eq(cart.storeId, storeId),
-            cartIsOpenSql(storeId, cartId)
+            cartIsOpenSql(
+              storeId,
+              cartId,
+              options?.allowClosedUnderClaim === true
+            )
           )
         )
         .returning({ id: cart.id }),
@@ -991,12 +998,17 @@ export async function setCartCustomer(
 
     if (set.customerId !== undefined) {
       statements.push(
-        ...(await buildRepriceCartLineStatements(db, storeId, {
-          id: cartId,
-          customerId: set.customerId,
-          regionId: cartRow.regionId,
-          currencyCode: cartRow.currencyCode,
-        }))
+        ...(await buildRepriceCartLineStatements(
+          db,
+          storeId,
+          {
+            id: cartId,
+            customerId: set.customerId,
+            regionId: cartRow.regionId,
+            currencyCode: cartRow.currencyCode,
+          },
+          options?.allowClosedUnderClaim === true
+        ))
       );
     }
 
@@ -1021,7 +1033,8 @@ export async function setCartCustomer(
 async function buildRepriceCartLineStatements(
   db: CommerceDatabase,
   storeId: string,
-  cartRow: Pick<CartRow, "id" | "regionId" | "customerId" | "currencyCode">
+  cartRow: Pick<CartRow, "id" | "regionId" | "customerId" | "currencyCode">,
+  allowClosedUnderClaim = false
 ): Promise<BatchItem<"sqlite">[]> {
   const lines = await db
     .select()
@@ -1080,7 +1093,7 @@ async function buildRepriceCartLineStatements(
               eq(cartLineItem.storeId, storeId),
               eq(cartLineItem.cartId, cartRow.id),
               isNull(cartLineItem.deletedAt),
-              cartIsOpenSql(storeId, cartRow.id)
+              cartIsOpenSql(storeId, cartRow.id, allowClosedUnderClaim)
             )
           )
       );
@@ -1385,8 +1398,24 @@ function assertCartOpen(row: CartRow): void {
  * and has not been completed (checkout or draft conversion claim). Child
  * writes use this so a mutation that passed its open-cart read before the
  * cart closed cannot still insert/update/delete rows afterwards.
+ *
+ * `allowClosedUnderClaim` is internal for a checkout claim owner updating its
+ * own closed cart (for example linking a guest cart to the signed-in buyer).
+ * It still requires the cart to exist and not be deleted.
  */
-function cartIsOpenSql(storeId: string, cartId: string): SQL {
+function cartIsOpenSql(
+  storeId: string,
+  cartId: string,
+  allowClosedUnderClaim = false
+): SQL {
+  if (allowClosedUnderClaim) {
+    return sql`exists (
+      select 1 from ${cart}
+      where ${cart.id} = ${cartId}
+        and ${cart.storeId} = ${storeId}
+        and ${cart.deletedAt} is null
+    )`;
+  }
   return sql`exists (
     select 1 from ${cart}
     where ${cart.id} = ${cartId}

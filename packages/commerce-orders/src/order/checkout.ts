@@ -258,7 +258,10 @@ async function performCheckout(
     // payment readiness and every write, so a rejected checkout leaves no
     // reservation, payment-session or order side effects behind.
     if (options.prepareCart) {
-      cart = await options.prepareCart(cart);
+      cart = withoutCartClaim(
+        await options.prepareCart(cart),
+        CHECKOUT_CLAIM_KEY
+      );
     }
     // Re-check the post-overlay prices before any write; a pricing plugin must
     // not be able to push a gift-card face value past the limit.

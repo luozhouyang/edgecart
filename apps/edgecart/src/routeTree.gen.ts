@@ -42,6 +42,7 @@ import { Route as AdminOrdersIdRouteImport } from './routes/admin/orders/$id'
 import { Route as AdminProductsIndexRouteImport } from './routes/admin/products/index'
 import { Route as AdminProductsIdRouteImport } from './routes/admin/products/$id'
 import { Route as AdminPromotionsIndexRouteImport } from './routes/admin/promotions/index'
+import { Route as AdminSettingsCustomDataRouteImport } from './routes/admin/settings/custom-data'
 import { Route as AdminSettingsStorageRouteImport } from './routes/admin/settings/storage'
 import { Route as AdminSettingsStoreRouteImport } from './routes/admin/settings/store'
 import { Route as AdminThemesInstallIdRouteImport } from './routes/admin/themes_.$installId'
@@ -215,6 +216,11 @@ const AdminPromotionsIndexRoute = AdminPromotionsIndexRouteImport.update({
   path: '/promotions/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminSettingsCustomDataRoute = AdminSettingsCustomDataRouteImport.update({
+  id: '/settings/custom-data',
+  path: '/settings/custom-data',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminSettingsStorageRoute = AdminSettingsStorageRouteImport.update({
   id: '/settings/storage',
   path: '/settings/storage',
@@ -267,6 +273,7 @@ export interface FileRoutesByFullPath {
   '/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/custom-data': typeof AdminSettingsCustomDataRoute
   '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes/$installId': typeof AdminThemesInstallIdRoute
@@ -305,6 +312,7 @@ export interface FileRoutesByTo {
   '/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/custom-data': typeof AdminSettingsCustomDataRoute
   '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes/$installId': typeof AdminThemesInstallIdRoute
@@ -346,6 +354,7 @@ export interface FileRoutesById {
   '/_storefront/products/$handle': typeof StorefrontProductsHandleRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
+  '/admin/settings/custom-data': typeof AdminSettingsCustomDataRoute
   '/admin/settings/storage': typeof AdminSettingsStorageRoute
   '/admin/settings/store': typeof AdminSettingsStoreRoute
   '/admin/themes_/$installId': typeof AdminThemesInstallIdRoute
@@ -387,6 +396,7 @@ export interface FileRouteTypes {
     | '/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/custom-data'
     | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes/$installId'
@@ -425,6 +435,7 @@ export interface FileRouteTypes {
     | '/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/custom-data'
     | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes/$installId'
@@ -465,6 +476,7 @@ export interface FileRouteTypes {
     | '/_storefront/products/$handle'
     | '/admin/orders/$id'
     | '/admin/products/$id'
+    | '/admin/settings/custom-data'
     | '/admin/settings/storage'
     | '/admin/settings/store'
     | '/admin/themes_/$installId'
@@ -724,6 +736,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminPromotionsIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/settings/custom-data': {
+      id: '/admin/settings/custom-data'
+      path: '/settings/custom-data'
+      fullPath: '/admin/settings/custom-data'
+      preLoaderRoute: typeof AdminSettingsCustomDataRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/settings/storage': {
       id: '/admin/settings/storage'
       path: '/settings/storage'
@@ -798,6 +817,7 @@ interface AdminRouteChildren {
   AdminIndexRoute: typeof AdminIndexRoute
   AdminOrdersIdRoute: typeof AdminOrdersIdRoute
   AdminProductsIdRoute: typeof AdminProductsIdRoute
+  AdminSettingsCustomDataRoute: typeof AdminSettingsCustomDataRoute
   AdminSettingsStorageRoute: typeof AdminSettingsStorageRoute
   AdminSettingsStoreRoute: typeof AdminSettingsStoreRoute
   AdminThemesInstallIdRoute: typeof AdminThemesInstallIdRoute
@@ -823,6 +843,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminIndexRoute: AdminIndexRoute,
   AdminOrdersIdRoute: AdminOrdersIdRoute,
   AdminProductsIdRoute: AdminProductsIdRoute,
+  AdminSettingsCustomDataRoute: AdminSettingsCustomDataRoute,
   AdminSettingsStorageRoute: AdminSettingsStorageRoute,
   AdminSettingsStoreRoute: AdminSettingsStoreRoute,
   AdminThemesInstallIdRoute: AdminThemesInstallIdRoute,

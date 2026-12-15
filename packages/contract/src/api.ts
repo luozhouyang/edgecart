@@ -10,6 +10,7 @@ import type { AdminFulfillmentSetsResource, AdminServiceZonesResource, AdminShip
 import type { AdminGiftCardsResource } from "./resources/gift-cards";
 import type { AdminInventoryItemsResource, AdminReservationsResource, AdminStockLocationsResource } from "./resources/inventory";
 import type { AdminMerchantRuleSetsResource } from "./resources/merchant-rules";
+import type { AdminMetafieldsResource } from "./resources/metafields";
 import type { AdminObservabilityResource } from "./resources/observability";
 import type { AdminOrderChangesResource, AdminOrderClaimsResource, AdminOrderExchangesResource, AdminOrderReturnsResource } from "./resources/order-changes";
 import type { AdminOrdersResource } from "./resources/orders";
@@ -85,6 +86,7 @@ export interface AdminApi {
   taxRateRules: AdminTaxRateRulesResource;
 
   dashboard: AdminDashboardResource;
+  metafields: AdminMetafieldsResource;
   merchantRules: AdminMerchantRuleSetsResource;
   webhookEndpoints: AdminWebhookEndpointsResource;
   webhookDeliveries: AdminWebhookDeliveriesResource;

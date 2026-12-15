@@ -11,6 +11,7 @@ import { createGiftCardsResource } from "./resources/gift-cards";
 import { createFulfillmentSetsResource, createServiceZonesResource, createShippingOptionsResource, createShippingOptionTypesResource, createShippingProfilesResource } from "./resources/fulfillment-setup";
 import { createInventoryItemsResource, createReservationsResource, createStockLocationsResource } from "./resources/inventory";
 import { createMerchantRuleSetsResource } from "./resources/merchant-rules";
+import { createMetafieldsResource } from "./resources/metafields";
 import { createObservabilityResource } from "./resources/observability";
 import { createOrderChangesResource, createOrderClaimsResource, createOrderExchangesResource, createOrderReturnsResource } from "./resources/order-changes";
 import { createOrdersResource } from "./resources/orders";
@@ -73,6 +74,7 @@ export function createAdminApi(options: AdminApiClientOptions): AdminApi {
     taxRateRules: createTaxRateRulesResource(request),
 
     dashboard: createDashboardResource(request),
+    metafields: createMetafieldsResource(request),
     merchantRules: createMerchantRuleSetsResource(request),
     webhookEndpoints: createWebhookEndpointsResource(request),
     webhookDeliveries: createWebhookDeliveriesResource(request),

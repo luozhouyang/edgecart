@@ -225,8 +225,8 @@ function validateNumber(
         : "value must be a finite number"
     );
   }
-  if (kind === "integer" && !Number.isInteger(value)) {
-    return fail("value must be an integer");
+  if (kind === "integer" && !Number.isSafeInteger(value)) {
+    return fail("value must be a safe integer");
   }
   if (validations.min !== undefined && value < validations.min) {
     return fail(`value must be at least ${validations.min}`);

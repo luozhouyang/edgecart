@@ -21,6 +21,7 @@ import {
 } from "@tanstack/react-router";
 import {
   BadgePercent,
+  Database,
   FolderTree,
   Gift,
   HardDrive,
@@ -208,6 +209,14 @@ function AdminLayout() {
           >
             <HardDrive className="h-4 w-4" />
             Storage
+          </Link>
+          <Link
+            to="/admin/settings/custom-data"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={navClass}
+          >
+            <Database className="h-4 w-4" />
+            Custom data
           </Link>
           <Link to="/" className={navClass}>
             <ShoppingBag className="h-4 w-4" />

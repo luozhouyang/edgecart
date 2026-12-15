@@ -6,4 +6,5 @@ export * from "./orders";
 export * from "./order-edits";
 export * from "./payments";
 export * from "./gift-cards";
+export * from "./metafields";
 export * from "./observability";

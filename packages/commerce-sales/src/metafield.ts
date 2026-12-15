@@ -15,10 +15,22 @@ import type { BatchItem } from "drizzle-orm/batch";
 import {
   CommerceError,
   ID_PREFIX,
+  METAFIELD_IDENTIFIER_PATTERN,
   METAFIELD_OWNER_TYPES,
   METAFIELD_TYPES,
+  MAX_METAFIELD_CHOICES,
+  MAX_METAFIELD_CHOICE_LENGTH,
+  MAX_METAFIELD_DESCRIPTION_LENGTH,
+  MAX_METAFIELD_KEY_LENGTH,
+  MAX_METAFIELD_LIST_ITEMS,
+  MAX_METAFIELD_NAME_LENGTH,
+  MAX_METAFIELD_NAMESPACE_LENGTH,
+  MAX_METAFIELD_OWNER_BYTES,
+  MAX_METAFIELD_VALIDATIONS_BYTES,
+  isMetafieldPublicOwnerType,
   isUniqueViolation,
   newId,
+  serializedMetafieldValueBytes,
   validateMetafieldValue,
   metafield,
   metafieldDefinition,
@@ -173,21 +185,30 @@ function assertStorefrontVisibility(
   }
 }
 
-function normalizeIdentifier(value: unknown, field: string): string {
-  if (typeof value !== "string") {
+function normalizeIdentifier(
+  value: unknown,
+  field: "namespace" | "key"
+): string {
+  if (typeof value !== "string" || value === "") {
     throw new CommerceError("invalid_data", `${field} is required`);
   }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new CommerceError("invalid_data", `${field} is required`);
-  }
-  if (trimmed.length > 100) {
+  const maxLength =
+    field === "namespace"
+      ? MAX_METAFIELD_NAMESPACE_LENGTH
+      : MAX_METAFIELD_KEY_LENGTH;
+  if (value.length > maxLength) {
     throw new CommerceError(
       "invalid_data",
-      `${field} must be at most 100 characters`
+      `${field} must be at most ${maxLength} characters`
     );
   }
-  return trimmed;
+  if (!METAFIELD_IDENTIFIER_PATTERN.test(value)) {
+    throw new CommerceError(
+      "invalid_data",
+      `${field} must match ^[a-z][a-z0-9_]*$`
+    );
+  }
+  return value;
 }
 
 function normalizeName(value: unknown): string {
@@ -195,10 +216,10 @@ function normalizeName(value: unknown): string {
     throw new CommerceError("invalid_data", "name is required");
   }
   const trimmed = value.trim();
-  if (trimmed.length > 200) {
+  if (trimmed.length > MAX_METAFIELD_NAME_LENGTH) {
     throw new CommerceError(
       "invalid_data",
-      "name must be at most 200 characters"
+      `name must be at most ${MAX_METAFIELD_NAME_LENGTH} characters`
     );
   }
   return trimmed;
@@ -212,13 +233,25 @@ function normalizeDescription(value: unknown): string | null {
     throw new CommerceError("invalid_data", "description must be a string");
   }
   const trimmed = value.trim();
-  if (trimmed.length > 2000) {
+  if (trimmed.length > MAX_METAFIELD_DESCRIPTION_LENGTH) {
     throw new CommerceError(
       "invalid_data",
-      "description must be at most 2000 characters"
+      `description must be at most ${MAX_METAFIELD_DESCRIPTION_LENGTH} characters`
     );
   }
   return trimmed === "" ? null : trimmed;
+}
+
+function resolveStorefrontVisibility(
+  ownerType: MetafieldOwnerType,
+  requested: unknown
+): "none" | "public" {
+  const visibility = requested ?? "none";
+  assertStorefrontVisibility(visibility);
+  if (!isMetafieldPublicOwnerType(ownerType)) {
+    return "none";
+  }
+  return visibility;
 }
 
 function validateDefinitionValidations(
@@ -263,17 +296,23 @@ function validateDefinitionValidations(
   }
 
   const result: MetafieldValidations = {};
-  const readNonNegativeInteger = (key: string): number | undefined => {
+  const readNonNegativeInteger = (
+    key: string,
+    maxValue?: number
+  ): number | undefined => {
     const value = record[key];
     if (value === undefined) return undefined;
     if (
       typeof value !== "number" ||
       !Number.isSafeInteger(value) ||
-      value < 0
+      value < 0 ||
+      (maxValue !== undefined && value > maxValue)
     ) {
       throw new CommerceError(
         "invalid_data",
-        `${key} must be a non-negative integer`
+        maxValue === undefined
+          ? `${key} must be a non-negative integer`
+          : `${key} must be an integer between 0 and ${maxValue}`
       );
     }
     return value;
@@ -288,8 +327,14 @@ function validateDefinitionValidations(
   };
 
   if (isText) {
-    const minLength = readNonNegativeInteger("minLength");
-    const maxLength = readNonNegativeInteger("maxLength");
+    const minLength = readNonNegativeInteger(
+      "minLength",
+      MAX_METAFIELD_VALIDATIONS_BYTES
+    );
+    const maxLength = readNonNegativeInteger(
+      "maxLength",
+      MAX_METAFIELD_VALIDATIONS_BYTES
+    );
     if (
       minLength !== undefined &&
       maxLength !== undefined &&
@@ -335,6 +380,24 @@ function validateDefinitionValidations(
           "choices must be an array of strings"
         );
       }
+      if (record.choices.length > MAX_METAFIELD_CHOICES) {
+        throw new CommerceError(
+          "invalid_data",
+          `choices must contain at most ${MAX_METAFIELD_CHOICES} entries`
+        );
+      }
+      if (
+        record.choices.some(
+          (choice) =>
+            typeof choice === "string" &&
+            choice.length > MAX_METAFIELD_CHOICE_LENGTH
+        )
+      ) {
+        throw new CommerceError(
+          "invalid_data",
+          `choices must be at most ${MAX_METAFIELD_CHOICE_LENGTH} characters each`
+        );
+      }
       result.choices = record.choices as string[];
     }
   }
@@ -351,8 +414,14 @@ function validateDefinitionValidations(
     if (max !== undefined) result.max = max;
   }
   if (isList) {
-    const minItems = readNonNegativeInteger("minItems");
-    const maxItems = readNonNegativeInteger("maxItems");
+    const minItems = readNonNegativeInteger(
+      "minItems",
+      MAX_METAFIELD_LIST_ITEMS
+    );
+    const maxItems = readNonNegativeInteger(
+      "maxItems",
+      MAX_METAFIELD_LIST_ITEMS
+    );
     if (
       minItems !== undefined &&
       maxItems !== undefined &&
@@ -365,6 +434,9 @@ function validateDefinitionValidations(
     }
     if (minItems !== undefined) result.minItems = minItems;
     if (maxItems !== undefined) result.maxItems = maxItems;
+  }
+  if (serializedMetafieldValueBytes(result) > MAX_METAFIELD_VALIDATIONS_BYTES) {
+    throw new CommerceError("invalid_data", "validations are too large");
   }
   return result;
 }
@@ -466,8 +538,10 @@ export async function createMetafieldDefinitionForStore(
     input.type,
     input.validations
   );
-  const storefrontVisibility = input.storefrontVisibility ?? "none";
-  assertStorefrontVisibility(storefrontVisibility);
+  const storefrontVisibility = resolveStorefrontVisibility(
+    input.ownerType,
+    input.storefrontVisibility
+  );
 
   const id = newId(ID_PREFIX.metafieldDefinition);
   try {
@@ -621,16 +695,18 @@ export async function updateMetafieldDefinitionForStore(
     validations = existing.validations ?? null;
   }
 
-  const storefrontVisibility =
-    input.storefrontVisibility ?? existing.storefrontVisibility;
-  assertStorefrontVisibility(storefrontVisibility);
+  const storefrontVisibility = resolveStorefrontVisibility(
+    existing.ownerType,
+    input.storefrontVisibility ?? existing.storefrontVisibility
+  );
 
   const typeOrRulesChanged =
     type !== existing.type ||
     JSON.stringify(validations) !== JSON.stringify(existing.validations ?? null);
+  const valueUpdates: BatchItem<"sqlite">[] = [];
   if (typeOrRulesChanged) {
     const valueRows = await db
-      .select({ value: metafield.value })
+      .select({ id: metafield.id, value: metafield.value })
       .from(metafield)
       .where(
         and(
@@ -639,6 +715,7 @@ export async function updateMetafieldDefinitionForStore(
           isNull(metafield.deletedAt)
         )
       );
+    const normalizedAt = new Date();
     for (const row of valueRows) {
       const checked = validateMetafieldValue(type, validations ?? {}, row.value);
       if (!checked.ok) {
@@ -647,29 +724,52 @@ export async function updateMetafieldDefinitionForStore(
           `Existing metafield values do not satisfy the updated definition: ${checked.message}`
         );
       }
+      if (JSON.stringify(checked.value) !== JSON.stringify(row.value)) {
+        valueUpdates.push(
+          db
+            .update(metafield)
+            .set({
+              value: checked.value as MetafieldValue,
+              updatedAt: normalizedAt,
+            })
+            .where(
+              and(
+                eq(metafield.id, row.id),
+                eq(metafield.storeId, storeId),
+                eq(metafield.definitionId, id),
+                isNull(metafield.deletedAt)
+              )
+            )
+        );
+      }
     }
   }
 
+  const definitionUpdate = db
+    .update(metafieldDefinition)
+    .set({
+      namespace,
+      key,
+      name,
+      description,
+      type,
+      validations,
+      storefrontVisibility,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(metafieldDefinition.id, id),
+        eq(metafieldDefinition.storeId, storeId),
+        isNull(metafieldDefinition.deletedAt)
+      )
+    );
   try {
-    await db
-      .update(metafieldDefinition)
-      .set({
-        namespace,
-        key,
-        name,
-        description,
-        type,
-        validations,
-        storefrontVisibility,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(metafieldDefinition.id, id),
-          eq(metafieldDefinition.storeId, storeId),
-          isNull(metafieldDefinition.deletedAt)
-        )
-      );
+    const statements: BatchItem<"sqlite">[] = [definitionUpdate, ...valueUpdates];
+    const [firstStatement, ...restStatements] = statements;
+    if (firstStatement) {
+      await db.batch([firstStatement, ...restStatements]);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new CommerceError(
@@ -1017,13 +1117,30 @@ export async function upsertMetafieldsForOwner(
       and(
         eq(metafield.storeId, storeId),
         eq(metafield.ownerType, input.ownerType),
-        eq(metafield.ownerId, input.ownerId),
-        inArray(
-          metafield.definitionId,
-          validated.map((entry) => entry.definition.id)
-        )
+        eq(metafield.ownerId, input.ownerId)
       )
     );
+  const incomingDefinitionIds = new Set(
+    validated.map((entry) => entry.definition.id)
+  );
+  let totalBytes = 0;
+  for (const row of existingRows) {
+    if (
+      row.deletedAt === null &&
+      !incomingDefinitionIds.has(row.definitionId)
+    ) {
+      totalBytes += serializedMetafieldValueBytes(row.value);
+    }
+  }
+  for (const entry of validated) {
+    totalBytes += serializedMetafieldValueBytes(entry.value);
+  }
+  if (totalBytes > MAX_METAFIELD_OWNER_BYTES) {
+    throw new CommerceError(
+      "invalid_data",
+      `Metafield values for this owner exceed the maximum size of ${MAX_METAFIELD_OWNER_BYTES} bytes`
+    );
+  }
   const existingByDefinition = new Map<string, MetafieldRow>();
   for (const row of existingRows) {
     const current = existingByDefinition.get(row.definitionId);

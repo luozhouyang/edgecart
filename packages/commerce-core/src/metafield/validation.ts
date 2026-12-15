@@ -66,11 +66,63 @@ export type MetafieldValidationResult =
   | { ok: true; value: unknown }
   | { ok: false; message: string };
 
+/** Maximum serialized size for a single metafield value (JSON and all types). */
+export const MAX_METAFIELD_VALUE_BYTES = 16 * 1024;
+
 /** Maximum serialized JSON payload size for a single metafield value. */
-export const MAX_METAFIELD_JSON_BYTES = 16 * 1024;
+export const MAX_METAFIELD_JSON_BYTES = MAX_METAFIELD_VALUE_BYTES;
+
+/** Maximum total serialized metafield value size for one owner. */
+export const MAX_METAFIELD_OWNER_BYTES = 64 * 1024;
 
 /** Maximum nesting depth accepted for JSON metafield values. */
 export const MAX_METAFIELD_JSON_DEPTH = 32;
+
+/** Definition identifier format/length limits from the Phase 4 spec. */
+export const METAFIELD_IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]*$/;
+export const MAX_METAFIELD_NAMESPACE_LENGTH = 32;
+export const MAX_METAFIELD_KEY_LENGTH = 32;
+export const MAX_METAFIELD_NAME_LENGTH = 100;
+export const MAX_METAFIELD_DESCRIPTION_LENGTH = 500;
+
+/** Validation configuration bounds. */
+export const MAX_METAFIELD_CHOICES = 100;
+export const MAX_METAFIELD_CHOICE_LENGTH = 100;
+export const MAX_METAFIELD_VALIDATIONS_BYTES = 16 * 1024;
+export const MAX_METAFIELD_LIST_ITEMS = 1000;
+
+/** Owner types whose metafields may be marked public for storefront reads. */
+export const METAFIELD_PUBLIC_OWNER_TYPES = [
+  "product",
+  "product_variant",
+  "collection",
+  "category",
+] as const;
+
+export type MetafieldPublicOwnerType =
+  (typeof METAFIELD_PUBLIC_OWNER_TYPES)[number];
+
+export function isMetafieldPublicOwnerType(
+  ownerType: MetafieldOwnerType
+): ownerType is MetafieldPublicOwnerType {
+  return (METAFIELD_PUBLIC_OWNER_TYPES as readonly string[]).includes(
+    ownerType
+  );
+}
+
+/** Serialized JSON byte size of a metafield value; Infinity if unserializable. */
+export function serializedMetafieldValueBytes(value: unknown): number {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (serialized === undefined) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return new TextEncoder().encode(serialized).byteLength;
+}
 
 const ISO_DATE_TIME_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -357,6 +409,18 @@ function validateJson(value: unknown): MetafieldValidationResult {
   return ok(value);
 }
 
+function enforceValueSize(
+  result: MetafieldValidationResult
+): MetafieldValidationResult {
+  if (!result.ok) return result;
+  if (serializedMetafieldValueBytes(result.value) > MAX_METAFIELD_VALUE_BYTES) {
+    return fail(
+      `value exceeds maximum size of ${MAX_METAFIELD_VALUE_BYTES} bytes`
+    );
+  }
+  return result;
+}
+
 function validateSingle(
   type: MetafieldType,
   validations: MetafieldValidations,
@@ -420,9 +484,9 @@ export function validateMetafieldValue(
       if (!checked.ok) return checked;
       normalized.push(normalizedEntry);
     }
-    return ok(normalized);
+    return enforceValueSize(ok(normalized));
   }
 
   const normalized = normalizeMetafieldValue(type, value);
-  return validateSingle(type, rules, normalized);
+  return enforceValueSize(validateSingle(type, rules, normalized));
 }

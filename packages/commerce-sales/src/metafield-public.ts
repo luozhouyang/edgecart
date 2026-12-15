@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   chunk,
+  isMetafieldPublicOwnerType,
   metafield,
   metafieldDefinition,
 } from "@edgecart/commerce-core";
@@ -23,7 +24,7 @@ export async function loadPublicMetafields(
   ownerIds: readonly string[]
 ): Promise<Map<string, Record<string, unknown>>> {
   const result = new Map<string, Record<string, unknown>>();
-  if (ownerIds.length === 0) {
+  if (ownerIds.length === 0 || !isMetafieldPublicOwnerType(ownerType)) {
     return result;
   }
 

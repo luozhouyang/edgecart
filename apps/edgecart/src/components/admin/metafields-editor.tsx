@@ -40,6 +40,13 @@ const OWNER_TYPE_LABELS: Record<MetafieldOwnerType, string> = {
   store: "the store",
 };
 
+const PUBLIC_OWNER_TYPES: readonly MetafieldOwnerType[] = [
+  "product",
+  "product_variant",
+  "collection",
+  "category",
+];
+
 function constraintHint(definition: MetafieldDefinitionDTO): string | null {
   const validations = definition.validations;
   if (!validations) return null;
@@ -654,7 +661,9 @@ export function MetafieldsEditor({
           const id = fieldId(definition.id);
           const hint = constraintHint(definition);
           const fieldError = fieldErrors[definition.id];
-          const isPublic = definition.storefrontVisibility === "public";
+          const isPublic =
+            PUBLIC_OWNER_TYPES.includes(ownerType) &&
+            definition.storefrontVisibility === "public";
           const storedValue = storedValuesByDefinition.get(definition.id);
           return (
             <div key={definition.id} className="space-y-1.5">

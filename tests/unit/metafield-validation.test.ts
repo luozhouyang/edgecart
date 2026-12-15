@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   MAX_METAFIELD_JSON_BYTES,
+  MAX_METAFIELD_VALUE_BYTES,
   METAFIELD_TYPES,
   normalizeMetafieldValue,
   validateMetafieldValue,
@@ -138,6 +139,29 @@ test("list types validate array shape, item bounds and per-item rules", () => {
   expect(validateMetafieldValue("list.decimal", { maxItems: 1 }, [0.5, 1.5]).ok).toBe(false);
   expect(validateMetafieldValue("list.decimal", {}, [Number.NaN]).ok).toBe(false);
   expect(validateMetafieldValue("list.decimal", { minItems: 1 }, []).ok).toBe(false);
+});
+
+test("caps serialized value size for text, url and list types", () => {
+  expect(
+    validateMetafieldValue("single_line_text", {}, "x".repeat(17000)).ok
+  ).toBe(false);
+  expect(
+    validateMetafieldValue("url", {}, `https://example.com/${"a".repeat(17000)}`)
+      .ok
+  ).toBe(false);
+  expect(
+    validateMetafieldValue("list.single_line_text", {}, [
+      "x".repeat(9000),
+      "y".repeat(9000),
+    ]).ok
+  ).toBe(false);
+  expect(
+    validateMetafieldValue(
+      "multi_line_text",
+      {},
+      "x".repeat(MAX_METAFIELD_VALUE_BYTES - 100)
+    ).ok
+  ).toBe(true);
 });
 
 test("returns normalized value in ok result and rejects unknown types", () => {

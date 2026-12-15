@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, test } from "vitest";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
   createMetafieldDefinitionForStore,
+  customer,
   deleteMetafieldDefinitionForStore,
   deleteMetafieldValueForStore,
   listMetafieldDefinitionsForStore,
   listMetafieldsForOwner,
   metafield,
   metafieldDefinition,
+  order,
   parseListParams,
   product,
   store,
@@ -185,19 +187,19 @@ test("rejects invalid definition types, validations and duplicate namespace/key"
   ).rejects.toMatchObject({ type: "invalid_data" });
   await expect(
     createDefinition({
-      key: "nullable-rule",
+      key: "nullable_rule",
       validations: { maxLength: null } as never,
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
   await expect(
     createDefinition({
-      key: "long-regex",
+      key: "long_regex",
       validations: { regex: "a".repeat(300) },
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
   await expect(
     createDefinition({
-      key: "complex-regex",
+      key: "complex_regex",
       validations: { regex: "(a+)+$" },
     })
   ).rejects.toMatchObject({ type: "invalid_data" });
@@ -226,6 +228,97 @@ test("rejects invalid definition types, validations and duplicate namespace/key"
     }
   );
   expect(otherStoreDefinition.storefrontVisibility).toBe("none");
+});
+
+test("enforces identifier format, lengths and collision safety", async () => {
+  for (const overrides of [
+    { namespace: "Specs" },
+    { namespace: "spec.key" },
+    { namespace: "spec key" },
+    { namespace: " specs" },
+    { namespace: "a".repeat(33) },
+    { key: "Material" },
+    { key: "spec.key" },
+    { key: "spec key" },
+    { key: "a".repeat(33) },
+  ]) {
+    await expect(createDefinition(overrides)).rejects.toMatchObject({
+      type: "invalid_data",
+    });
+  }
+  await expect(
+    createDefinition({ name: "x".repeat(101) })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createDefinition({ description: "x".repeat(501) })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  // Dotted namespace/key pairs that would collide as namespace.key are rejected.
+  await expect(
+    createDefinition({ namespace: "a.b", key: "c" })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createDefinition({ namespace: "a", key: "b.c" })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const first = await createDefinition({
+    namespace: "a_b",
+    key: "c",
+    name: "AB C",
+  });
+  const second = await createDefinition({
+    namespace: "a",
+    key: "b_c",
+    name: "A BC",
+  });
+  expect(first.id).not.toBe(second.id);
+  const listed = await listMetafieldDefinitionsForStore(
+    db,
+    storeId,
+    defaultListParams()
+  );
+  expect(listed.count).toBe(2);
+});
+
+test("forces storefront visibility none for customer, order and store metafields", async () => {
+  await db.insert(customer).values({
+    id: "cus_mf",
+    storeId,
+    email: "mf-owner@example.com",
+  } as never);
+  await db.insert(order).values({
+    id: "ord_mf",
+    storeId,
+    cartId: "cart_mf",
+    displayId: 1,
+    currencyCode: "usd",
+    email: "mf-owner@example.com",
+  } as never);
+
+  for (const ownerType of ["customer", "order", "store"] as const) {
+    const definition = await createDefinition({
+      ownerType,
+      namespace: "internal",
+      key: "note",
+      name: "Note",
+      storefrontVisibility: "public",
+    });
+    expect(definition.storefrontVisibility).toBe("none");
+
+    const updated = await updateMetafieldDefinitionForStore(
+      db,
+      storeId,
+      definition.id,
+      { storefrontVisibility: "public" }
+    );
+    expect(updated.storefrontVisibility).toBe("none");
+  }
+
+  const productDefinition = await createDefinition({
+    key: "public_note",
+    storefrontVisibility: "public",
+  });
+  expect(productDefinition.storefrontVisibility).toBe("public");
 });
 
 test("updates and deletes definitions with store scoping", async () => {
@@ -369,6 +462,194 @@ test("revalidates existing values on definition updates and leaves state unchang
     ownerId: productId,
   });
   expect(finalValues[0]).toMatchObject({ type: "decimal", value: 5 });
+});
+
+test("normalizes existing values atomically when definition type or rules change", async () => {
+  const definition = await createDefinition({
+    key: "message",
+    name: "Message",
+    type: "multi_line_text",
+    storefrontVisibility: "none",
+  });
+  await upsertMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+    values: [{ definitionId: definition.id, value: "  cotton\n " }],
+  });
+
+  await expect(
+    updateMetafieldDefinitionForStore(db, storeId, definition.id, {
+      type: "single_line_text",
+      validations: { choices: ["wool"] },
+    })
+  ).rejects.toMatchObject({ type: "conflict" });
+  const unchanged = await listMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+  });
+  expect(unchanged[0]).toMatchObject({
+    type: "multi_line_text",
+    value: "  cotton\n ",
+  });
+
+  await createDefinition({
+    key: "fabric",
+    name: "Fabric",
+    storefrontVisibility: "none",
+  });
+  await expect(
+    updateMetafieldDefinitionForStore(db, storeId, definition.id, {
+      key: "fabric",
+      type: "single_line_text",
+      validations: { maxLength: 6, choices: ["cotton"] },
+    })
+  ).rejects.toMatchObject({ type: "conflict" });
+  const afterCollision = await listMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+  });
+  expect(afterCollision[0]).toMatchObject({
+    type: "multi_line_text",
+    value: "  cotton\n ",
+  });
+
+  const updated = await updateMetafieldDefinitionForStore(
+    db,
+    storeId,
+    definition.id,
+    {
+      type: "single_line_text",
+      validations: { maxLength: 6, choices: ["cotton"] },
+    }
+  );
+  expect(updated).toMatchObject({
+    type: "single_line_text",
+    validations: { maxLength: 6, choices: ["cotton"] },
+    valueCount: 1,
+  });
+  const normalized = await listMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+  });
+  expect(normalized[0]).toMatchObject({
+    type: "single_line_text",
+    value: "cotton",
+  });
+  const rawRows = await db.select().from(metafield);
+  expect(rawRows[0]?.value).toBe("cotton");
+});
+
+test("enforces per-value, validation config and per-owner size limits", async () => {
+  const textDefinition = await createDefinition({
+    key: "big_text",
+    name: "Big text",
+    storefrontVisibility: "none",
+  });
+  await expect(
+    upsertMetafieldsForOwner(db, storeId, {
+      ownerType: "product",
+      ownerId: productId,
+      values: [{ definitionId: textDefinition.id, value: "x".repeat(17000) }],
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const urlDefinition = await createDefinition({
+    key: "big_url",
+    name: "Big URL",
+    type: "url",
+    storefrontVisibility: "none",
+  });
+  await expect(
+    upsertMetafieldsForOwner(db, storeId, {
+      ownerType: "product",
+      ownerId: productId,
+      values: [
+        {
+          definitionId: urlDefinition.id,
+          value: `https://example.com/${"a".repeat(17000)}`,
+        },
+      ],
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const listDefinition = await createDefinition({
+    key: "big_list",
+    name: "Big list",
+    type: "list.single_line_text",
+    storefrontVisibility: "none",
+  });
+  await expect(
+    upsertMetafieldsForOwner(db, storeId, {
+      ownerType: "product",
+      ownerId: productId,
+      values: [
+        {
+          definitionId: listDefinition.id,
+          value: ["x".repeat(9000), "y".repeat(9000)],
+        },
+      ],
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  await expect(
+    createDefinition({
+      key: "too_many_choices",
+      validations: {
+        choices: Array.from({ length: 101 }, (_, index) => `choice_${index}`),
+      },
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createDefinition({
+      key: "long_choice",
+      validations: { choices: ["x".repeat(101)] },
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  const definitions: Array<Awaited<ReturnType<typeof createDefinition>>> = [];
+  for (let index = 0; index < 5; index += 1) {
+    definitions.push(
+      await createDefinition({
+        key: `part_${index}`,
+        name: `Part ${index}`,
+        storefrontVisibility: "none",
+      })
+    );
+  }
+  const largeValue = "x".repeat(14000);
+  const firstFour = await upsertMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+    values: definitions.slice(0, 4).map((definition) => ({
+      definitionId: definition.id,
+      value: largeValue,
+    })),
+  });
+  expect(firstFour).toHaveLength(4);
+
+  await expect(
+    upsertMetafieldsForOwner(db, storeId, {
+      ownerType: "product",
+      ownerId: productId,
+      values: [{ definitionId: definitions[4]!.id, value: largeValue }],
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  expect(
+    await listMetafieldsForOwner(db, storeId, {
+      ownerType: "product",
+      ownerId: productId,
+    })
+  ).toHaveLength(4);
+
+  const replaced = await upsertMetafieldsForOwner(db, storeId, {
+    ownerType: "product",
+    ownerId: productId,
+    values: [{ definitionId: definitions[0]!.id, value: "small" }],
+  });
+  expect(replaced).toHaveLength(4);
+  expect(
+    replaced.find((value) => value.definitionId === definitions[0]!.id)?.value
+  ).toBe("small");
 });
 
 test("deleting a definition with values requires force and soft-deletes both", async () => {
@@ -627,6 +908,18 @@ describe("admin metafield HTTP", () => {
     });
     expect(duplicate.status).toBe(409);
 
+    const invalidIdentifier = await req("/metafield-definitions", {
+      method: "POST",
+      body: JSON.stringify({
+        ownerType: "product",
+        namespace: "Specs",
+        key: "material",
+        name: "Bad identifier",
+        type: "single_line_text",
+      }),
+    });
+    expect(invalidIdentifier.status).toBe(400);
+
     const updated = await req(`/metafield-definitions/${definitionId}`, {
       method: "POST",
       body: JSON.stringify({
@@ -696,6 +989,19 @@ describe("admin metafield HTTP", () => {
     expect((await badValue.json()) as { type: string }).toMatchObject({
       type: "invalid_data",
     });
+
+    const oversizedBody = await req("/metafields", {
+      method: "PUT",
+      body: JSON.stringify({
+        ownerType: "product",
+        ownerId: productId,
+        values: [{ definitionId, value: "x".repeat(140 * 1024) }],
+      }),
+    });
+    expect(oversizedBody.status).toBe(400);
+    expect(
+      ((await oversizedBody.json()) as { message: string }).message
+    ).toContain("too large");
 
     const values = await req(
       `/metafields?ownerType=product&ownerId=${productId}`

@@ -73,6 +73,18 @@ const TYPE_LABELS: Record<MetafieldType, string> = {
   "list.decimal": "List of decimals",
 };
 
+const IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]*$/;
+const PUBLIC_OWNER_TYPES: readonly MetafieldOwnerType[] = [
+  "product",
+  "product_variant",
+  "collection",
+  "category",
+];
+
+function supportsStorefrontPublic(ownerType: MetafieldOwnerType): boolean {
+  return PUBLIC_OWNER_TYPES.includes(ownerType);
+}
+
 function formatDate(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
@@ -257,7 +269,13 @@ function CustomDataSettingsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {group.items.map((definition) => (
+                    {group.items.map((definition) => {
+                      const effectiveVisibility = supportsStorefrontPublic(
+                        definition.ownerType
+                      )
+                        ? definition.storefrontVisibility
+                        : "none";
+                      return (
                       <tr key={definition.id}>
                         <td className="px-3 py-2">
                           <div className="font-medium">{definition.name}</div>
@@ -276,12 +294,12 @@ function CustomDataSettingsPage() {
                         <td className="px-3 py-2">
                           <span
                             className={
-                              definition.storefrontVisibility === "public"
+                              effectiveVisibility === "public"
                                 ? "rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-900"
                                 : "rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                             }
                           >
-                            {definition.storefrontVisibility}
+                            {effectiveVisibility}
                           </span>
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">
@@ -321,7 +339,8 @@ function CustomDataSettingsPage() {
                           </td>
                         ) : null}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -380,7 +399,10 @@ function formFromDefinition(
     name: definition?.name ?? "",
     description: definition?.description ?? "",
     type: definition?.type ?? "single_line_text",
-    storefrontVisibility: definition?.storefrontVisibility ?? "none",
+    storefrontVisibility:
+      definition && supportsStorefrontPublic(definition.ownerType)
+        ? definition.storefrontVisibility
+        : "none",
     minLength: validations.minLength?.toString() ?? "",
     maxLength: validations.maxLength?.toString() ?? "",
     min: validations.min?.toString() ?? "",
@@ -421,6 +443,12 @@ function buildValidations(
       .split(",")
       .map((choice) => choice.trim())
       .filter((choice) => choice.length > 0);
+    if (choices.length > 100) {
+      throw new Error("At most 100 choices are allowed.");
+    }
+    if (choices.some((choice) => choice.length > 100)) {
+      throw new Error("Each choice must be at most 100 characters.");
+    }
     if (choices.length > 0) {
       validations.choices = choices;
     }
@@ -492,13 +520,36 @@ function MetafieldDefinitionDialog({
     if (saving) {
       return;
     }
-    const namespace = form.namespace.trim();
-    const key = form.key.trim();
+    const namespace = form.namespace;
+    const key = form.key;
     const name = form.name.trim();
+    const description = form.description.trim();
     if (!namespace || !key || !name) {
       setError("Namespace, key, and name are required.");
       return;
     }
+    if (
+      namespace.length > 32 ||
+      !IDENTIFIER_PATTERN.test(namespace) ||
+      key.length > 32 ||
+      !IDENTIFIER_PATTERN.test(key)
+    ) {
+      setError(
+        "Namespace and key must start with a lowercase letter, use only lowercase letters, numbers, and underscores, and be at most 32 characters."
+      );
+      return;
+    }
+    if (name.length > 100) {
+      setError("Name must be at most 100 characters.");
+      return;
+    }
+    if (description.length > 500) {
+      setError("Description must be at most 500 characters.");
+      return;
+    }
+    const storefrontVisibility = supportsStorefrontPublic(form.ownerType)
+      ? form.storefrontVisibility
+      : "none";
 
     let validations: MetafieldValidations | null;
     try {
@@ -516,10 +567,10 @@ function MetafieldDefinitionDialog({
           namespace,
           key,
           name,
-          description: form.description.trim() || null,
+          description: description || null,
           type: form.type,
           validations,
-          storefrontVisibility: form.storefrontVisibility,
+          storefrontVisibility,
         };
         await api.metafields.updateDefinition(definition.id, payload);
       } else {
@@ -528,10 +579,10 @@ function MetafieldDefinitionDialog({
           namespace,
           key,
           name,
-          description: form.description.trim() || undefined,
+          description: description || undefined,
           type: form.type,
           validations: validations ?? undefined,
-          storefrontVisibility: form.storefrontVisibility,
+          storefrontVisibility,
         };
         await api.metafields.createDefinition(payload);
       }
@@ -578,12 +629,16 @@ function MetafieldDefinitionDialog({
             <select
               id="metafield-owner-type"
               value={form.ownerType}
-              onChange={(event) =>
-                updateField(
-                  "ownerType",
-                  event.target.value as MetafieldOwnerType
-                )
-              }
+              onChange={(event) => {
+                const ownerType = event.target.value as MetafieldOwnerType;
+                setForm((current) => ({
+                  ...current,
+                  ownerType,
+                  storefrontVisibility: supportsStorefrontPublic(ownerType)
+                    ? current.storefrontVisibility
+                    : "none",
+                }));
+              }}
               disabled={isEdit || saving}
               className="h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
             >
@@ -604,7 +659,8 @@ function MetafieldDefinitionDialog({
                 onChange={(event) =>
                   updateField("namespace", event.target.value)
                 }
-                maxLength={100}
+                maxLength={32}
+                pattern="[a-z][a-z0-9_]*"
                 placeholder="specs"
                 required
                 disabled={saving}
@@ -616,7 +672,8 @@ function MetafieldDefinitionDialog({
                 id="metafield-key"
                 value={form.key}
                 onChange={(event) => updateField("key", event.target.value)}
-                maxLength={100}
+                maxLength={32}
+                pattern="[a-z][a-z0-9_]*"
                 placeholder="material"
                 required
                 disabled={saving}
@@ -630,7 +687,7 @@ function MetafieldDefinitionDialog({
               id="metafield-name"
               value={form.name}
               onChange={(event) => updateField("name", event.target.value)}
-              maxLength={200}
+              maxLength={100}
               placeholder="Material"
               required
               disabled={saving}
@@ -646,7 +703,7 @@ function MetafieldDefinitionDialog({
                 updateField("description", event.target.value)
               }
               rows={2}
-              maxLength={2000}
+              maxLength={500}
               disabled={saving}
               className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80"
             />
@@ -682,14 +739,18 @@ function MetafieldDefinitionDialog({
                     event.target.value as MetafieldStorefrontVisibility
                   )
                 }
-                disabled={saving}
+                disabled={saving || !supportsStorefrontPublic(form.ownerType)}
                 className="h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
               >
-                {METAFIELD_STOREFRONT_VISIBILITIES.map((visibility) => (
-                  <option key={visibility} value={visibility}>
-                    {visibility === "public" ? "Public (storefront)" : "None"}
-                  </option>
-                ))}
+                {supportsStorefrontPublic(form.ownerType) ? (
+                  METAFIELD_STOREFRONT_VISIBILITIES.map((visibility) => (
+                    <option key={visibility} value={visibility}>
+                      {visibility === "public" ? "Public (storefront)" : "None"}
+                    </option>
+                  ))
+                ) : (
+                  <option value="none">None (never public)</option>
+                )}
               </select>
             </div>
           </div>

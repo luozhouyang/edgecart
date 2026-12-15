@@ -567,6 +567,17 @@ describe("storefront metafields", () => {
       productId,
     ]);
     expect(loadValues.get(productId)).toEqual({ "specs.material": "cotton" });
+    // Even a directly-forged public definition row must never expose these
+    // owner types through the storefront loader.
+    expect(
+      await loadPublicMetafields(db, storeId, "customer", [productId])
+    ).toEqual(new Map());
+    expect(
+      await loadPublicMetafields(db, storeId, "order", [productId])
+    ).toEqual(new Map());
+    expect(
+      await loadPublicMetafields(db, storeId, "store", [storeId])
+    ).toEqual(new Map());
   });
 
   test("passes public metafields through theme product, collection and category loaders", async () => {

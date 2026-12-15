@@ -1,4 +1,7 @@
-import { parseRequest, readJsonWithSchema } from "@/server/http";
+import {
+  parseRequest,
+  readJsonObjectWithSchema,
+} from "@/server/http";
 import {
   createMetafieldDefinitionSchema,
   deleteMetafieldDefinitionQuerySchema,
@@ -26,6 +29,8 @@ import {
 import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
+
+const MAX_METAFIELD_UPSERT_BODY_BYTES = 128 * 1024;
 
 function readForce(value: string | undefined): boolean {
   if (value === undefined || value === "") {
@@ -79,7 +84,7 @@ router.post(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
-    const body = await readJsonWithSchema(
+    const body = await readJsonObjectWithSchema(
       c,
       createMetafieldDefinitionSchema
     );
@@ -97,7 +102,7 @@ router.post(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
-    const body = await readJsonWithSchema(
+    const body = await readJsonObjectWithSchema(
       c,
       updateMetafieldDefinitionSchema
     );
@@ -147,7 +152,11 @@ router.put(
   requireSession,
   requireStore("header", "admin"),
   async (c) => {
-    const body = await readJsonWithSchema(c, upsertMetafieldsSchema);
+    const body = await readJsonObjectWithSchema(
+      c,
+      upsertMetafieldsSchema,
+      MAX_METAFIELD_UPSERT_BODY_BYTES
+    );
     const values = await upsertMetafieldsForOwner(
       c.get("db"),
       c.get("storeId")!,

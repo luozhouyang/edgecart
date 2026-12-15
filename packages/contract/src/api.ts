@@ -3,7 +3,11 @@ import type { AdminCampaignsResource } from "./resources/campaigns";
 import type { AdminCategoriesResource } from "./resources/categories";
 import type { AdminCollectionsResource } from "./resources/collections";
 import type { AdminCurrenciesResource } from "./resources/currencies";
-import type { AdminCustomerGroupsResource, AdminCustomersResource } from "./resources/customers";
+import type {
+  AdminCustomerGroupsResource,
+  AdminCustomerSegmentsResource,
+  AdminCustomersResource,
+} from "./resources/customers";
 import type { AdminDashboardResource } from "./resources/dashboard";
 import type { AdminFulfillmentsResource } from "./resources/fulfillments";
 import type { AdminFulfillmentSetsResource, AdminServiceZonesResource, AdminShippingOptionsResource, AdminShippingOptionTypesResource, AdminShippingProfilesResource } from "./resources/fulfillment";
@@ -72,6 +76,7 @@ export interface AdminApi {
 
   customers: AdminCustomersResource;
   customerGroups: AdminCustomerGroupsResource;
+  customerSegments: AdminCustomerSegmentsResource;
   campaigns: AdminCampaignsResource;
   promotions: AdminPromotionsResource;
   translations: AdminTranslationsResource;

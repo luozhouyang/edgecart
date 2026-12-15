@@ -4,7 +4,7 @@ import {
   type AdminApiClientOptions,
 } from "./client";
 import { createCategoriesResource, createCollectionsResource, createPriceListsResource, createPricesResource } from "./resources/catalog";
-import { createCustomerGroupsResource, createCustomersResource } from "./resources/customers";
+import { createCustomerGroupsResource, createCustomerSegmentsResource, createCustomersResource } from "./resources/customers";
 import { createDashboardResource } from "./resources/dashboard";
 import { createFulfillmentsResource } from "./resources/fulfillments";
 import { createGiftCardsResource } from "./resources/gift-cards";
@@ -60,6 +60,7 @@ export function createAdminApi(options: AdminApiClientOptions): AdminApi {
 
     customers: createCustomersResource(request),
     customerGroups: createCustomerGroupsResource(request),
+    customerSegments: createCustomerSegmentsResource(request),
     campaigns: createCampaignsResource(request),
     promotions: createPromotionsResource(request),
     translations: createTranslationsResource(request),

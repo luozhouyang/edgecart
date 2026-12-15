@@ -1,0 +1,1096 @@
+import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useCurrentStore } from "@/hooks/use-stores";
+import { adminErrorMessage } from "@/lib/admin/api";
+import type { AdminRequest } from "@edgecart/admin-api";
+import {
+  CUSTOMER_SEGMENT_RULE_FIELDS,
+  CUSTOMER_SEGMENT_RULE_OPERATORS,
+} from "@edgecart/contract";
+import type {
+  CustomerDTO,
+  CustomerSegmentDTO,
+  CustomerSegmentRuleCondition,
+  CustomerSegmentRuleField,
+  CustomerSegmentRuleGroup,
+  CustomerSegmentRuleMatch,
+  CustomerSegmentRuleOperator,
+  CustomerSegmentRules,
+} from "@edgecart/contract";
+import { createFileRoute } from "@tanstack/react-router";
+import { Filter, Pencil, Plus, Trash2, Users } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import useSWR from "swr";
+
+export const Route = createFileRoute("/admin/customers/segments")({
+  head: () => ({ meta: [{ title: "Customer segments — EdgeCart" }] }),
+  component: CustomerSegmentsPage,
+});
+
+interface SegmentListResponse {
+  customerSegments: CustomerSegmentDTO[];
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+interface SegmentMembersResponse {
+  customers: CustomerDTO[];
+  count: number;
+  limit: number;
+  offset: number;
+}
+
+interface PreviewResponse {
+  count: number;
+}
+
+const FIELD_LABELS: Record<CustomerSegmentRuleField, string> = {
+  "customer.email": "Email",
+  "customer.email_domain": "Email domain",
+  "customer.country": "Country",
+  "customer.created_at": "Created at",
+  "customer.orders_count": "Orders count",
+  "customer.total_spent": "Total spent (minor units)",
+  "customer.first_order_at": "First order at",
+  "customer.last_order_at": "Last order at",
+  "customer.group_ids": "Customer group id",
+};
+
+const OPERATOR_LABELS: Record<CustomerSegmentRuleOperator, string> = {
+  eq: "equals",
+  ne: "not equals",
+  gt: "greater than",
+  gte: "greater or equal",
+  lt: "less than",
+  lte: "less or equal",
+  in: "in list",
+  nin: "not in list",
+  contains: "contains",
+  starts_with: "starts with",
+  within_last_days: "within last days",
+};
+
+const TEXT_OPERATORS: CustomerSegmentRuleOperator[] = [
+  "eq",
+  "ne",
+  "in",
+  "nin",
+  "contains",
+  "starts_with",
+];
+const COUNTRY_OPERATORS: CustomerSegmentRuleOperator[] = [
+  "eq",
+  "ne",
+  "in",
+  "nin",
+];
+const NUMBER_OPERATORS: CustomerSegmentRuleOperator[] = [
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "nin",
+];
+const TIMESTAMP_OPERATORS: CustomerSegmentRuleOperator[] = [
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "nin",
+  "within_last_days",
+];
+const GROUP_OPERATORS: CustomerSegmentRuleOperator[] = [
+  "eq",
+  "ne",
+  "in",
+  "nin",
+];
+
+const OPERATORS_BY_FIELD: Record<
+  CustomerSegmentRuleField,
+  CustomerSegmentRuleOperator[]
+> = {
+  "customer.email": TEXT_OPERATORS,
+  "customer.email_domain": TEXT_OPERATORS,
+  "customer.country": COUNTRY_OPERATORS,
+  "customer.created_at": TIMESTAMP_OPERATORS,
+  "customer.orders_count": NUMBER_OPERATORS,
+  "customer.total_spent": NUMBER_OPERATORS,
+  "customer.first_order_at": TIMESTAMP_OPERATORS,
+  "customer.last_order_at": TIMESTAMP_OPERATORS,
+  "customer.group_ids": GROUP_OPERATORS,
+};
+
+type FieldKind = "text" | "country" | "number" | "timestamp" | "groups";
+
+function fieldKind(field: CustomerSegmentRuleField): FieldKind {
+  if (field === "customer.country") return "country";
+  if (field === "customer.orders_count" || field === "customer.total_spent") {
+    return "number";
+  }
+  if (
+    field === "customer.created_at" ||
+    field === "customer.first_order_at" ||
+    field === "customer.last_order_at"
+  ) {
+    return "timestamp";
+  }
+  if (field === "customer.group_ids") return "groups";
+  return "text";
+}
+
+const MAX_DEPTH = 5;
+const MAX_IN_VALUES = 100;
+const MEMBER_PAGE_SIZE = 10;
+
+let editorIdSequence = 0;
+function nextEditorId(prefix: string): string {
+  editorIdSequence += 1;
+  return `${prefix}_${editorIdSequence}`;
+}
+
+interface EditorCondition {
+  kind: "condition";
+  id: string;
+  field: CustomerSegmentRuleField;
+  operator: CustomerSegmentRuleOperator;
+  value: string;
+}
+
+interface EditorGroup {
+  kind: "group";
+  id: string;
+  match: CustomerSegmentRuleMatch;
+  children: EditorNode[];
+}
+
+type EditorNode = EditorCondition | EditorGroup;
+
+function newCondition(): EditorCondition {
+  return {
+    kind: "condition",
+    id: nextEditorId("cond"),
+    field: "customer.email",
+    operator: "eq",
+    value: "",
+  };
+}
+
+function newGroup(): EditorGroup {
+  return {
+    kind: "group",
+    id: nextEditorId("group"),
+    match: "all",
+    children: [newCondition()],
+  };
+}
+
+function isRuleGroup(
+  entry: CustomerSegmentRuleCondition | CustomerSegmentRuleGroup
+): entry is CustomerSegmentRuleGroup {
+  return "conditions" in entry;
+}
+
+function formatEditorValue(
+  field: CustomerSegmentRuleField,
+  operator: CustomerSegmentRuleOperator,
+  value: unknown
+): string {
+  if (operator === "in" || operator === "nin") {
+    return Array.isArray(value) ? value.map(String).join(", ") : "";
+  }
+  if (fieldKind(field) === "number" && operator === "within_last_days") {
+    return value === undefined || value === null ? "" : String(value);
+  }
+  return value === undefined || value === null ? "" : String(value);
+}
+
+function rulesToEditor(rules: CustomerSegmentRules): EditorGroup {
+  return {
+    kind: "group",
+    id: nextEditorId("group"),
+    match: rules.match,
+    children: rules.conditions.map((entry): EditorNode => {
+      if (isRuleGroup(entry)) {
+        return rulesToEditor(entry);
+      }
+      return {
+        kind: "condition",
+        id: nextEditorId("cond"),
+        field: entry.field,
+        operator: entry.operator,
+        value: formatEditorValue(entry.field, entry.operator, entry.value),
+      };
+    }),
+  };
+}
+
+function parseScalarValue(
+  field: CustomerSegmentRuleField,
+  operator: CustomerSegmentRuleOperator,
+  raw: string
+): string | number {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`${FIELD_LABELS[field]} needs a value.`);
+  }
+  if (operator === "within_last_days") {
+    const days = Number(trimmed);
+    if (!Number.isInteger(days) || days < 0 || days > 3650) {
+      throw new Error("within_last_days must be an integer from 0 to 3650.");
+    }
+    return days;
+  }
+  const kind = fieldKind(field);
+  if (kind === "number") {
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      throw new Error(`${FIELD_LABELS[field]} must be an integer.`);
+    }
+    if (parsed < 0) {
+      throw new Error(`${FIELD_LABELS[field]} cannot be negative.`);
+    }
+    return parsed;
+  }
+  if (kind === "country" && !/^[a-z]{2}$/i.test(trimmed)) {
+    throw new Error("Country values must be two-letter country codes.");
+  }
+  return trimmed;
+}
+
+function editorConditionToRule(
+  condition: EditorCondition
+): CustomerSegmentRuleCondition {
+  if (
+    !OPERATORS_BY_FIELD[condition.field].includes(condition.operator)
+  ) {
+    throw new Error(
+      `Operator ${condition.operator} is not valid for ${FIELD_LABELS[condition.field]}.`
+    );
+  }
+  if (condition.operator === "in" || condition.operator === "nin") {
+    const parts = condition.value
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (parts.length === 0) {
+      throw new Error(
+        `${FIELD_LABELS[condition.field]} needs at least one list value.`
+      );
+    }
+    if (parts.length > MAX_IN_VALUES) {
+      throw new Error(
+        `${FIELD_LABELS[condition.field]} accepts at most ${MAX_IN_VALUES} values.`
+      );
+    }
+    return {
+      field: condition.field,
+      operator: condition.operator,
+      value: parts.map((part) =>
+        parseScalarValue(condition.field, "eq", part)
+      ),
+    };
+  }
+  return {
+    field: condition.field,
+    operator: condition.operator,
+    value: parseScalarValue(
+      condition.field,
+      condition.operator,
+      condition.value
+    ),
+  };
+}
+
+function editorGroupToRules(group: EditorGroup, depth: number): CustomerSegmentRuleGroup {
+  if (depth > MAX_DEPTH) {
+    throw new Error(`Rules cannot nest deeper than ${MAX_DEPTH} groups.`);
+  }
+  if (group.children.length === 0) {
+    throw new Error("Each rule group needs at least one condition.");
+  }
+  return {
+    match: group.match,
+    conditions: group.children.map((child) =>
+      child.kind === "group"
+        ? editorGroupToRules(child, depth + 1)
+        : editorConditionToRule(child)
+    ),
+  };
+}
+
+function buildRules(root: EditorGroup): CustomerSegmentRules {
+  return editorGroupToRules(root, 0);
+}
+
+function summarizeRules(rules: CustomerSegmentRules): string {
+  let conditions = 0;
+  const visit = (group: CustomerSegmentRuleGroup) => {
+    for (const entry of group.conditions) {
+      if (isRuleGroup(entry)) {
+        visit(entry);
+      } else {
+        conditions += 1;
+      }
+    }
+  };
+  visit(rules);
+  return `${rules.match === "all" ? "ALL" : "ANY"} · ${conditions} condition${
+    conditions === 1 ? "" : "s"
+  }`;
+}
+
+function CustomerSegmentsPage() {
+  const { currentStoreId } = useCurrentStore();
+  const { request } = useAdminRequest();
+  const {
+    data: segmentData,
+    error: segmentError,
+    mutate: mutateSegments,
+  } = useSWR<SegmentListResponse>(
+    currentStoreId ? ["admin-customer-segments", currentStoreId] : null,
+    () => request!<SegmentListResponse>("/customer-segments?limit=100"),
+    { revalidateOnFocus: false }
+  );
+
+  const [dialogState, setDialogState] = useState<{
+    segment: CustomerSegmentDTO | null;
+  } | null>(null);
+  const [selectedSegment, setSelectedSegment] =
+    useState<CustomerSegmentDTO | null>(null);
+  const [memberOffset, setMemberOffset] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const {
+    data: memberData,
+    error: memberError,
+    mutate: mutateMembers,
+  } = useSWR<SegmentMembersResponse>(
+    currentStoreId && selectedSegment
+      ? [
+          "admin-customer-segment-members",
+          currentStoreId,
+          selectedSegment.id,
+          memberOffset,
+        ]
+      : null,
+    () =>
+      request!<SegmentMembersResponse>(
+        `/customer-segments/${selectedSegment!.id}/customers?limit=${MEMBER_PAGE_SIZE}&offset=${memberOffset}`
+      ),
+    { revalidateOnFocus: false }
+  );
+
+  if (!currentStoreId) {
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Select a store to manage its customer segments.
+      </div>
+    );
+  }
+
+  async function removeSegment(id: string) {
+    if (!window.confirm("Delete this customer segment?")) return;
+    setError(null);
+    try {
+      await request!(`/customer-segments/${id}`, { method: "DELETE" });
+      if (selectedSegment?.id === id) {
+        setSelectedSegment(null);
+        setMemberOffset(0);
+      }
+      await mutateSegments();
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    }
+  }
+
+  function selectMembers(segment: CustomerSegmentDTO) {
+    setSelectedSegment(segment);
+    setMemberOffset(0);
+  }
+
+  const memberLimit = memberData?.limit ?? MEMBER_PAGE_SIZE;
+  const memberCount = memberData?.count ?? 0;
+  const memberCurrentOffset = memberData?.offset ?? memberOffset;
+
+  return (
+    <div className="space-y-6 p-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Customer segments</h1>
+          <p className="text-sm text-muted-foreground">
+            Dynamic customer groups built from rule trees. Segments can target
+            promotions via the <code>customer.segment_id</code> rule.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDialogState({ segment: null })}
+          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
+        >
+          <Plus className="h-4 w-4" /> New segment
+        </button>
+      </div>
+
+      {(error || segmentError || memberError) && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          {error ??
+            adminErrorMessage(segmentError ?? memberError)}
+        </div>
+      )}
+
+      <section className="space-y-4 rounded-lg border bg-card p-5">
+        <div className="flex items-center gap-2">
+          <Filter className="h-4 w-4" />
+          <h2 className="text-base font-semibold">Segments</h2>
+        </div>
+
+        {!segmentData ? (
+          <div className="h-32 animate-pulse rounded-md bg-muted" />
+        ) : segmentData.customerSegments.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No customer segments yet.
+          </p>
+        ) : (
+          <div className="overflow-hidden rounded-md border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Rules</th>
+                  <th className="px-3 py-2">Description</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {segmentData.customerSegments.map((segment) => (
+                  <tr key={segment.id}>
+                    <td className="px-3 py-2 font-medium">{segment.name}</td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {summarizeRules(segment.rules)}
+                    </td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {segment.description ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <span className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => selectMembers(segment)}
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`View members of ${segment.name}`}
+                          title="Members"
+                        >
+                          <Users className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDialogState({ segment })}
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`Edit ${segment.name}`}
+                          title="Edit"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeSegment(segment.id)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${segment.name}`}
+                          title="Delete"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {selectedSegment ? (
+        <section className="space-y-4 rounded-lg border bg-card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4" />
+              <h2 className="text-base font-semibold">
+                Members of {selectedSegment.name}
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span>
+                {memberCount === 0
+                  ? "0 members"
+                  : `${memberCurrentOffset + 1}–${Math.min(
+                      memberCurrentOffset + memberLimit,
+                      memberCount
+                    )} of ${memberCount}`}
+              </span>
+              <button
+                type="button"
+                disabled={memberOffset <= 0}
+                onClick={() =>
+                  setMemberOffset(Math.max(0, memberOffset - MEMBER_PAGE_SIZE))
+                }
+                className="h-7 rounded-md border px-2 text-xs disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={memberCurrentOffset + memberLimit >= memberCount}
+                onClick={() =>
+                  setMemberOffset(memberOffset + MEMBER_PAGE_SIZE)
+                }
+                className="h-7 rounded-md border px-2 text-xs disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+
+          {!memberData ? (
+            <div className="h-24 animate-pulse rounded-md bg-muted" />
+          ) : memberData.customers.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No customers match this segment.
+            </p>
+          ) : (
+            <div className="overflow-hidden rounded-md border">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2">Customer</th>
+                    <th className="px-3 py-2">Email</th>
+                    <th className="px-3 py-2">Created</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {memberData.customers.map((customer) => (
+                    <tr key={customer.id}>
+                      <td className="px-3 py-2 font-medium">
+                        {[customer.firstName, customer.lastName]
+                          .filter(Boolean)
+                          .join(" ") || "—"}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {customer.email ?? "—"}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {new Date(customer.createdAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {dialogState && request ? (
+        <SegmentDialog
+          key={dialogState.segment?.id ?? "new"}
+          segment={dialogState.segment}
+          request={request}
+          onClose={() => setDialogState(null)}
+          onSaved={async () => {
+            await mutateSegments();
+            await mutateMembers();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function SegmentDialog({
+  segment,
+  request,
+  onClose,
+  onSaved,
+}: {
+  segment: CustomerSegmentDTO | null;
+  request: AdminRequest;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [name, setName] = useState(segment?.name ?? "");
+  const [description, setDescription] = useState(segment?.description ?? "");
+  const [root, setRoot] = useState<EditorGroup>(() =>
+    segment ? rulesToEditor(segment.rules) : newGroup()
+  );
+  const [previewCount, setPreviewCount] = useState<number | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  const preview = useMemo(() => {
+    try {
+      return {
+        json: JSON.stringify(buildRules(root), null, 2),
+        error: null as string | null,
+      };
+    } catch (cause) {
+      return {
+        json: "",
+        error:
+          cause instanceof Error ? cause.message : "Invalid segment rules.",
+      };
+    }
+  }, [root]);
+
+  function updateRoot(next: EditorGroup) {
+    setRoot(next);
+    setPreviewCount(null);
+    setPreviewError(null);
+  }
+
+  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    if (!saving) {
+      onClose();
+    }
+  }
+
+  async function handlePreview() {
+    let rules: CustomerSegmentRules;
+    try {
+      rules = buildRules(root);
+    } catch (cause) {
+      setPreviewError(
+        cause instanceof Error ? cause.message : "Invalid segment rules."
+      );
+      setPreviewCount(null);
+      return;
+    }
+    setPreviewError(null);
+    setPreviewing(true);
+    try {
+      const result = await request<PreviewResponse>(
+        "/customer-segments/preview",
+        { method: "POST", body: { rules } }
+      );
+      setPreviewCount(result.count);
+    } catch (cause) {
+      setPreviewCount(null);
+      setPreviewError(adminErrorMessage(cause));
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Segment name is required.");
+      return;
+    }
+    let rules: CustomerSegmentRules;
+    try {
+      rules = buildRules(root);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Invalid segment rules."
+      );
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    try {
+      const body = {
+        name: trimmedName,
+        description:
+          description.trim().length > 0 ? description.trim() : null,
+        rules,
+      };
+      if (segment) {
+        await request(`/customer-segments/${segment.id}`, {
+          method: "POST",
+          body,
+        });
+      } else {
+        await request("/customer-segments", { method: "POST", body });
+      }
+      await onSaved();
+      onClose();
+    } catch (cause) {
+      try {
+        await onSaved();
+      } catch {
+        // Keep the original save error when revalidation also fails.
+      }
+      setError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={handleCancel}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !saving) {
+          onClose();
+        }
+      }}
+      className="m-0 ml-auto h-dvh w-[min(56rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form onSubmit={handleSubmit} className="flex h-full flex-col">
+        <div className="space-y-1 border-b p-5">
+          <h2 id={titleId} className="text-lg font-semibold">
+            {segment ? "Edit customer segment" : "New customer segment"}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Compose nested AND/OR rule groups. Rules are validated locally and
+            again on the server.
+          </p>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="space-y-4">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground">Name</span>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={120}
+                  className="h-8 rounded-md border bg-transparent px-2"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground">Description</span>
+                <textarea
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  maxLength={2000}
+                  rows={2}
+                  className="rounded-md border bg-transparent px-2 py-1"
+                />
+              </label>
+
+              <div className="space-y-2">
+                <div className="text-sm font-medium">Rules</div>
+                <GroupEditor
+                  group={root}
+                  depth={0}
+                  onChange={updateRoot}
+                />
+              </div>
+            </div>
+
+            <aside className="space-y-4">
+              <div className="space-y-2 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">JSON preview</span>
+                </div>
+                {preview.error ? (
+                  <p className="text-xs text-destructive">{preview.error}</p>
+                ) : (
+                  <pre className="max-h-64 overflow-auto rounded bg-muted/50 p-2 text-xs">
+                    {preview.json}
+                  </pre>
+                )}
+              </div>
+
+              <div className="space-y-2 rounded-md border p-3">
+                <button
+                  type="button"
+                  onClick={() => void handlePreview()}
+                  disabled={previewing || preview.error !== null}
+                  className="h-8 w-full rounded-md border px-3 text-sm disabled:opacity-50"
+                >
+                  {previewing ? "Previewing…" : "Preview matching count"}
+                </button>
+                {previewError ? (
+                  <p className="text-xs text-destructive">{previewError}</p>
+                ) : previewCount !== null ? (
+                  <p className="text-sm">
+                    <span className="font-semibold">{previewCount}</span>{" "}
+                    matching customer{previewCount === 1 ? "" : "s"}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Count customers matching the current rules.
+                  </p>
+                )}
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        {error ? (
+          <div className="mx-5 mb-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 border-t p-4">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={saving}
+            className="h-8 rounded-md border px-3 text-sm disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving || preview.error !== null}
+            className="h-8 rounded-md border bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {saving ? "Saving…" : segment ? "Save changes" : "Create segment"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function GroupEditor({
+  group,
+  depth,
+  onChange,
+  onRemove,
+}: {
+  group: EditorGroup;
+  depth: number;
+  onChange: (next: EditorGroup) => void;
+  onRemove?: () => void;
+}) {
+  function updateChild(index: number, next: EditorNode) {
+    onChange({
+      ...group,
+      children: group.children.map((child, childIndex) =>
+        childIndex === index ? next : child
+      ),
+    });
+  }
+
+  function removeChild(index: number) {
+    onChange({
+      ...group,
+      children: group.children.filter((_, childIndex) => childIndex !== index),
+    });
+  }
+
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={group.match}
+          onChange={(event) =>
+            onChange({
+              ...group,
+              match: event.target.value as CustomerSegmentRuleMatch,
+            })
+          }
+          aria-label="Group match"
+          className="h-8 rounded-md border bg-transparent px-2 text-sm"
+        >
+          <option value="all">Match ALL (AND)</option>
+          <option value="any">Match ANY (OR)</option>
+        </select>
+        <button
+          type="button"
+          onClick={() =>
+            onChange({
+              ...group,
+              children: [...group.children, newCondition()],
+            })
+          }
+          className="h-8 rounded-md border px-2 text-xs"
+        >
+          + Condition
+        </button>
+        {depth < MAX_DEPTH ? (
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...group,
+                children: [...group.children, newGroup()],
+              })
+            }
+            className="h-8 rounded-md border px-2 text-xs"
+          >
+            + Nested group
+          </button>
+        ) : null}
+        {onRemove ? (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="ml-auto h-8 rounded-md border px-2 text-xs text-muted-foreground hover:text-destructive"
+            aria-label="Remove group"
+          >
+            Remove group
+          </button>
+        ) : null}
+      </div>
+
+      <div className="space-y-2">
+        {group.children.map((child, index) =>
+          child.kind === "group" ? (
+            <GroupEditor
+              key={child.id}
+              group={child}
+              depth={depth + 1}
+              onChange={(next) => updateChild(index, next)}
+              onRemove={() => removeChild(index)}
+            />
+          ) : (
+            <ConditionEditor
+              key={child.id}
+              condition={child}
+              onChange={(next) => updateChild(index, next)}
+              onRemove={
+                group.children.length > 1
+                  ? () => removeChild(index)
+                  : undefined
+              }
+            />
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConditionEditor({
+  condition,
+  onChange,
+  onRemove,
+}: {
+  condition: EditorCondition;
+  onChange: (next: EditorCondition) => void;
+  onRemove?: () => void;
+}) {
+  const operators = OPERATORS_BY_FIELD[condition.field];
+  const isList =
+    condition.operator === "in" || condition.operator === "nin";
+  const kind = fieldKind(condition.field);
+  const placeholder = isList
+    ? kind === "number"
+      ? "1, 2, 3"
+      : "value1, value2"
+    : condition.operator === "within_last_days"
+      ? "30"
+      : kind === "number"
+        ? "2"
+        : kind === "country"
+          ? "US"
+          : kind === "timestamp"
+            ? "2026-01-01T00:00:00.000Z"
+            : kind === "groups"
+              ? "cusgrp_..."
+              : "value";
+
+  return (
+    <div className="grid gap-2 rounded-md border bg-muted/20 p-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]">
+      <select
+        value={condition.field}
+        onChange={(event) => {
+          const field = event.target.value as CustomerSegmentRuleField;
+          const nextOperators = OPERATORS_BY_FIELD[field];
+          onChange({
+            ...condition,
+            field,
+            operator: nextOperators.includes(condition.operator)
+              ? condition.operator
+              : nextOperators[0]!,
+            value: "",
+          });
+        }}
+        aria-label="Rule field"
+        className="h-8 rounded-md border bg-background px-2 text-sm"
+      >
+        {CUSTOMER_SEGMENT_RULE_FIELDS.map((field) => (
+          <option key={field} value={field}>
+            {FIELD_LABELS[field]} ({field})
+          </option>
+        ))}
+      </select>
+
+      <select
+        value={condition.operator}
+        onChange={(event) =>
+          onChange({
+            ...condition,
+            operator: event.target.value as CustomerSegmentRuleOperator,
+            value: "",
+          })
+        }
+        aria-label="Rule operator"
+        className="h-8 rounded-md border bg-background px-2 text-sm"
+      >
+        {CUSTOMER_SEGMENT_RULE_OPERATORS.filter((operator) =>
+          operators.includes(operator)
+        ).map((operator) => (
+          <option key={operator} value={operator}>
+            {OPERATOR_LABELS[operator]} ({operator})
+          </option>
+        ))}
+      </select>
+
+      <input
+        value={condition.value}
+        onChange={(event) =>
+          onChange({ ...condition, value: event.target.value })
+        }
+        placeholder={placeholder}
+        aria-label="Rule value"
+        className="h-8 rounded-md border bg-background px-2 text-sm"
+      />
+
+      <button
+        type="button"
+        onClick={onRemove}
+        disabled={!onRemove}
+        className="h-8 rounded-md border px-2 text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+        aria-label="Remove condition"
+      >
+        Remove
+      </button>
+    </div>
+  );
+}

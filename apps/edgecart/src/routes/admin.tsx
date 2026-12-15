@@ -22,6 +22,7 @@ import {
 import {
   BadgePercent,
   Database,
+  Filter,
   FolderTree,
   Gift,
   HardDrive,
@@ -124,11 +125,20 @@ function AdminLayout() {
           </Link>
           <Link
             to="/admin/customers"
+            activeOptions={{ exact: true }}
             activeProps={{ className: "bg-accent text-accent-foreground" }}
             className={navClass}
           >
             <Users className="h-4 w-4" />
             Customers
+          </Link>
+          <Link
+            to="/admin/customers/segments"
+            activeProps={{ className: "bg-accent text-accent-foreground" }}
+            className={`${navClass} ml-4`}
+          >
+            <Filter className="h-4 w-4" />
+            Segments
           </Link>
           <Link
             to="/admin/promotions"

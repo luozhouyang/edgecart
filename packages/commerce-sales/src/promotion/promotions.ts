@@ -12,6 +12,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { loadPromotionChildren } from "./_shared";
 import { validateBuyGetApplicationMethod } from "./buy-get";
 import { getCampaignForStore } from "./campaigns";
+import { getCustomerSegmentForStore } from "../customer-segment";
 
 // ---------------------------------------------------------------------------
 // promotions
@@ -29,6 +30,8 @@ export async function createPromotionForStore(
   if (input.campaignId) {
     await getCampaignForStore(db, storeId, input.campaignId);
   }
+
+  await validatePromotionRulesForStore(db, storeId, input.rules);
 
   const id = newId(ID_PREFIX.promotion);
   const methodId = newId(ID_PREFIX.applicationMethod);
@@ -380,6 +383,7 @@ export async function createPromotionRuleForStore(
   input: PromotionRuleInput
 ): Promise<PromotionRuleDTO> {
   await getPromotionForStore(db, storeId, promotionId);
+  await validatePromotionRulesForStore(db, storeId, [input]);
   const id = newId(ID_PREFIX.promotionRule);
 
   await db.insert(promotionRule).values({
@@ -515,6 +519,31 @@ export async function removePromotionFromCartForStore(
         )
       )
     );
+}
+
+async function validatePromotionRulesForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  rules: readonly {
+    attribute: string;
+    values: (string | number)[];
+  }[]
+): Promise<void> {
+  for (const rule of rules) {
+    if (rule.attribute !== "customer.segment_id") {
+      continue;
+    }
+    for (const value of rule.values) {
+      try {
+        await getCustomerSegmentForStore(db, storeId, String(value));
+      } catch (error) {
+        if (error instanceof CommerceError && error.type === "not_found") {
+          throw new CommerceError("invalid_data", "Unknown customer segment");
+        }
+        throw error;
+      }
+    }
+  }
 }
 
 async function getCartRow(

@@ -7,7 +7,9 @@ import {
   getTableColumns,
   inArray,
   isNull,
+  like,
 } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import {
   CommerceError,
   ID_PREFIX,
@@ -23,6 +25,7 @@ import {
 import type {
   CommerceDatabase,
   CustomerAddressRow,
+  ListParams,
   SegmentRules,
 } from "@edgecart/commerce-core";
 import type {
@@ -54,6 +57,11 @@ type CustomerSegmentRow = typeof customerSegment.$inferSelect;
 export interface ListCustomerSegmentMembersParams {
   limit?: number;
   offset?: number;
+}
+
+export interface CustomerSegmentListResult {
+  customerSegments: CustomerSegmentDTO[];
+  count: number;
 }
 
 const DEFAULT_MEMBERS_LIMIT = 20;
@@ -158,6 +166,49 @@ export async function deleteCustomerSegmentForStore(
     );
 
   return segmentId;
+}
+
+export async function listCustomerSegmentsForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  params: ListParams,
+  filters: { q?: string } = {}
+): Promise<CustomerSegmentListResult> {
+  const conditions: SQL[] = [
+    eq(customerSegment.storeId, storeId),
+    isNull(customerSegment.deletedAt),
+  ];
+  if (params.q || filters.q) {
+    conditions.push(like(customerSegment.name, `%${params.q ?? filters.q}%`));
+  }
+
+  const where = and(...conditions);
+  const [{ value }] = await db
+    .select({ value: count() })
+    .from(customerSegment)
+    .where(where);
+
+  const orderColumn =
+    params.order?.field === "name"
+      ? customerSegment.name
+      : params.order?.field === "updated_at"
+        ? customerSegment.updatedAt
+        : customerSegment.createdAt;
+  const direction =
+    params.order?.direction === "asc" ? asc(orderColumn) : desc(orderColumn);
+
+  const rows = await db
+    .select()
+    .from(customerSegment)
+    .where(where)
+    .orderBy(direction, desc(customerSegment.id))
+    .limit(params.limit)
+    .offset(params.offset);
+
+  return {
+    customerSegments: rows.map(toCustomerSegmentDTO),
+    count: Number(value),
+  };
 }
 
 export async function getCustomerSegmentForStore(

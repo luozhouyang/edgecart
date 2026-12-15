@@ -1,8 +1,14 @@
 import type { DeletedResponse, ListResponse } from "../common/pagination";
 import type {
+  CreateCustomerSegmentRequest,
   CustomerAddressDTO,
   CustomerDTO,
   CustomerGroupDTO,
+  CustomerSegmentDTO,
+  CustomerSegmentMembersResult,
+  CustomerSegmentPreviewDTO,
+  CustomerSegmentRules,
+  UpdateCustomerSegmentRequest,
 } from "../dto/customer";
 import type {
   CreateCustomerGroupRequest,
@@ -62,4 +68,31 @@ export interface AdminCustomerGroupsResource {
   update(id: string, input: UpdateCustomerGroupRequest): Promise<CustomerGroupDTO>;
   delete(id: string): Promise<DeletedResponse>;
   members: AdminCustomerGroupMembersResource;
+}
+
+export interface CustomerSegmentMembersQuery {
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminCustomerSegmentMembersResource {
+  list(
+    segmentId: string,
+    query?: CustomerSegmentMembersQuery
+  ): Promise<CustomerSegmentMembersResult>;
+}
+
+export interface AdminCustomerSegmentsResource {
+  list(
+    query?: AdminListQuery
+  ): Promise<ListResponse<"customerSegments", CustomerSegmentDTO>>;
+  get(id: string): Promise<CustomerSegmentDTO>;
+  create(input: CreateCustomerSegmentRequest): Promise<CustomerSegmentDTO>;
+  update(
+    id: string,
+    input: UpdateCustomerSegmentRequest
+  ): Promise<CustomerSegmentDTO>;
+  delete(id: string): Promise<DeletedResponse>;
+  preview(rules: CustomerSegmentRules): Promise<CustomerSegmentPreviewDTO>;
+  members: AdminCustomerSegmentMembersResource;
 }

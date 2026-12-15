@@ -1,4 +1,4 @@
-import type { AdminCustomerGroupsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CustomerAddressRequest, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse } from "@edgecart/contract";
+import type { AdminCustomerGroupsResource, AdminCustomerSegmentsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CreateCustomerSegmentRequest, CustomerAddressRequest, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, UpdateCustomerSegmentRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse, CustomerSegmentEntityResponse, CustomerSegmentListResponse, CustomerSegmentMembersResult, CustomerSegmentPreviewDTO } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -80,6 +80,73 @@ export function createCustomersResource(
         return await request<DeletedResponse>(
           `/customers/${segment(customerId)}/addresses/${segment(addressId)}`,
           { method: "DELETE" }
+        );
+      },
+    },
+  };
+}
+
+export function createCustomerSegmentsResource(
+  request: AdminRequest
+): AdminCustomerSegmentsResource {
+  const base = "/customer-segments";
+
+  return {
+    async list(query) {
+      return await request<CustomerSegmentListResponse>(
+        withQuery(base, {
+          limit: query?.limit,
+          offset: query?.offset,
+          order: query?.order,
+          q: query?.q,
+          fields: query?.fields,
+        })
+      );
+    },
+
+    async get(id: string) {
+      const body = await request<CustomerSegmentEntityResponse>(
+        `${base}/${segment(id)}`
+      );
+      return body.customerSegment;
+    },
+
+    async create(input: CreateCustomerSegmentRequest) {
+      const body = await request<CustomerSegmentEntityResponse>(base, {
+        method: "POST",
+        body: input,
+      });
+      return body.customerSegment;
+    },
+
+    async update(id: string, input: UpdateCustomerSegmentRequest) {
+      const body = await request<CustomerSegmentEntityResponse>(
+        `${base}/${segment(id)}`,
+        { method: "POST", body: input }
+      );
+      return body.customerSegment;
+    },
+
+    async delete(id: string) {
+      return await request<DeletedResponse>(`${base}/${segment(id)}`, {
+        method: "DELETE",
+      });
+    },
+
+    async preview(rules) {
+      return await request<CustomerSegmentPreviewDTO>(`${base}/preview`, {
+        method: "POST",
+        body: { rules },
+      });
+    },
+
+    members: {
+      async list(segmentId, query) {
+        return await request<CustomerSegmentMembersResult>(
+          withQuery(`${base}/${segment(segmentId)}/customers`, {
+            limit: query?.limit,
+            offset: query?.offset,
+          })
         );
       },
     },

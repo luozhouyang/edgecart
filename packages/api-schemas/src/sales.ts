@@ -6,12 +6,16 @@ import {
   APPLICATION_METHOD_TYPES,
   APPLICATION_TARGET_TYPES,
   CAMPAIGN_BUDGET_TYPES,
+  CUSTOMER_SEGMENT_RULE_FIELDS,
+  CUSTOMER_SEGMENT_RULE_MATCHES,
+  CUSTOMER_SEGMENT_RULE_OPERATORS,
   PROMOTION_RULE_OPERATORS,
   PROMOTION_STATUSES,
   PROMOTION_TYPES,
   STORE_STATUSES,
   TAX_RATE_RULE_REFERENCES,
 } from "@edgecart/contract";
+import type { CustomerSegmentRules } from "@edgecart/contract";
 import {
   idSchema,
   isoDateSchema,
@@ -196,6 +200,48 @@ export const updateCustomerGroupSchema = z.object({
 export const updateCustomerGroupMembersSchema = z.object({
   add: z.array(z.string().min(1)).max(200).default([]).transform(uniqueStrings),
   remove: z.array(z.string().min(1)).max(200).default([]).transform(uniqueStrings),
+});
+
+const customerSegmentRuleScalarSchema = z.union([z.string(), z.number()]);
+
+const customerSegmentRuleConditionSchema = z.object({
+  field: z.enum(CUSTOMER_SEGMENT_RULE_FIELDS),
+  operator: z.enum(CUSTOMER_SEGMENT_RULE_OPERATORS),
+  value: z.union([
+    customerSegmentRuleScalarSchema,
+    z.array(customerSegmentRuleScalarSchema),
+  ]),
+});
+
+const customerSegmentRuleGroupSchema: z.ZodType<CustomerSegmentRules> = z.lazy(
+  () =>
+    z.object({
+      match: z.enum(CUSTOMER_SEGMENT_RULE_MATCHES),
+      conditions: z
+        .array(
+          z.union([
+            customerSegmentRuleGroupSchema,
+            customerSegmentRuleConditionSchema,
+          ])
+        )
+        .min(1),
+    })
+);
+
+export const createCustomerSegmentSchema = z.object({
+  name: requiredString(120),
+  description: clearableString(2000),
+  rules: customerSegmentRuleGroupSchema,
+});
+
+export const updateCustomerSegmentSchema = z.object({
+  name: optionalNonEmptyString(120),
+  description: clearableString(2000),
+  rules: customerSegmentRuleGroupSchema.optional(),
+});
+
+export const previewCustomerSegmentSchema = z.object({
+  rules: customerSegmentRuleGroupSchema,
 });
 
 export const createSalesChannelSchema = z.object({
@@ -474,6 +520,15 @@ export type UpdateCustomerGroupInput = z.output<
 >;
 export type UpdateCustomerGroupMembersInput = z.output<
   typeof updateCustomerGroupMembersSchema
+>;
+export type CreateCustomerSegmentInput = z.output<
+  typeof createCustomerSegmentSchema
+>;
+export type UpdateCustomerSegmentInput = z.output<
+  typeof updateCustomerSegmentSchema
+>;
+export type PreviewCustomerSegmentInput = z.output<
+  typeof previewCustomerSegmentSchema
 >;
 export type CreateSalesChannelInput = z.output<
   typeof createSalesChannelSchema

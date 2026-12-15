@@ -2,7 +2,7 @@ import type { EntityResponse, ListResponse } from "./common/pagination";
 
 import type { ApiKeyCreatedDTO, ApiKeyDTO } from "./dto/api-key";
 import type { ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductVariantDTO } from "./dto/product";
-import type { CustomerAddressDTO, CustomerDTO, CustomerGroupDTO } from "./dto/customer";
+import type { CustomerAddressDTO, CustomerDTO, CustomerGroupDTO, CustomerSegmentDTO } from "./dto/customer";
 import type { CurrencyDTO } from "./dto/currency";
 import type {
   InventoryItemDTO,
@@ -77,6 +77,10 @@ export type CustomerEntityResponse = EntityResponse<"customer", CustomerDTO>;
 export type CustomerAddressEntityResponse = EntityResponse<
   "address",
   CustomerAddressDTO
+>;
+export type CustomerSegmentEntityResponse = EntityResponse<
+  "customerSegment",
+  CustomerSegmentDTO
 >;
 export type CustomerGroupEntityResponse = EntityResponse<
   "customerGroup",
@@ -209,6 +213,10 @@ export type CustomerListResponse = ListResponse<"customers", CustomerDTO>;
 export type CustomerGroupListResponse = ListResponse<
   "customerGroups",
   CustomerGroupDTO
+>;
+export type CustomerSegmentListResponse = ListResponse<
+  "customerSegments",
+  CustomerSegmentDTO
 >;
 export type PriceListListResponse = ListResponse<"priceLists", PriceListDTO>;
 export type PricesListResponse = ListResponse<"prices", PriceDTO>;

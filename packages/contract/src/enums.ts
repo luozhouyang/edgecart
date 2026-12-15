@@ -1,5 +1,10 @@
 import type { ApiKeyType } from "./dto/api-key";
 import type { HostCartAdjustmentKind } from "./common/merchant-rules";
+import type {
+  CustomerSegmentRuleField,
+  CustomerSegmentRuleMatch,
+  CustomerSegmentRuleOperator,
+} from "./dto/customer";
 import type { ProductStatus } from "./dto/catalog-status";
 import type { EmailDeliveryStatus, EmailTemplate } from "./dto/email";
 import type { OrderStatus } from "./dto/order-status";
@@ -252,6 +257,37 @@ export const APPLICATION_ALLOCATIONS = [
   "across",
   "once",
 ] as const satisfies readonly ApplicationAllocation[];
+
+export const CUSTOMER_SEGMENT_RULE_MATCHES = [
+  "all",
+  "any",
+] as const satisfies readonly CustomerSegmentRuleMatch[];
+
+export const CUSTOMER_SEGMENT_RULE_FIELDS = [
+  "customer.email",
+  "customer.email_domain",
+  "customer.country",
+  "customer.created_at",
+  "customer.orders_count",
+  "customer.total_spent",
+  "customer.first_order_at",
+  "customer.last_order_at",
+  "customer.group_ids",
+] as const satisfies readonly CustomerSegmentRuleField[];
+
+export const CUSTOMER_SEGMENT_RULE_OPERATORS = [
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "nin",
+  "contains",
+  "starts_with",
+  "within_last_days",
+] as const satisfies readonly CustomerSegmentRuleOperator[];
 
 export const PROMOTION_RULE_OPERATORS = [
   "eq",

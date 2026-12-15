@@ -12,6 +12,7 @@ import type { PromotionType, ApplicationMethodType, ApplicationAllocation, CartA
 import { and, eq, asc, inArray, isNull, or } from "drizzle-orm";
 import { loadPromotionChildren } from "./_shared";
 import { computeBuyGetDiscounts } from "./buy-get";
+import { customerMatchesSegmentForStore } from "../customer-segment";
 
 type CartRow = typeof cart.$inferSelect;
 
@@ -151,6 +152,32 @@ export async function calculateCartPromotionsForStore(
     itemSubtotal +
     shippingMethods.reduce((sum, method) => sum + method.amount, 0);
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const segmentMatchCache = new Map<string, boolean | "error">();
+  const matchesSegment = async (segmentId: string): Promise<boolean | "error"> => {
+    const customerId = cart.customerId;
+    if (!customerId) {
+      return false;
+    }
+    const cacheKey = `${segmentId}\u0000${customerId}`;
+    const cached = segmentMatchCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const matched = await customerMatchesSegmentForStore(
+        db,
+        storeId,
+        segmentId,
+        customerId
+      );
+      segmentMatchCache.set(cacheKey, matched);
+      return matched;
+    } catch {
+      // Corrupt or invalid stored segment rules must never widen eligibility.
+      segmentMatchCache.set(cacheKey, "error");
+      return "error";
+    }
+  };
 
   for (const promotionRow of ordered) {
     const method = methods.get(promotionRow.id);
@@ -201,16 +228,22 @@ export async function calculateCartPromotionsForStore(
         !rule.attribute.startsWith("item.") &&
         !rule.attribute.startsWith("shipping_option.")
     );
-    if (
-      !cartRules.every((rule) =>
-        evaluateCartRule(rule, {
+    let cartRulesMatch = true;
+    for (const rule of cartRules) {
+      if (
+        !(await evaluateCartRule(rule, {
           cart,
           itemSubtotal,
           cartTotal,
           itemCount,
-        })
-      )
-    ) {
+          matchesSegment,
+        }))
+      ) {
+        cartRulesMatch = false;
+        break;
+      }
+    }
+    if (!cartRulesMatch) {
       continue;
     }
 
@@ -450,15 +483,20 @@ function promotionAdjustment(
   };
 }
 
-function evaluateCartRule(
+async function evaluateCartRule(
   rule: PromotionRuleRow,
   context: {
     cart: CartRow;
     itemSubtotal: number;
     cartTotal: number;
     itemCount: number;
+    matchesSegment: (segmentId: string) => Promise<boolean | "error">;
   }
-): boolean {
+): Promise<boolean> {
+  if (rule.attribute === "customer.segment_id") {
+    return await evaluateCustomerSegmentRule(rule, context);
+  }
+
   let actual: string | number | null;
   switch (rule.attribute) {
     case "cart.subtotal":
@@ -481,6 +519,42 @@ function evaluateCartRule(
   }
 
   return compareRule(rule, actual);
+}
+
+async function evaluateCustomerSegmentRule(
+  rule: PromotionRuleRow,
+  context: {
+    cart: CartRow;
+    matchesSegment: (segmentId: string) => Promise<boolean | "error">;
+  }
+): Promise<boolean> {
+  // Guests never match a customer segment, including negative operators.
+  if (!context.cart.customerId) {
+    return false;
+  }
+  if (rule.values.length === 0) {
+    return false;
+  }
+
+  const matches: boolean[] = [];
+  for (const value of rule.values) {
+    const result = await context.matchesSegment(String(value));
+    if (result === "error") {
+      return false;
+    }
+    matches.push(result);
+  }
+
+  switch (rule.operator) {
+    case "eq":
+    case "in":
+      return matches.some(Boolean);
+    case "ne":
+    case "nin":
+      return matches.every((matched) => !matched);
+    default:
+      return false;
+  }
 }
 
 function evaluateItemRule(

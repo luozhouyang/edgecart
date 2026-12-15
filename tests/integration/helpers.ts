@@ -24,6 +24,15 @@ export function testDb(): CommerceDatabase {
   return createCommerceDatabase(env.DB);
 }
 
+const FTS_TABLES = ["product_search", "product_search_localized"] as const;
+const FTS_SHADOW_SUFFIXES = [
+  "data",
+  "idx",
+  "content",
+  "docsize",
+  "config",
+] as const;
+
 /**
  * Empties every table between tests. Migrations are applied once per test
  * file by `tests/integration/setup.ts` (official `applyD1Migrations`), so this
@@ -34,14 +43,33 @@ export function testDb(): CommerceDatabase {
  * transaction, by which point every table is empty.
  */
 export async function resetDatabase(): Promise<void> {
+  const ftsManagedTables = new Set<string>(
+    FTS_TABLES.flatMap((table) => [
+      table,
+      ...FTS_SHADOW_SUFFIXES.map((suffix) => `${table}_${suffix}`),
+    ])
+  );
   const { results } = await env.DB.prepare(
-    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations' and name not like 'product_search_%'"
+    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations'"
   ).all<{ name: string }>();
 
-  const tables = results.filter(({ name }) => name !== "product_search");
+  // Exclude only the FTS virtual tables and their exact shadow tables; tables
+  // like product_search_doc must be cleared normally (LIKE '_' is a wildcard,
+  // so a pattern such as 'product_search_%' would also skip them).
+  const tables = results
+    .map(({ name }) => name)
+    .filter(
+      (name) =>
+        !ftsManagedTables.has(name) &&
+        name !== "product_search_doc" &&
+        name !== "product_search_doc_content"
+    );
+  const docTables = ["product_search_doc_content", "product_search_doc"].filter(
+    (name) => results.some((table) => table.name === name)
+  );
   const statements = [
     env.DB.prepare("PRAGMA defer_foreign_keys = ON"),
-    ...tables.map(({ name }) =>
+    ...[...tables, ...docTables].map((name) =>
       env.DB.prepare(`DELETE FROM "${name.replaceAll('"', '""')}"`)
     ),
   ];
@@ -53,7 +81,7 @@ export async function resetDatabase(): Promise<void> {
   // clears anything left over. Running it before the product deletes would
   // make those triggers delete missing documents, which corrupts the FTS
   // index.
-  for (const ftsTable of ["product_search", "product_search_localized"]) {
+  for (const ftsTable of FTS_TABLES) {
     const exists = await env.DB.prepare(
       "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?"
     )

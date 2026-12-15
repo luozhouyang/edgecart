@@ -297,6 +297,100 @@ describe("customer segment HTTP API", () => {
     expect(crossMembers.status).toBe(404);
   });
 
+  test("filters, sorts and partially updates segments", async () => {
+    for (const name of ["Beta", "Alpha", "Gamma"]) {
+      const created = await createSegmentOverHttp({ name, rules: VIP_RULES });
+      expect(created.status).toBe(201);
+    }
+
+    const filtered = await adminRequest("/customer-segments?q=alp");
+    expect(filtered.status).toBe(200);
+    const filteredBody = (await filtered.json()) as {
+      customerSegments: { id: string; name: string }[];
+      count: number;
+    };
+    expect(filteredBody.count).toBe(1);
+    expect(filteredBody.customerSegments.map((row) => row.name)).toEqual(["Alpha"]);
+    const alphaId = filteredBody.customerSegments[0]!.id;
+
+    const ascending = await adminRequest("/customer-segments?order=name");
+    expect(ascending.status).toBe(200);
+    const ascendingBody = (await ascending.json()) as {
+      customerSegments: { name: string }[];
+    };
+    expect(ascendingBody.customerSegments.map((row) => row.name)).toEqual([
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
+
+    const descending = await adminRequest("/customer-segments?order=-name");
+    expect(descending.status).toBe(200);
+    const descendingBody = (await descending.json()) as {
+      customerSegments: { name: string }[];
+    };
+    expect(descendingBody.customerSegments.map((row) => row.name)).toEqual([
+      "Gamma",
+      "Beta",
+      "Alpha",
+    ]);
+
+    const descriptionOnly = await adminRequest(`/customer-segments/${alphaId}`, {
+      method: "POST",
+      body: JSON.stringify({ description: "VIP only" }),
+    });
+    expect(descriptionOnly.status).toBe(200);
+    const descriptionBody = (await descriptionOnly.json()) as {
+      customerSegment: {
+        name: string;
+        description: string | null;
+        rules: CustomerSegmentRules;
+      };
+    };
+    expect(descriptionBody.customerSegment).toMatchObject({
+      name: "Alpha",
+      description: "VIP only",
+      rules: VIP_RULES,
+    });
+
+    const nameOnly = await adminRequest(`/customer-segments/${alphaId}`, {
+      method: "POST",
+      body: JSON.stringify({ name: "Alpha 2" }),
+    });
+    expect(nameOnly.status).toBe(200);
+    const nameBody = (await nameOnly.json()) as {
+      customerSegment: { name: string; description: string | null };
+    };
+    expect(nameBody.customerSegment).toMatchObject({
+      name: "Alpha 2",
+      description: "VIP only",
+    });
+
+    const nextRules: CustomerSegmentRules = {
+      match: "any",
+      conditions: [
+        { field: "customer.email", operator: "contains", value: "example.com" },
+      ],
+    };
+    const rulesOnly = await adminRequest(`/customer-segments/${alphaId}`, {
+      method: "POST",
+      body: JSON.stringify({ rules: nextRules }),
+    });
+    expect(rulesOnly.status).toBe(200);
+    const rulesBody = (await rulesOnly.json()) as {
+      customerSegment: {
+        name: string;
+        description: string | null;
+        rules: CustomerSegmentRules;
+      };
+    };
+    expect(rulesBody.customerSegment).toMatchObject({
+      name: "Alpha 2",
+      description: "VIP only",
+      rules: nextRules,
+    });
+  });
+
   test("previews rule counts and paginates segment members", async () => {
     const preview = await adminRequest("/customer-segments/preview", {
       method: "POST",
@@ -372,6 +466,18 @@ describe("customer segment HTTP API", () => {
 });
 
 describe("promotion customer.segment_id integration", () => {
+  async function priceCartWithCode(code: string, customerId?: string) {
+    const cart = await createCartForStore(db, storeId, [], {
+      currencyCode: "usd",
+      ...(customerId ? { customerId } : {}),
+    });
+    await addLineItemToCart(db, storeId, cart.id, {
+      variantId,
+      quantity: 1,
+    });
+    return await applyCartPromotion(db, storeId, cart.id, { code });
+  }
+
   async function createSegmentRulePromotion(
     segmentId: string
   ): Promise<{ status: number; body: unknown }> {
@@ -434,6 +540,62 @@ describe("promotion customer.segment_id integration", () => {
     const guestCart = await pricedCart();
     expect(guestCart.promotions).toHaveLength(0);
     expect(guestCart.total).toBe(5_000);
+  });
+
+  test("fails closed when a referenced segment is deleted for eq and negative operators", async () => {
+    const segment = await createCustomerSegmentForStore(db, storeId, {
+      name: "Temporary VIP",
+      rules: {
+        match: "all",
+        conditions: [
+          { field: "customer.email", operator: "eq", value: "vip@example.com" },
+        ],
+      },
+    });
+    const promotions = [
+      { code: "EQSEG", operator: "eq" },
+      { code: "NESEG", operator: "ne" },
+      { code: "NINSEG", operator: "nin" },
+    ];
+    for (const promotion of promotions) {
+      const response = await adminRequest("/promotions", {
+        method: "POST",
+        body: JSON.stringify({
+          code: promotion.code,
+          status: "active",
+          applicationMethod: {
+            type: "percentage",
+            targetType: "order",
+            value: 10,
+          },
+          rules: [
+            {
+              attribute: "customer.segment_id",
+              operator: promotion.operator,
+              values: [segment.id],
+            },
+          ],
+        }),
+      });
+      expect(response.status).toBe(201);
+    }
+
+    // Before deletion a negative rule still applies only to non-members.
+    expect((await priceCartWithCode("NESEG", "cus_old")).promotions).toHaveLength(1);
+    expect((await priceCartWithCode("NESEG", "cus_new")).promotions).toHaveLength(0);
+
+    const deleted = await adminRequest(`/customer-segments/${segment.id}`, {
+      method: "DELETE",
+    });
+    expect(deleted.status).toBe(200);
+
+    for (const customerId of ["cus_new", "cus_old", undefined]) {
+      for (const promotion of promotions) {
+        const priced = await priceCartWithCode(promotion.code, customerId);
+        expect(priced.promotions, `${promotion.code} for ${customerId ?? "guest"}`).toHaveLength(0);
+        expect(priced.total).toBe(5_000);
+      }
+    }
   });
 
   test("rejects unknown and cross-store segments in promotion rules", async () => {

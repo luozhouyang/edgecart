@@ -12,7 +12,7 @@ import type { PromotionType, ApplicationMethodType, ApplicationAllocation, CartA
 import { and, eq, asc, inArray, isNull, or } from "drizzle-orm";
 import { loadPromotionChildren } from "./_shared";
 import { computeBuyGetDiscounts } from "./buy-get";
-import { customerMatchesSegmentForStore } from "../customer-segment";
+import { customerMatchesSegmentForStore, getCustomerSegmentForStore } from "../customer-segment";
 
 type CartRow = typeof cart.$inferSelect;
 
@@ -164,6 +164,11 @@ export async function calculateCartPromotionsForStore(
       return cached;
     }
     try {
+      // `customerMatchesSegmentForStore` returns false for a missing or
+      // deleted segment, which is indistinguishable from a non-match. Resolve
+      // existence first so deleted/cross-store segments fail closed for every
+      // operator, including ne/nin.
+      await getCustomerSegmentForStore(db, storeId, segmentId);
       const matched = await customerMatchesSegmentForStore(
         db,
         storeId,
@@ -173,7 +178,7 @@ export async function calculateCartPromotionsForStore(
       segmentMatchCache.set(cacheKey, matched);
       return matched;
     } catch {
-      // Corrupt or invalid stored segment rules must never widen eligibility.
+      // Missing, deleted or corrupt segments must never widen eligibility.
       segmentMatchCache.set(cacheKey, "error");
       return "error";
     }

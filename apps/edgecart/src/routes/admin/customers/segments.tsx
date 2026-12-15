@@ -154,6 +154,8 @@ function fieldKind(field: CustomerSegmentRuleField): FieldKind {
 
 const MAX_DEPTH = 5;
 const MAX_IN_VALUES = 100;
+const MAX_CONDITIONS = 90;
+const MAX_TEXT_VALUE_LENGTH = 320;
 const MEMBER_PAGE_SIZE = 10;
 
 let editorIdSequence = 0;
@@ -268,6 +270,26 @@ function parseScalarValue(
   if (kind === "country" && !/^[a-z]{2}$/i.test(trimmed)) {
     throw new Error("Country values must be two-letter country codes.");
   }
+  if (kind === "country" || kind === "groups") {
+    if (kind === "groups" && trimmed.length > 128) {
+      throw new Error("Customer group ids must be at most 128 characters.");
+    }
+    return trimmed;
+  }
+  if (kind === "timestamp") {
+    const parsed = /^\d+$/.test(trimmed)
+      ? new Date(Number(trimmed))
+      : new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error("Timestamp values must be valid ISO dates.");
+    }
+    return trimmed;
+  }
+  if (trimmed.length > MAX_TEXT_VALUE_LENGTH) {
+    throw new Error(
+      `Text values must be at most ${MAX_TEXT_VALUE_LENGTH} characters.`
+    );
+  }
   return trimmed;
 }
 
@@ -315,7 +337,11 @@ function editorConditionToRule(
   };
 }
 
-function editorGroupToRules(group: EditorGroup, depth: number): CustomerSegmentRuleGroup {
+function editorGroupToRules(
+  group: EditorGroup,
+  depth: number,
+  state: { conditions: number } = { conditions: 0 }
+): CustomerSegmentRuleGroup {
   if (depth > MAX_DEPTH) {
     throw new Error(`Rules cannot nest deeper than ${MAX_DEPTH} groups.`);
   }
@@ -324,11 +350,18 @@ function editorGroupToRules(group: EditorGroup, depth: number): CustomerSegmentR
   }
   return {
     match: group.match,
-    conditions: group.children.map((child) =>
-      child.kind === "group"
-        ? editorGroupToRules(child, depth + 1)
-        : editorConditionToRule(child)
-    ),
+    conditions: group.children.map((child) => {
+      if (child.kind === "group") {
+        return editorGroupToRules(child, depth + 1, state);
+      }
+      state.conditions += 1;
+      if (state.conditions > MAX_CONDITIONS) {
+        throw new Error(
+          `Rules can contain at most ${MAX_CONDITIONS} conditions.`
+        );
+      }
+      return editorConditionToRule(child);
+    }),
   };
 }
 
@@ -369,10 +402,15 @@ function CustomerSegmentsPage() {
   const [dialogState, setDialogState] = useState<{
     segment: CustomerSegmentDTO | null;
   } | null>(null);
-  const [selectedSegment, setSelectedSegment] =
-    useState<CustomerSegmentDTO | null>(null);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
+    null
+  );
   const [memberOffset, setMemberOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const selectedSegment =
+    segmentData?.customerSegments.find(
+      (segment) => segment.id === selectedSegmentId
+    ) ?? null;
 
   const {
     data: memberData,
@@ -389,10 +427,17 @@ function CustomerSegmentsPage() {
       : null,
     () =>
       request!<SegmentMembersResponse>(
-        `/customer-segments/${selectedSegment!.id}/customers?limit=${MEMBER_PAGE_SIZE}&offset=${memberOffset}`
+        `/customer-segments/${selectedSegmentId!}/customers?limit=${MEMBER_PAGE_SIZE}&offset=${memberOffset}`
       ),
     { revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    setSelectedSegmentId(null);
+    setMemberOffset(0);
+    setDialogState(null);
+    setError(null);
+  }, [currentStoreId]);
 
   if (!currentStoreId) {
     return (
@@ -407,8 +452,8 @@ function CustomerSegmentsPage() {
     setError(null);
     try {
       await request!(`/customer-segments/${id}`, { method: "DELETE" });
-      if (selectedSegment?.id === id) {
-        setSelectedSegment(null);
+      if (selectedSegmentId === id) {
+        setSelectedSegmentId(null);
         setMemberOffset(0);
       }
       await mutateSegments();
@@ -418,7 +463,7 @@ function CustomerSegmentsPage() {
   }
 
   function selectMembers(segment: CustomerSegmentDTO) {
-    setSelectedSegment(segment);
+    setSelectedSegmentId(segment.id);
     setMemberOffset(0);
   }
 
@@ -522,6 +567,12 @@ function CustomerSegmentsPage() {
             </table>
           </div>
         )}
+        {segmentData && segmentData.count > segmentData.customerSegments.length ? (
+          <p className="text-xs text-muted-foreground">
+            Showing {segmentData.customerSegments.length} of {segmentData.count} segments.
+            The list loads up to 100 segments at a time.
+          </p>
+        ) : null}
       </section>
 
       {selectedSegment ? (
@@ -632,6 +683,7 @@ function SegmentDialog({
   onSaved: () => Promise<unknown>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const previewRequestId = useRef(0);
   const titleId = useId();
   const [name, setName] = useState(segment?.name ?? "");
   const [description, setDescription] = useState(segment?.description ?? "");
@@ -650,6 +702,7 @@ function SegmentDialog({
       dialog.showModal();
     }
     return () => {
+      previewRequestId.current += 1;
       if (dialog?.open) {
         dialog.close();
       }
@@ -672,9 +725,11 @@ function SegmentDialog({
   }, [root]);
 
   function updateRoot(next: EditorGroup) {
+    previewRequestId.current += 1;
     setRoot(next);
     setPreviewCount(null);
     setPreviewError(null);
+    setPreviewing(false);
   }
 
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
@@ -685,10 +740,13 @@ function SegmentDialog({
   }
 
   async function handlePreview() {
+    const requestId = previewRequestId.current + 1;
+    previewRequestId.current = requestId;
     let rules: CustomerSegmentRules;
     try {
       rules = buildRules(root);
     } catch (cause) {
+      setPreviewing(false);
       setPreviewError(
         cause instanceof Error ? cause.message : "Invalid segment rules."
       );
@@ -702,12 +760,16 @@ function SegmentDialog({
         "/customer-segments/preview",
         { method: "POST", body: { rules } }
       );
+      if (requestId !== previewRequestId.current) return;
       setPreviewCount(result.count);
     } catch (cause) {
+      if (requestId !== previewRequestId.current) return;
       setPreviewCount(null);
       setPreviewError(adminErrorMessage(cause));
     } finally {
-      setPreviewing(false);
+      if (requestId === previewRequestId.current) {
+        setPreviewing(false);
+      }
     }
   }
 

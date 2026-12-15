@@ -8,6 +8,7 @@ import type {
 } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
+import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadReceiveContext, enqueueReceivedUnitStatements } from "./_receive";
@@ -359,6 +360,7 @@ export async function refundClaimForStore(
   const metadata = {
     ...(body.metadata ?? {}),
     claimId: claimId,
+    claim_id: claimId,
   };
 
   if (paymentId) {
@@ -410,6 +412,12 @@ export async function refundClaimForStore(
       .where(
         and(eq(orderClaim.id, claimId), eq(orderClaim.storeId, storeId))
       ),
+    // Manual claim refunds reduce net spend from the claim row; recompute in
+    // the same batch so the materialized stats converge with rebuild.
+    buildCustomerStatsReverseStatement(db, {
+      storeId,
+      orderId: claimRow.orderId,
+    }),
     buildOutboxEventStatement(db, {
       storeId,
       eventType: "order.refunded",

@@ -14,12 +14,18 @@ import {
   errorMatchesConstraint,
 } from "@edgecart/commerce-core";
 import type { PaymentProviderOptions, PaymentCollectionRow, CommerceDatabase, PaymentWebhookEvent } from "@edgecart/commerce-core";
+import { buildCustomerStatsRecomputeForOrderStatement } from "@edgecart/commerce-core/customer-stats-sql";
 import type { PaymentCollectionDTO, RefundStatus, Metadata, ProviderData } from "@edgecart/contract";
 import type { RefundPaymentInput } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { and, eq, sql, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { assertPurchasedGiftCardsUnusedForOrder } from "../gift-card/issuance";
+import {
+  buildGiftCardPurchaseUnusedGuardStatement,
+  isGiftCardBalanceGuardError,
+} from "../gift-card/purchase-guard";
 import {
   GIFT_CARD_PAYMENT_PROVIDER_ID,
   refundGiftCardPayment,
@@ -39,6 +45,13 @@ import { getPaymentCollectionForStore } from "./sessions";
 
 
 export interface RefundPaymentOptions extends PaymentProviderOptions {
+  /**
+   * When true, a local (non-external) full refund batch atomically aborts if
+   * any gift cards purchased by the order were already redeemed/adjusted.
+   * External provider refunds cannot be rejected after the money moved and
+   * rely on the preflight guard plus reconciliation skipping consumed cards.
+   */
+  guardPurchasedGiftCardsUnused?: boolean;
   /**
    * Extra statements appended to the same atomic D1 batch after the refund row
    * and collection counter. Used by return/claim/exchange refunds to update
@@ -165,10 +178,27 @@ export async function refundPaymentForStore(
   }
 
   if (!provider) {
+    const extraStatements = options.extraStatements;
     await refundGiftCardPayment(db, storeId, paymentId, refundAmount, {
       idempotencyKey,
       metadata: requestedMetadata,
-      extraStatements: options.extraStatements,
+      guardPurchasedGiftCardsUnused:
+        options.guardPurchasedGiftCardsUnused === true ||
+        (refundAmount === refundable && collection.orderId !== null),
+      // Gift-card refunds are written by the internal-tender delegate; append
+      // the customer-stats recompute after the caller's bookkeeping so the
+      // stats still move in the same atomic batch.
+      extraStatements: (context) => [
+        ...(extraStatements ? extraStatements(context) : []),
+        ...(context.orderId
+          ? [
+              buildCustomerStatsRecomputeForOrderStatement(db, {
+                storeId,
+                orderId: context.orderId,
+              }),
+            ]
+          : []),
+      ],
     });
     return await getPaymentCollectionForStore(db, storeId, collection.id);
   }
@@ -227,6 +257,11 @@ export async function refundPaymentForStore(
     storeId,
     orderId
   );
+  const guardPurchaseCards =
+    (options.guardPurchasedGiftCardsUnused === true ||
+      (refundAmount === refundable && collection.orderId !== null)) &&
+    !provider.external &&
+    Boolean(orderId);
 
   const statements: BatchItem<"sqlite">[] = [
     db.insert(refund).values({
@@ -279,6 +314,12 @@ export async function refundPaymentForStore(
     );
   }
 
+  if (guardPurchaseCards && orderId) {
+    statements.push(
+      buildGiftCardPurchaseUnusedGuardStatement(db, storeId, orderId)
+    );
+  }
+
   if (options.extraStatements) {
     statements.push(
       ...options.extraStatements({
@@ -288,6 +329,15 @@ export async function refundPaymentForStore(
         orderId,
         collection,
       })
+    );
+  }
+
+  if (orderId) {
+    // Recompute the buyer's net spend from the updated collection counter
+    // inside the same batch as the refund. Recomputing (rather than
+    // subtracting) is idempotent for replays and concurrent refunds.
+    statements.push(
+      buildCustomerStatsRecomputeForOrderStatement(db, { storeId, orderId })
     );
   }
 
@@ -330,6 +380,26 @@ export async function refundPaymentForStore(
           collection.id
         );
       }
+    }
+    if (
+      guardPurchaseCards &&
+      orderId &&
+      isGiftCardBalanceGuardError(error)
+    ) {
+      let guardError: unknown = null;
+      try {
+        await assertPurchasedGiftCardsUnusedForOrder(db, storeId, orderId);
+      } catch (consumedError) {
+        guardError = consumedError;
+      }
+      if (guardError) {
+        throw guardError;
+      }
+      throw new CommerceError(
+        "conflict",
+        "Gift card balance changed concurrently; retry the operation",
+        "gift_card_conflict"
+      );
     }
     throw error;
   }
@@ -675,6 +745,15 @@ export async function processStripeRefundEvent(
       now
     )
   );
+
+  if (orderId) {
+    // Succeeded refunds reduce net spend; a later failed/canceled webhook
+    // reverses it. Recomputing from the refreshed counters and manual refund
+    // amounts keeps duplicate deliveries and reversals idempotent.
+    statements.push(
+      buildCustomerStatsRecomputeForOrderStatement(db, { storeId, orderId })
+    );
+  }
 
   const previousStatus = existing?.status ?? null;
   const outboxEventType =

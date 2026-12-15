@@ -8,6 +8,8 @@ import {
   addLineItemToCart,
   addOrderEditActionForStore,
   adjustCustomerStatsOnEdit,
+  authorizePaymentSessionForStore,
+  capturePaymentForStore,
   confirmOrderChangeForStore,
   archiveOrderForStore,
   campaign,
@@ -17,20 +19,29 @@ import {
   confirmOrderEditForStore,
   convertDraftOrderForStore,
   createCartForStore,
+  createClaimForStore,
   createDraftOrderForStore,
   createExchangeForStore,
   createOrderEditForStore,
+  createPaymentCollectionForStore,
+  createPaymentSessionForStore,
+  createReturnForStore,
   currency,
   customer,
   customerStats,
   deleteOrderForStore,
+  getClaimForStore,
   getCustomerStats,
-  fulfillment as fulfillmentTable,
+  getExchangeForStore,
   getOrderById,
+  getReturnForStore,
+  fulfillment as fulfillmentTable,
+  handlePaymentWebhookEvent,
   inventoryItem,
   inventoryLevel,
   order as orderTable,
   orderLineItemAdjustment,
+  orderReturn as orderReturnTable,
   orderSummary,
   outboxEvent,
   payment,
@@ -40,7 +51,14 @@ import {
   productVariantInventoryItem,
   promotion,
   rebuildCustomerStatsForStore,
+  receiveClaimForStore,
+  receiveExchangeForStore,
+  receiveReturnForStore,
   recordCustomerStatsOnOrder,
+  refundClaimForStore,
+  refundExchangeForStore,
+  refundPaymentForStore,
+  refundReturnForStore,
   region,
   reservationItem,
   reverseCustomerStatsOnCancel,
@@ -49,7 +67,21 @@ import {
   storeCurrency,
   updateDraftOrderForStore,
   type CommerceDatabase,
+  type PaymentWebhookEvent,
 } from "../../packages/commerce/src/index.ts";
+import {
+  capturePaymentSchema,
+  createClaimSchema,
+  createPaymentSessionSchema,
+  createReturnSchema,
+  receiveClaimSchema,
+  receiveExchangeSchema,
+  receiveReturnSchema,
+  refundClaimSchema,
+  refundExchangeSchema,
+  refundPaymentSchema,
+  refundReturnSchema,
+} from "../../packages/api-schemas/src/index.ts";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
@@ -174,6 +206,56 @@ async function completeCheckout(
 async function checkoutOrder(options: CheckoutOptions = {}) {
   const cart = await openCheckoutCart(options);
   return await completeCheckout(cart, options.idempotencyKey);
+}
+
+/**
+ * Real checkout with an authorized and captured manual payment collection, so
+ * refunds/returns/claims exercise the payment-bookkeeping paths end to end.
+ */
+async function checkoutPaidOrder(options: CheckoutOptions = {}) {
+  const cart = await createCartForStore(db, storeId, [], {
+    regionId: options.regionId ?? regionId,
+    customerId: options.customerId,
+    email: "buyer@example.com",
+  });
+  const priced = await addLineItemToCart(db, storeId, cart.id, {
+    variantId,
+    quantity: options.quantity ?? 1,
+  });
+  const lineId = priced.items[0]!.id;
+  await db
+    .update(cartLineItem)
+    .set({ requiresShipping: false })
+    .where(
+      and(eq(cartLineItem.storeId, storeId), eq(cartLineItem.id, lineId))
+    );
+
+  const collection = await createPaymentCollectionForStore(db, storeId, {
+    cartId: cart.id,
+  });
+  const awaiting = await createPaymentSessionForStore(
+    db,
+    storeId,
+    collection.id,
+    createPaymentSessionSchema.parse({ providerId: "manual" })
+  );
+  const authorized = await authorizePaymentSessionForStore(
+    db,
+    storeId,
+    awaiting.sessions[0]!.id
+  );
+  const paymentId = authorized.payments[0]!.id;
+  const order = await completeCheckout(cart, options.idempotencyKey);
+  await capturePaymentForStore(
+    db,
+    storeId,
+    paymentId,
+    capturePaymentSchema.parse({
+      amount: order.total,
+      idempotencyKey: `cap-stats-${order.id}`,
+    })
+  );
+  return { order, paymentId, collectionId: collection.id };
 }
 
 async function convertDraft(
@@ -1537,5 +1619,671 @@ describe("customer stats maintenance", () => {
     expect(await getCustomerStats(db, "str_other", "cus_other")).toMatchObject(
       { ordersCount: 1, totalSpent: 7_000 }
     );
+  });
+
+  test("partial and full payment refunds reduce net spend and match rebuild", async () => {
+    const customerId = await seedCustomer("cus_stats_refund_payment");
+    const { order, paymentId } = await checkoutPaidOrder({
+      customerId,
+      quantity: 2,
+    });
+    const gross = order.total;
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross,
+    });
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_500,
+        idempotencyKey: "stats-refund-partial-1",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_500,
+    });
+
+    // Replaying the same idempotency key must not reduce spend twice.
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_500,
+        idempotencyKey: "stats-refund-partial-1",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_500,
+    });
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: 2_000,
+        idempotencyKey: "stats-refund-partial-2",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 3_500,
+    });
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: gross - 3_500,
+        idempotencyKey: "stats-refund-full",
+      })
+    );
+    const fullyRefunded = await getCustomerStats(db, storeId, customerId);
+    expect(fullyRefunded).toMatchObject({
+      ordersCount: 1,
+      totalSpent: 0,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: fullyRefunded.ordersCount,
+      totalSpent: fullyRefunded.totalSpent,
+      firstOrderAt: fullyRefunded.firstOrderAt,
+      lastOrderAt: fullyRefunded.lastOrderAt,
+    });
+  });
+
+  test("return manual and linked payment refunds combine without double counting", async () => {
+    const customerId = await seedCustomer("cus_stats_return_refund");
+    const { order, paymentId } = await checkoutPaidOrder({
+      customerId,
+      quantity: 2,
+    });
+    const gross = order.total;
+    const lineId = order.items[0]!.id;
+
+    const created = await createReturnForStore(
+      db,
+      storeId,
+      order.id,
+      createReturnSchema.parse({ items: [{ id: lineId, quantity: 1 }] })
+    );
+    await confirmOrderChangeForStore(
+      db,
+      storeId,
+      created.orderChangeId!,
+      "admin_stats"
+    );
+    const received = await receiveReturnForStore(
+      db,
+      storeId,
+      created.id,
+      receiveReturnSchema.parse({
+        items: [{ id: created.items[0]!.id, quantity: 1 }],
+      })
+    );
+    expect(received.status).toBe("received");
+
+    await refundReturnForStore(
+      db,
+      storeId,
+      created.id,
+      refundReturnSchema.parse({ amount: 1_000 })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_000,
+    });
+
+    await refundReturnForStore(
+      db,
+      storeId,
+      created.id,
+      refundReturnSchema.parse({
+        amount: 1_200,
+        paymentId,
+        idempotencyKey: "stats-return-payment",
+      })
+    );
+    const netted = await getCustomerStats(db, storeId, customerId);
+    expect(netted).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 2_200,
+    });
+    expect((await getReturnForStore(db, storeId, created.id)).refundAmount).toBe(
+      2_200
+    );
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: netted.ordersCount,
+      totalSpent: netted.totalSpent,
+    });
+  });
+
+  test("claim manual and linked payment refunds reduce net spend", async () => {
+    const customerId = await seedCustomer("cus_stats_claim_refund");
+    const { order, paymentId } = await checkoutPaidOrder({
+      customerId,
+      quantity: 2,
+    });
+    const gross = order.total;
+
+    const created = await createClaimForStore(
+      db,
+      storeId,
+      order.id,
+      createClaimSchema.parse({
+        items: [{ id: order.items[0]!.id, quantity: 1 }],
+        type: "refund",
+      })
+    );
+    await confirmOrderChangeForStore(
+      db,
+      storeId,
+      created.orderChangeId!,
+      "admin_stats"
+    );
+    await receiveClaimForStore(
+      db,
+      storeId,
+      created.id,
+      receiveClaimSchema.parse({
+        items: [{ id: created.items[0]!.id, quantity: 1 }],
+      })
+    );
+    await refundClaimForStore(
+      db,
+      storeId,
+      created.id,
+      refundClaimSchema.parse({ amount: 900 })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 900,
+    });
+
+    await refundClaimForStore(
+      db,
+      storeId,
+      created.id,
+      refundClaimSchema.parse({
+        amount: 700,
+        paymentId,
+        idempotencyKey: "stats-claim-payment",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_600,
+    });
+    expect((await getClaimForStore(db, storeId, created.id)).refundAmount).toBe(
+      1_600
+    );
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_600,
+    });
+  });
+
+  test("exchange after payment refund and manual exchange refund stay net", async () => {
+    const customerId = await seedCustomer("cus_stats_exchange_refund");
+    const { order, paymentId } = await checkoutPaidOrder({
+      customerId,
+      quantity: 2,
+    });
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_000,
+        idempotencyKey: "stats-exchange-before",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total - 1_000,
+    });
+
+    const exchange = await createExchangeForStore(db, storeId, order.id, {
+      returnItems: [{ id: order.items[0]!.id, quantity: 1 }],
+      additionalItems: [{ variantId, quantity: 1 }],
+    });
+    await confirmOrderChangeForStore(
+      db,
+      storeId,
+      exchange.orderChangeId!,
+      "admin_stats"
+    );
+    const afterConfirm = await getOrderById(db, storeId, order.id);
+    expect(afterConfirm.total).toBeGreaterThan(order.total);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: afterConfirm.total - 1_000,
+    });
+
+    const currentExchange = await getExchangeForStore(
+      db,
+      storeId,
+      exchange.id
+    );
+    await receiveExchangeForStore(
+      db,
+      storeId,
+      exchange.id,
+      receiveExchangeSchema.parse({
+        items: [{ id: currentExchange.returnItems[0]!.id, quantity: 1 }],
+      })
+    );
+    await refundExchangeForStore(
+      db,
+      storeId,
+      exchange.id,
+      refundExchangeSchema.parse({ amount: 800 })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: afterConfirm.total - 1_800,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: afterConfirm.total - 1_800,
+    });
+  });
+
+  test("order edit after refund recomputes net spend consistently", async () => {
+    const customerId = await seedCustomer("cus_stats_edit_refund");
+    const { order, paymentId } = await checkoutPaidOrder({ customerId });
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_000,
+        idempotencyKey: "stats-edit-before",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total - 1_000,
+    });
+
+    const edit = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, edit.change.id, {
+      action: "set_quantity",
+      itemId: edit.cart.items[0]!.id,
+      quantity: 2,
+    });
+    const increased = await confirmOrderEditForStore(
+      db,
+      storeId,
+      edit.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: increased.total - 1_000,
+    });
+
+    const secondEdit = await createOrderEditForStore(
+      db,
+      storeId,
+      increased.id
+    );
+    await addOrderEditActionForStore(db, storeId, secondEdit.change.id, {
+      action: "set_quantity",
+      itemId: secondEdit.cart.items[0]!.id,
+      quantity: 1,
+    });
+    const decreased = await confirmOrderEditForStore(
+      db,
+      storeId,
+      secondEdit.change.id,
+      { expectedVersion: increased.version }
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: decreased.total - 1_000,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: decreased.total - 1_000,
+    });
+  });
+
+  test("refund webhook success and reversal reduce and restore net spend idempotently", async () => {
+    const customerId = await seedCustomer("cus_stats_refund_webhook");
+    const { order, paymentId } = await checkoutPaidOrder({
+      customerId,
+      quantity: 2,
+    });
+    const gross = order.total;
+
+    const created = await createReturnForStore(
+      db,
+      storeId,
+      order.id,
+      createReturnSchema.parse({
+        items: [{ id: order.items[0]!.id, quantity: 1 }],
+      })
+    );
+    await confirmOrderChangeForStore(
+      db,
+      storeId,
+      created.orderChangeId!,
+      "admin_stats"
+    );
+    await receiveReturnForStore(
+      db,
+      storeId,
+      created.id,
+      receiveReturnSchema.parse({
+        items: [{ id: created.items[0]!.id, quantity: 1 }],
+      })
+    );
+    await refundReturnForStore(
+      db,
+      storeId,
+      created.id,
+      refundReturnSchema.parse({ amount: 1_000 })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_000,
+    });
+
+    const refundObject = {
+      id: "re_stats_webhook",
+      object: "refund",
+      status: "succeeded",
+      amount: 1_200,
+      metadata: {
+        store_id: storeId,
+        payment_id: paymentId,
+        refund_id: "ref_stats_webhook",
+        return_id: created.id,
+      },
+    };
+    const event = (
+      id: string,
+      type: string,
+      status: string
+    ): PaymentWebhookEvent => {
+      const object = { ...refundObject, status };
+      return {
+        id,
+        type,
+        data: { object },
+        raw: { id, type, data: { object } },
+      };
+    };
+
+    await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      event("evt_stats_refund_succeeded", "refund.created", "succeeded")
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 2_200,
+    });
+    expect((await getReturnForStore(db, storeId, created.id)).refundAmount).toBe(
+      2_200
+    );
+
+    await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      event("evt_stats_refund_failed", "refund.updated", "failed")
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_000,
+    });
+    expect((await getReturnForStore(db, storeId, created.id)).refundAmount).toBe(
+      1_000
+    );
+
+    // Duplicate failure delivery is a no-op, and a late success restores the
+    // payment refund contribution without disturbing the manual refund.
+    await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      event("evt_stats_refund_failed_retry", "refund.failed", "failed")
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 1_000,
+    });
+
+    await handlePaymentWebhookEvent(
+      db,
+      "stripe",
+      event("evt_stats_refund_success_again", "refund.updated", "succeeded")
+    );
+    const netted = await getCustomerStats(db, storeId, customerId);
+    expect(netted).toMatchObject({
+      ordersCount: 1,
+      totalSpent: gross - 2_200,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: netted.ordersCount,
+      totalSpent: netted.totalSpent,
+    });
+  });
+
+  test("concurrent refund hooks and repeated records converge with rebuild", async () => {
+    const customerId = await seedCustomer("cus_stats_refund_race");
+    const { order, paymentId } = await checkoutPaidOrder({ customerId });
+
+    await Promise.all([
+      refundPaymentForStore(
+        db,
+        storeId,
+        paymentId,
+        refundPaymentSchema.parse({
+          amount: 1_200,
+          idempotencyKey: "stats-refund-race",
+        })
+      ),
+      refundPaymentForStore(
+        db,
+        storeId,
+        paymentId,
+        refundPaymentSchema.parse({
+          amount: 1_200,
+          idempotencyKey: "stats-refund-race",
+        })
+      ),
+    ]);
+
+    const expected = order.total - 1_200;
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: expected,
+    });
+
+    expect(await recordCustomerStatsOnOrder(db, storeId, order.id)).toBe(true);
+    expect(await recordCustomerStatsOnOrder(db, storeId, order.id)).toBe(true);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: expected,
+    });
+
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 1,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: expected,
+    });
+  });
+
+  test("guest refunds do not materialize stats and per-order net clamps at zero", async () => {
+    const guest = await checkoutPaidOrder();
+    expect(guest.order.customerId).toBeNull();
+    await refundPaymentForStore(
+      db,
+      storeId,
+      guest.paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_000,
+        idempotencyKey: "stats-guest-refund",
+      })
+    );
+    expect(await db.select().from(customerStats)).toHaveLength(0);
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 0,
+      orders: 0,
+    });
+
+    const customerId = await seedCustomer("cus_stats_clamp");
+    const first = await checkoutPaidOrder({ customerId });
+    const second = await checkoutPaidOrder({ customerId });
+    const overRefund = first.order.total + 500;
+    await db.insert(orderReturnTable).values({
+      id: "ret_stats_over_refund",
+      storeId,
+      orderId: first.order.id,
+      status: "received",
+      refundAmount: overRefund,
+      manualRefundAmount: overRefund,
+      refundedAt: new Date(),
+    });
+
+    expect(
+      await recordCustomerStatsOnOrder(db, storeId, first.order.id)
+    ).toBe(true);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: second.order.total,
+    });
+
+    // Canceled return/claim/exchange rows do not deduct manual refunds.
+    await db.insert(orderReturnTable).values({
+      id: "ret_stats_canceled_refund",
+      storeId,
+      orderId: second.order.id,
+      status: "canceled",
+      refundAmount: second.order.total,
+      manualRefundAmount: second.order.total,
+      canceledAt: new Date(),
+    });
+    expect(
+      await recordCustomerStatsOnOrder(db, storeId, second.order.id)
+    ).toBe(true);
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: second.order.total,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 2,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: second.order.total,
+    });
+  });
+
+  test("refunds on non-default currency orders do not reduce default-currency spend", async () => {
+    const customerId = await seedCustomer("cus_stats_refund_currency");
+    await db.batch([
+      db.insert(currency).values({
+        code: "eur",
+        symbol: "EUR",
+        symbolNative: "EUR",
+        name: "Euro",
+        decimalDigits: 2,
+      }),
+      db.insert(storeCurrency).values({
+        id: "stcur_eur",
+        storeId,
+        currencyCode: "eur",
+        isDefault: false,
+      }),
+      db.insert(region).values({
+        id: "reg_eur",
+        storeId,
+        name: "EU",
+        currencyCode: "eur",
+      }),
+      db.insert(price).values({
+        id: "price_eur",
+        storeId,
+        priceSetId: "pset_test",
+        currencyCode: "eur",
+        amount: 6_000,
+      }),
+    ] as never);
+
+    const usd = await checkoutPaidOrder({ customerId });
+    const eur = await checkoutPaidOrder({ customerId, regionId: "reg_eur" });
+    expect(eur.order.currencyCode).toBe("eur");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: usd.order.total,
+    });
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      eur.paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_000,
+        idempotencyKey: "stats-eur-refund",
+      })
+    );
+    await refundPaymentForStore(
+      db,
+      storeId,
+      usd.paymentId,
+      refundPaymentSchema.parse({
+        amount: 1_000,
+        idempotencyKey: "stats-usd-refund",
+      })
+    );
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: usd.order.total - 1_000,
+    });
+    expect(await rebuildCustomerStatsForStore(db, storeId)).toEqual({
+      customers: 1,
+      orders: 2,
+    });
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 2,
+      totalSpent: usd.order.total - 1_000,
+    });
   });
 });

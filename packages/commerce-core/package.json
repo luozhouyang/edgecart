@@ -12,6 +12,10 @@
     "./schema": {
       "types": "./src/schemas/index.ts",
       "default": "./src/schemas/index.ts"
+    },
+    "./customer-stats-sql": {
+      "types": "./src/customer-stats-sql.ts",
+      "default": "./src/customer-stats-sql.ts"
     }
   },
   "dependencies": {

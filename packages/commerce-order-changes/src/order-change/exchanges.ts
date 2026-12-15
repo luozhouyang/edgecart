@@ -8,6 +8,7 @@ import type {
 } from "@edgecart/api-schemas";
 import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { refundPaymentForStore } from "@edgecart/commerce-payments";
+import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, asc, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { loadReceiveContext, enqueueReceivedUnitStatements } from "./_receive";
@@ -444,6 +445,12 @@ export async function refundExchangeForStore(
           eq(orderExchange.storeId, storeId)
         )
       ),
+    // Manual exchange refunds reduce net spend from the exchange row;
+    // recompute in the same batch so stats converge with rebuild.
+    buildCustomerStatsReverseStatement(db, {
+      storeId,
+      orderId: exchangeRow.orderId,
+    }),
     buildOutboxEventStatement(db, {
       storeId,
       eventType: "order.refunded",

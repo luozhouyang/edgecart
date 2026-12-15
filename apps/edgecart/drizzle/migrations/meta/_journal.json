@@ -337,6 +337,13 @@
       "when": 1797308870531,
       "tag": "0047_product_search_localized",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797315500513,
+      "tag": "0048_drop_legacy_product_search",
+      "breakpoints": true
     }
   ]
 }

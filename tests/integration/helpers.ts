@@ -24,7 +24,7 @@ export function testDb(): CommerceDatabase {
   return createCommerceDatabase(env.DB);
 }
 
-const FTS_TABLES = ["product_search", "product_search_localized"] as const;
+const FTS_TABLES = ["product_search_localized"] as const;
 const FTS_SHADOW_SUFFIXES = [
   "data",
   "idx",
@@ -53,7 +53,7 @@ export async function resetDatabase(): Promise<void> {
     "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != 'd1_migrations'"
   ).all<{ name: string }>();
 
-  // Exclude only the FTS virtual tables and their exact shadow tables; tables
+  // Exclude only the FTS virtual table and its exact shadow tables; tables
   // like product_search_doc must be cleared normally (LIKE '_' is a wildcard,
   // so a pattern such as 'product_search_%' would also skip them).
   const tables = results
@@ -75,12 +75,11 @@ export async function resetDatabase(): Promise<void> {
   ];
   await env.DB.batch(statements);
 
-  // `product_search` and `product_search_localized` are contentless FTS5
-  // tables. Deleting the product rows above runs the maintenance triggers
-  // against a populated index; the documented `delete-all` command then
-  // clears anything left over. Running it before the product deletes would
-  // make those triggers delete missing documents, which corrupts the FTS
-  // index.
+  // `product_search_localized` is a contentless FTS5 table. Deleting the
+  // product rows above runs the maintenance triggers against a populated
+  // index; the documented `delete-all` command then clears anything left
+  // over. Running it before the product deletes would make those triggers
+  // delete missing documents, which corrupts the FTS index.
   for (const ftsTable of FTS_TABLES) {
     const exists = await env.DB.prepare(
       "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?"

@@ -5,7 +5,6 @@ import {
   toProductDTO,
   CommerceError,
   chunk,
-  inChunks,
   newId,
   ID_PREFIX,
   productOption,
@@ -24,7 +23,6 @@ import type { CreateProductInput, UpdateProductInput } from "@edgecart/api-schem
 import {
   eq,
   isNull,
-  or,
   inArray,
   and,
   count,
@@ -221,17 +219,21 @@ export async function listProductsForStore(
         return { products: [], count: localizedTotal };
       }
 
-      // Keep each IN query under D1's bound-parameter ceiling even when the
-      // requested page limit is large. Re-apply the visible-scope predicates
+      // Bind the whole page of ranked ids as one JSON parameter expanded by
+      // json_each, keeping the hydration query well below D1's bound-parameter
+      // ceiling regardless of page size. Re-apply the visible-scope predicates
       // so a concurrent soft delete/status/filter change between the ranked
       // query and hydration cannot leak an invisible row.
       const visibleConditions = [...conditions];
-      const matchedRows = await inChunks(ids, (part) =>
-        db
-          .select()
-          .from(product)
-          .where(and(inArray(product.id, part), ...visibleConditions))
-      );
+      const matchedRows = await db
+        .select()
+        .from(product)
+        .where(
+          and(
+            sql`${product.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+            ...visibleConditions
+          )
+        );
       const byId = new Map(matchedRows.map((row) => [row.id, row]));
       const rows = ids
         .map((id) => byId.get(id))
@@ -353,7 +355,8 @@ export async function getProductById(
 
 /**
  * Builds the `product_sales_channel.salesChannelId in (...)` predicate used
- * by storefront scoping. IDs are chunked so each statement stays under D1's
+ * by storefront scoping. The list is bound as one JSON parameter expanded
+ * with json_each, so even a large channel scope stays under D1's
  * bound-parameter limit; an empty list matches nothing.
  */
 export function productSalesChannelCondition(
@@ -364,11 +367,7 @@ export function productSalesChannelCondition(
     return sql`0 = 1`;
   }
 
-  const groups = chunk(salesChannelIds).map((ids) =>
-    inArray(productSalesChannel.salesChannelId, ids)
-  );
-  const condition = or(...groups);
-  return condition ?? sql`0 = 1`;
+  return sql`${productSalesChannel.salesChannelId} IN (SELECT value FROM json_each(${JSON.stringify(salesChannelIds)}))`;
 }
 
 /**

@@ -143,6 +143,11 @@ export async function listStorefrontProducts(
     customerGroupIds: context.customerGroupIds,
   };
 
+  // Normalize the locale once so direct library callers get the same trimmed
+  // locale for localized search and display translation lookups as the HTTP
+  // routes do.
+  const activeLocale = locale?.trim() || undefined;
+
   const result = await listProductsForStore(
     db,
     storeId,
@@ -153,14 +158,14 @@ export async function listStorefrontProducts(
       salesChannelIds: context.salesChannelIds,
     },
     pricingContext,
-    locale
+    activeLocale
   );
 
   return {
     products: await applyProductTranslationsForStore(
       db,
       storeId,
-      locale,
+      activeLocale,
       result.products
     ),
     count: result.count,

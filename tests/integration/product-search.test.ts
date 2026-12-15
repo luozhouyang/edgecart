@@ -116,8 +116,8 @@ describe("product full-text search", () => {
     const boots = (await search("boots")).products[0];
     expect(boots).toBeDefined();
 
-    // Remove only the v2 base FTS row; the v2 content/doc row and the legacy
-    // product_search index stay intact.
+    // Remove only the v2 base FTS row while leaving its doc/content row
+    // intact.
     await env.DB.prepare(
       `INSERT INTO product_search_localized (
          product_search_localized, rowid, title, subtitle, description, handle
@@ -132,20 +132,17 @@ describe("product full-text search", () => {
       .bind(storeId, boots.id)
       .run();
 
-    const legacy = await env.DB.prepare(
+    const rawFts = await env.DB.prepare(
       `SELECT count(*) AS n
-       FROM product_search
-       JOIN product p ON p.rowid = product_search.rowid
-       WHERE product_search MATCH ?
-         AND p.store_id = ?
-         AND p.id = ?`
+       FROM product_search_localized
+       WHERE product_search_localized MATCH ?`
     )
-      .bind("boots", storeId, boots.id)
+      .bind("boots")
       .first<{ n: number }>();
-    expect(legacy!.n).toBe(1);
+    expect(rawFts!.n).toBe(0);
 
     // Base, admin-filtered and localized-fallback reads all use v2 base docs,
-    // so the stale legacy row cannot make the product searchable.
+    // so the product is not searchable until its base FTS row is repaired.
     expect((await search("boots")).products).toHaveLength(0);
     const adminBase = await listProductsForStore(
       db,

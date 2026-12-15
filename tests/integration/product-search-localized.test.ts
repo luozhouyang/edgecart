@@ -10,8 +10,10 @@ import {
   deleteTranslationForStore,
   deleteVariantForStore,
   listProductsForStore,
+  listStorefrontProducts,
   product,
   productSalesChannel,
+  rebuildAllProductSearchDocsForStore,
   restoreProductForStore,
   searchProductsForStore,
   store,
@@ -129,24 +131,6 @@ async function matchLocalizedRaw(match: string): Promise<number[]> {
     .bind(match)
     .all<{ rowid: number }>();
   return results.map((row) => row.rowid);
-}
-
-async function matchLegacy(
-  match: string,
-  targetStoreId = storeId
-): Promise<string[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT p.id AS productId
-     FROM product_search
-     JOIN product p ON p.rowid = product_search.rowid
-     WHERE product_search MATCH ?
-       AND p.store_id = ?
-       AND p.deleted_at IS NULL
-     ORDER BY p.id`
-  )
-    .bind(match, targetStoreId)
-    .all<{ productId: string }>();
-  return results.map((row) => row.productId);
 }
 
 async function addLocaleDoc(
@@ -540,21 +524,39 @@ describe("localized product search documents", () => {
     expect(await matchLocalizedRaw("chapeau")).toEqual([]);
   });
 
-  test("keeps the legacy product_search index maintained", async () => {
+  test("drops the legacy product_search table and triggers while maintaining v2 base docs", async () => {
+    const legacyObjects = await env.DB.prepare(
+      `SELECT type, name
+       FROM sqlite_master
+       WHERE name IN (
+         'product_search',
+         'product_search_data',
+         'product_search_idx',
+         'product_search_content',
+         'product_search_docsize',
+         'product_search_config',
+         'product_search_after_insert',
+         'product_search_after_update',
+         'product_search_after_delete'
+       )`
+    ).all<{ type: string; name: string }>();
+    expect(legacyObjects.results).toEqual([]);
+
     const created = await createProduct({
       title: "Blue Cotton Shirt",
       description: "A lightweight shirt",
       handle: "blue-cotton-shirt",
     });
-    expect(await matchLegacy("cotton")).toEqual([created.id]);
+    expect(await matchLocalized("cotton")).toEqual([created.id]);
 
     await updateProductForStore(db, storeId, created.id, {
       title: "Wool Coat",
       description: "A warm coat",
       handle: "wool-coat",
     });
-    expect(await matchLegacy("cotton")).toEqual([]);
-    expect(await matchLegacy("wool")).toEqual([created.id]);
+    expect(await matchLocalized("cotton")).toEqual([]);
+    expect(await matchLocalized("wool")).toEqual([created.id]);
+    expect(await matchLocalizedRaw("cotton")).toEqual([]);
 
     const found = await listProductsForStore(
       db,
@@ -563,9 +565,11 @@ describe("localized product search documents", () => {
       {}
     );
     expect(found.products.map((entry) => entry.id)).toEqual([created.id]);
+    await env.DB.prepare(
+      "INSERT INTO product_search_localized(product_search_localized) VALUES('integrity-check')"
+    ).run();
 
     await deleteProductForStore(db, storeId, created.id);
-    expect(await matchLegacy("wool")).toEqual([]);
     const afterDelete = await listProductsForStore(
       db,
       storeId,
@@ -573,6 +577,14 @@ describe("localized product search documents", () => {
       {}
     );
     expect(afterDelete.products).toHaveLength(0);
+    // The base document/FTS terms remain for the soft-deleted product (the
+    // query layer filters deleted_at), matching the v2 trigger invariant.
+    const baseAfterDelete = await findBaseDoc(created.id);
+    expect(baseAfterDelete).not.toBeNull();
+    expect(await matchLocalizedRaw("wool")).toEqual([baseAfterDelete!.id]);
+    await env.DB.prepare(
+      "INSERT INTO product_search_localized(product_search_localized) VALUES('integrity-check')"
+    ).run();
   });
 
   test("localized search matches translations and falls back to base when locale misses", async () => {
@@ -1165,6 +1177,152 @@ describe("localized product search documents", () => {
     };
     expect(draftBody.count).toBe(0);
     expect(draftBody.products).toEqual([]);
+  });
+
+  test("localized search hydrates large pages with many sales channels without hitting D1 parameter limits", async () => {
+    const channelCount = 101;
+    const productCount = 100;
+    const channelIds = Array.from(
+      { length: channelCount },
+      (_, index) => `sc_hydration_${String(index).padStart(3, "0")}`
+    );
+    const productIds: string[] = [];
+    const statements: D1PreparedStatement[] = [];
+    for (const channelId of channelIds) {
+      statements.push(
+        env.DB.prepare(
+          "INSERT INTO sales_channel (id, store_id, name) VALUES (?, ?, ?)"
+        ).bind(channelId, storeId, channelId)
+      );
+    }
+    for (let index = 0; index < productCount; index += 1) {
+      const id = `prod_hydration_${String(index).padStart(3, "0")}`;
+      productIds.push(id);
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO product (
+             id, store_id, title, handle, status, description
+           ) VALUES (?, ?, ?, ?, 'published', ?)`
+        ).bind(
+          id,
+          storeId,
+          `Hydration Product ${String(index).padStart(3, "0")}`,
+          `hydration-product-${index}`,
+          "bulk hydration item"
+        )
+      );
+      statements.push(
+        env.DB.prepare(
+          "INSERT INTO product_sales_channel (product_id, sales_channel_id) VALUES (?, ?)"
+        ).bind(id, channelIds[index % channelCount])
+      );
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO translation (
+             id, store_id, entity_type, entity_id, locale, field, value
+           ) VALUES (?, ?, 'product', ?, 'fr', 'title', ?)`
+        ).bind(
+          `tr_hydration_${index}`,
+          storeId,
+          id,
+          `Chaussures ${String(index).padStart(3, "0")}`
+        )
+      );
+    }
+    for (let index = 0; index < statements.length; index += 50) {
+      await env.DB.batch(statements.slice(index, index + 50));
+    }
+    await rebuildAllProductSearchDocsForStore(db, storeId, { locale: "fr" });
+
+    const result = await listStorefrontProducts(
+      db,
+      storeId,
+      {
+        limit: productCount,
+        offset: 0,
+        q: "Chaussures",
+        order: { field: "title", direction: "asc" },
+      },
+      {},
+      {
+        regionId: null,
+        currencyCode: "usd",
+        quantity: 1,
+        customerId: null,
+        customerGroupIds: [],
+        salesChannelIds: channelIds,
+      },
+      "fr"
+    );
+
+    expect(result.count).toBe(productCount);
+    expect(result.products).toHaveLength(productCount);
+    expect(result.products.map((entry) => entry.id).sort()).toEqual(
+      [...productIds].sort()
+    );
+    expect(result.products[0]?.title).toMatch(/^Chaussures /);
+  });
+
+  test("listStorefrontProducts trims padded locale for display translations and localized search", async () => {
+    const key = await seedStorefrontKey();
+    const channelId = key.salesChannelIds[0]!;
+    const created = await createProduct({
+      title: "Green Tea",
+      description: "Organic green tea",
+      handle: "green-tea-direct",
+    });
+    await translate(created.id, "fr", {
+      title: "The vert",
+      subtitle: "Boisson",
+      description: "The vert biologique",
+      handle: "the-vert",
+    });
+    await db.insert(productSalesChannel).values({
+      productId: created.id,
+      salesChannelId: channelId,
+    });
+
+    const context = {
+      regionId: null,
+      currencyCode: "usd",
+      quantity: 1,
+      customerId: null,
+      customerGroupIds: [],
+      salesChannelIds: [channelId],
+    };
+
+    const localized = await listStorefrontProducts(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "vert" },
+      {},
+      context,
+      " fr "
+    );
+    expect(localized.count).toBe(1);
+    expect(localized.products[0]?.id).toBe(created.id);
+    expect(localized.products[0]?.title).toBe("The vert");
+
+    const fallback = await listStorefrontProducts(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Green" },
+      {},
+      context,
+      " fr "
+    );
+    expect(fallback.count).toBe(1);
+    expect(fallback.products[0]?.id).toBe(created.id);
+    expect(fallback.products[0]?.title).toBe("The vert");
+
+    const viaSearch = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "vert" },
+      { locale: " fr " }
+    );
+    expect(viaSearch.count).toBe(1);
+    expect(viaSearch.products[0]?.id).toBe(created.id);
   });
 
   test("POST /api/products/:id/restore restores a product and rebuilds locale docs", async () => {

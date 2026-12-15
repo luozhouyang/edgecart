@@ -303,6 +303,16 @@ describe("admin-api", () => {
           limit: 20,
         });
       }
+      if (url.endsWith("/customers/cus_1/segments")) {
+        return jsonResponse({
+          customerSegments: [{ id: "cseg_1", name: "VIP" }],
+        });
+      }
+      if (
+        url.endsWith("/gift-cards?customerId=cus_1&orderId=ord_1&limit=5")
+      ) {
+        return jsonResponse({ giftCards: [], count: 0, offset: 0, limit: 5 });
+      }
       if (url.endsWith("/customers/cus_1/addresses")) {
         expect(method).toBe("POST");
         return jsonResponse({ address: { id: "cuaddr_1" } });
@@ -435,6 +445,20 @@ describe("admin-api", () => {
     expect(fake.calls[8].init?.method).toBe("POST");
     expect(fake.calls[8].init?.body).toBe(
       JSON.stringify({ remove: ["cus_1"] })
+    );
+
+    await expect(api.customers.segments("cus_1")).resolves.toEqual([
+      { id: "cseg_1", name: "VIP" },
+    ]);
+    expect(fake.calls[9].input).toBe(
+      "https://shop.test/api/customers/cus_1/segments"
+    );
+
+    await expect(
+      api.giftCards.list({ customerId: "cus_1", orderId: "ord_1", limit: 5 })
+    ).resolves.toMatchObject({ count: 0 });
+    expect(fake.calls[10].input).toBe(
+      "https://shop.test/api/gift-cards?customerId=cus_1&orderId=ord_1&limit=5"
     );
   });
 

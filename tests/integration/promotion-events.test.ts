@@ -8,6 +8,7 @@ import {
   deletePromotionForStore,
   outboxEvent,
   store,
+  updateCampaignForStore,
   updatePromotionForStore,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
@@ -86,6 +87,32 @@ describe("promotion and campaign outbox events", () => {
       status: "inactive",
       is_automatic: false,
       campaign_id: campaign.id,
+    });
+  });
+
+  test("records campaign updates", async () => {
+    const campaign = await createCampaignForStore(db, storeId, {
+      name: "Spring",
+    });
+    const updated = await updateCampaignForStore(db, storeId, campaign.id, {
+      name: "Spring sale",
+      updatedAt: campaign.updatedAt,
+    });
+    expect(updated.name).toBe("Spring sale");
+    const rows = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "campaign.updated")
+        )
+      );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.aggregateId).toBe(campaign.id);
+    expect(rows[0]?.payload).toMatchObject({
+      id: campaign.id,
+      name: "Spring sale",
     });
   });
 

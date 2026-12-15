@@ -187,8 +187,9 @@ export const updateCustomerSchema = z.object({
   email: clearableString(320),
   phone: clearableString(32),
   hasAccount: optionalBoolean(),
-  authUserId: clearableString(64),
   metadata: optionalMetadataSchema,
+  /** Optimistic concurrency token from the last read. */
+  updatedAt: isoDateSchema.optional(),
 });
 
 export const createCustomerGroupSchema = z.object({
@@ -414,6 +415,7 @@ export const updateCampaignSchema = z.object({
   budgetLimit: z.number().int().positive().nullable().optional(),
   budgetUsed: z.number().int().min(0).optional(),
   metadata: optionalMetadataSchema,
+  updatedAt: isoDateSchema.optional(),
 });
 
 const applicationMethodTypeSchema = z.enum(APPLICATION_METHOD_TYPES);
@@ -523,6 +525,7 @@ export const updatePromotionSchema = z.object({
   campaignId: z.union([idSchema, z.null()]).optional(),
   metadata: optionalMetadataSchema,
   applicationMethod: applicationMethodSchema.optional(),
+  updatedAt: isoDateSchema.optional(),
 });
 
 export const promotionRuleCreateSchema = promotionRuleSchema;

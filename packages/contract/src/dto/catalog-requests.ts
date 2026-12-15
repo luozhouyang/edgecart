@@ -26,6 +26,7 @@ export interface UpdateCategoryRequest {
   rank?: number;
   externalId?: string | null;
   metadata?: Metadata;
+  updatedAt?: string;
 }
 
 export interface CreateCollectionRequest {
@@ -41,6 +42,7 @@ export interface UpdateCollectionRequest {
   handle?: string;
   externalId?: string | null;
   metadata?: Metadata;
+  updatedAt?: string;
 }
 
 export interface TranslationValuesRequest {

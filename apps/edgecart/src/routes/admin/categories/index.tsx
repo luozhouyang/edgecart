@@ -513,7 +513,9 @@ function CategoryEditDialog({
 
     try {
       if (Object.keys(payload).length > 0) {
-        await request(`/categories/${category.id}`, { body: payload });
+        await request(`/categories/${category.id}`, {
+          body: { ...payload, updatedAt: category.updatedAt },
+        });
       }
       await onSaved();
       onClose();
@@ -780,7 +782,9 @@ function CollectionEditDialog({
 
     try {
       if (Object.keys(payload).length > 0) {
-        await request(`/collections/${collection.id}`, { body: payload });
+        await request(`/collections/${collection.id}`, {
+          body: { ...payload, updatedAt: collection.updatedAt },
+        });
       }
       await onSaved();
       onClose();

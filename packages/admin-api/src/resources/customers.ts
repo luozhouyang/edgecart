@@ -48,6 +48,13 @@ export function createCustomersResource(
       });
     },
 
+    async segments(id: string) {
+      const body = await request<{
+        customerSegments: import("@edgecart/contract").CustomerSegmentDTO[];
+      }>(`/customers/${segment(id)}/segments`);
+      return body.customerSegments;
+    },
+
     addresses: {
       async create(customerId: string, input: CustomerAddressRequest) {
         const body = await request<CustomerAddressEntityResponse>(

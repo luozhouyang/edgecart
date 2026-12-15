@@ -23,7 +23,14 @@ import {
   toCustomerDTO,
   customer,
   customerAddress,
+  outboxEvent,
 } from "@edgecart/commerce-core";
+import {
+  abortIfPreviousUpdateMissed,
+  assertUpdatedAtFresh,
+  nextUpdatedAt,
+  rethrowUpdateCasError,
+} from "./_cas";
 import type { ListParams, CommerceDatabase, CustomerAddressRow } from "@edgecart/commerce-core";
 import type { CustomerAddressDTO, CustomerDTO } from "@edgecart/contract";
 import type {
@@ -315,13 +322,23 @@ export async function createCustomerForStore(
   return await getCustomerById(db, storeId, customerId);
 }
 
+type UpdateCustomerInternalInput = UpdateCustomerInput & {
+  /** Internal auth-linking helper only; admin API schema never accepts it. */
+  authUserId?: string | null;
+};
+
 export async function updateCustomerForStore(
   db: CommerceDatabase,
   storeId: string,
   customerId: string,
-  input: UpdateCustomerInput
+  input: UpdateCustomerInternalInput
 ): Promise<CustomerDTO> {
   const current = await getCustomerById(db, storeId, customerId);
+  assertUpdatedAtFresh(
+    input.updatedAt,
+    current.updatedAt,
+    "Customer changed concurrently; refresh and retry"
+  );
   const set: Partial<typeof customer.$inferInsert> = {};
 
   if (input.email !== undefined) {
@@ -337,19 +354,50 @@ export async function updateCustomerForStore(
   if (input.lastName !== undefined) set.lastName = input.lastName;
   if (input.phone !== undefined) set.phone = input.phone;
   if (input.hasAccount !== undefined) set.hasAccount = input.hasAccount;
+  // Only internal auth-link helpers pass this; the admin update schema omits
+  // authUserId so the HTTP endpoint cannot relink an account.
   if (input.authUserId !== undefined) set.authUserId = input.authUserId;
   if (input.metadata !== undefined) {
     set.metadata = mergeMetadata(current.metadata, input.metadata);
   }
 
   if (Object.keys(set).length > 0) {
+    set.updatedAt = nextUpdatedAt(current.updatedAt);
     try {
-      await db
-        .update(customer)
-        .set(set)
-        .where(
-          and(eq(customer.id, customerId), eq(customer.storeId, storeId))
-        );
+      await db.batch([
+        db
+          .update(customer)
+          .set(set)
+          .where(
+            and(
+              eq(customer.id, customerId),
+              eq(customer.storeId, storeId),
+              eq(customer.updatedAt, new Date(current.updatedAt))
+            )
+          ),
+        abortIfPreviousUpdateMissed(db),
+        db.insert(outboxEvent).values({
+          id: newId(ID_PREFIX.outboxEvent),
+          storeId,
+          eventType: "customer.updated",
+          aggregateType: "customer",
+          aggregateId: customerId,
+          payload: {
+            id: customerId,
+            email: set.email !== undefined ? set.email : current.email,
+            first_name:
+              set.firstName !== undefined
+                ? set.firstName
+                : current.firstName,
+            last_name:
+              set.lastName !== undefined ? set.lastName : current.lastName,
+            has_account:
+              set.hasAccount !== undefined
+                ? set.hasAccount
+                : current.hasAccount,
+          },
+        }),
+      ]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new CommerceError(
@@ -357,7 +405,10 @@ export async function updateCustomerForStore(
           "A customer with this email or auth user already exists"
         );
       }
-      throw error;
+      rethrowUpdateCasError(
+        error,
+        "Customer changed concurrently; refresh and retry"
+      );
     }
   }
 

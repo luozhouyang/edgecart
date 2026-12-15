@@ -441,7 +441,9 @@ function PromotionEditDialog({
         code: trimmedCode ? trimmedCode : null,
       };
 
-      await request(`/promotions/${promotion.id}`, { body: payload });
+      await request(`/promotions/${promotion.id}`, {
+        body: { ...payload, updatedAt: promotion.updatedAt },
+      });
 
       // The API has no bulk rule replacement or rule update endpoint. The
       // helper keeps changed ids in both lists, and create runs before delete
@@ -704,7 +706,9 @@ function CampaignEditDialog({
         payload.budgetLimit = null;
       }
 
-      await request(`/campaigns/${campaign.id}`, { body: payload });
+      await request(`/campaigns/${campaign.id}`, {
+        body: { ...payload, updatedAt: campaign.updatedAt },
+      });
       await onSaved();
       onClose();
     } catch (cause) {

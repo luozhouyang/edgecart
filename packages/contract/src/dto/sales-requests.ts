@@ -48,8 +48,8 @@ export interface UpdateCustomerRequest {
   email?: string | null;
   phone?: string | null;
   hasAccount?: boolean;
-  authUserId?: string | null;
   metadata?: Metadata;
+  updatedAt?: string;
 }
 
 export interface CreateCustomerGroupRequest {

@@ -13,6 +13,12 @@ import type { CampaignDTO, UpdateCampaignRequest } from "@edgecart/contract";
 import type { CreateCampaignInput } from "@edgecart/api-schemas";
 import type { BatchItem } from "drizzle-orm/batch";
 import { and, eq, isNull, asc } from "drizzle-orm";
+import {
+  abortIfPreviousUpdateMissed,
+  assertUpdatedAtFresh,
+  nextUpdatedAt,
+  rethrowUpdateCasError,
+} from "../_cas";
 
 // ---------------------------------------------------------------------------
 // campaigns
@@ -130,6 +136,11 @@ export async function updateCampaignForStore(
   }
 
   const existing = toCampaignDTO(row);
+  assertUpdatedAtFresh(
+    input.updatedAt,
+    existing.updatedAt,
+    "Campaign changed concurrently; refresh and retry"
+  );
   const persistedType = row.budgetType ?? null;
   const persistedLimit = row.budgetLimit ?? null;
   const persistedUsed = row.budgetUsed;
@@ -211,12 +222,20 @@ export async function updateCampaignForStore(
   if (Object.keys(patch).length === 0) {
     return existing;
   }
+  patch.updatedAt = nextUpdatedAt(existing.updatedAt);
 
   const statements: BatchItem<"sqlite">[] = [
     db
       .update(campaign)
       .set(patch)
-      .where(and(eq(campaign.storeId, storeId), eq(campaign.id, id))),
+      .where(
+        and(
+          eq(campaign.storeId, storeId),
+          eq(campaign.id, id),
+          eq(campaign.updatedAt, new Date(existing.updatedAt))
+        )
+      ),
+    abortIfPreviousUpdateMissed(db),
     db.insert(outboxEvent).values({
       id: newId(ID_PREFIX.outboxEvent),
       storeId,
@@ -244,7 +263,10 @@ export async function updateCampaignForStore(
         "Campaign identifier already exists"
       );
     }
-    throw error;
+    rethrowUpdateCasError(
+      error,
+      "Campaign changed concurrently; refresh and retry"
+    );
   }
 
   return await getCampaignForStore(db, storeId, id);

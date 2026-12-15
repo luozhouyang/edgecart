@@ -161,6 +161,46 @@ describe("customer segment HTTP API", () => {
     expect(hidden.status).toBe(404);
   });
 
+  test("lists the dynamic segments that match one customer", async () => {
+    const vip = await createSegmentOverHttp({
+      name: "VIP only",
+      rules: VIP_RULES,
+    });
+    const vipBody = (await vip.json()) as {
+      customerSegment: { id: string };
+    };
+    const vipOnly = await createSegmentOverHttp({
+      name: "Old buyer",
+      rules: {
+        match: "all",
+        conditions: [
+          { field: "customer.email", operator: "eq", value: "old@example.com" },
+        ],
+      },
+    });
+    expect(vipOnly.status).toBe(201);
+
+    const matched = await adminRequest("/customers/cus_new/segments");
+    expect(matched.status).toBe(200);
+    const matchedBody = (await matched.json()) as {
+      customerSegments: { id: string; name: string }[];
+    };
+    expect(matchedBody.customerSegments).toEqual([
+      expect.objectContaining({ id: vipBody.customerSegment.id, name: "VIP only" }),
+    ]);
+
+    const none = await adminRequest("/customers/cus_mid/segments");
+    expect(none.status).toBe(200);
+    expect(((await none.json()) as { customerSegments: unknown[] }).customerSegments).toEqual([]);
+
+    const missing = await adminRequest("/customers/cus_missing/segments");
+    expect(missing.status).toBe(404);
+
+    const otherStore = await createOtherStore();
+    const crossStore = await adminRequest("/customers/cus_new/segments", {}, { store: otherStore });
+    expect(crossStore.status).toBe(404);
+  });
+
   test("creates, lists, updates and deletes segments within a store", async () => {
     const created = await createSegmentOverHttp({
       name: "VIP",

@@ -6,6 +6,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { isFormDirty } from "@/lib/admin/form-dirty";
+import { formatMoney } from "@/lib/storefront/money";
 import type { AdminApi } from "@edgecart/admin-api";
 import type {
   CustomerAddressDTO,
@@ -14,9 +15,12 @@ import type {
   CustomerGroupDTO,
   CustomerGroupListResponse,
   CustomerListResponse,
+  CustomerSegmentDTO,
+  GiftCardDTO,
   Metadata,
+  OrderDTO,
 } from "@edgecart/contract";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Loader2, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
@@ -422,6 +426,146 @@ function CustomersPage() {
   );
 }
 
+function CustomerInsights({ customerId }: { customerId: string }) {
+  const { api, storeId } = useAdminRequest();
+  const orders = useSWR<{ orders: OrderDTO[]; count: number }>(
+    api && storeId
+      ? ["admin-customer-orders", storeId, customerId]
+      : null,
+    () => api!.orders.list({ customerId, limit: 5 }),
+    { revalidateOnFocus: false }
+  );
+  const segments = useSWR<CustomerSegmentDTO[]>(
+    api && storeId
+      ? ["admin-customer-segments", storeId, customerId]
+      : null,
+    () => api!.customers.segments(customerId),
+    { revalidateOnFocus: false }
+  );
+  const giftCards = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
+    api && storeId
+      ? ["admin-customer-gift-cards", storeId, customerId]
+      : null,
+    () => api!.giftCards.list({ customerId, limit: 5 }),
+    { revalidateOnFocus: false }
+  );
+
+  const orderRows = orders.data?.orders ?? [];
+  const segmentRows = segments.data ?? [];
+  const cardRows = giftCards.data?.giftCards ?? [];
+
+  return (
+    <div className="space-y-3">
+      <section className="space-y-2 rounded-md border p-3">
+        <h3 className="text-sm font-medium">Segments</h3>
+        {segments.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {adminErrorMessage(segments.error)}
+          </p>
+        ) : segments.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading…</p>
+        ) : segmentRows.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            This customer does not match any dynamic segment.
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {segmentRows.map((segment) => (
+              <span
+                key={segment.id}
+                className="rounded-full border px-2 py-0.5 text-xs"
+              >
+                {segment.name}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">Recent orders</h3>
+          {orders.data ? (
+            <span className="text-xs text-muted-foreground">
+              {orders.data.count} total
+            </span>
+          ) : null}
+        </div>
+        {orders.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {adminErrorMessage(orders.error)}
+          </p>
+        ) : orders.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading…</p>
+        ) : orderRows.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No orders yet.</p>
+        ) : (
+          <ul className="divide-y rounded-md border text-xs">
+            {orderRows.map((order) => (
+              <li key={order.id}>
+                <Link
+                  to="/admin/orders/$id"
+                  params={{ id: order.id }}
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-muted/40"
+                >
+                  <span>
+                    <span className="block font-medium">
+                      #{order.displayId}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {order.status} · {order.paymentStatus}
+                    </span>
+                  </span>
+                  <span className="font-medium">
+                    {formatMoney(order.total, order.currencyCode)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">Gift cards</h3>
+          <Link
+            to="/admin/gift-cards"
+            className="text-xs underline underline-offset-4"
+          >
+            Manage
+          </Link>
+        </div>
+        {giftCards.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {adminErrorMessage(giftCards.error)}
+          </p>
+        ) : giftCards.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading…</p>
+        ) : cardRows.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No gift cards.</p>
+        ) : (
+          <ul className="divide-y rounded-md border text-xs">
+            {cardRows.map((card) => (
+              <li
+                key={card.id}
+                className="flex items-center justify-between gap-2 px-2.5 py-2"
+              >
+                <span className="font-medium">
+                  •••• {card.codeLast4}
+                </span>
+                <span className="text-muted-foreground">
+                  {card.status} · {formatMoney(card.balance, card.currencyCode)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 type AddressEditorState =
   | { mode: "create" }
   | { mode: "edit"; addressId: string };
@@ -653,7 +797,10 @@ function CustomerEditDialog({
 
     try {
       if (Object.keys(plan.customer).length > 0) {
-        await api.customers.update(currentCustomer.id, plan.customer);
+        await api.customers.update(currentCustomer.id, {
+          ...plan.customer,
+          updatedAt: currentCustomer.updatedAt,
+        });
       }
 
       for (const update of plan.addresses) {
@@ -1158,6 +1305,8 @@ function CustomerEditDialog({
               </div>
             ) : null}
           </fieldset>
+
+          <CustomerInsights customerId={customer.id} />
 
           <p className="text-sm">
             <span className="text-muted-foreground">

@@ -35,6 +35,7 @@ export interface UpdateCampaignRequest {
   budgetLimit?: number | null;
   budgetUsed?: number;
   metadata?: Metadata;
+  updatedAt?: string;
 }
 
 export interface ApplicationMethodRequest {
@@ -83,6 +84,7 @@ export interface UpdatePromotionRequest {
   campaignId?: string | null;
   metadata?: Metadata;
   applicationMethod?: ApplicationMethodRequest;
+  updatedAt?: string;
 }
 
 /** Raw add-promotion-to-cart payload; untrusted, so the field is optional. */

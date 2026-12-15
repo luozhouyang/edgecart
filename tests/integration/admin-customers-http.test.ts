@@ -46,7 +46,12 @@ async function createCustomer(body: Record<string, unknown>) {
   const response = await postJson("/customers", body);
   expect(response.status).toBe(201);
   const parsed = (await response.json()) as {
-    customer: { id: string; email?: string | null };
+    customer: {
+      id: string;
+      email?: string | null;
+      authUserId?: string | null;
+      updatedAt?: string;
+    };
   };
   return parsed.customer;
 }
@@ -124,6 +129,23 @@ describe("admin customer HTTP API", () => {
     expect(updatedCustomerBody.customer).toMatchObject({
       firstName: "Ada",
       lastName: "Byron",
+    });
+
+    const linked = await createCustomer({
+      email: "linked@example.com",
+      authUserId: "auth_original",
+    });
+    const relink = await postJson(`/customers/${linked.id}`, {
+      firstName: "Linked",
+      authUserId: "auth_attacker",
+    });
+    expect(relink.status).toBe(200);
+    const relinkedBody = (await relink.json()) as {
+      customer: { firstName: string; authUserId: string | null };
+    };
+    expect(relinkedBody.customer).toMatchObject({
+      firstName: "Linked",
+      authUserId: "auth_original",
     });
 
     const createdAddress = await postJson(

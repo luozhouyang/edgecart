@@ -309,6 +309,7 @@ export const updateCategorySchema = z
     rank: z.number().optional(),
     externalId: clearableString(100),
     metadata: optionalMetadataSchema,
+    updatedAt: isoDateSchema.optional(),
   })
   .transform(({ parentCategoryId, ...body }) => ({
     ...body,
@@ -331,6 +332,7 @@ export const updateCollectionSchema = z.object({
   handle: handleSchema,
   externalId: clearableString(100),
   metadata: optionalMetadataSchema,
+  updatedAt: isoDateSchema.optional(),
 });
 
 // ---------------------------------------------------------------------------

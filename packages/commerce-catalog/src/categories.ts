@@ -20,7 +20,14 @@ import {
   slugify,
   toProductCategoryDTO,
   productCategory,
+  outboxEvent,
 } from "@edgecart/commerce-core";
+import {
+  abortIfPreviousUpdateMissed,
+  assertUpdatedAtFresh,
+  nextUpdatedAt,
+  rethrowUpdateCasError,
+} from "./_cas";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
 import { loadPublicMetafields } from "@edgecart/commerce-sales";
 import type { ProductCategoryDTO } from "@edgecart/contract";
@@ -197,6 +204,11 @@ export async function updateCategoryForStore(
   input: UpdateCategoryInput
 ): Promise<ProductCategoryDTO> {
   const current = await getCategoryById(db, storeId, categoryId);
+  assertUpdatedAtFresh(
+    input.updatedAt,
+    current.updatedAt,
+    "Category changed concurrently; refresh and retry"
+  );
 
   if (input.handle && input.handle !== current.handle) {
     const [existing] = await db
@@ -281,6 +293,7 @@ export async function updateCategoryForStore(
   }
 
   if (Object.keys(set).length > 0) {
+    set.updatedAt = nextUpdatedAt(current.updatedAt);
     statements.push(
       db
         .update(productCategory)
@@ -288,9 +301,29 @@ export async function updateCategoryForStore(
         .where(
           and(
             eq(productCategory.id, categoryId),
-            eq(productCategory.storeId, storeId)
+            eq(productCategory.storeId, storeId),
+            eq(productCategory.updatedAt, new Date(current.updatedAt))
           )
-        )
+        ),
+      abortIfPreviousUpdateMissed(db),
+      db.insert(outboxEvent).values({
+        id: newId(ID_PREFIX.outboxEvent),
+        storeId,
+        eventType: "category.updated",
+        aggregateType: "category",
+        aggregateId: categoryId,
+        payload: {
+          id: categoryId,
+          name: set.name ?? current.name,
+          handle: set.handle ?? current.handle,
+          is_active: set.isActive ?? current.isActive,
+          is_internal: set.isInternal ?? current.isInternal,
+          parent_category_id:
+            set.parentCategoryId !== undefined
+              ? set.parentCategoryId
+              : current.parentCategoryId,
+        },
+      })
     );
   }
 
@@ -305,7 +338,10 @@ export async function updateCategoryForStore(
           "A category with this handle already exists"
         );
       }
-      throw error;
+      rethrowUpdateCasError(
+        error,
+        "Category changed concurrently; refresh and retry"
+      );
     }
   }
 

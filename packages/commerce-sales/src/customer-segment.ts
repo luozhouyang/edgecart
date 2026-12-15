@@ -211,6 +211,60 @@ export async function listCustomerSegmentsForStore(
   };
 }
 
+export async function listCustomerSegmentsForCustomerForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  customerId: string
+): Promise<CustomerSegmentDTO[]> {
+  const [customerRow] = await db
+    .select({ id: customer.id })
+    .from(customer)
+    .where(
+      and(
+        eq(customer.storeId, storeId),
+        eq(customer.id, customerId),
+        isNull(customer.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!customerRow) {
+    throw new CommerceError("not_found", "Customer not found");
+  }
+
+  const rows = await db
+    .select()
+    .from(customerSegment)
+    .where(
+      and(
+        eq(customerSegment.storeId, storeId),
+        isNull(customerSegment.deletedAt)
+      )
+    )
+    .orderBy(asc(customerSegment.name), asc(customerSegment.id));
+
+  const matched: CustomerSegmentDTO[] = [];
+  for (const row of rows) {
+    const condition = compileSegmentRules(storeId, row.rules);
+    const [match] = await db
+      .select({ id: customer.id })
+      .from(customer)
+      .leftJoin(customerStats, customerStatsJoinCondition)
+      .where(
+        and(
+          eq(customer.storeId, storeId),
+          eq(customer.id, customerId),
+          isNull(customer.deletedAt),
+          condition
+        )
+      )
+      .limit(1);
+    if (match) {
+      matched.push(toCustomerSegmentDTO(row));
+    }
+  }
+  return matched;
+}
+
 export async function getCustomerSegmentForStore(
   db: CommerceDatabase,
   storeId: string,

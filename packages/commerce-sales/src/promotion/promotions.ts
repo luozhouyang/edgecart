@@ -13,6 +13,12 @@ import { loadPromotionChildren } from "./_shared";
 import { validateBuyGetApplicationMethod } from "./buy-get";
 import { getCampaignForStore } from "./campaigns";
 import { getCustomerSegmentForStore } from "../customer-segment";
+import {
+  abortIfPreviousUpdateMissed,
+  assertUpdatedAtFresh,
+  nextUpdatedAt,
+  rethrowUpdateCasError,
+} from "../_cas";
 
 // ---------------------------------------------------------------------------
 // promotions
@@ -110,7 +116,10 @@ export async function createPromotionForStore(
         "Promotion code already exists"
       );
     }
-    throw error;
+    rethrowUpdateCasError(
+      error,
+      "Promotion changed concurrently; refresh and retry"
+    );
   }
 
   return await getPromotionForStore(db, storeId, id);
@@ -219,6 +228,11 @@ export async function updatePromotionForStore(
   input: UpdatePromotionInput
 ): Promise<PromotionDTO> {
   const existing = await getPromotionForStore(db, storeId, id);
+  assertUpdatedAtFresh(
+    input.updatedAt,
+    existing.updatedAt,
+    "Promotion changed concurrently; refresh and retry"
+  );
 
   // The update may switch the promotion type without resending the method (or
   // resend the method for an existing buyget promotion), so validate the
@@ -271,10 +285,16 @@ export async function updatePromotionForStore(
           ? { campaignId: input.campaignId }
           : {}),
         ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+        updatedAt: nextUpdatedAt(existing.updatedAt),
       })
       .where(
-        and(eq(promotion.id, id), eq(promotion.storeId, storeId))
+        and(
+          eq(promotion.id, id),
+          eq(promotion.storeId, storeId),
+          eq(promotion.updatedAt, new Date(existing.updatedAt))
+        )
       ),
+    abortIfPreviousUpdateMissed(db),
   ];
 
   statements.push(
@@ -348,7 +368,10 @@ export async function updatePromotionForStore(
         "Promotion code already exists"
       );
     }
-    throw error;
+    rethrowUpdateCasError(
+      error,
+      "Promotion changed concurrently; refresh and retry"
+    );
   }
 
   return await getPromotionForStore(db, storeId, id);

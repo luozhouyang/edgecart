@@ -58,6 +58,8 @@ export interface AdminCustomersResource {
   get(id: string): Promise<CustomerDTO>;
   update(id: string, input: UpdateCustomerRequest): Promise<CustomerDTO>;
   delete(id: string): Promise<DeletedResponse>;
+  /** Dynamic segments whose rules currently match this customer. */
+  segments(id: string): Promise<CustomerSegmentDTO[]>;
   addresses: AdminCustomerAddressesResource;
 }
 

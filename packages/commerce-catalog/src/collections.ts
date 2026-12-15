@@ -9,7 +9,14 @@ import {
   slugify,
   toProductCollectionDTO,
   productCollection,
+  outboxEvent,
 } from "@edgecart/commerce-core";
+import {
+  abortIfPreviousUpdateMissed,
+  assertUpdatedAtFresh,
+  nextUpdatedAt,
+  rethrowUpdateCasError,
+} from "./_cas";
 import type { ListParams, CommerceDatabase } from "@edgecart/commerce-core";
 import { loadPublicMetafields } from "@edgecart/commerce-sales";
 import type { ProductCollectionDTO } from "@edgecart/contract";
@@ -162,6 +169,11 @@ export async function updateCollectionForStore(
   input: UpdateCollectionInput
 ): Promise<ProductCollectionDTO> {
   const current = await getCollectionById(db, storeId, collectionId);
+  assertUpdatedAtFresh(
+    input.updatedAt,
+    current.updatedAt,
+    "Collection changed concurrently; refresh and retry"
+  );
 
   if (input.handle && input.handle !== current.handle) {
     const [existing] = await db
@@ -194,16 +206,33 @@ export async function updateCollectionForStore(
   }
 
   if (Object.keys(set).length > 0) {
+    set.updatedAt = nextUpdatedAt(current.updatedAt);
     try {
-      await db
-        .update(productCollection)
-        .set(set)
-        .where(
-          and(
-            eq(productCollection.id, collectionId),
-            eq(productCollection.storeId, storeId)
-          )
-        );
+      await db.batch([
+        db
+          .update(productCollection)
+          .set(set)
+          .where(
+            and(
+              eq(productCollection.id, collectionId),
+              eq(productCollection.storeId, storeId),
+              eq(productCollection.updatedAt, new Date(current.updatedAt))
+            )
+          ),
+        abortIfPreviousUpdateMissed(db),
+        db.insert(outboxEvent).values({
+          id: newId(ID_PREFIX.outboxEvent),
+          storeId,
+          eventType: "collection.updated",
+          aggregateType: "collection",
+          aggregateId: collectionId,
+          payload: {
+            id: collectionId,
+            title: set.title ?? current.title,
+            handle: set.handle ?? current.handle,
+          },
+        }),
+      ]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new CommerceError(
@@ -211,7 +240,10 @@ export async function updateCollectionForStore(
           "A collection with this handle already exists"
         );
       }
-      throw error;
+      rethrowUpdateCasError(
+        error,
+        "Collection changed concurrently; refresh and retry"
+      );
     }
   }
 

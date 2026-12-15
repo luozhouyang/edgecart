@@ -147,7 +147,8 @@ export async function listStorefrontProducts(
   // locale for localized search and display translation lookups as the HTTP
   // routes do. The explicit argument wins; otherwise honor filters.locale,
   // matching listProductsForStore.
-  const activeLocale = (locale ?? filters.locale)?.trim() || undefined;
+  const activeLocale =
+    (locale === undefined ? filters.locale : locale)?.trim() || undefined;
 
   const result = await listProductsForStore(
     db,
@@ -155,6 +156,7 @@ export async function listStorefrontProducts(
     params,
     {
       ...filters,
+      locale: activeLocale,
       status: "published",
       salesChannelIds: context.salesChannelIds,
     },

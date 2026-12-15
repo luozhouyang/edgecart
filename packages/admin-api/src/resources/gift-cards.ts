@@ -25,6 +25,7 @@ export function createGiftCardsResource(
         withQuery("/gift-cards", {
           status: query?.status,
           customerId: query?.customerId,
+          orderId: query?.orderId,
           limit: query?.limit,
           offset: query?.offset,
           order: query?.order,

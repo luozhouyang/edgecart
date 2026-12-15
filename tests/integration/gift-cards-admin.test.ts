@@ -252,6 +252,20 @@ test("validates customer, order and line item references", async () => {
     sequence: 0,
   });
   expect(linked.giftCard.orderId).toBe("ord_ref");
+  await createGiftCardForStore(db, storeId, {
+    amount: 100,
+    currencyCode: "usd",
+  });
+  const forOrder = await listGiftCardsForStore(
+    db,
+    storeId,
+    parseListParams({ limit: "20" }),
+    { orderId: "ord_ref" }
+  );
+  expect(forOrder.count).toBe(1);
+  expect(forOrder.giftCards.map((card) => card.id)).toEqual([
+    linked.giftCard.id,
+  ]);
 });
 
 test("replays an issuance idempotency key without issuing twice", async () => {

@@ -671,6 +671,23 @@ export async function applyGiftCardToCart(
           eq(paymentCollection.storeId, storeId)
         )
       ),
+    db.insert(outboxEvent).values({
+      id: newId(ID_PREFIX.outboxEvent),
+      storeId,
+      eventType: "gift_card.redeemed",
+      aggregateType: "gift_card",
+      aggregateId: card.id,
+      payload: {
+        gift_card_id: card.id,
+        cart_id: cartId,
+        payment_collection_id: collection.id,
+        payment_id: paymentId,
+        amount,
+        currency_code: cart.currencyCode,
+        requested_amount: requestedAmount ?? null,
+        code_last4: card.codeLast4,
+      },
+    }),
   ];
 
   try {
@@ -817,6 +834,7 @@ export async function removeGiftCardFromCart(
 
     let totalGross = 0;
     let totalRefunded = 0;
+    let totalNet = 0;
     const plans = active.map((row) => {
       const refunded = refundedByPayment.get(row.id) ?? 0;
       const net = row.amount - refunded;
@@ -829,6 +847,7 @@ export async function removeGiftCardFromCart(
       }
       totalGross += row.amount;
       totalRefunded += refunded;
+      totalNet += net;
       return { row, refunded, net };
     });
 
@@ -959,6 +978,26 @@ export async function removeGiftCardFromCart(
           )
         )
     );
+
+    if (totalNet > 0) {
+      statements.push(
+        db.insert(outboxEvent).values({
+          id: newId(ID_PREFIX.outboxEvent),
+          storeId,
+          eventType: "gift_card.refunded",
+          aggregateType: "gift_card",
+          aggregateId: giftCardId,
+          payload: {
+            gift_card_id: giftCardId,
+            cart_id: cartId,
+            payment_collection_id: collection.id,
+            payment_ids: activePaymentIds,
+            amount: totalNet,
+            reason: "cart_removal",
+          },
+        })
+      );
+    }
 
     const [firstStatement, ...restStatements] = statements;
     try {
@@ -1382,6 +1421,42 @@ export async function refundGiftCardPayment(
         ${now.getTime()}
       FROM ${payment}
       WHERE ${payment.id} = ${paymentId}
+    `)
+  );
+
+  statements.push(
+    db.insert(outboxEvent).select(sql`
+      SELECT
+        ${newId(ID_PREFIX.outboxEvent)},
+        ${storeId},
+        ${"gift_card.refunded"},
+        ${"gift_card"},
+        ${cardId},
+        json_object(
+          'gift_card_id', ${cardId},
+          'payment_id', ${paymentId},
+          'payment_collection_id', ${collection.id},
+          'order_id', ${orderId},
+          'amount', ${amount},
+          'refund_id', ${refundId},
+          'reason', 'payment_refund',
+          'balance_after', (
+            SELECT ${giftCard.balance}
+            FROM ${giftCard}
+            WHERE ${giftCard.id} = ${cardId}
+              AND ${giftCard.storeId} = ${storeId}
+          )
+        ),
+        'pending',
+        0,
+        ${nowMs},
+        NULL,
+        NULL,
+        NULL,
+        ${nowMs},
+        ${nowMs}
+      FROM ${giftCard}
+      WHERE ${giftCard.storeId} = ${storeId} AND ${giftCard.id} = ${cardId}
     `)
   );
 

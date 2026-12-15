@@ -12,6 +12,7 @@ import {
   MAX_GIFT_CARD_UNITS_PER_LINE,
   MAX_GIFT_CARD_UNITS_PER_ORDER,
   newId,
+  outboxEvent,
   storeCurrency,
 } from "@edgecart/commerce-core";
 import type {
@@ -457,6 +458,23 @@ export async function createGiftCardForStore(
         idempotencyKey,
         metadata: null,
       }),
+      db.insert(outboxEvent).values({
+        id: newId(ID_PREFIX.outboxEvent),
+        storeId,
+        eventType: "gift_card.issued",
+        aggregateType: "gift_card",
+        aggregateId: id,
+        payload: {
+          gift_card_id: id,
+          amount: input.amount,
+          currency_code: currencyCode,
+          order_id: input.orderId ?? null,
+          line_item_id: input.lineItemId ?? null,
+          sequence: input.sequence ?? null,
+          customer_id: input.customerId ?? null,
+          code_last4: codeLast4,
+        },
+      }),
     ]);
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -773,7 +791,7 @@ export async function listGiftCardsForStore(
   db: CommerceDatabase,
   storeId: string,
   params: ListParams,
-  filters: { status?: GiftCardStatus; customerId?: string } = {},
+  filters: { status?: GiftCardStatus; customerId?: string; orderId?: string } = {},
   options: GiftCardIssueOptions = {}
 ): Promise<GiftCardListResult> {
   const conditions: SQL[] = [
@@ -785,6 +803,9 @@ export async function listGiftCardsForStore(
   }
   if (filters.customerId) {
     conditions.push(eq(giftCard.customerId, filters.customerId));
+  }
+  if (filters.orderId) {
+    conditions.push(eq(giftCard.orderId, filters.orderId));
   }
 
   const where = and(...conditions);
@@ -1148,6 +1169,16 @@ export async function disableGiftCardForStore(
           idempotencyKey: ledgerKey,
           metadata: null,
         }),
+        insertGiftCardOutboxIfPreviousChanged(db, {
+          storeId,
+          eventType: "gift_card.disabled",
+          aggregateId: id,
+          payload: {
+            gift_card_id: id,
+            status: "disabled",
+            code_last4: card.codeLast4,
+          },
+        }),
       ]);
 
       const updatedRows =
@@ -1217,6 +1248,44 @@ function giftCardAuditValues(
     statusCode: 200,
     metadata: { action, ...(extra ?? {}) },
   };
+}
+
+/**
+ * Inserts a gift-card outbox event only when the immediately preceding guarded
+ * mutation changed a row (`changes() = 1`), so a lost compare-and-set cannot
+ * leave an orphaned event behind.
+ */
+function insertGiftCardOutboxIfPreviousChanged(
+  db: CommerceDatabase,
+  input: {
+    storeId: string;
+    eventType: string;
+    aggregateId: string;
+    payload: Record<string, unknown>;
+  }
+) {
+  const id = newId(ID_PREFIX.outboxEvent);
+  return db.insert(outboxEvent).select(
+    db
+      .select({
+        id: sql`${id}`.as("id"),
+        storeId: sql`${input.storeId}`.as("storeId"),
+        eventType: sql`${input.eventType}`.as("eventType"),
+        aggregateType: sql`'gift_card'`.as("aggregateType"),
+        aggregateId: sql`${input.aggregateId}`.as("aggregateId"),
+        payload: sql`${JSON.stringify(input.payload)}`.as("payload"),
+        status: sql`'pending'`.as("status"),
+        attempts: sql`0`.as("attempts"),
+        availableAt: sql`(unixepoch() * 1000)`.as("availableAt"),
+        processedAt: sql`NULL`.as("processedAt"),
+        error: sql`NULL`.as("error"),
+        metadata: sql`NULL`.as("metadata"),
+        createdAt: sql`(unixepoch() * 1000)`.as("createdAt"),
+        updatedAt: sql`(unixepoch() * 1000)`.as("updatedAt"),
+      })
+      .from(sql`(select 1)`)
+      .where(sql`changes() = 1`)
+  );
 }
 
 /**
@@ -1591,6 +1660,16 @@ export async function regenerateGiftCardCodeForStore(
         options.actorId
       )
     ),
+    insertGiftCardOutboxIfPreviousChanged(db, {
+      storeId,
+      eventType: "gift_card.code_regenerated",
+      aggregateId: id,
+      payload: {
+        gift_card_id: id,
+        code_last4: codeLast4,
+        previous_code_last4: card.codeLast4,
+      },
+    }),
   ]);
 
   const updatedRows =

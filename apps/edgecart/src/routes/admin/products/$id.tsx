@@ -27,6 +27,7 @@ interface ProductFormState {
   description: string;
   handle: string;
   status: ProductStatus;
+  isGiftcard: boolean;
   thumbnail: string;
   tags: string;
   collectionId: string;
@@ -40,6 +41,7 @@ function formFromProduct(product: ProductDTO): ProductFormState {
     description: product.description ?? "",
     handle: product.handle,
     status: product.status,
+    isGiftcard: product.isGiftcard,
     thumbnail: product.thumbnail ?? "",
     tags: product.tags.map((tag) => tag.value).join(", "),
     collectionId: product.collectionId ?? "",
@@ -199,6 +201,7 @@ function ProductEditorPage() {
         description: form.description || null,
         handle: form.handle,
         status: form.status,
+        isGiftcard: form.isGiftcard,
         thumbnail: form.thumbnail || null,
         tags: form.tags
           .split(",")
@@ -523,6 +526,23 @@ function ProductEditorPage() {
                   </option>
                 ))}
               </select>
+            </label>
+            <label className="flex items-start gap-2 rounded-md border p-3 text-sm md:col-span-2">
+              <input
+                type="checkbox"
+                checked={form.isGiftcard}
+                onChange={(event) =>
+                  setForm({ ...form, isGiftcard: event.target.checked })
+                }
+                className="mt-0.5"
+              />
+              <span>
+                <span className="block font-medium">Gift card product</span>
+                <span className="block text-xs text-muted-foreground">
+                  Each purchased unit is issued as a redeemable gift card after
+                  payment. Keep at least one active price per variant.
+                </span>
+              </span>
             </label>
           </div>
           <label className="flex flex-col gap-1 text-sm">

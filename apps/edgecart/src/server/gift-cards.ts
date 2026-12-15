@@ -73,6 +73,7 @@ router.get(
       {
         status: readStatus(c.req.query("status")),
         customerId: c.req.query("customerId") || undefined,
+        orderId: c.req.query("orderId") || undefined,
       },
       encryptionOptions(c)
     );

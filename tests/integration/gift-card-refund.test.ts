@@ -277,6 +277,24 @@ describe("gift card refunds", () => {
       total_refunded: 1_500,
       order_id: orderId,
     });
+
+    const cardEvents = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "gift_card.refunded")
+        )
+      );
+    expect(cardEvents).toHaveLength(1);
+    expect(cardEvents[0]?.payload).toMatchObject({
+      gift_card_id: cardId,
+      payment_id: paymentId,
+      amount: 1_500,
+      reason: "payment_refund",
+      balance_after: CARD_AMOUNT,
+    });
   });
 
   test("allows partial refunds and rejects over-refunds", async () => {

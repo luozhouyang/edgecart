@@ -101,6 +101,7 @@ export interface ExtendGiftCardExpiryRequest {
 export interface GiftCardListQuery {
   status?: GiftCardStatus;
   customerId?: string;
+  orderId?: string;
   limit?: number;
   offset?: number;
   order?: string;

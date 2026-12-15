@@ -660,16 +660,16 @@ function GiftCardDetailDialog({
   }
 
   async function run(action: "disable" | "enable" | "regenerate" | "reveal") {
-    if (action !== "reveal") {
-      const promptText =
-        action === "disable"
-          ? "Disable this card? Its balance is kept but it cannot be spent."
-          : action === "enable"
-            ? "Enable this card? It can be spent again."
-            : "Regenerate the code? The old code stops working immediately.";
-      if (!window.confirm(promptText)) {
-        return;
-      }
+    const promptText =
+      action === "disable"
+        ? "Disable this card? Its balance is kept but it cannot be spent."
+        : action === "enable"
+          ? "Enable this card? It can be spent again."
+          : action === "regenerate"
+            ? "Regenerate the code? The old code stops working immediately."
+            : "Reveal the full gift card code? This action is recorded in the audit log.";
+    if (!window.confirm(promptText)) {
+      return;
     }
     setError(null);
     setBusy(true);

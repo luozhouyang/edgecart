@@ -299,6 +299,57 @@ describe("customer stats maintenance", () => {
     });
   });
 
+  test("a post-commit read failure does not roll back the cancel", async () => {
+    const customerId = await seedCustomer("cus_stats_read_failure");
+    const order = await checkoutOrder({ customerId });
+
+    // Delegate to the real database until the cancel batch commits; the next
+    // read (getOrderById) fails, mimicking a transient post-commit error.
+    let committed = false;
+    const failingDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          const run = target.batch.bind(target) as (
+            ...args: unknown[]
+          ) => Promise<unknown>;
+          return async (...args: unknown[]) => {
+            const result = await run(...args);
+            committed = true;
+            return result;
+          };
+        }
+        if (prop === "select") {
+          const select = target.select.bind(target) as (
+            ...args: unknown[]
+          ) => unknown;
+          return (...args: unknown[]) => {
+            if (committed) {
+              throw new Error("post-commit read failed");
+            }
+            return select(...args);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as CommerceDatabase;
+
+    await expect(
+      cancelOrderForStore(failingDb, storeId, order.id)
+    ).rejects.toThrow("post-commit read failed");
+
+    const [row] = await db
+      .select({ status: orderTable.status, canceledAt: orderTable.canceledAt })
+      .from(orderTable)
+      .where(eq(orderTable.id, order.id));
+    expect(row?.status).toBe("canceled");
+    expect(row?.canceledAt).not.toBeNull();
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+  });
+
   test("edit confirm applies only the total delta", async () => {
     const customerId = await seedCustomer("cus_stats_edit");
     const order = await checkoutOrder({ customerId });

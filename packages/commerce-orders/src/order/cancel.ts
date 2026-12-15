@@ -45,10 +45,13 @@ export async function cancelOrderForStore(
 
   const now = new Date();
 
-  const claimState = { claimed: false };
+  // Set while a claimed transition has not committed. The helper clears it
+  // right after the batch succeeds, so a post-commit read failure can never
+  // roll back an order whose payments, reservations and stats already moved.
+  const claimState = { rollbackPending: false };
 
   try {
-    return await cancelClaimedOrder(
+    await cancelClaimedOrder(
       db,
       storeId,
       orderId,
@@ -58,10 +61,9 @@ export async function cancelOrderForStore(
       claimState
     );
   } catch (error) {
-    // The claim is taken inside after the refund guard. Only release a claim
-    // this call actually made; a losing racer must never revert the winner's
-    // transition. Nothing in the batch committed unless the call returned.
-    if (claimState.claimed) {
+    // Only release a claim this call actually made and has not committed; a
+    // losing racer must never revert the winner's transition.
+    if (claimState.rollbackPending) {
       try {
         await db
           .update(order)
@@ -74,7 +76,8 @@ export async function cancelOrderForStore(
               eq(order.id, orderId),
               eq(order.storeId, storeId),
               eq(order.status, "canceled"),
-              eq(order.canceledAt, now)
+              eq(order.canceledAt, now),
+              isNull(order.deletedAt)
             )
           );
       } catch {
@@ -83,6 +86,10 @@ export async function cancelOrderForStore(
     }
     throw error;
   }
+
+  // Deliberately outside the try: the cancellation and its side effects are
+  // committed, so a failed read must surface without rolling anything back.
+  return await getOrderById(db, storeId, orderId);
 }
 
 /**
@@ -97,8 +104,8 @@ async function cancelClaimedOrder(
   orderRow: Awaited<ReturnType<typeof getOrderRowForMutation>>,
   options: PaymentProviderOptions,
   now: Date,
-  claimState: { claimed: boolean }
-): Promise<OrderDTO> {
+  claimState: { rollbackPending: boolean }
+): Promise<void> {
   const statements: BatchItem<"sqlite">[] = [];
 
   // Claim the transition after the no-side-effect refund guard but before any
@@ -126,7 +133,7 @@ async function cancelClaimedOrder(
         "Order was canceled by another request"
       );
     }
-    claimState.claimed = true;
+    claimState.rollbackPending = true;
   };
 
   // ------------------------------------------------------------------
@@ -641,7 +648,9 @@ async function cancelClaimedOrder(
   if (firstStatement) {
     await db.batch([firstStatement, ...restStatements]);
   }
-  return await getOrderById(db, storeId, orderId);
+
+  // The batch committed: the claim is final from here on.
+  claimState.rollbackPending = false;
 }
 
 export async function getOrderRowForMutation(

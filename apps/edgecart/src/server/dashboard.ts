@@ -19,6 +19,24 @@ const RANGE_DAYS = 30;
 const SERIES_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+interface CurrencyTotals {
+    orders: number;
+    revenue: number;
+}
+
+interface PeriodAggregate {
+    orders: number;
+    byCurrency: Map<string, CurrencyTotals>;
+}
+
+function emptyTotals(): CurrencyTotals {
+    return { orders: 0, revenue: 0 };
+}
+
+function normalizeCurrencyCode(code: string): string {
+    return code.trim().toLowerCase();
+}
+
 function trend(current: number, previous: number): number {
     if (previous === 0) {
         return current === 0 ? 0 : 100;
@@ -41,24 +59,23 @@ async function storeCurrencyCode(
         )
         .limit(1);
     if (row) {
-        return row.code;
+        return normalizeCurrencyCode(row.code);
     }
     const [fallback] = await db
         .select({ code: storeCurrency.currencyCode })
         .from(storeCurrency)
         .where(eq(storeCurrency.storeId, storeId))
         .limit(1);
-    return fallback?.code ?? "usd";
+    return normalizeCurrencyCode(fallback?.code ?? "usd");
 }
 
-async function aggregateOrders(
+async function aggregateOrdersByCurrency(
     db: CommerceDatabase,
     storeId: string,
-    currencyCode: string,
     range: { start?: Date; end?: Date } = {}
-): Promise<{ orders: number; revenue: number }> {
-    // Orders are counted regardless of currency; only the revenue sum is
-    // restricted to the store's default currency so it never mixes amounts.
+): Promise<PeriodAggregate> {
+    // Orders are counted regardless of currency; revenue is grouped by the
+    // order's own currency so amounts in different currencies never mix.
     const conditions = [
         eq(order.storeId, storeId),
         isNull(order.deletedAt),
@@ -71,11 +88,12 @@ async function aggregateOrders(
         conditions.push(lt(order.createdAt, range.end));
     }
 
-    const [row] = await db
+    const rows = await db
         .select({
+            currencyCode: order.currencyCode,
             orders: count(),
             revenue: sum(
-                sql`case when ${order.currencyCode} = ${currencyCode} then coalesce(json_extract(${orderSummary.totals}, '$.total'), 0) else 0 end`
+                sql`coalesce(json_extract(${orderSummary.totals}, '$.total'), 0)`
             ),
         })
         .from(order)
@@ -86,12 +104,22 @@ async function aggregateOrders(
                 eq(orderSummary.version, order.version)
             )
         )
-        .where(and(...conditions));
+        .where(and(...conditions))
+        .groupBy(order.currencyCode);
 
-    return {
-        orders: Number(row?.orders ?? 0),
-        revenue: Number(row?.revenue ?? 0),
-    };
+    const byCurrency = new Map<string, CurrencyTotals>();
+    let orders = 0;
+    for (const row of rows) {
+        const currencyCode = normalizeCurrencyCode(row.currencyCode);
+        const totals = byCurrency.get(currencyCode) ?? emptyTotals();
+        const rowOrders = Number(row.orders ?? 0);
+        totals.orders += rowOrders;
+        totals.revenue += Number(row.revenue ?? 0);
+        byCurrency.set(currencyCode, totals);
+        orders += rowOrders;
+    }
+
+    return { orders, byCurrency };
 }
 
 router.get(
@@ -111,10 +139,10 @@ router.get(
 
         const [current, previous, customersTotal, customersNew, productsRow] =
             await Promise.all([
-                aggregateOrders(db, storeId, currencyCode, {
+                aggregateOrdersByCurrency(db, storeId, {
                     start: rangeStart,
                 }),
-                aggregateOrders(db, storeId, currencyCode, {
+                aggregateOrdersByCurrency(db, storeId, {
                     start: previousStart,
                     end: rangeStart,
                 }),
@@ -166,8 +194,9 @@ router.get(
         const seriesRows = await db
             .select({
                 day: sql<string>`date(${order.createdAt} / 1000, 'unixepoch')`,
+                currencyCode: order.currencyCode,
                 revenue: sum(
-                    sql`case when ${order.currencyCode} = ${currencyCode} then coalesce(json_extract(${orderSummary.totals}, '$.total'), 0) else 0 end`
+                    sql`coalesce(json_extract(${orderSummary.totals}, '$.total'), 0)`
                 ),
                 orders: count(),
             })
@@ -188,34 +217,89 @@ router.get(
                 )
             )
             .groupBy(
-                sql`date(${order.createdAt} / 1000, 'unixepoch')`
+                sql`date(${order.createdAt} / 1000, 'unixepoch')`,
+                order.currencyCode
             );
 
-        const byDay = new Map(
-            seriesRows.map((row) => [
-                row.day,
-                {
-                    revenue: Number(row.revenue ?? 0),
-                    orders: Number(row.orders ?? 0),
-                },
-            ])
-        );
-        const series: {
-            date: string;
-            revenue: number;
-            orders: number;
-        }[] = [];
+        const dates: string[] = [];
         for (let index = SERIES_DAYS - 1; index >= 0; index -= 1) {
-            const date = new Date(todayStart - index * DAY_MS)
-                .toISOString()
-                .slice(0, 10);
-            const entry = byDay.get(date);
-            series.push({
-                date,
-                revenue: entry?.revenue ?? 0,
-                orders: entry?.orders ?? 0,
-            });
+            dates.push(
+                new Date(todayStart - index * DAY_MS)
+                    .toISOString()
+                    .slice(0, 10)
+            );
         }
+
+        const seriesByCurrency = new Map<
+            string,
+            Map<string, CurrencyTotals>
+        >();
+        const dailyOrders = new Map<string, number>();
+        for (const row of seriesRows) {
+            const currencyCodeForRow = normalizeCurrencyCode(row.currencyCode);
+            const dayTotals = seriesByCurrency.get(currencyCodeForRow) ?? new Map<
+                string,
+                CurrencyTotals
+            >();
+            const rowOrders = Number(row.orders ?? 0);
+            dayTotals.set(row.day, {
+                orders: rowOrders,
+                revenue: Number(row.revenue ?? 0),
+            });
+            seriesByCurrency.set(currencyCodeForRow, dayTotals);
+            dailyOrders.set(
+                row.day,
+                (dailyOrders.get(row.day) ?? 0) + rowOrders
+            );
+        }
+
+        const seriesForCurrency = (code: string) => {
+            const days = seriesByCurrency.get(code);
+            return dates.map((date) => ({
+                date,
+                revenue: days?.get(date)?.revenue ?? 0,
+                orders: days?.get(date)?.orders ?? 0,
+            }));
+        };
+
+        const currencyCodes = new Set<string>([
+            currencyCode,
+            ...current.byCurrency.keys(),
+            ...previous.byCurrency.keys(),
+        ]);
+        const orderedCurrencyCodes = [
+            currencyCode,
+            ...[...currencyCodes]
+                .filter((code) => code !== currencyCode)
+                .sort(),
+        ];
+        const revenueByCurrency = orderedCurrencyCodes.map((code) => {
+            const currentTotals = current.byCurrency.get(code) ?? emptyTotals();
+            const previousTotals =
+                previous.byCurrency.get(code) ?? emptyTotals();
+            return {
+                currencyCode: code,
+                orders: {
+                    current: currentTotals.orders,
+                    previous: previousTotals.orders,
+                    trend: trend(currentTotals.orders, previousTotals.orders),
+                },
+                revenue: {
+                    current: currentTotals.revenue,
+                    previous: previousTotals.revenue,
+                    trend: trend(currentTotals.revenue, previousTotals.revenue),
+                },
+                series: seriesForCurrency(code),
+            };
+        });
+        // The default currency is always first, even with no activity.
+        const primary = revenueByCurrency[0]!;
+
+        const series = dates.map((date, index) => ({
+            date,
+            revenue: primary.series[index]?.revenue ?? 0,
+            orders: dailyOrders.get(date) ?? 0,
+        }));
 
         const recent = await listOrdersForStore(
             db,
@@ -232,11 +316,8 @@ router.get(
                 previous: previous.orders,
                 trend: trend(current.orders, previous.orders),
             },
-            revenue: {
-                current: current.revenue,
-                previous: previous.revenue,
-                trend: trend(current.revenue, previous.revenue),
-            },
+            revenue: primary.revenue,
+            revenueByCurrency,
             customers: {
                 total: Number(customersTotal[0]?.value ?? 0),
                 newInRange: Number(customersNew[0]?.value ?? 0),

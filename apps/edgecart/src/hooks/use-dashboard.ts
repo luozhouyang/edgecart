@@ -1,31 +1,15 @@
 import { useCurrentStore } from "@/hooks/use-stores";
 import { createAdminRequest } from "@/lib/admin/api";
-import type { OrderDTO } from "@edgecart/contract";
+import type { DashboardResponse } from "@edgecart/contract";
 import { useMemo } from "react";
 import useSWR from "swr";
 
-export interface DashboardMetric {
-  current: number;
-  previous: number;
-  trend: number;
-}
-
-export interface DashboardSeriesPoint {
-  date: string;
-  revenue: number;
-  orders: number;
-}
-
-export interface DashboardResponse {
-  currencyCode: string;
-  rangeDays: number;
-  orders: DashboardMetric;
-  revenue: DashboardMetric;
-  customers: { total: number; newInRange: number };
-  products: { total: number; published: number };
-  series: DashboardSeriesPoint[];
-  recentOrders: OrderDTO[];
-}
+export type {
+  DashboardCurrencyBreakdown,
+  DashboardMetric,
+  DashboardSeriesPoint,
+} from "@edgecart/contract";
+export type { DashboardResponse };
 
 export function useDashboard() {
   const { currentStoreId } = useCurrentStore();

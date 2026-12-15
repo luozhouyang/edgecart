@@ -12,7 +12,7 @@ import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
 import { useSession } from "@/lib/auth-client";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -81,6 +81,7 @@ function DashboardPage() {
   const { isPending } = useSession();
   const { currentStore } = useCurrentStore();
   const { data, error, isLoading } = useDashboard();
+  const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
 
   if (isPending) {
     return (
@@ -104,9 +105,21 @@ function DashboardPage() {
     );
   }
 
+  const currencyBreakdowns = data?.revenueByCurrency ?? [];
+  const chartBreakdown =
+    currencyBreakdowns.find(
+      (entry) => entry.currencyCode === selectedCurrency
+    ) ??
+    currencyBreakdowns.find(
+      (entry) => entry.currencyCode === data?.currencyCode
+    ) ??
+    currencyBreakdowns[0];
+  const chartSeries = chartBreakdown?.series ?? data?.series ?? [];
+  const chartCurrencyCode =
+    chartBreakdown?.currencyCode ?? data?.currencyCode ?? "";
   const maxRevenue = Math.max(
     1,
-    ...(data?.series.map((point) => point.revenue) ?? [1])
+    ...chartSeries.map((point) => point.revenue)
   );
 
   return (
@@ -141,12 +154,14 @@ function DashboardPage() {
         <>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Revenue"
+              label={`Revenue (${data.currencyCode.toUpperCase()})`}
               value={formatMoney(data.revenue.current, data.currencyCode)}
               hint={
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
                   <Trend value={data.revenue.trend} />
-                  <span>vs previous {data.rangeDays} days</span>
+                  <span>
+                    Default currency · vs previous {data.rangeDays} days
+                  </span>
                 </span>
               }
               icon={<DollarSign className="h-4 w-4" />}
@@ -155,9 +170,12 @@ function DashboardPage() {
               label="Orders"
               value={String(data.orders.current)}
               hint={
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
                   <Trend value={data.orders.trend} />
-                  <span>{data.orders.previous} in the prior period</span>
+                  <span>
+                    All currencies · {data.orders.previous} in the prior
+                    period
+                  </span>
                 </span>
               }
               icon={<ReceiptText className="h-4 w-4" />}
@@ -178,25 +196,108 @@ function DashboardPage() {
 
           <div className="grid gap-6 xl:grid-cols-3">
             <Card className="xl:col-span-2">
-              <CardHeader>
-                <CardTitle className="text-base">Revenue</CardTitle>
-                <CardDescription>Last 14 days, in minor units</CardDescription>
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <CardTitle className="text-base">
+                    Revenue by currency
+                  </CardTitle>
+                  <CardDescription>
+                    Last 14 days · {chartCurrencyCode.toUpperCase()}
+                  </CardDescription>
+                </div>
+                {currencyBreakdowns.length > 1 && (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>Chart currency</span>
+                    <select
+                      aria-label="Chart currency"
+                      value={chartCurrencyCode}
+                      onChange={(event) =>
+                        setSelectedCurrency(event.target.value)
+                      }
+                      className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
+                    >
+                      {currencyBreakdowns.map((entry) => (
+                        <option
+                          key={entry.currencyCode}
+                          value={entry.currencyCode}
+                        >
+                          {entry.currencyCode.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-5">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {currencyBreakdowns.map((entry) => {
+                    const active =
+                      entry.currencyCode === chartCurrencyCode;
+                    const isDefault =
+                      entry.currencyCode === data.currencyCode;
+                    return (
+                      <button
+                        key={entry.currencyCode}
+                        type="button"
+                        onClick={() =>
+                          setSelectedCurrency(entry.currencyCode)
+                        }
+                        aria-pressed={active}
+                        className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                          active
+                            ? "border-foreground/40 bg-muted/60"
+                            : "border-border hover:bg-muted/40"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="font-medium">
+                            {entry.currencyCode.toUpperCase()}
+                          </span>
+                          {isDefault && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
+                              Default
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-right">
+                          <span className="block font-medium">
+                            {formatMoney(
+                              entry.revenue.current,
+                              entry.currencyCode
+                            )}
+                          </span>
+                          <span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                            <Trend value={entry.revenue.trend} />
+                            <span>
+                              prior{" "}
+                              {formatMoney(
+                                entry.revenue.previous,
+                                entry.currencyCode
+                              )}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="flex h-52 items-end gap-1.5">
-                  {data.series.map((point) => {
+                  {chartSeries.map((point) => {
                     const height =
                       point.revenue === 0
                         ? 2
-                        : Math.max(4, (point.revenue / maxRevenue) * 100);
+                        : Math.max(
+                            4,
+                            (point.revenue / maxRevenue) * 100
+                          );
                     return (
                       <div
                         key={point.date}
                         className="group flex flex-1 flex-col items-center justify-end gap-1"
                         title={`${point.date}: ${formatMoney(
                           point.revenue,
-                          data.currencyCode
-                        )} · ${point.orders} orders`}
+                          chartCurrencyCode
+                        )} · ${point.orders} orders (${chartCurrencyCode.toUpperCase()})`}
                       >
                         <div
                           className="w-full rounded-t bg-foreground/80 transition-colors group-hover:bg-foreground"

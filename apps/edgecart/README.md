@@ -1647,10 +1647,13 @@ are maintained as local operator notes.
   reloads prompt, and Store settings Reset clears the dirty state. The Custom
   data definition dialog and Segments editor drawer prompt on Cancel, backdrop
   and Escape when the form is dirty. The admin browser E2E suite covers Custom
-  Data definition creation, product metafield value persistence across
-  reloads, and smoke checks that the category editor and store settings
-  metafield sections load (not save assertions); segment admin flows and other
-  metafield editors are covered by unit and HTTP integration tests.
+  Data product/category/store definition creation, product metafield value
+  persistence across reloads, category metafield save with catalog reload and
+  reopen verification, store metafield save with reload verification and the
+  dirty store-metafield navigation prompt, plus segment rule preview, creation
+  and matching-members view. Nested or metafield segment rules and
+  product/order metafield dirty guards are covered by unit and HTTP
+  integration tests, not browser E2E.
 - Customer stats track countable non-canceled, non-deleted, non-draft orders
   only; `total_spent` is default-currency net spend (clamped at zero per order
   after succeeded payment refunds and non-canceled manual return/claim/exchange
@@ -1775,9 +1778,10 @@ pnpm test:all          # unit, CLI, integration, boundaries, SSR and browser sui
 
 Browser E2E tests require the built Worker (`dist/server`) and a local Chrome
 (or `CHROME_PATH`). Each script migrates and seeds an isolated temporary local
-D1 database, starts `wrangler dev` on a free port, drives real Chrome through
-`playwright-core`, and strips the optional plugin kernel service binding so
-it runs as a self-contained single Worker. Both monitors fail on page errors,
+D1 database, writes an isolated temporary Wrangler config that strips the
+optional plugin kernel service binding, starts `wrangler dev` on a free port,
+and drives real Chrome through `playwright-core`, so it runs as a
+self-contained single Worker. Both monitors fail on page errors,
 hydration mismatches, unexpected console errors and failed JS/CSS assets scoped
 to the page origin. The admin monitor also fails on failed same-origin
 `/api/*` requests and unexpected same-origin `/api/*` non-2xx responses; its
@@ -1791,12 +1795,16 @@ it supplies fixed test-only `wrangler dev --var` values for
 The storefront suite covers SSR hydration, client routing and search,
 localized search and base fallback, public metafield API exposure, and
 gift-card cart/checkout redemption. The admin suite covers unauthenticated
-`/admin` redirect and login, Custom Data product definition creation, product
-description + metafield value save/reload persistence, smoke checks that the
-category editor and store settings metafield sections load (not save
-assertions), draft creation and manual conversion, confirmed and canceled
-order edits (cancel leaves the order unchanged), and gift-card
-issuance/code capture, list, reveal and disable/re-enable.
+`/admin` redirect and login; the seeded USD/EUR dashboard breakdown and
+currency chart switch; Custom Data product/category/store definition creation;
+product edit + product metafield save/reload persistence; category metafield
+save with catalog reload/reopen verification; store metafield save with reload
+verification and the dirty store-metafield navigation prompt; customer address
+add/reload/edit/delete; customer group creation with add/remove member through
+the Members dialog; segment rule preview, creation and matching-members view;
+draft creation and manual conversion; confirmed and canceled order edits
+(cancel leaves the order unchanged); and gift-card issuance/code capture,
+list, reveal and disable/re-enable.
 
 CI (`.github/workflows/ci.yml`) typechecks, runs the unit, integration and
 browser E2E suites plus the storefront hardening gates, checks for Drizzle

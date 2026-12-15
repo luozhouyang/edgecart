@@ -10,6 +10,7 @@ import {
   adjustCustomerStatsOnEdit,
   confirmOrderChangeForStore,
   archiveOrderForStore,
+  campaign,
   cancelOrderForStore,
   cartLineItem,
   completeCartForStore,
@@ -24,16 +25,20 @@ import {
   customerStats,
   deleteOrderForStore,
   getCustomerStats,
+  fulfillment as fulfillmentTable,
   getOrderById,
   inventoryItem,
   inventoryLevel,
   order as orderTable,
+  orderLineItemAdjustment,
   orderSummary,
   outboxEvent,
+  payment,
   paymentCollection,
   price,
   productVariant,
   productVariantInventoryItem,
+  promotion,
   rebuildCustomerStatsForStore,
   recordCustomerStatsOnOrder,
   region,
@@ -241,6 +246,54 @@ async function seedSecondStoreOrder(): Promise<void> {
   ] as never);
 }
 
+async function seedPromotionUsage(orderId: string, itemId: string) {
+  await db.batch([
+    db.insert(campaign).values({
+      id: "camp_fence",
+      storeId,
+      name: "Fence campaign",
+      budgetType: "spend",
+      budgetUsed: 500,
+    }),
+    db.insert(promotion).values({
+      id: "promo_fence",
+      storeId,
+      campaignId: "camp_fence",
+      used: 2,
+      status: "active",
+    }),
+    db.insert(orderLineItemAdjustment).values({
+      id: "olia_fence",
+      storeId,
+      orderId,
+      itemId,
+      promotionId: "promo_fence",
+      amount: 100,
+    }),
+  ] as never);
+}
+
+function interceptFirstBatch(
+  real: CommerceDatabase,
+  onBatch: (items: unknown[]) => Promise<unknown>
+): CommerceDatabase {
+  let intercepted = false;
+  return new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return async (items: unknown[]) => {
+          if (!intercepted) {
+            intercepted = true;
+            return await onBatch(items);
+          }
+          return await target.batch(items as never);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as CommerceDatabase;
+}
 describe("customer stats maintenance", () => {
   test("checkout counts the buyer's order", async () => {
     const customerId = await seedCustomer("cus_stats_checkout");
@@ -397,6 +450,23 @@ describe("customer stats maintenance", () => {
       ordersCount: 1,
       totalSpent: order.total,
     });
+    const [resumeCollection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.orderId, order.id)
+        )
+      );
+    await db.insert(payment).values({
+      id: "pay_stats_resume",
+      storeId,
+      paymentCollectionId: resumeCollection!.id,
+      amount: order.total,
+      currencyCode: "usd",
+      providerId: "manual",
+    });
 
     // Simulate a worker dying after claiming the cancel: the order is marked
     // canceled, but the final batch (fulfillment, stock, stats, outbox) never
@@ -445,6 +515,24 @@ describe("customer stats maintenance", () => {
       .where(eq(inventoryLevel.id, "ilev_stats"));
     expect(level?.reservedQuantity).toBe(0);
 
+    // Payment/collection finalization also survived the crash and resume.
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(
+        and(
+          eq(paymentCollection.storeId, storeId),
+          eq(paymentCollection.orderId, order.id)
+        )
+      );
+    expect(collection?.status).toBe("canceled");
+    expect(collection?.authorizedAmount).toBe(0);
+    const [canceledPayment] = await db
+      .select()
+      .from(payment)
+      .where(eq(payment.id, "pay_stats_resume"));
+    expect(canceledPayment?.canceledAt).not.toBeNull();
+
     // Finalized claims are no longer resumable.
     await expect(
       cancelOrderForStore(db, storeId, order.id)
@@ -460,6 +548,152 @@ describe("customer stats maintenance", () => {
         )
       );
     expect(canceledEvents).toHaveLength(1);
+  });
+
+  test("stale owner rollback cannot undo a reclaimed finalized cancel", async () => {
+    const customerId = await seedCustomer("cus_stats_fence_rollback");
+    const order = await checkoutOrder({ customerId });
+    await seedPromotionUsage(order.id, order.items[0]!.id);
+
+    const staleDb = interceptFirstBatch(db, async () => {
+      // The lease expires while the original owner stalls.
+      await db
+        .update(orderTable)
+        .set({ updatedAt: new Date(Date.now() - 61_000) })
+        .where(eq(orderTable.id, order.id));
+      // A new owner reclaims and finalizes everything.
+      await cancelOrderForStore(db, storeId, order.id);
+      // The stale owner's batch fails, triggering its rollback path.
+      throw new Error("stale owner batch failed");
+    });
+
+    await expect(
+      cancelOrderForStore(staleDb, storeId, order.id)
+    ).rejects.toThrow("stale owner batch failed");
+
+    const [row] = await db
+      .select({
+        status: orderTable.status,
+        fulfillmentStatus: orderTable.fulfillmentStatus,
+      })
+      .from(orderTable)
+      .where(eq(orderTable.id, order.id));
+    expect(row?.status).toBe("canceled");
+    expect(row?.fulfillmentStatus).toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+
+    const [promotionRow] = await db
+      .select()
+      .from(promotion)
+      .where(eq(promotion.id, "promo_fence"));
+    expect(promotionRow?.used).toBe(1);
+    const [campaignRow] = await db
+      .select()
+      .from(campaign)
+      .where(eq(campaign.id, "camp_fence"));
+    expect(campaignRow?.budgetUsed).toBe(400);
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "order.canceled"),
+          eq(outboxEvent.aggregateId, order.id)
+        )
+      );
+    expect(events).toHaveLength(1);
+  });
+
+  test("a stale owner batch cannot double-apply side effects", async () => {
+    const customerId = await seedCustomer("cus_stats_fence_double");
+    const order = await checkoutOrder({ customerId });
+    await seedPromotionUsage(order.id, order.items[0]!.id);
+
+    const staleDb = interceptFirstBatch(db, async (items) => {
+      await db
+        .update(orderTable)
+        .set({ updatedAt: new Date(Date.now() - 61_000) })
+        .where(eq(orderTable.id, order.id));
+      await cancelOrderForStore(db, storeId, order.id);
+      // Let the stale owner's batch execute after the new owner finalized.
+      return await db.batch(items as never);
+    });
+
+    const result = await cancelOrderForStore(staleDb, storeId, order.id);
+    expect(result.status).toBe("canceled");
+    expect(result.fulfillmentStatus).toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
+
+    const [promotionRow] = await db
+      .select()
+      .from(promotion)
+      .where(eq(promotion.id, "promo_fence"));
+    expect(promotionRow?.used).toBe(1);
+    const [campaignRow] = await db
+      .select()
+      .from(campaign)
+      .where(eq(campaign.id, "camp_fence"));
+    expect(campaignRow?.budgetUsed).toBe(400);
+    const events = await db
+      .select()
+      .from(outboxEvent)
+      .where(
+        and(
+          eq(outboxEvent.storeId, storeId),
+          eq(outboxEvent.eventType, "order.canceled"),
+          eq(outboxEvent.aggregateId, order.id)
+        )
+      );
+    expect(events).toHaveLength(1);
+  });
+
+  test("validation failures happen before the cancel claim", async () => {
+    const customerId = await seedCustomer("cus_stats_preclaim");
+    const order = await checkoutOrder({ customerId });
+    await db.insert(fulfillmentTable).values({
+      id: "ful_shipped_stats",
+      storeId,
+      orderId: order.id,
+      shippedAt: new Date(),
+    });
+
+    await expect(
+      cancelOrderForStore(db, storeId, order.id)
+    ).rejects.toMatchObject({
+      type: "conflict",
+      message: "Cancel or return shipped fulfillments before canceling the order",
+    });
+    const [before] = await db
+      .select({
+        status: orderTable.status,
+        fulfillmentStatus: orderTable.fulfillmentStatus,
+      })
+      .from(orderTable)
+      .where(eq(orderTable.id, order.id));
+    expect(before?.status).toBe("pending");
+    expect(before?.fulfillmentStatus).not.toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 1,
+      totalSpent: order.total,
+    });
+
+    // Once the blocker is gone the order is still cancellable (no stuck claim).
+    await db
+      .delete(fulfillmentTable)
+      .where(eq(fulfillmentTable.id, "ful_shipped_stats"));
+    const canceled = await cancelOrderForStore(db, storeId, order.id);
+    expect(canceled.status).toBe("canceled");
+    expect(await getCustomerStats(db, storeId, customerId)).toMatchObject({
+      ordersCount: 0,
+      totalSpent: 0,
+    });
   });
 
   test("edit confirm applies only the total delta", async () => {

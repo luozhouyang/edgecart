@@ -1,8 +1,7 @@
-import { CommerceError, paymentCollection, payment, inChunks, capture, refund, paymentSession, chunk, fulfillment as fulfillmentTable, fulfillmentItem, orderItem, inventoryLevel, reservationItem, orderLineItem, orderLineItemAdjustment, orderShippingMethodAdjustment, promotion, campaign, order } from "@edgecart/commerce-core";
+import { CommerceError, paymentCollection, payment, inChunks, capture, refund, paymentSession, chunk, fulfillment as fulfillmentTable, fulfillmentItem, orderItem, inventoryLevel, reservationItem, orderLineItem, orderLineItemAdjustment, orderShippingMethodAdjustment, promotion, campaign, order, outboxEvent } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentProviderOptions } from "@edgecart/commerce-core";
 import type { OrderPaymentStatus } from "@edgecart/contract";
 import type { OrderDTO } from "@edgecart/contract";
-import { buildOutboxEventStatement } from "@edgecart/commerce-observability";
 import { buildCustomerStatsReverseStatement } from "@edgecart/commerce-sales";
 import { and, eq, or, inArray, isNull, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -17,6 +16,17 @@ import { getOrderById } from "./reads";
  * are still active until that batch commits).
  */
 const CANCEL_FINALIZE_LEASE_MS = 60_000;
+
+/**
+ * Monotonic fencing token stored in `order.updated_at`. Each claim, reclaim,
+ * finalization and rollback takes a strictly newer token, so a stale owner's
+ * guards (which match its own token) can neither commit side effects nor roll
+ * back another owner's finalized state.
+ */
+function nextCancelToken(previous?: Date): Date {
+  const now = Date.now();
+  return new Date(previous ? Math.max(now, previous.getTime() + 1) : now);
+}
 
 /**
  * Cancels an unpaid order and releases its inventory reservations in one
@@ -59,7 +69,12 @@ export async function cancelOrderForStore(
   }
 
   const now = new Date();
+  let ownerToken: Date;
   let claimAt: Date | null = now;
+  const claimState: { rollbackPending: boolean; ownerToken: Date | null } = {
+    rollbackPending: false,
+    ownerToken: null,
+  };
 
   if (resumeCancellation) {
     // updatedAt tracks the latest claim/lease renewal, so a resume that just
@@ -72,17 +87,19 @@ export async function cancelOrderForStore(
         "Order cancellation is already in progress"
       );
     }
-    // Renew the lease with a CAS on the stale row so two concurrent resumes
-    // cannot both finalize the side-effect batch.
+    // Renew the lease with a monotonic token and a CAS on the stale row so
+    // two concurrent resumes cannot both finalize the side-effect batch.
+    const token = nextCancelToken(orderRow.updatedAt);
     const [reclaimed] = await db
       .update(order)
-      .set({ updatedAt: now })
+      .set({ updatedAt: token })
       .where(
         and(
           eq(order.id, orderId),
           eq(order.storeId, storeId),
           eq(order.status, "canceled"),
           eq(order.updatedAt, orderRow.updatedAt),
+          sql`${order.fulfillmentStatus} <> 'canceled'`,
           orderRow.canceledAt
             ? eq(order.canceledAt, orderRow.canceledAt)
             : isNull(order.canceledAt)
@@ -95,13 +112,38 @@ export async function cancelOrderForStore(
         "Order cancellation is already in progress"
       );
     }
+    ownerToken = token;
     claimAt = orderRow.canceledAt;
-  }
+  } else {
+    // Validate everything deterministic (refund guard, shipped fulfillments,
+    // provider configuration) before claiming, so a validation failure never
+    // strands the order as canceled.
+    await assertCancellationPreconditions(db, storeId, orderRow, options);
 
-  // Set while a claimed transition has not committed. The helper clears it
-  // right after the batch succeeds, so a post-commit read failure can never
-  // roll back an order whose payments, reservations and stats already moved.
-  const claimState = { rollbackPending: false };
+    const token = nextCancelToken(orderRow.updatedAt);
+    const [claimed] = await db
+      .update(order)
+      .set({ status: "canceled", canceledAt: now, updatedAt: token })
+      .where(
+        and(
+          eq(order.id, orderId),
+          eq(order.storeId, storeId),
+          eq(order.status, orderRow.status),
+          isNull(order.deletedAt)
+        )
+      )
+      .returning({ id: order.id });
+    if (!claimed) {
+      throw new CommerceError(
+        "conflict",
+        "Order was canceled by another request"
+      );
+    }
+    ownerToken = token;
+    claimAt = now;
+    claimState.rollbackPending = true;
+    claimState.ownerToken = ownerToken;
+  }
 
   try {
     await cancelClaimedOrder(
@@ -111,27 +153,33 @@ export async function cancelOrderForStore(
       orderRow,
       options,
       now,
-      claimAt,
-      resumeCancellation,
-      claimState
+      ownerToken,
+      claimAt
     );
   } catch (error) {
-    // Only release a claim this call actually made and has not committed; a
-    // losing racer must never revert the winner's transition.
-    if (claimState.rollbackPending) {
+    // Roll back only this owner's still-unfinalized claim. The token and
+    // fulfillment-state guards ensure a stale owner cannot undo a reclaim,
+    // finalization or another request's claim.
+    if (claimState.rollbackPending && claimState.ownerToken) {
+      const rollbackToken = nextCancelToken(claimState.ownerToken);
       try {
         await db
           .update(order)
           .set({
             status: orderRow.status,
             canceledAt: orderRow.canceledAt ?? null,
+            updatedAt: rollbackToken,
           })
           .where(
             and(
               eq(order.id, orderId),
               eq(order.storeId, storeId),
               eq(order.status, "canceled"),
-              eq(order.canceledAt, now),
+              claimAt
+                ? eq(order.canceledAt, claimAt)
+                : isNull(order.canceledAt),
+              eq(order.updatedAt, claimState.ownerToken),
+              sql`${order.fulfillmentStatus} <> 'canceled'`,
               isNull(order.deletedAt)
             )
           );
@@ -148,9 +196,10 @@ export async function cancelOrderForStore(
 }
 
 /**
- * Applies a cancellation after the status transition is claimed. Kept separate
- * so a failure anywhere in the payment, fulfillment or batch work can release
- * the claim in one place.
+ * Finalizes a claimed cancellation. The caller already owns the claim token
+ * (stored in `order.updated_at`); the first statement of the batch moves the
+ * order to `finalToken` and every side-effect statement is fenced on that
+ * token, so a stale owner's batch becomes a no-op instead of double-applying.
  */
 async function cancelClaimedOrder(
   db: CommerceDatabase,
@@ -159,39 +208,20 @@ async function cancelClaimedOrder(
   orderRow: Awaited<ReturnType<typeof getOrderRowForMutation>>,
   options: PaymentProviderOptions,
   now: Date,
-  claimAt: Date | null,
-  alreadyClaimed: boolean,
-  claimState: { rollbackPending: boolean }
+  ownerToken: Date,
+  claimAt: Date | null
 ): Promise<void> {
   const statements: BatchItem<"sqlite">[] = [];
-
-  // Claim the transition after the no-side-effect refund guard but before any
-  // provider call or local write. A concurrent cancel reads the same
-  // pre-cancel row but its CAS matches 0 rows, so only the winner can void
-  // payments, release reservations or reverse stats. D1 batches do not abort
-  // on 0-row updates, so this cannot be left inside the batch.
-  const claimCancellation = async (): Promise<void> => {
-    const [claimed] = await db
-      .update(order)
-      .set({ status: "canceled", canceledAt: now })
-      .where(
-        and(
-          eq(order.id, orderId),
-          eq(order.storeId, storeId),
-          eq(order.status, orderRow.status),
-          isNull(order.deletedAt)
-        )
-      )
-      .returning({ id: order.id });
-
-    if (!claimed) {
-      throw new CommerceError(
-        "conflict",
-        "Order was canceled by another request"
-      );
-    }
-    claimState.rollbackPending = true;
-  };
+  const finalToken = nextCancelToken(ownerToken);
+  const finalizeFence = sql`exists (
+    select 1 from "order" o
+    where o.id = ${orderId}
+      and o.store_id = ${storeId}
+      and o.status = 'canceled'
+      and o.fulfillment_status = 'canceled'
+      and o.updated_at = ${finalToken.getTime()}
+      and o.deleted_at is null
+  )`;
 
   // ------------------------------------------------------------------
   // Payments: captured money must be refunded first; authorize-only money
@@ -269,10 +299,6 @@ async function cancelClaimedOrder(
       );
     }
 
-    if (!alreadyClaimed) {
-      await claimCancellation();
-    }
-
     // Void uncaptured authorizations at the provider before the local rows
     // are canceled. Otherwise funds stay on hold after the order is canceled.
     if (capturedTotal === 0) {
@@ -335,6 +361,26 @@ async function cancelClaimedOrder(
             `Payment provider cannot cancel authorizations: ${provider.id}`
           );
         }
+        // Do not make provider calls after another owner took over the claim.
+        const [stillOwner] = await db
+          .select({ id: order.id })
+          .from(order)
+          .where(
+            and(
+              eq(order.id, orderId),
+              eq(order.storeId, storeId),
+              eq(order.status, "canceled"),
+              eq(order.updatedAt, ownerToken),
+              sql`${order.fulfillmentStatus} <> 'canceled'`
+            )
+          )
+          .limit(1);
+        if (!stillOwner) {
+          throw new CommerceError(
+            "conflict",
+            "Order cancellation was taken over by another request"
+          );
+        }
         await provider.cancelAuthorization({
           storeId,
           collectionId: collection.id,
@@ -359,7 +405,8 @@ async function cancelClaimedOrder(
             .where(
               and(
                 eq(payment.storeId, storeId),
-                inArray(payment.id, part)
+                inArray(payment.id, part),
+                finalizeFence
               )
             )
         );
@@ -377,7 +424,8 @@ async function cancelClaimedOrder(
                 "requires_more",
                 "pending_authorization",
                 "authorized",
-              ])
+              ]),
+              finalizeFence
             )
           ),
         db
@@ -386,7 +434,8 @@ async function cancelClaimedOrder(
           .where(
             and(
               eq(paymentCollection.id, collection.id),
-              eq(paymentCollection.storeId, storeId)
+              eq(paymentCollection.storeId, storeId),
+              finalizeFence
             )
           )
       );
@@ -399,14 +448,13 @@ async function cancelClaimedOrder(
         .where(
           and(
             eq(paymentCollection.id, collection.id),
-            eq(paymentCollection.storeId, storeId)
+            eq(paymentCollection.storeId, storeId),
+            finalizeFence
           )
         )
     );
 
     orderPaymentStatus = capturedTotal > 0 ? "refunded" : "canceled";
-  } else if (!alreadyClaimed) {
-    await claimCancellation();
   }
 
   // ------------------------------------------------------------------
@@ -484,7 +532,8 @@ async function cancelClaimedOrder(
                   allocation.inventoryItemId
                 ),
                 eq(inventoryLevel.locationId, allocation.locationId),
-                isNull(inventoryLevel.deletedAt)
+                isNull(inventoryLevel.deletedAt),
+                finalizeFence
               )
             )
         );
@@ -508,7 +557,7 @@ async function cancelClaimedOrder(
                 ELSE 0
               END`,
             })
-            .where(eq(orderItem.id, current.id))
+            .where(and(eq(orderItem.id, current.id), finalizeFence))
         );
       }
 
@@ -516,7 +565,12 @@ async function cancelClaimedOrder(
         db
           .update(fulfillmentTable)
           .set({ canceledAt: now })
-          .where(eq(fulfillmentTable.id, fulfillmentRow.id))
+          .where(
+            and(
+              eq(fulfillmentTable.id, fulfillmentRow.id),
+              finalizeFence
+            )
+          )
       );
     }
   }
@@ -544,7 +598,13 @@ async function cancelClaimedOrder(
       db
         .update(reservationItem)
         .set({ deletedAt: now })
-        .where(eq(reservationItem.id, reservation.id))
+        .where(
+          and(
+            eq(reservationItem.id, reservation.id),
+            isNull(reservationItem.deletedAt),
+            finalizeFence
+          )
+        )
     );
   }
 
@@ -631,7 +691,8 @@ async function cancelClaimedOrder(
           .where(
             and(
               eq(promotion.id, promotionRow.id),
-              eq(promotion.storeId, storeId)
+              eq(promotion.storeId, storeId),
+              finalizeFence
             )
           )
       );
@@ -655,46 +716,58 @@ async function cancelClaimedOrder(
           .where(
             and(
               eq(campaign.id, campaignRow.id),
-              eq(campaign.storeId, storeId)
+              eq(campaign.storeId, storeId),
+              finalizeFence
             )
           )
       );
     }
   }
 
-  // The CAS claim already wrote status/canceled_at; rewriting them here would
-  // trip the canceled->canceled state guard. This statement adds the remaining
-  // terminal fields atomically with the side-effect releases.
+  // Fenced finalization: the first statement moves the order to finalToken
+  // (and marks fulfillment canceled) only for the current owner. Every
+  // side-effect statement below matches finalizeFence on that token, so a
+  // stale owner's batch turns into a no-op instead of double-applying.
+  const finalizeOrder = db
+    .update(order)
+    .set({
+      fulfillmentStatus: "canceled",
+      ...(orderPaymentStatus ? { paymentStatus: orderPaymentStatus } : {}),
+      updatedAt: finalToken,
+    })
+    .where(
+      and(
+        eq(order.id, orderId),
+        eq(order.storeId, storeId),
+        eq(order.status, "canceled"),
+        claimAt
+          ? eq(order.canceledAt, claimAt)
+          : isNull(order.canceledAt),
+        eq(order.updatedAt, ownerToken),
+        sql`${order.fulfillmentStatus} <> 'canceled'`
+      )
+    );
+
+  // Deterministic id makes the cancel event idempotent even if two owners
+  // race; the conflict clause keeps it to exactly one row per order.
   statements.push(
     db
-      .update(order)
-      .set({
-        fulfillmentStatus: "canceled",
-        ...(orderPaymentStatus ? { paymentStatus: orderPaymentStatus } : {}),
+      .insert(outboxEvent)
+      .values({
+        id: `outbox_cancel_${orderId}`,
+        storeId,
+        eventType: "order.canceled",
+        aggregateType: "order",
+        aggregateId: orderId,
+        payload: {
+          order_id: orderId,
+          canceled_payments: canceledPayments,
+          canceled_fulfillments: fulfillmentRows.length,
+          restored_allocations: restoredAllocations,
+          released_reservations: reservations.length,
+        },
       })
-      .where(
-        and(
-          eq(order.id, orderId),
-          eq(order.storeId, storeId),
-          eq(order.status, "canceled"),
-          ...(claimAt
-            ? [eq(order.canceledAt, claimAt)]
-            : [isNull(order.canceledAt)])
-        )
-      ),
-    buildOutboxEventStatement(db, {
-      storeId,
-      eventType: "order.canceled",
-      aggregateType: "order",
-      aggregateId: orderId,
-      payload: {
-        order_id: orderId,
-        canceled_payments: canceledPayments,
-        canceled_fulfillments: fulfillmentRows.length,
-        restored_allocations: restoredAllocations,
-        released_reservations: reservations.length,
-      },
-    })
+      .onConflictDoNothing()
   );
 
   if (orderRow.customerId) {
@@ -705,15 +778,159 @@ async function cancelClaimedOrder(
     );
   }
 
-  const [firstStatement, ...restStatements] = statements;
-  if (firstStatement) {
-    await db.batch([firstStatement, ...restStatements]);
-  }
-
-  // The batch committed: the claim is final from here on.
-  claimState.rollbackPending = false;
+  await db.batch([finalizeOrder, ...statements]);
 }
 
+/**
+ * Deterministic pre-claim validation: every error that can be detected from
+ * current state (captured-refund guard, shipped fulfillments, missing provider
+ * configuration) is raised before the order is claimed canceled, so a failed
+ * attempt leaves the order in its pre-cancel state.
+ */
+async function assertCancellationPreconditions(
+  db: CommerceDatabase,
+  storeId: string,
+  orderRow: Awaited<ReturnType<typeof getOrderRowForMutation>>,
+  options: PaymentProviderOptions
+): Promise<void> {
+  const orderId = orderRow.id;
+
+  const [collection] = await db
+    .select()
+    .from(paymentCollection)
+    .where(
+      and(
+        eq(paymentCollection.storeId, storeId),
+        or(
+          eq(paymentCollection.orderId, orderId),
+          eq(paymentCollection.cartId, orderRow.cartId)
+        )
+      )
+    )
+    .limit(1);
+
+  if (collection) {
+    const paymentRows = await db
+      .select()
+      .from(payment)
+      .where(
+        and(
+          eq(payment.storeId, storeId),
+          eq(payment.paymentCollectionId, collection.id)
+        )
+      );
+    const paymentIds = paymentRows.map((row) => row.id);
+    const [captures, refunds] = await Promise.all([
+      paymentIds.length > 0
+        ? inChunks(paymentIds, (part) =>
+            db
+              .select()
+              .from(capture)
+              .where(
+                and(
+                  eq(capture.storeId, storeId),
+                  inArray(capture.paymentId, part)
+                )
+              )
+          )
+        : Promise.resolve([]),
+      paymentIds.length > 0
+        ? inChunks(paymentIds, (part) =>
+            db
+              .select()
+              .from(refund)
+              .where(
+                and(
+                  eq(refund.storeId, storeId),
+                  inArray(refund.paymentId, part)
+                )
+              )
+          )
+        : Promise.resolve([]),
+    ]);
+    const capturedTotal = captures.reduce((sum, row) => sum + row.amount, 0);
+    const refundedTotal = refunds
+      .filter((row) => row.status === "succeeded")
+      .reduce((sum, row) => sum + row.amount, 0);
+    if (capturedTotal > refundedTotal) {
+      throw new CommerceError(
+        "conflict",
+        "Refund captured payments before canceling the order"
+      );
+    }
+
+    if (capturedTotal === 0) {
+      const sessionRows = await db
+        .select()
+        .from(paymentSession)
+        .where(
+          and(
+            eq(paymentSession.storeId, storeId),
+            eq(paymentSession.paymentCollectionId, collection.id)
+          )
+        );
+      const sessionsWithPayments = new Set(
+        paymentRows
+          .map((row) => row.paymentSessionId)
+          .filter((id): id is string => Boolean(id))
+      );
+      const authorizations = [
+        ...paymentRows
+          .filter((row) => !row.canceledAt)
+          .map((row) => ({ providerId: row.providerId })),
+        ...sessionRows
+          .filter(
+            (row) =>
+              !sessionsWithPayments.has(row.id) &&
+              ["pending", "requires_more", "pending_authorization"].includes(
+                row.status
+              )
+          )
+          .map((row) => ({ providerId: row.providerId })),
+      ];
+      for (const authorization of authorizations) {
+        if (authorization.providerId === "manual") {
+          continue;
+        }
+        const provider = options.resolveProvider?.(authorization.providerId);
+        if (!provider) {
+          throw new CommerceError(
+            "invalid_data",
+            `Payment provider is not configured: ${authorization.providerId}`
+          );
+        }
+        if (!provider.cancelAuthorization) {
+          throw new CommerceError(
+            "invalid_data",
+            `Payment provider cannot cancel authorizations: ${provider.id}`
+          );
+        }
+      }
+    }
+  }
+
+  const fulfillmentRows = await db
+    .select()
+    .from(fulfillmentTable)
+    .where(
+      and(
+        eq(fulfillmentTable.storeId, storeId),
+        eq(fulfillmentTable.orderId, orderId),
+        isNull(fulfillmentTable.deletedAt),
+        isNull(fulfillmentTable.canceledAt)
+      )
+    );
+  if (
+    fulfillmentRows.some(
+      (row) => row.shippedAt !== null || row.deliveredAt !== null
+    )
+  ) {
+    throw new CommerceError(
+      "conflict",
+      "Cancel or return shipped fulfillments before canceling the order"
+    );
+  }
+}
 export async function getOrderRowForMutation(
   db: CommerceDatabase,
   storeId: string,

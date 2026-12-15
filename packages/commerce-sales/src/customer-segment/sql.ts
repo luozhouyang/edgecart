@@ -51,14 +51,17 @@ export const SEGMENT_RULE_MAX_IN_VALUES = 100;
 export const SEGMENT_RULE_MAX_CONDITIONS = 90;
 /**
  * Bound-parameter budget for rule values. Static conditions bind one value
- * (in/nin lists bind a single JSON parameter), metafield conditions bind a
- * few more for their typed branches, and fixed query parameters add at most
- * three more, staying below D1's 100-parameter limit.
+ * (in/nin lists bind a single JSON parameter, exists binds none), metafield
+ * conditions bind their owner-type/namespace/key pair plus typed branch
+ * values, and fixed query parameters (storeId plus customerId or limit/offset)
+ * add at most three more, so the total stays below D1's 100-parameter limit.
  */
 export const SEGMENT_RULE_MAX_PARAMETERS = 90;
 
-const METAFIELD_CONDITION_PARAMETER_COST = 10;
-const METAFIELD_EXISTS_PARAMETER_COST = 2;
+/** 4 fixed predicate params + at most 7 typed branch params. */
+const METAFIELD_CONDITION_PARAMETER_COST = 11;
+/** ownerType (definition + value), namespace and key. */
+const METAFIELD_EXISTS_PARAMETER_COST = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TEXT_VALUE_LENGTH = 320;
 
@@ -455,6 +458,11 @@ function validateMetafieldRuleValue(
   ) {
     if (typeof value !== "string" || value.trim().length === 0) {
       invalid(`Segment metafield ${operator} requires a text value`);
+    }
+    if (value.trim().length > MAX_TEXT_VALUE_LENGTH) {
+      invalid(
+        `Segment metafield ${operator} values must be at most ${MAX_TEXT_VALUE_LENGTH} characters`
+      );
     }
     return;
   }

@@ -1251,6 +1251,68 @@ test("metafield rules are store scoped and ignore deleted definitions and values
   ).rejects.toMatchObject({ type: "invalid_data" });
 });
 
+
+test("metafield exists rules near the parameter budget stay within D1 limits", async () => {
+  const existsConditions = (
+    count: number
+  ): CustomerSegmentRules["conditions"] =>
+    Array.from({ length: count }, (_, index) => ({
+      field:
+        index % 2 === 0
+          ? "customer.metafield.profile.tier"
+          : "customer.metafield.profile.points",
+      operator: "exists" as const,
+    }));
+
+  const nearBudgetRules = rules(existsConditions(22));
+  expect(
+    await previewCustomerSegmentForStore(db, storeId, nearBudgetRules)
+  ).toMatchObject({ count: 2 });
+
+  const segment = await createCustomerSegmentForStore(db, storeId, {
+    name: "Near budget exists",
+    rules: nearBudgetRules,
+  });
+  const members = await listCustomerSegmentMembersForStore(
+    db,
+    storeId,
+    segment.id
+  );
+  expect(members.count).toBe(2);
+  expect(members.customers.map((row) => row.id).sort()).toEqual([
+    "cus_alice",
+    "cus_bob",
+  ]);
+  await expect(
+    customerMatchesSegmentForStore(db, storeId, segment.id, "cus_alice")
+  ).resolves.toBe(true);
+
+  const overBudgetRules = rules(existsConditions(23));
+  await expect(
+    previewCustomerSegmentForStore(db, storeId, overBudgetRules)
+  ).rejects.toMatchObject({ type: "invalid_data" });
+  await expect(
+    createCustomerSegmentForStore(db, storeId, {
+      name: "Over budget exists",
+      rules: overBudgetRules,
+    })
+  ).rejects.toMatchObject({ type: "invalid_data" });
+
+  await expect(
+    previewCustomerSegmentForStore(
+      db,
+      storeId,
+      rules([
+        {
+          field: "customer.metafield.profile.tier",
+          operator: "contains",
+          value: "a".repeat(321),
+        },
+      ])
+    )
+  ).rejects.toMatchObject({ type: "invalid_data" });
+});
+
 test("matches group membership through EXISTS and ignores deleted groups", async () => {
   await db.insert(customerGroup).values({
     id: "cusgrp_vip",

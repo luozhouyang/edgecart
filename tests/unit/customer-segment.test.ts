@@ -222,11 +222,32 @@ describe("segment rule validation", () => {
         value: "x",
       }));
     expect(() =>
-      validateSegmentRules(ruleGroup(metafieldConditions(9)))
+      validateSegmentRules(ruleGroup(metafieldConditions(8)))
     ).not.toThrow();
     expectInvalidData(() =>
-      validateSegmentRules(ruleGroup(metafieldConditions(10)))
+      validateSegmentRules(ruleGroup(metafieldConditions(9)))
     );
+
+    const metafieldExistsConditions = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        field: `customer.metafield.profile.attr${index}`,
+        operator: "exists",
+      }));
+    expect(() =>
+      validateSegmentRules(ruleGroup(metafieldExistsConditions(22)))
+    ).not.toThrow();
+    expectInvalidData(() =>
+      validateSegmentRules(ruleGroup(metafieldExistsConditions(23)))
+    );
+
+    const compiled = compileSegmentRules(
+      "str_test",
+      ruleGroup(metafieldExistsConditions(22)) as never
+    );
+    const inspected = inspectSql(compiled);
+    // 4 params per exists condition plus the store scope parameter.
+    expect(inspected.params).toHaveLength(22 * 4 + 1);
+    expect(inspected.params.length).toBeLessThanOrEqual(100 - 2);
   });
 
   test("rejects unsupported operator and value combinations", () => {
@@ -335,6 +356,28 @@ describe("segment rule validation", () => {
         ])
       )
     );
+
+    const maxText = "a".repeat(320);
+    expect(() =>
+      validateSegmentRules(
+        ruleGroup([
+          { field: "customer.metafield.profile.tier", operator: "contains", value: maxText },
+        ])
+      )
+    ).not.toThrow();
+    for (const operator of ["contains", "starts_with", "ends_with"]) {
+      expectInvalidData(() =>
+        validateSegmentRules(
+          ruleGroup([
+            {
+              field: "customer.metafield.profile.tier",
+              operator,
+              value: `${maxText}a`,
+            },
+          ])
+        )
+      );
+    }
   });
 
   test("compiles values as bound parameters instead of raw SQL", () => {

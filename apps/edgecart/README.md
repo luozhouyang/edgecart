@@ -696,8 +696,10 @@ writing an order or payment: they also reject a gift-card line when
 reject cap violations with `gift_card_quantity_exceeded` or
 `gift_card_amount_exceeded`. The post-payment issuance path keeps the same
 limits as defense in depth, so a single run cannot exceed the Worker/D1
-request budget. There is no browser end-to-end test covering the
-storefront gift-card flow; coverage is unit and HTTP integration tests.
+request budget. The storefront browser E2E suite covers gift-card
+application/removal in the cart, zero-total checkout and order confirmation,
+while unit and HTTP integration tests cover issuance, redemption, refunds and
+reconciliation.
 
 ### Metafields and custom data
 
@@ -1544,8 +1546,10 @@ are maintained as local operator notes.
   dialog and Segments editor drawer prompt on Cancel, backdrop and Escape when
   the form is dirty. The top-level product, order and store metafield editors
   still do not prompt before navigating away with unsaved metafield edits.
-  There is no browser-level end-to-end test for the metafield or segment admin
-  UI; unit and HTTP integration tests cover the behavior.
+  The admin browser E2E suite covers Custom Data definition creation, product
+  metafield persistence across reloads, and the category/store metafield
+  sections; segment rule editing, previewing and membership are covered by unit
+  and HTTP integration tests.
 - Customer stats track active non-draft orders only; refunds and returns do not
   reduce `total_spent`, and `total_spent` includes only the store's default
   currency while `orders_count` counts all currencies. Guest orders are not
@@ -1588,9 +1592,9 @@ are maintained as local operator notes.
   edits stay staged until
   confirm, existing fulfillments keep their original address snapshot, and
   replacements are create-then-delete actions on the working cart. Manual
-  payments are capped at the order's remaining balance. There is no
-  browser-level end-to-end test for the draft editor or edit flow; API
-  integration tests cover both.
+  payments are capped at the order's remaining balance. The admin browser E2E
+  suite covers draft creation and manual conversion plus staged/confirmed and
+  canceled order edits; API integration tests cover the remaining edge cases.
 - Storefront product pricing only resolves customer/group rules when the
   request carries a signed-in customer session; guest reads fail those rules
   closed.
@@ -1660,8 +1664,24 @@ pnpm preview  # preview the Worker build
 pnpm deploy   # build + wrangler deploy
 pnpm test              # pure logic (tests/unit) in workerd
 pnpm test:integration  # service + HTTP flows on real D1 in workerd
-pnpm test:all          # both suites
+pnpm test:browser      # build, then storefront + admin browser E2E in Chrome
+pnpm test:browser:storefront  # build + storefront browser E2E only
+pnpm test:browser:admin       # build + admin browser E2E only
+pnpm test:all          # unit, CLI, integration, boundaries, SSR and browser suites
 ```
+
+Browser E2E tests require the built Worker (`dist/server`) and a local Chrome
+(or `CHROME_PATH`). Each script migrates and seeds an isolated temporary local
+D1 database, starts `wrangler dev` on a free port, drives real Chrome through
+`playwright-core`, and fails on page errors, hydration mismatches, console
+errors or broken same-origin assets. The storefront suite covers SSR hydration,
+client routing and search, localized search and base fallback, public
+metafield API exposure, and gift-card cart/checkout redemption. The admin suite
+covers login, Custom Data and metafield editing/display across entity editors,
+draft creation and manual conversion, staged/confirmed/canceled order edits,
+and gift-card issuance, one-time code reveal and disable/re-enable. The
+storefront harness omits the optional plugin kernel service binding because
+that Worker is not started in the local browser run.
 
 CI (`.github/workflows/ci.yml`) typechecks, runs both suites, checks for
 Drizzle migration drift, and builds the Worker.

@@ -20,10 +20,12 @@ import {
   newId,
   normalizeGiftCardCode,
   order,
+  orderLineItem,
   orderReturn,
   outboxEvent,
   payment,
   paymentCollection,
+  recordManualPaymentForStore,
   refund,
   refundGiftCardPayment,
   refundPaymentForStore,
@@ -115,6 +117,15 @@ async function completeOrder(orderId = newId(ID_PREFIX.order), displayId = 100) 
       cartId,
       displayId,
       currencyCode: "usd",
+    }),
+    db.insert(orderLineItem).values({
+      id: newId(ID_PREFIX.orderLineItem),
+      storeId,
+      orderId,
+      title: "Test product",
+      quantity: 1,
+      unitPrice: 5_000,
+      requiresShipping: false,
     }),
     db
       .update(paymentCollection)
@@ -1215,5 +1226,49 @@ describe("gift card refunds", () => {
       .from(order)
       .where(eq(order.id, completedOrder.id));
     expect(orderRow.paymentStatus).toBe("refunded");
+  });
+
+  test("returns to captured after a partially refunded gift-card order is re-collected", async () => {
+    await db
+      .update(cartLineItem)
+      .set({ requiresShipping: false })
+      .where(
+        and(eq(cartLineItem.storeId, storeId), eq(cartLineItem.cartId, cartId))
+      );
+    await db
+      .update(cartTable)
+      .set({ email: "buyer@example.com" })
+      .where(and(eq(cartTable.storeId, storeId), eq(cartTable.id, cartId)));
+    const big = await seedGiftCard(db, storeId, 6_000);
+    const cart = await applyGiftCardToCart(db, storeId, cartId, {
+      code: big.code,
+    });
+    const paymentId = cart.giftCards[0].paymentId;
+
+    const completedOrder = await completeCartForStore(db, storeId, cartId, {
+      requestPath: `/store/carts/${cartId}/complete`,
+      requestMethod: "POST",
+    });
+    expect(completedOrder.paymentStatus).toBe("captured");
+
+    await refundGiftCardPayment(db, storeId, paymentId, 2_000);
+    let [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, completedOrder.id));
+    expect(orderRow.paymentStatus).toBe("partially_refunded");
+
+    await recordManualPaymentForStore(db, storeId, completedOrder.id, {
+      amount: 2_000,
+    });
+    [orderRow] = await db
+      .select()
+      .from(order)
+      .where(eq(order.id, completedOrder.id));
+    expect(orderRow.paymentStatus).toBe("captured");
+
+    const collection = await readCollection();
+    expect(collection.capturedAmount).toBe(7_000);
+    expect(collection.refundedAmount).toBe(2_000);
   });
 });

@@ -30,6 +30,7 @@ import {
   getPaymentRow,
   orderPaymentStatusSql,
   resolveOrderId,
+  getOrderTotalForPaymentStatus,
   stringValue,
 } from "../payment/_shared";
 import { createPaymentCollectionForStore } from "../payment/sessions";
@@ -1086,6 +1087,11 @@ export async function refundGiftCardPayment(
   }
 
   const orderId = await resolveOrderId(db, storeId, collection);
+  const orderTotal = await getOrderTotalForPaymentStatus(
+    db,
+    storeId,
+    orderId
+  );
   const refundId = newId(ID_PREFIX.refund);
   // Pre-read total handed to extraStatements bookkeeping. The outbox event
   // below reads the collection's live refunded_amount in the same batch, so
@@ -1199,7 +1205,9 @@ export async function refundGiftCardPayment(
     statements.push(
       db
         .update(order)
-        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
+        .set({
+          paymentStatus: orderPaymentStatusSql(collection.id, orderTotal),
+        })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }

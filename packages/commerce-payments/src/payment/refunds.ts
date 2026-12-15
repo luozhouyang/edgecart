@@ -30,6 +30,7 @@ import {
   resolvePaymentProvider,
   resolveOrderId,
   orderPaymentStatusSql,
+  getOrderTotalForPaymentStatus,
   stringValue,
   readObjectMetadata,
   numberValue,
@@ -221,6 +222,11 @@ export async function refundPaymentForStore(
 
   const nextRefunded = refunded + refundAmount;
   const orderId = await resolveOrderId(db, storeId, collection);
+  const orderTotal = await getOrderTotalForPaymentStatus(
+    db,
+    storeId,
+    orderId
+  );
 
   const statements: BatchItem<"sqlite">[] = [
     db.insert(refund).values({
@@ -266,7 +272,9 @@ export async function refundPaymentForStore(
     statements.push(
       db
         .update(order)
-        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
+        .set({
+          paymentStatus: orderPaymentStatusSql(collection.id, orderTotal),
+        })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }
@@ -591,6 +599,11 @@ export async function processStripeRefundEvent(
     paymentRow.paymentCollectionId
   );
   const orderId = await resolveOrderId(db, storeId, collection);
+  const orderTotal = await getOrderTotalForPaymentStatus(
+    db,
+    storeId,
+    orderId
+  );
   const now = new Date();
   const errorText =
     status === "failed"
@@ -643,7 +656,9 @@ export async function processStripeRefundEvent(
     statements.push(
       db
         .update(order)
-        .set({ paymentStatus: orderPaymentStatusSql(collection.id) })
+        .set({
+          paymentStatus: orderPaymentStatusSql(collection.id, orderTotal),
+        })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );
   }

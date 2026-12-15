@@ -24,6 +24,7 @@ import {
   numberValue,
   resolveOrderId,
   orderPaymentStatusSql,
+  getOrderTotalForPaymentStatus,
 } from "./_shared";
 import { processStripeRefundEvent } from "./refunds";
 import { finalizePaymentAuthorization } from "./sessions";
@@ -110,6 +111,11 @@ async function processStripeAuthorizationEvent(
       `webhook:${event.id}`;
     const now = new Date();
     const orderId = await resolveOrderId(db, session.storeId, collection);
+    const orderTotal = await getOrderTotalForPaymentStatus(
+      db,
+      session.storeId,
+      orderId
+    );
 
     const statements: BatchItem<"sqlite">[] = [
       db.insert(capture).values({
@@ -190,7 +196,7 @@ async function processStripeAuthorizationEvent(
               THEN 'completed'
               ELSE ${order.status}
             END`,
-            paymentStatus: orderPaymentStatusSql(collection.id),
+            paymentStatus: orderPaymentStatusSql(collection.id, orderTotal),
           })
           .where(
             and(

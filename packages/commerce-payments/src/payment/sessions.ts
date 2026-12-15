@@ -25,6 +25,7 @@ import {
   resolveOrderId,
   orderPaymentStatusSql,
   paymentTargetIsTerminal,
+  getOrderTotalForPaymentStatus,
 } from "./_shared";
 import { loadCollectionDTO } from "./reads";
 
@@ -406,6 +407,11 @@ export async function finalizePaymentAuthorization(
   const paymentId = newId(ID_PREFIX.payment);
   const now = new Date();
   const orderId = await resolveOrderId(db, storeId, collection);
+  const orderTotal = await getOrderTotalForPaymentStatus(
+    db,
+    storeId,
+    orderId
+  );
   const captured = input.captured === true;
   const captureReference =
     input.captureReference ?? (captured ? paymentId : null);
@@ -548,7 +554,7 @@ export async function finalizePaymentAuthorization(
                 ELSE ${order.status}
               END`
             : order.status,
-          paymentStatus: orderPaymentStatusSql(collection.id),
+          paymentStatus: orderPaymentStatusSql(collection.id, orderTotal),
         })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );

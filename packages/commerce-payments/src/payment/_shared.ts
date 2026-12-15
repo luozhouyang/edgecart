@@ -1,5 +1,6 @@
 import { paymentCollection, CommerceError, payment, order, manualPaymentProvider } from "@edgecart/commerce-core";
 import type { CommerceDatabase, PaymentCollectionRow, PaymentRow, PaymentProviderOptions, PaymentProvider } from "@edgecart/commerce-core";
+import { getOrderById } from "@edgecart/commerce-orders";
 import type { OrderPaymentStatus } from "@edgecart/contract";
 import type { Metadata, MetadataValue } from "@edgecart/contract";
 import { and, eq, sql, isNull } from "drizzle-orm";
@@ -72,23 +73,72 @@ export async function getPaymentRow(
 /**
  * Derives the order payment status from the collection row as it exists when
  * the statement runs, so it is safe to place after counter updates in a batch.
+ *
+ * Mirrors `resolveInitialPaymentStatus` in commerce-orders: captured and
+ * refunded counters are gross lifetime totals, so the net collected position
+ * is `captured_amount - refunded_amount`. A refunded amount that has since
+ * been re-collected (or an order that shrank below the net captured) reports
+ * `captured` instead of being pinned to the refund history. Pass the order
+ * total explicitly, because the collection amount is kept gross of refunds
+ * after re-collection or growth.
  */
 export function orderPaymentStatusSql(
-  collectionId: string
+  collectionId: string,
+  orderTotal: number
 ): SQL<OrderPaymentStatus> {
+  const effectiveAmount = sql`max(
+    ${orderTotal},
+    ${paymentCollection.authorizedAmount},
+    ${paymentCollection.capturedAmount}
+  )`;
   return sql<OrderPaymentStatus>`(
     SELECT CASE
-      WHEN refunded_amount > 0 AND refunded_amount >= captured_amount THEN 'refunded'
-      WHEN refunded_amount > 0 THEN 'partially_refunded'
-      WHEN captured_amount >= amount THEN 'captured'
-      WHEN captured_amount > 0 THEN 'partially_captured'
-      WHEN authorized_amount >= amount THEN 'authorized'
-      WHEN authorized_amount > 0 THEN 'partially_authorized'
+      WHEN ${paymentCollection.capturedAmount} - ${paymentCollection.refundedAmount} > 0
+        AND ${paymentCollection.capturedAmount} - ${paymentCollection.refundedAmount} >= ${orderTotal}
+        THEN 'captured'
+      WHEN ${paymentCollection.refundedAmount} > 0
+        AND ${paymentCollection.refundedAmount} >= ${paymentCollection.capturedAmount}
+        THEN 'refunded'
+      WHEN ${paymentCollection.refundedAmount} > 0 THEN 'partially_refunded'
+      WHEN ${effectiveAmount} > 0
+        AND ${paymentCollection.capturedAmount} >= ${effectiveAmount}
+        THEN 'captured'
+      WHEN ${paymentCollection.capturedAmount} > 0 THEN 'partially_captured'
+      WHEN ${effectiveAmount} > 0
+        AND ${paymentCollection.authorizedAmount} >= ${effectiveAmount}
+        THEN 'authorized'
+      WHEN ${paymentCollection.authorizedAmount} > 0 THEN 'partially_authorized'
       ELSE 'not_paid'
     END
     FROM ${paymentCollection}
     WHERE ${paymentCollection.id} = ${collectionId}
   )`;
+}
+
+/**
+ * Reads the order total used by the payment-status derivation. Soft-deleted
+ * orders keep their row and totals so late payment webhooks still update the
+ * status without throwing; a hard-missing order falls back to `0` because the
+ * accompanying order UPDATE cannot match anyway.
+ */
+export async function getOrderTotalForPaymentStatus(
+  db: CommerceDatabase,
+  storeId: string,
+  orderId: string | null
+): Promise<number> {
+  if (!orderId) {
+    return 0;
+  }
+  try {
+    return (
+      await getOrderById(db, storeId, orderId, { withDeleted: true })
+    ).total;
+  } catch (error) {
+    if (error instanceof CommerceError && error.type === "not_found") {
+      return 0;
+    }
+    throw error;
+  }
 }
 
 export async function resolveOrderId(

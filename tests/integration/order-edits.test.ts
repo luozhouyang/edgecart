@@ -916,6 +916,57 @@ describe("order edit confirmation", () => {
     expect(active[0]?.amount).toBe(4_000);
   });
 
+  test("keeps captured status after a re-collected refund across no-op and shrink edits", async () => {
+    const order = await seedOrder({ quantity: 2 });
+    expect(order.total).toBe(8_000);
+    const paid = await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 8_000,
+    });
+    await refundPaymentForStore(db, storeId, paid.payment.id, {
+      amount: 2_000,
+    });
+    await recordManualPaymentForStore(db, storeId, order.id, {
+      amount: 2_000,
+    });
+    expect((await getOrderById(db, storeId, order.id)).paymentStatus).toBe(
+      "captured"
+    );
+
+    // A no-op edit must not derive its status from the refund history.
+    const noop = await createOrderEditForStore(db, storeId, order.id);
+    const afterNoop = await confirmOrderEditForStore(
+      db,
+      storeId,
+      noop.change.id,
+      { expectedVersion: order.version }
+    );
+    expect(afterNoop.version).toBe(2);
+    expect(afterNoop.paymentStatus).toBe("captured");
+
+    // Shrinking below the net collected amount also stays captured.
+    const shrink = await createOrderEditForStore(db, storeId, order.id);
+    await addOrderEditActionForStore(db, storeId, shrink.change.id, {
+      action: "set_quantity",
+      itemId: shrink.cart.items[0].id,
+      quantity: 1,
+    });
+    const afterShrink = await confirmOrderEditForStore(
+      db,
+      storeId,
+      shrink.change.id,
+      { expectedVersion: afterNoop.version }
+    );
+    expect(afterShrink.total).toBe(4_000);
+    expect(afterShrink.paymentStatus).toBe("captured");
+
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, order.id));
+    expect(collection.capturedAmount).toBe(10_000);
+    expect(collection.refundedAmount).toBe(2_000);
+  });
+
   test("sizes growth to the full net outstanding after a full refund", async () => {
     const order = await seedOrder();
     const paid = await recordManualPaymentForStore(db, storeId, order.id, {

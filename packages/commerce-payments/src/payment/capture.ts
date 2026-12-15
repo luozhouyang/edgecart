@@ -22,6 +22,7 @@ import {
   paymentTargetIsTerminal,
   resolveOrderId,
   orderPaymentStatusSql,
+  getOrderTotalForPaymentStatus,
 } from "./_shared";
 import { getPaymentCollectionForStore } from "./sessions";
 
@@ -117,8 +118,10 @@ export async function capturePaymentForStore(
   // authorization keeps the larger authorized amount. Capture is capped by
   // the order total to avoid charging for items the buyer removed.
   let orderRemaining: number | null = null;
+  let orderTotal: number | null = null;
   if (collection.orderId) {
     const orderDto = await getOrderById(db, storeId, collection.orderId);
+    orderTotal = orderDto.total;
     orderRemaining = Math.max(
       orderDto.total - collection.capturedAmount,
       0
@@ -229,6 +232,9 @@ export async function capturePaymentForStore(
   );
 
   const orderId = await resolveOrderId(db, storeId, collection);
+  if (orderId && orderTotal === null) {
+    orderTotal = await getOrderTotalForPaymentStatus(db, storeId, orderId);
+  }
   statements.push(
     buildOutboxEventStatement(db, {
       storeId,
@@ -256,7 +262,7 @@ export async function capturePaymentForStore(
             THEN 'completed'
             ELSE ${order.status}
           END`,
-          paymentStatus: orderPaymentStatusSql(collection.id),
+          paymentStatus: orderPaymentStatusSql(collection.id, orderTotal ?? 0),
         })
         .where(and(eq(order.id, orderId), eq(order.storeId, storeId)))
     );

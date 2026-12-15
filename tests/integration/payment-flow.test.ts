@@ -16,6 +16,8 @@ import {
   getPaymentCollectionForStore,
   handlePaymentWebhookEvent,
   order,
+  orderItem,
+  orderLineItem,
   orderReturn,
   outboxEvent,
   paymentCollection,
@@ -107,6 +109,110 @@ describe("manual payment provider", () => {
     await expect(
       createPaymentSessionForStore(db, storeId, collectionId, createPaymentSessionSchema.parse({}))
     ).rejects.toMatchObject({ type: "conflict" });
+  });
+
+  test("capture and refund derive status from net captured against the order total", async () => {
+    const { db, storeId, collectionId } = await seedPaymentCollection(10_000);
+    const orderId = "ord_payment_status_net";
+    await db.batch([
+      db.insert(order).values({
+        id: orderId,
+        storeId,
+        cartId: "cart_payment_status_net",
+        displayId: 1,
+        currencyCode: "usd",
+        status: "completed",
+      }),
+      db.insert(orderLineItem).values({
+        id: "item_payment_status_net",
+        storeId,
+        orderId,
+        title: "Test product",
+        quantity: 1,
+        unitPrice: 10_000,
+        requiresShipping: false,
+      }),
+      db.insert(orderItem).values({
+        id: "oi_payment_status_net",
+        storeId,
+        orderId,
+        itemId: "item_payment_status_net",
+        unitPrice: 10_000,
+        quantity: 1,
+      }),
+      db
+        .update(paymentCollection)
+        .set({ orderId })
+        .where(eq(paymentCollection.id, collectionId)),
+    ]);
+
+    const awaiting = await createPaymentSessionForStore(
+      db,
+      storeId,
+      collectionId,
+      createPaymentSessionSchema.parse({ providerId: "manual" })
+    );
+    const authorized = await authorizePaymentSessionForStore(
+      db,
+      storeId,
+      awaiting.sessions[0].id
+    );
+    const paymentId = authorized.payments[0].id;
+
+    const readStatus = async () => {
+      const [row] = await db
+        .select({ paymentStatus: order.paymentStatus })
+        .from(order)
+        .where(eq(order.id, orderId));
+      return row?.paymentStatus;
+    };
+
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      capturePaymentSchema.parse({ amount: 4_000, idempotencyKey: "cap-a" })
+    );
+    expect(await readStatus()).toBe("partially_captured");
+
+    await capturePaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      capturePaymentSchema.parse({ amount: 6_000, idempotencyKey: "cap-b" })
+    );
+    expect(await readStatus()).toBe("captured");
+
+    // Shrinking the order below the gross captured total means a small refund
+    // still leaves the net collected position covering the order.
+    await db
+      .update(orderLineItem)
+      .set({ unitPrice: 8_000 })
+      .where(eq(orderLineItem.id, "item_payment_status_net"));
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({ amount: 1_000, idempotencyKey: "ref-shrink" })
+    );
+    expect(await readStatus()).toBe("captured");
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({ amount: 3_000, idempotencyKey: "ref-partial" })
+    );
+    expect(await readStatus()).toBe("partially_refunded");
+
+    await refundPaymentForStore(
+      db,
+      storeId,
+      paymentId,
+      refundPaymentSchema.parse({ amount: 6_000, idempotencyKey: "ref-full" })
+    );
+    expect(await readStatus()).toBe("refunded");
   });
 
   test("concurrent refunds with the same key move money once", async () => {

@@ -422,6 +422,48 @@ describe("recordManualPaymentForStore", () => {
     expect(after.paymentStatus).toBe("captured");
   });
 
+  test("marks a full refund refunded and returns to captured after re-collection", async () => {
+    const { db, storeId, orderId } = await seedManualOrder();
+    const first = await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 5_000,
+    });
+
+    await refundPaymentForStore(db, storeId, first.payment.id, {
+      amount: 5_000,
+    });
+    expect((await getOrderById(db, storeId, orderId)).paymentStatus).toBe(
+      "refunded"
+    );
+
+    const second = await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 5_000,
+    });
+    expect((await getOrderById(db, storeId, orderId)).paymentStatus).toBe(
+      "captured"
+    );
+
+    // A later partial refund drops the net position below the order total.
+    const [collection] = await db
+      .select()
+      .from(paymentCollection)
+      .where(eq(paymentCollection.orderId, orderId));
+    expect(collection.capturedAmount).toBe(10_000);
+    expect(collection.refundedAmount).toBe(5_000);
+    await refundPaymentForStore(db, storeId, second.payment.id, {
+      amount: 1_000,
+    });
+    expect((await getOrderById(db, storeId, orderId)).paymentStatus).toBe(
+      "partially_refunded"
+    );
+
+    await recordManualPaymentForStore(db, storeId, orderId, {
+      amount: 1_000,
+    });
+    expect((await getOrderById(db, storeId, orderId)).paymentStatus).toBe(
+      "captured"
+    );
+  });
+
   test("rejects a manual payment above the refundable balance", async () => {
     const { db, storeId, orderId } = await seedManualOrder();
     const first = await recordManualPaymentForStore(db, storeId, orderId, {

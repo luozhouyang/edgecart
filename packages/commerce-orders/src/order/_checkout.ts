@@ -158,6 +158,15 @@ export async function assertPaymentReadyForCheckout(
   );
 }
 
+/**
+ * Canonical order payment status shared with the SQL derivation in
+ * `orderPaymentStatusSql`. Counters are gross lifetime totals, so the net
+ * collected position is `captured_amount - refunded_amount`. When that net
+ * still covers the order total (for example after a refund is re-collected,
+ * or after the order shrinks), the order is `captured` rather than being
+ * pinned to its refund history. Refund statuses only apply while the net
+ * position falls short of the total.
+ */
 export function resolveInitialPaymentStatus(
   collection: typeof paymentCollection.$inferSelect | undefined,
   total: number
@@ -171,7 +180,12 @@ export function resolveInitialPaymentStatus(
     collection.authorizedAmount,
     collection.capturedAmount
   );
+  const netCaptured =
+    collection.capturedAmount - collection.refundedAmount;
 
+  if (netCaptured > 0 && netCaptured >= total) {
+    return "captured";
+  }
   if (collection.refundedAmount > 0) {
     return collection.refundedAmount >= collection.capturedAmount
       ? "refunded"

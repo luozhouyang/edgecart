@@ -145,8 +145,9 @@ export async function listStorefrontProducts(
 
   // Normalize the locale once so direct library callers get the same trimmed
   // locale for localized search and display translation lookups as the HTTP
-  // routes do.
-  const activeLocale = locale?.trim() || undefined;
+  // routes do. The explicit argument wins; otherwise honor filters.locale,
+  // matching listProductsForStore.
+  const activeLocale = (locale ?? filters.locale)?.trim() || undefined;
 
   const result = await listProductsForStore(
     db,

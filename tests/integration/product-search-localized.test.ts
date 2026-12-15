@@ -1323,6 +1323,30 @@ describe("localized product search documents", () => {
     );
     expect(viaSearch.count).toBe(1);
     expect(viaSearch.products[0]?.id).toBe(created.id);
+
+    // Direct callers may pass the locale through filters instead of the
+    // argument; search and display translation must both honor it.
+    const viaFilters = await listStorefrontProducts(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "vert" },
+      { locale: "fr" },
+      context
+    );
+    expect(viaFilters.count).toBe(1);
+    expect(viaFilters.products[0]?.id).toBe(created.id);
+    expect(viaFilters.products[0]?.title).toBe("The vert");
+
+    const viaFiltersFallback = await listStorefrontProducts(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Green" },
+      { locale: "fr" },
+      context
+    );
+    expect(viaFiltersFallback.count).toBe(1);
+    expect(viaFiltersFallback.products[0]?.id).toBe(created.id);
+    expect(viaFiltersFallback.products[0]?.title).toBe("The vert");
   });
 
   test("POST /api/products/:id/restore restores a product and rebuilds locale docs", async () => {

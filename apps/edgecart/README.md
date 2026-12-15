@@ -698,8 +698,9 @@ reject cap violations with `gift_card_quantity_exceeded` or
 limits as defense in depth, so a single run cannot exceed the Worker/D1
 request budget. The storefront browser E2E suite covers gift-card
 application/removal in the cart, zero-total checkout and order confirmation,
-while unit and HTTP integration tests cover issuance, redemption, refunds and
-reconciliation.
+and the admin browser E2E suite covers admin issuance, code capture/list,
+reveal and disable/re-enable; unit and HTTP integration tests cover issuance,
+redemption, refunds and reconciliation.
 
 ### Metafields and custom data
 
@@ -1547,9 +1548,10 @@ are maintained as local operator notes.
   the form is dirty. The top-level product, order and store metafield editors
   still do not prompt before navigating away with unsaved metafield edits.
   The admin browser E2E suite covers Custom Data definition creation, product
-  metafield persistence across reloads, and the category/store metafield
-  sections; segment rule editing, previewing and membership are covered by unit
-  and HTTP integration tests.
+  metafield value persistence across reloads, and smoke checks that the
+  category editor and store settings metafield sections load (not save
+  assertions); segment admin flows and other metafield editors are covered by
+  unit and HTTP integration tests.
 - Customer stats track active non-draft orders only; refunds and returns do not
   reduce `total_spent`, and `total_spent` includes only the store's default
   currency while `orders_count` counts all currencies. Guest orders are not
@@ -1673,18 +1675,31 @@ pnpm test:all          # unit, CLI, integration, boundaries, SSR and browser sui
 Browser E2E tests require the built Worker (`dist/server`) and a local Chrome
 (or `CHROME_PATH`). Each script migrates and seeds an isolated temporary local
 D1 database, starts `wrangler dev` on a free port, drives real Chrome through
-`playwright-core`, and fails on page errors, hydration mismatches, console
-errors or broken same-origin assets. The storefront suite covers SSR hydration,
-client routing and search, localized search and base fallback, public
-metafield API exposure, and gift-card cart/checkout redemption. The admin suite
-covers login, Custom Data and metafield editing/display across entity editors,
-draft creation and manual conversion, staged/confirmed/canceled order edits,
-and gift-card issuance, one-time code reveal and disable/re-enable. The
-storefront harness omits the optional plugin kernel service binding because
-that Worker is not started in the local browser run.
+`playwright-core`, and strips the optional plugin kernel service binding so
+it runs as a self-contained single Worker. Both monitors fail on page errors,
+hydration mismatches, unexpected console errors and failed JS/CSS assets scoped
+to the page origin. The admin monitor also fails on failed same-origin
+`/api/*` requests and unexpected same-origin `/api/*` non-2xx responses; its
+only allowlists are `GET /api/plugins` 400/500 when the plugin kernel is not
+configured and `GET /api/orders/:id/edits/current` 404 (the "no active edit"
+convention). The admin script runs on a clean checkout with no `.dev.vars`:
+it supplies fixed test-only `wrangler dev --var` values for
+`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `TRUSTED_ORIGINS` and
+`GIFT_CARD_ENCRYPTION_KEY`, ignoring the local `.dev.vars`.
 
-CI (`.github/workflows/ci.yml`) typechecks, runs both suites, checks for
-Drizzle migration drift, and builds the Worker.
+The storefront suite covers SSR hydration, client routing and search,
+localized search and base fallback, public metafield API exposure, and
+gift-card cart/checkout redemption. The admin suite covers unauthenticated
+`/admin` redirect and login, Custom Data product definition creation, product
+description + metafield value save/reload persistence, smoke checks that the
+category editor and store settings metafield sections load (not save
+assertions), draft creation and manual conversion, confirmed and canceled
+order edits (cancel leaves the order unchanged), and gift-card
+issuance/code capture, list, reveal and disable/re-enable.
+
+CI (`.github/workflows/ci.yml`) typechecks, runs the unit, integration and
+browser E2E suites plus the storefront hardening gates, checks for Drizzle
+migration drift, and builds the Worker.
 
 Both suites use Cloudflare's official Workers Vitest integration
 (`@cloudflare/vitest-plugin`), so tests execute inside the real `workerd`

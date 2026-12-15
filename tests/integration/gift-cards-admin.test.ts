@@ -3,9 +3,8 @@ import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import app from "../../apps/edgecart/src/server/app.ts";
 import {
-  applyGiftCardLedger,
   auditLog,
-  canDecryptGiftCardCiphertext,
+  canDecryptGiftCardCiphertextAsync,
   cart,
   createGiftCardForStore,
   currency,
@@ -34,6 +33,7 @@ import {
   storeCurrency,
 } from "../../packages/commerce/src/index.ts";
 import type { CommerceDatabase } from "../../packages/commerce/src/index.ts";
+import { applyGiftCardLedger } from "./gift-card-ledger-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 const ENCRYPTION_KEY = "test-secret";
@@ -654,7 +654,7 @@ test("rotates encryption keys with a v2 key-id envelope and rejects an unknown k
     normalizeGiftCardCode(created.code!)
   );
   expect(
-    canDecryptGiftCardCiphertext(row.codeCiphertext, keyB, [keyA])
+    await canDecryptGiftCardCiphertextAsync(row.codeCiphertext, keyB, [keyA])
   ).toBe(true);
 
   // Without the previous key the card is not revealable and reveal fails
@@ -666,7 +666,9 @@ test("rotates encryption keys with a v2 key-id envelope and rejects an unknown k
     { encryptionKey: keyB }
   );
   expect(missing.revealAvailable).toBe(false);
-  expect(canDecryptGiftCardCiphertext(row.codeCiphertext, keyB)).toBe(false);
+  expect(
+    await canDecryptGiftCardCiphertextAsync(row.codeCiphertext, keyB)
+  ).toBe(false);
   await expect(
     revealGiftCardCodeForStore(db, storeId, created.giftCard.id, {
       encryptionKey: keyB,
@@ -726,6 +728,14 @@ test("decrypts legacy v1 ciphertext with the current or a previous key", async (
     { encryptionKey: nextSecret }
   );
   expect(wrongKey.revealAvailable).toBe(false);
+  expect(
+    await canDecryptGiftCardCiphertextAsync(legacyForCard, nextSecret)
+  ).toBe(false);
+  expect(
+    await canDecryptGiftCardCiphertextAsync(legacyForCard, nextSecret, [
+      secret,
+    ])
+  ).toBe(true);
   const rotatedKey = await getGiftCardForStore(
     db,
     storeId,

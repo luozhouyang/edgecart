@@ -1,6 +1,5 @@
 import { beforeEach, expect, test } from "vitest";
 import {
-  applyGiftCardLedger,
   errorMatchesConstraint,
   findGiftCardByCode,
   generateGiftCardCode,
@@ -13,6 +12,7 @@ import {
   normalizeGiftCardCode,
 } from "../../packages/commerce/src/index.ts";
 import type { CommerceDatabase } from "../../packages/commerce/src/index.ts";
+import { applyGiftCardLedger } from "./gift-card-ledger-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 let db: CommerceDatabase;

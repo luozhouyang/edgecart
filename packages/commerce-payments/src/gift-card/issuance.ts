@@ -35,7 +35,6 @@ import { getOrderById } from "@edgecart/commerce-orders";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import {
-  canDecryptGiftCardCiphertext,
   canDecryptGiftCardCiphertextAsync,
   decryptGiftCardCode,
   encryptGiftCardCodeIfConfigured,
@@ -75,20 +74,9 @@ export interface GiftCardRevealOptions {
 
 /**
  * Administrative reveal needs both a configured key and a card whose code was
- * encrypted when it was issued or regenerated.
+ * encrypted with a key the current keyring can decrypt. Legacy v1 envelopes
+ * are probed by decryption rather than assumed revealable.
  */
-export function canRevealGiftCard(
-  row: GiftCardRow,
-  encryptionKey?: string | null,
-  previousEncryptionKeys: readonly string[] = []
-): boolean {
-  return canDecryptGiftCardCiphertext(
-    row.codeCiphertext,
-    encryptionKey,
-    previousEncryptionKeys
-  );
-}
-
 async function isRevealable(
   row: GiftCardRow,
   options: GiftCardIssueOptions

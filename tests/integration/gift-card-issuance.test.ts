@@ -13,7 +13,6 @@ import worker, {
 import {
   addLineItemToCart,
   addOrderEditActionForStore,
-  applyGiftCardLedger,
   assertPurchasedGiftCardsUnusedForOrder,
   authorizePaymentSessionForStore,
   cancelOrderForStore,
@@ -56,6 +55,7 @@ import {
 } from "../../packages/commerce/src/index.ts";
 import type { EmailDeliveryDTO } from "@edgecart/contract";
 import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
+import { applyGiftCardLedger } from "./gift-card-ledger-helpers";
 import { resetDatabase, seedPricedVariant } from "./helpers";
 
 const ENCRYPTION_KEY = "test-gift-card-encryption-key";

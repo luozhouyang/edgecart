@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, test } from "vitest";
+import { env } from "cloudflare:workers";
 
 import {
   createProductForStore,
   deleteProductForStore,
   listProductsForStore,
+  rebuildAllProductSearchDocsForStore,
+  searchProductsForStore,
   store,
   updateProductForStore,
   type CommerceDatabase,
@@ -107,5 +110,77 @@ describe("product full-text search", () => {
     ]);
     await deleteProductForStore(db, storeId, deleted.id);
     expect((await search("jacket")).products).toHaveLength(0);
+  });
+
+  test("base search reads v2 base docs and rebuild repairs missing base FTS rows", async () => {
+    const boots = (await search("boots")).products[0];
+    expect(boots).toBeDefined();
+
+    // Remove only the v2 base FTS row; the v2 content/doc row and the legacy
+    // product_search index stay intact.
+    await env.DB.prepare(
+      `INSERT INTO product_search_localized (
+         product_search_localized, rowid, title, subtitle, description, handle
+       )
+       SELECT 'delete', d.id, c.title, c.subtitle, c.description, c.handle
+       FROM product_search_doc d
+       JOIN product_search_doc_content c ON c.rowid = d.id
+       WHERE d.store_id = ?
+         AND d.product_id = ?
+         AND d.locale = ''`
+    )
+      .bind(storeId, boots.id)
+      .run();
+
+    const legacy = await env.DB.prepare(
+      `SELECT count(*) AS n
+       FROM product_search
+       JOIN product p ON p.rowid = product_search.rowid
+       WHERE product_search MATCH ?
+         AND p.store_id = ?
+         AND p.id = ?`
+    )
+      .bind("boots", storeId, boots.id)
+      .first<{ n: number }>();
+    expect(legacy!.n).toBe(1);
+
+    // Base, admin-filtered and localized-fallback reads all use v2 base docs,
+    // so the stale legacy row cannot make the product searchable.
+    expect((await search("boots")).products).toHaveLength(0);
+    const adminBase = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "boots" },
+      { status: "published" }
+    );
+    expect(adminBase.products).toHaveLength(0);
+    const fallback = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "boots" },
+      { locale: "fr" }
+    );
+    expect(fallback.products).toHaveLength(0);
+
+    const rebuilt = await rebuildAllProductSearchDocsForStore(db, storeId);
+    expect(rebuilt.products).toBeGreaterThanOrEqual(1);
+
+    expect((await search("boots")).products.map((p) => p.id)).toEqual([
+      boots.id,
+    ]);
+    const adminAfter = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "boots" },
+      { status: "published" }
+    );
+    expect(adminAfter.products.map((p) => p.id)).toEqual([boots.id]);
+    const fallbackAfter = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "boots" },
+      { locale: "fr" }
+    );
+    expect(fallbackAfter.products.map((p) => p.id)).toEqual([boots.id]);
   });
 });

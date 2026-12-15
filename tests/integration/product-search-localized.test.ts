@@ -1036,7 +1036,7 @@ describe("localized product search documents", () => {
     });
 
     const queryRes = await app.request(
-      `http://localhost/api/store/products?q=vert&locale=fr`,
+      "http://localhost/api/store/products?q=vert&locale=%20fr%20",
       { headers: { "x-publishable-api-key": key.token } }
     );
     expect(queryRes.status).toBe(200);
@@ -1053,7 +1053,7 @@ describe("localized product search documents", () => {
       {
         headers: {
           "x-publishable-api-key": key.token,
-          "x-medusa-locale": "fr",
+          "x-medusa-locale": "  fr  ",
         },
       }
     );

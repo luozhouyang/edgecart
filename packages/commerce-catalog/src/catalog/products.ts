@@ -222,9 +222,15 @@ export async function listProductsForStore(
       }
 
       // Keep each IN query under D1's bound-parameter ceiling even when the
-      // requested page limit is large.
+      // requested page limit is large. Re-apply the visible-scope predicates
+      // so a concurrent soft delete/status/filter change between the ranked
+      // query and hydration cannot leak an invisible row.
+      const visibleConditions = [...conditions];
       const matchedRows = await inChunks(ids, (part) =>
-        db.select().from(product).where(inArray(product.id, part))
+        db
+          .select()
+          .from(product)
+          .where(and(inArray(product.id, part), ...visibleConditions))
       );
       const byId = new Map(matchedRows.map((row) => [row.id, row]));
       const rows = ids
@@ -245,14 +251,18 @@ export async function listProductsForStore(
   }
 
   if (match) {
-    // A correlated subquery keeps all matches visible to count/pagination
-    // and binds only the match expression and store id, well below D1's
-    // bound-parameter ceiling.
+    // Base searches (admin, no locale, localized fallback) read v2 base
+    // documents. A correlated subquery keeps all matches visible to
+    // count/pagination and binds only the match expression and store id, well
+    // below D1's bound-parameter ceiling.
     conditions.push(sql`${product.id} IN (
-      SELECT p.id
-      FROM product_search
-      JOIN product p ON p.rowid = product_search.rowid
-      WHERE product_search MATCH ${match}
+      SELECT d.product_id
+      FROM product_search_localized
+      JOIN product_search_doc d ON d.id = product_search_localized.rowid
+      JOIN product p ON p.id = d.product_id
+      WHERE product_search_localized MATCH ${match}
+        AND d.locale = ''
+        AND d.store_id = ${storeId}
         AND p.store_id = ${storeId}
         AND p.deleted_at IS NULL
     )`);

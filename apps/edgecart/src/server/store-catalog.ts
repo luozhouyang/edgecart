@@ -33,7 +33,9 @@ function readQuantity(value: string | undefined): number | undefined {
 }
 
 function readLocale(c: Context<HonoRuntimeContext>): string | undefined {
-    return c.req.header("x-medusa-locale") || c.req.query("locale") || undefined;
+    const header = c.req.header("x-medusa-locale")?.trim();
+    const query = c.req.query("locale")?.trim();
+    return header || query || undefined;
 }
 
 router.get(

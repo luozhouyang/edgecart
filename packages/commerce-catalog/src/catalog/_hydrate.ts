@@ -34,7 +34,9 @@ export interface ProductPricingContext {
   customerId?: string | null;
   /**
    * Customer groups used to evaluate `customer.groups.id` price rules.
-   * No customer-group table exists yet, so current callers leave this empty.
+   * Cart and storefront flows resolve these from `customer_group_customer`
+   * via `getCustomerGroupIdsForCustomer`; callers without a buyer context
+   * leave this empty.
    */
   customerGroupIds?: string[];
 }

@@ -20,11 +20,37 @@ import { TRANSLATION_FIELDS } from "@edgecart/contract";
 import type { TranslationInput } from "@edgecart/api-schemas";
 import { buildProductSearchDocStatements } from "./catalog/search";
 
+const MAX_TRANSLATION_LOCALE_LENGTH = 20;
+
+/**
+ * Trims and validates a translation locale with the same constraints as the
+ * HTTP translation schema (non-empty, at most 20 characters). Locales keep
+ * their existing case/format instead of using store-locale BCP-47
+ * canonicalization, so stored rows and HTTP behavior stay compatible.
+ */
+function normalizeTranslationLocale(locale: string): string {
+  const trimmed = locale.trim();
+  if (!trimmed || trimmed.length > MAX_TRANSLATION_LOCALE_LENGTH) {
+    throw new CommerceError(
+      "invalid_data",
+      "Translation locale must be a non-empty string of at most 20 characters"
+    );
+  }
+  return trimmed;
+}
+
+function normalizeOptionalLocale(
+  locale: string | undefined
+): string | undefined {
+  return locale?.trim() || undefined;
+}
+
 export async function upsertTranslationsForStore(
   db: CommerceDatabase,
   storeId: string,
   input: TranslationInput
 ): Promise<TranslationDTO[]> {
+  const locale = normalizeTranslationLocale(input.locale);
   const statements: D1PreparedStatement[] = [];
   const now = Date.now();
 
@@ -51,7 +77,7 @@ export async function upsertTranslationsForStore(
           storeId,
           input.entityType,
           input.entityId,
-          input.locale,
+          locale,
           field,
           value,
           now
@@ -63,18 +89,9 @@ export async function upsertTranslationsForStore(
   // translation rows so both commit or roll back together. The statements run
   // after the translation upserts and derive content from the live rows, so
   // concurrent field writes cannot produce a stale document.
-  if (
-    input.entityType === "product" &&
-    input.locale !== "" &&
-    statements.length > 0
-  ) {
+  if (input.entityType === "product" && statements.length > 0) {
     statements.push(
-      ...buildProductSearchDocStatements(
-        db,
-        storeId,
-        input.entityId,
-        input.locale
-      )
+      ...buildProductSearchDocStatements(db, storeId, input.entityId, locale)
     );
   }
 
@@ -85,7 +102,7 @@ export async function upsertTranslationsForStore(
   return await listTranslationsForStore(db, storeId, {
     entityType: input.entityType,
     entityId: input.entityId,
-    locale: input.locale,
+    locale,
   });
 }
 
@@ -107,8 +124,9 @@ export async function listTranslationsForStore(
   if (filters.entityId) {
     conditions.push(eq(translation.entityId, filters.entityId));
   }
-  if (filters.locale) {
-    conditions.push(eq(translation.locale, filters.locale));
+  const locale = normalizeOptionalLocale(filters.locale);
+  if (locale) {
+    conditions.push(eq(translation.locale, locale));
   }
 
   const rows = await db
@@ -168,7 +186,8 @@ export async function applyProductTranslationsForStore(
   locale: string | undefined,
   products: ProductDTO[]
 ): Promise<ProductDTO[]> {
-  if (!locale || products.length === 0) {
+  const activeLocale = normalizeOptionalLocale(locale);
+  if (!activeLocale || products.length === 0) {
     return products;
   }
 
@@ -189,25 +208,31 @@ export async function applyProductTranslationsForStore(
     collectionValues,
     categoryValues,
   ] = await Promise.all([
-    loadTranslationValuesForStore(db, storeId, locale, "product", productIds),
     loadTranslationValuesForStore(
       db,
       storeId,
-      locale,
+      activeLocale,
+      "product",
+      productIds
+    ),
+    loadTranslationValuesForStore(
+      db,
+      storeId,
+      activeLocale,
       "product_variant",
       variantIds
     ),
     loadTranslationValuesForStore(
       db,
       storeId,
-      locale,
+      activeLocale,
       "product_collection",
       collectionIds
     ),
     loadTranslationValuesForStore(
       db,
       storeId,
-      locale,
+      activeLocale,
       "product_category",
       categoryIds
     ),
@@ -257,14 +282,15 @@ export async function applyCategoryTranslationsForStore(
   locale: string | undefined,
   categories: ProductCategoryDTO[]
 ): Promise<ProductCategoryDTO[]> {
-  if (!locale || categories.length === 0) {
+  const activeLocale = normalizeOptionalLocale(locale);
+  if (!activeLocale || categories.length === 0) {
     return categories;
   }
 
   const values = await loadTranslationValuesForStore(
     db,
     storeId,
-    locale,
+    activeLocale,
     "product_category",
     categories.map((category) => category.id)
   );
@@ -282,14 +308,15 @@ export async function applyCollectionTranslationsForStore(
   locale: string | undefined,
   collections: ProductCollectionDTO[]
 ): Promise<ProductCollectionDTO[]> {
-  if (!locale || collections.length === 0) {
+  const activeLocale = normalizeOptionalLocale(locale);
+  if (!activeLocale || collections.length === 0) {
     return collections;
   }
 
   const values = await loadTranslationValuesForStore(
     db,
     storeId,
-    locale,
+    activeLocale,
     "product_collection",
     collections.map((collection) => collection.id)
   );

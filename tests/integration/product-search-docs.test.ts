@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
 import {
+  applyProductTranslationsForStore,
   createProductForStore,
   deleteProductForStore,
   deleteTranslationForStore,
+  listTranslationsForStore,
   rebuildAllProductSearchDocsForStore,
   rebuildProductLocaleSearchDocs,
   rebuildProductSearchDoc,
+  searchProductsForStore,
   store,
   upsertTranslationsForStore,
   type CommerceDatabase,
@@ -207,6 +210,74 @@ describe("product search document rebuild helpers", () => {
       locale: "",
     });
     expect(await findContent(baseDoc!.id)).toEqual(baseContent);
+  });
+
+  test("direct translation callers trim locales and reject blank or overlong locales", async () => {
+    const created = await createProduct({
+      title: "Locale Guard Shirt",
+      handle: "locale-guard-shirt",
+    });
+
+    for (const invalidLocale of ["", "   ", "é".repeat(21)]) {
+      await expect(
+        translateProduct(created.id, invalidLocale, { title: "Invalide" })
+      ).rejects.toMatchObject({ type: "invalid_data" });
+    }
+
+    const invalidRows = await env.DB.prepare(
+      "SELECT count(*) AS n FROM translation WHERE store_id = ? AND entity_type = 'product' AND entity_id = ?"
+    )
+      .bind(storeId, created.id)
+      .first<{ n: number }>();
+    expect(invalidRows!.n).toBe(0);
+
+    const translations = await translateProduct(created.id, "  fr  ", {
+      title: "Chemise",
+    });
+    expect(translations).toHaveLength(1);
+    expect(translations[0]).toMatchObject({
+      entityType: "product",
+      entityId: created.id,
+      locale: "fr",
+      field: "title",
+      value: "Chemise",
+    });
+
+    const frDoc = await findDoc(created.id, "fr");
+    expect(frDoc).not.toBeNull();
+    expect(frDoc!.locale).toBe("fr");
+    expect(await matchLocalized("Chemise", "fr")).toEqual([created.id]);
+    const otherLocaleDocs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE product_id = ? AND locale <> '' AND locale <> 'fr'"
+    )
+      .bind(created.id)
+      .first<{ n: number }>();
+    expect(otherLocaleDocs!.n).toBe(0);
+
+    const listed = await listTranslationsForStore(db, storeId, {
+      entityType: "product",
+      entityId: created.id,
+      locale: "  fr  ",
+    });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.locale).toBe("fr");
+
+    const search = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Chemise" },
+      { locale: "fr" }
+    );
+    expect(search.count).toBe(1);
+    expect(search.products[0]?.id).toBe(created.id);
+
+    const [translated] = await applyProductTranslationsForStore(
+      db,
+      storeId,
+      "  fr  ",
+      [created]
+    );
+    expect(translated?.title).toBe("Chemise");
   });
 
   test("deleting a translation removes the locale document and leaves other locales intact", async () => {

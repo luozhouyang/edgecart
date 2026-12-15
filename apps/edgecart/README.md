@@ -142,6 +142,7 @@ GET/DELETE          /api/reservations/:id
 POST/DELETE         /api/products/:id/variants/:variantId/inventory-items/:inventoryItemId
 GET/POST            /api/customers
 GET/POST/DELETE     /api/customers/:id
+GET                 /api/customers/:id/segments
 POST                /api/customers/:id/addresses
 GET/POST/DELETE     /api/customers/:id/addresses/:addressId
 GET/POST            /api/customer-groups
@@ -403,8 +404,12 @@ editor. Create the bucket once per account with
 `upload_object`; the orphan sweep keeps any object still referenced by a live
 `product_image.url`, `product.thumbnail`, `product_variant.thumbnail`,
 `inventory_item.thumbnail` or `store.logo_url` in the same store, and
-removes the rest 24 hours after upload. “Clean up now” is scoped to the
-current store; the scheduled outbox sweep is global.
+removes the rest 24 hours after upload. Cleanup runs in dry-run mode by
+default (counting eligible objects without deleting them) until the
+deployment sets `UPLOAD_CLEANUP_DRY_RUN=false`; both dry-run and delete runs
+emit an `upload.cleanup_completed` outbox event per affected store and a
+structured completion log. “Clean up now” is scoped to the current store;
+the scheduled outbox sweep is global.
 
 GET responses support a Medusa-style `fields` selector:
 `fields=id,title`, `fields=id,variants.prices`, `fields=*variants`, or
@@ -434,7 +439,11 @@ The API never writes `reserved_quantity` directly.
 
 Customers are separate from Better Auth `user`. Emails are stored lowercase
 and unique per store (partial index), and at most one address per customer can
-be the default shipping or billing address. Customer groups are store-scoped;
+be the default shipping or billing address. Customer, category, collection, promotion and campaign updates accept an
+optional `updatedAt` optimistic concurrency token from the last read and
+return `conflict` when the row changed in between (the admin editors send
+it automatically); omitted tokens still serialize writes through the
+service's compare-and-set guard. Customer groups are store-scoped;
 membership changes are idempotent (`add`/`remove` arrays), and soft-deleted
 groups disappear from pricing context. Materialized customer stats and
 dynamic customer segments are described below.
@@ -612,7 +621,11 @@ methods, set shipping/billing addresses and email, and apply/remove
 promotions. `GET /api/orders/:id/edits/current` reads the staged edit.
 Confirming with `POST /api/order-edits/:id/confirm` (`expectedVersion`)
 writes a new `order_item`/`order_summary`/`order_shipping` version in one
-D1 batch and adjusts inventory reservations. The new summary's
+D1 batch and adjusts inventory reservations. Confirm accepts an optional
+`idempotencyKey` (or `Idempotency-Key` header): a retried request replays
+the stored order response instead of conflicting or writing a second version,
+and the `order.edited` event payload includes old/new totals, `differenceDue`
+and the staged action summaries. The new summary's
 `totals.differenceDue` is what remains unpaid after the collection's
 authorized/captured floor; record it with `POST
 /api/orders/:id/payments/manual` or let a pending capture collect it. The
@@ -639,7 +652,12 @@ awaiting capture or after the order is fully paid, and are idempotent per
 
 ### Gift cards
 
-Admins issue cards with `POST /api/gift-cards`. A card is redeemed as a
+Admins issue cards with `POST /api/gift-cards`. The Admin product editor
+exposes the `isGiftcard` toggle, the Admin gift-card list accepts
+`customerId`/`orderId` filters, the order detail page lists cards purchased
+by the order and gift-card tenders used on it, and the customer drawer shows
+the customer's gift cards (along with recent orders and matching dynamic
+segments). A card is redeemed as a
 built-in tender, not as a payment provider, so it never appears in
 `GET /api/store/payment-providers`. Products with `isGiftcard` issue one card
 per purchased unit after the order is fully captured, through checkout,
@@ -1117,6 +1135,12 @@ written to `audit_log` with the actor type (`user`, `api_key`, or `webhook`);
 domain events (`order.created`, `order.canceled`, `order.archived`,
 `draft_order.created`, `draft_order.converted`, `draft_order.deleted`,
 `order.edit_requested`, `order.edited`, `order.edit_canceled`,
+`customer.updated`, `category.updated`, `collection.updated`,
+`promotion.updated`, `campaign.updated`,
+`store_locale.created`, `store_locale.deleted`,
+`store_locale.default_changed`, `upload.cleanup_completed`,
+`gift_card.issued`, `gift_card.redeemed`, `gift_card.refunded`,
+`gift_card.disabled`, `gift_card.code_regenerated`,
 `payment.captured`, `payment.refunded`, `order.refunded` (manual
 return/claim/exchange refunds), `fulfillment.*`,
 `order_change.confirmed`, `return.*`) are appended to
@@ -1219,18 +1243,21 @@ Admin pages:
   per-currency breakdown, all-currency orders, customers/products, 14-day
   series, recent orders).
 - `/admin/orders` — order list and detail with draft orders, staged
-  order editing, payment capture/refund/manual payments, fulfillment, staged
+  order editing, payment capture/refund/manual payments, gift-card panels
+  (purchased cards and tenders used as payment), fulfillment, staged
   returns/claims/exchanges, and the order metafields editor.
 - `/admin/products` and `/admin/products/<id>` — product list/editor, image
-  upload, variants and variant prices, and product/variant metafields editors.
+  upload, gift-card product toggle (`isGiftcard`), variants and variant
+  prices, and product/variant metafields editors.
 - `/admin/categories` — paginated categories and collections, with metafield
   editors and a load-more parent-category selector.
 - `/admin/inventory` — stock locations, inventory items (create and edit
   title/SKU/requiresShipping, with linked variants) and per-location stock
   levels.
 - `/admin/customers` — paginated customers (search, customer drawer with
-  address add/edit/delete and metafields editor) and paginated customer groups
-  with a member management dialog (searchable paginated customer picker).
+  address add/edit/delete, metafields editor, recent orders, matching dynamic
+  segments and gift cards) and paginated customer groups with a member
+  management dialog (searchable paginated customer picker).
 - `/admin/customers/segments` — dynamic customer segment list, rule builder
   (AND/OR groups), preview count/sample and members.
 - `/admin/promotions` — promotions and campaigns.
@@ -1685,11 +1712,12 @@ are maintained as local operator notes.
   create stock locations and inventory items first at `/admin/inventory`.
 - Uploads use a random UUID key and are served with immutable caching. The
   sweep keeps objects referenced by a live product image, product, variant or
-  inventory-item thumbnail, or store logo; everything else is deleted 24 hours
-  after upload. Replacing an image or logo does not delete the old object
-  immediately: the outbox cron and the store-scoped “Clean up now” at
-  `/admin/settings/storage` delete uploads that are still unreferenced after
-  24 hours, in bounded batches.
+  inventory-item thumbnail, or store logo; everything else becomes eligible 24
+  hours after upload. Cleanup defaults to dry-run counting until the deployment
+  sets `UPLOAD_CLEANUP_DRY_RUN=false`; once enabled, replacing an image or logo
+  does not delete the old object immediately: the outbox cron and the
+  store-scoped “Clean up now” at `/admin/settings/storage` delete uploads that
+  are still unreferenced after 24 hours, in bounded batches.
 - Draft orders and order editing are admin-only; hidden draft/edit carts are
   never exposed by the storefront. An edit cannot reduce a line below its
   fulfilled/shipped/delivered or return-requested quantity, cannot lower

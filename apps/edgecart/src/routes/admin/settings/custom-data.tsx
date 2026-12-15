@@ -1,3 +1,4 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -15,6 +16,7 @@ import {
   adminErrorMessage,
   type AdminApi,
 } from "@/lib/admin/api";
+import { isFormDirty } from "@/lib/admin/form-dirty";
 import {
   METAFIELD_OWNER_TYPES,
   METAFIELD_STOREFRONT_VISIBILITIES,
@@ -73,6 +75,7 @@ const TYPE_LABELS: Record<MetafieldType, string> = {
   "list.decimal": "List of decimals",
 };
 
+const DEFINITIONS_PAGE_SIZE = 100;
 const IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]*$/;
 const PUBLIC_OWNER_TYPES: readonly MetafieldOwnerType[] = [
   "product",
@@ -114,20 +117,39 @@ function CustomDataSettingsPage() {
   >(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [currentStoreId]);
 
   const {
     data,
     error: loadError,
     mutate,
   } = useSWR<MetafieldDefinitionListResponse>(
-    currentStoreId ? ["admin-metafield-definitions", currentStoreId] : null,
+    currentStoreId
+      ? ["admin-metafield-definitions", currentStoreId, offset]
+      : null,
     () =>
       api!.metafields.listDefinitions({
-        limit: 100,
+        limit: DEFINITIONS_PAGE_SIZE,
+        offset,
         order: "name",
       }),
     { revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    if (!data || offset === 0 || offset < data.count) {
+      return;
+    }
+    setOffset(
+      Math.floor(
+        Math.max(0, data.count - 1) / DEFINITIONS_PAGE_SIZE
+      ) * DEFINITIONS_PAGE_SIZE
+    );
+  }, [data, offset]);
 
   const canEdit = currentRole === "owner" || currentRole === "admin";
   const definitions = data?.metafieldDefinitions ?? [];
@@ -349,6 +371,15 @@ function CustomDataSettingsPage() {
         ))
       )}
 
+      {data ? (
+        <ListPagination
+          count={data.count}
+          limit={data.limit ?? DEFINITIONS_PAGE_SIZE}
+          offset={data.offset ?? offset}
+          onOffsetChange={setOffset}
+        />
+      ) : null}
+
       {dialog && api ? (
         <MetafieldDefinitionDialog
           key={
@@ -481,13 +512,15 @@ function MetafieldDefinitionDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [form, setForm] = useState<DefinitionFormState>(() =>
+  const [initialForm] = useState<DefinitionFormState>(() =>
     formFromDefinition(definition)
   );
+  const [form, setForm] = useState<DefinitionFormState>(initialForm);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isEdit = definition !== null;
   const shape = typeShape(form.type);
+  const dirty = isFormDirty(initialForm, form);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -508,11 +541,24 @@ function MetafieldDefinitionDialog({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (
+      dirty &&
+      !window.confirm(
+        "Discard unsaved changes and close the definition editor?"
+      )
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
+    requestClose();
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -606,8 +652,8 @@ function MetafieldDefinitionDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
+        if (event.target === dialogRef.current) {
+          requestClose();
         }
       }}
       className="m-0 ml-auto h-dvh w-[min(30rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
@@ -901,7 +947,7 @@ function MetafieldDefinitionDialog({
           <Button
             type="button"
             variant="outline"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={saving}
           >
             Cancel

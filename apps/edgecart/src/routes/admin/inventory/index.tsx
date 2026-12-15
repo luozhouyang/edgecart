@@ -1,3 +1,4 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
@@ -9,7 +10,7 @@ import type {
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { MapPin, Minus, Package, Plus, Trash2, Warehouse } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/inventory/")({
@@ -20,12 +21,18 @@ export const Route = createFileRoute("/admin/inventory/")({
 interface StockLocationListResponse {
   stockLocations: StockLocationDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
 
 interface InventoryItemListResponse {
   inventoryItems: InventoryItemDTO[];
   count: number;
+  limit: number;
+  offset: number;
 }
+
+const INVENTORY_PAGE_SIZE = 100;
 
 type InventoryTab = "locations" | "items" | "levels";
 
@@ -40,14 +47,26 @@ function InventoryPage() {
   const { request, api } = useAdminRequest();
   const [tab, setTab] = useState<InventoryTab>("locations");
   const [error, setError] = useState<string | null>(null);
+  const [locationOffset, setLocationOffset] = useState(0);
+  const [itemOffset, setItemOffset] = useState(0);
+
+  useEffect(() => {
+    setLocationOffset(0);
+    setItemOffset(0);
+  }, [currentStoreId]);
 
   const {
     data: locationData,
     error: locationError,
     mutate: mutateLocations,
   } = useSWR<StockLocationListResponse>(
-    currentStoreId ? ["admin-stock-locations", currentStoreId] : null,
-    () => request!<StockLocationListResponse>("/stock-locations?limit=100"),
+    currentStoreId
+      ? ["admin-stock-locations", currentStoreId, locationOffset]
+      : null,
+    () =>
+      request!<StockLocationListResponse>(
+        `/stock-locations?limit=${INVENTORY_PAGE_SIZE}&offset=${locationOffset}`
+      ),
     { revalidateOnFocus: false }
   );
   const {
@@ -55,10 +74,40 @@ function InventoryPage() {
     error: itemError,
     mutate: mutateItems,
   } = useSWR<InventoryItemListResponse>(
-    currentStoreId ? ["admin-inventory-items", currentStoreId] : null,
-    () => request!<InventoryItemListResponse>("/inventory-items?limit=100"),
+    currentStoreId
+      ? ["admin-inventory-items", currentStoreId, itemOffset]
+      : null,
+    () =>
+      request!<InventoryItemListResponse>(
+        `/inventory-items?limit=${INVENTORY_PAGE_SIZE}&offset=${itemOffset}`
+      ),
     { revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    if (
+      locationData &&
+      locationOffset > 0 &&
+      locationOffset >= locationData.count
+    ) {
+      setLocationOffset(
+        Math.floor(
+          Math.max(0, locationData.count - 1) / INVENTORY_PAGE_SIZE
+        ) * INVENTORY_PAGE_SIZE
+      );
+    }
+  }, [locationData, locationOffset]);
+
+  useEffect(() => {
+    if (itemData && itemOffset > 0 && itemOffset >= itemData.count) {
+      setItemOffset(
+        Math.floor(
+          Math.max(0, itemData.count - 1) / INVENTORY_PAGE_SIZE
+        ) * INVENTORY_PAGE_SIZE
+      );
+    }
+  }, [itemData, itemOffset]);
+
   if (!currentStoreId) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
@@ -112,6 +161,9 @@ function InventoryPage() {
         <StockLocationsTab
           request={request}
           locations={locations}
+          count={locationData?.count ?? 0}
+          offset={locationOffset}
+          onOffsetChange={setLocationOffset}
           onChanged={mutateLocations}
           onError={setError}
         />
@@ -123,6 +175,9 @@ function InventoryPage() {
           api={api}
           storeId={currentStoreId}
           items={items}
+          count={itemData?.count ?? 0}
+          offset={itemOffset}
+          onOffsetChange={setItemOffset}
           onChanged={mutateItems}
           onError={setError}
         />
@@ -133,6 +188,12 @@ function InventoryPage() {
           request={request}
           locations={locations}
           items={items}
+          locationCount={locationData?.count ?? 0}
+          locationOffset={locationOffset}
+          onLocationOffsetChange={setLocationOffset}
+          itemCount={itemData?.count ?? 0}
+          itemOffset={itemOffset}
+          onItemOffsetChange={setItemOffset}
           onChanged={mutateItems}
           onError={setError}
         />
@@ -156,9 +217,17 @@ interface TabProps {
 function StockLocationsTab({
   request,
   locations,
+  count,
+  offset,
+  onOffsetChange,
   onChanged,
   onError,
-}: TabProps & { locations: StockLocationDTO[] }) {
+}: TabProps & {
+  locations: StockLocationDTO[];
+  count: number;
+  offset: number;
+  onOffsetChange: (offset: number) => void;
+}) {
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -171,6 +240,9 @@ function StockLocationsTab({
       await request!("/stock-locations", { body: { name: name.trim() } });
       setName("");
       await onChanged();
+      if (offset !== 0) {
+        onOffsetChange(0);
+      }
     } catch (cause) {
       onError(adminErrorMessage(cause));
     }
@@ -302,6 +374,12 @@ function StockLocationsTab({
           ))
         )}
       </div>
+      <ListPagination
+        count={count}
+        limit={INVENTORY_PAGE_SIZE}
+        offset={offset}
+        onOffsetChange={onOffsetChange}
+      />
     </section>
   );
 }
@@ -311,12 +389,18 @@ function InventoryItemsTab({
   api,
   storeId,
   items,
+  count,
+  offset,
+  onOffsetChange,
   onChanged,
   onError,
 }: TabProps & {
   api: AdminApiClient | null;
   storeId: string;
   items: InventoryItemDTO[];
+  count: number;
+  offset: number;
+  onOffsetChange: (offset: number) => void;
 }) {
   const [sku, setSku] = useState("");
   const [title, setTitle] = useState("");
@@ -352,6 +436,9 @@ function InventoryItemsTab({
       setTitle("");
       setRequiresShipping(true);
       await onChanged();
+      if (offset !== 0) {
+        onOffsetChange(0);
+      }
     } catch (cause) {
       onError(adminErrorMessage(cause));
     }
@@ -528,6 +615,12 @@ function InventoryItemsTab({
           )
         )}
       </div>
+      <ListPagination
+        count={count}
+        limit={INVENTORY_PAGE_SIZE}
+        offset={offset}
+        onOffsetChange={onOffsetChange}
+      />
       <p className="text-xs text-muted-foreground">
         Variant links are managed from the product editor.
       </p>
@@ -614,16 +707,32 @@ function LocationLevelsTab({
   request,
   locations,
   items,
+  locationCount,
+  locationOffset,
+  onLocationOffsetChange,
+  itemCount,
+  itemOffset,
+  onItemOffsetChange,
   onChanged,
   onError,
 }: TabProps & {
   locations: StockLocationDTO[];
   items: InventoryItemDTO[];
+  locationCount: number;
+  locationOffset: number;
+  onLocationOffsetChange: (offset: number) => void;
+  itemCount: number;
+  itemOffset: number;
+  onItemOffsetChange: (offset: number) => void;
 }) {
   const [locationId, setLocationId] = useState("");
   const [quantities, setQuantities] = useState<Record<string, string>>({});
 
-  const selectedLocationId = locationId || locations[0]?.id || "";
+  const selectedLocationId = locations.some(
+    (location) => location.id === locationId
+  )
+    ? locationId
+    : locations[0]?.id ?? "";
 
   function quantityFor(itemId: string): string {
     return quantities[itemId] ?? "1";
@@ -690,23 +799,32 @@ function LocationLevelsTab({
           Add a stock location before adjusting stock.
         </p>
       ) : (
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted-foreground">Location</span>
-          <select
-            value={selectedLocationId}
-            onChange={(event) => {
-              onError(null);
-              setLocationId(event.target.value);
-            }}
-            className="h-8 w-64 rounded-md border bg-transparent px-2"
-          >
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>
-                {location.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Location</span>
+            <select
+              value={selectedLocationId}
+              onChange={(event) => {
+                onError(null);
+                setLocationId(event.target.value);
+              }}
+              className="h-8 w-64 rounded-md border bg-transparent px-2"
+            >
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <ListPagination
+            className="text-xs"
+            count={locationCount}
+            limit={INVENTORY_PAGE_SIZE}
+            offset={locationOffset}
+            onOffsetChange={onLocationOffsetChange}
+          />
+        </>
       )}
 
       {locations.length > 0 && (
@@ -779,6 +897,13 @@ function LocationLevelsTab({
               );
             })
           )}
+          <ListPagination
+            className="px-3 py-2 text-xs"
+            count={itemCount}
+            limit={INVENTORY_PAGE_SIZE}
+            offset={itemOffset}
+            onOffsetChange={onItemOffsetChange}
+          />
         </div>
       )}
     </section>

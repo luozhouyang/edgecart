@@ -1,6 +1,8 @@
+import { ListPagination } from "@/components/admin/list-pagination";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
+import { isFormDirty } from "@/lib/admin/form-dirty";
 import type { AdminRequest } from "@edgecart/admin-api";
 import {
   CUSTOMER_SEGMENT_RULE_FIELDS,
@@ -205,6 +207,7 @@ const MAX_DEPTH = 5;
 const MAX_IN_VALUES = 100;
 const MAX_CONDITIONS = 90;
 const MAX_TEXT_VALUE_LENGTH = 320;
+const SEGMENT_PAGE_SIZE = 100;
 const MEMBER_PAGE_SIZE = 10;
 
 let editorIdSequence = 0;
@@ -460,13 +463,19 @@ function summarizeRules(rules: CustomerSegmentRules): string {
 function CustomerSegmentsPage() {
   const { currentStoreId } = useCurrentStore();
   const { request } = useAdminRequest();
+  const [segmentOffset, setSegmentOffset] = useState(0);
   const {
     data: segmentData,
     error: segmentError,
     mutate: mutateSegments,
   } = useSWR<SegmentListResponse>(
-    currentStoreId ? ["admin-customer-segments", currentStoreId] : null,
-    () => request!<SegmentListResponse>("/customer-segments?limit=100"),
+    currentStoreId
+      ? ["admin-customer-segments", currentStoreId, segmentOffset]
+      : null,
+    () =>
+      request!<SegmentListResponse>(
+        `/customer-segments?limit=${SEGMENT_PAGE_SIZE}&offset=${segmentOffset}`
+      ),
     { revalidateOnFocus: false }
   );
 
@@ -505,10 +514,22 @@ function CustomerSegmentsPage() {
 
   useEffect(() => {
     setSelectedSegmentId(null);
+    setSegmentOffset(0);
     setMemberOffset(0);
     setDialogState(null);
     setError(null);
   }, [currentStoreId]);
+
+  useEffect(() => {
+    if (!segmentData || segmentOffset === 0 || segmentOffset < segmentData.count) {
+      return;
+    }
+    setSegmentOffset(
+      Math.floor(
+        Math.max(0, segmentData.count - 1) / SEGMENT_PAGE_SIZE
+      ) * SEGMENT_PAGE_SIZE
+    );
+  }, [segmentData, segmentOffset]);
 
   if (!currentStoreId) {
     return (
@@ -638,11 +659,14 @@ function CustomerSegmentsPage() {
             </table>
           </div>
         )}
-        {segmentData && segmentData.count > segmentData.customerSegments.length ? (
-          <p className="text-xs text-muted-foreground">
-            Showing {segmentData.customerSegments.length} of {segmentData.count} segments.
-            The list loads up to 100 segments at a time.
-          </p>
+        {segmentData ? (
+          <ListPagination
+            className="text-xs"
+            count={segmentData.count}
+            limit={segmentData.limit ?? SEGMENT_PAGE_SIZE}
+            offset={segmentData.offset ?? segmentOffset}
+            onOffsetChange={setSegmentOffset}
+          />
         ) : null}
       </section>
 
@@ -756,11 +780,14 @@ function SegmentDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const previewRequestId = useRef(0);
   const titleId = useId();
-  const [name, setName] = useState(segment?.name ?? "");
-  const [description, setDescription] = useState(segment?.description ?? "");
-  const [root, setRoot] = useState<EditorGroup>(() =>
-    segment ? rulesToEditor(segment.rules) : newGroup()
-  );
+  const [initialValues] = useState(() => ({
+    name: segment?.name ?? "",
+    description: segment?.description ?? "",
+    root: segment ? rulesToEditor(segment.rules) : newGroup(),
+  }));
+  const [name, setName] = useState(initialValues.name);
+  const [description, setDescription] = useState(initialValues.description);
+  const [root, setRoot] = useState<EditorGroup>(initialValues.root);
   const [previewCount, setPreviewCount] = useState<number | null>(null);
   const [previewSample, setPreviewSample] = useState<
     CustomerSegmentPreviewCustomerDTO[]
@@ -769,6 +796,7 @@ function SegmentDialog({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dirty = isFormDirty(initialValues, { name, description, root });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -807,11 +835,22 @@ function SegmentDialog({
     setPreviewing(false);
   }
 
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (
+      dirty &&
+      !window.confirm("Discard unsaved changes and close the segment editor?")
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
+    requestClose();
   }
 
   async function handlePreview() {
@@ -907,8 +946,8 @@ function SegmentDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
+        if (event.target === dialogRef.current) {
+          requestClose();
         }
       }}
       className="m-0 ml-auto h-dvh w-[min(56rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
@@ -1033,7 +1072,7 @@ function SegmentDialog({
         <div className="flex items-center justify-end gap-2 border-t p-4">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={saving}
             className="h-8 rounded-md border px-3 text-sm disabled:opacity-50"
           >

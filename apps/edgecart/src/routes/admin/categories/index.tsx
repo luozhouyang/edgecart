@@ -1,3 +1,4 @@
+import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { MetadataField } from "@/components/admin/metadata-field";
 import { Button } from "@/components/ui/button";
 import { useAdminRequest } from "@/hooks/use-admin-request";
@@ -335,6 +336,8 @@ function CategoryEditDialog({
     metadata: JSON.stringify(category.metadata ?? {}, null, 2),
   });
   const [saving, setSaving] = useState(false);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+  const [metafieldSaving, setMetafieldSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -356,16 +359,49 @@ function CategoryEditDialog({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before closing."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Discard unsaved metafield changes and close the category editor?"
+      )
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
+    requestClose();
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before saving the category."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Unsaved metafield changes will be discarded if you save the category now. Continue?"
+      )
+    ) {
       return;
     }
 
@@ -410,8 +446,8 @@ function CategoryEditDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
+        if (event.target === dialogRef.current) {
+          requestClose();
         }
       }}
       className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
@@ -490,6 +526,12 @@ function CategoryEditDialog({
             onChange={(value) => updateField("metadata", value)}
             disabled={saving}
           />
+          <MetafieldsEditor
+            ownerType="category"
+            ownerId={category.id}
+            onDirtyChange={setMetafieldDirty}
+            onSavingChange={setMetafieldSaving}
+          />
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -522,12 +564,12 @@ function CategoryEditDialog({
           <Button
             type="button"
             variant="outline"
-            onClick={onClose}
-            disabled={saving}
+            onClick={requestClose}
+            disabled={saving || metafieldSaving}
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || metafieldSaving}>
             {saving ? "Saving…" : "Save changes"}
           </Button>
         </div>
@@ -556,6 +598,8 @@ function CollectionEditDialog({
     metadata: JSON.stringify(collection.metadata ?? {}, null, 2),
   });
   const [saving, setSaving] = useState(false);
+  const [metafieldDirty, setMetafieldDirty] = useState(false);
+  const [metafieldSaving, setMetafieldSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -577,16 +621,49 @@ function CollectionEditDialog({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function requestClose() {
+    if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before closing."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Discard unsaved metafield changes and close the collection editor?"
+      )
+    ) {
+      return;
+    }
+    onClose();
+  }
+
   function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
     event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
+    requestClose();
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) {
+      return;
+    }
+    if (metafieldSaving) {
+      setError(
+        "Metafield changes are still saving. Wait for them to finish before saving the collection."
+      );
+      return;
+    }
+    if (
+      metafieldDirty &&
+      !window.confirm(
+        "Unsaved metafield changes will be discarded if you save the collection now. Continue?"
+      )
+    ) {
       return;
     }
 
@@ -627,11 +704,11 @@ function CollectionEditDialog({
       aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
+        if (event.target === dialogRef.current) {
+          requestClose();
         }
       }}
-      className="m-0 ml-auto h-dvh w-[min(28rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
     >
       <form onSubmit={handleSubmit} className="flex h-full flex-col">
         <div className="space-y-1 border-b p-5">
@@ -679,6 +756,12 @@ function CollectionEditDialog({
             onChange={(value) => updateField("metadata", value)}
             disabled={saving}
           />
+          <MetafieldsEditor
+            ownerType="collection"
+            ownerId={collection.id}
+            onDirtyChange={setMetafieldDirty}
+            onSavingChange={setMetafieldSaving}
+          />
 
           {error ? (
             <p role="alert" className="text-sm text-destructive">
@@ -691,12 +774,12 @@ function CollectionEditDialog({
           <Button
             type="button"
             variant="outline"
-            onClick={onClose}
-            disabled={saving}
+            onClick={requestClose}
+            disabled={saving || metafieldSaving}
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || metafieldSaving}>
             {saving ? "Saving…" : "Save changes"}
           </Button>
         </div>

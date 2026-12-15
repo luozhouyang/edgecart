@@ -1,3 +1,4 @@
+import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -408,6 +409,8 @@ function StoreSettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        <MetafieldsEditor ownerType="store" ownerId={currentStore.id} />
 
         <Card>
           <CardHeader>

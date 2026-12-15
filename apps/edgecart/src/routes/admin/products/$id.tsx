@@ -71,6 +71,15 @@ function ProductEditorPage() {
   const [expandedVariantId, setExpandedVariantId] = useState<string | null>(
     null
   );
+  const [variantMetafieldDirty, setVariantMetafieldDirty] = useState<
+    Record<string, boolean>
+  >({});
+  const [variantMetafieldSaving, setVariantMetafieldSaving] = useState<
+    Record<string, boolean>
+  >({});
+  const [variantMetafieldError, setVariantMetafieldError] = useState<
+    string | null
+  >(null);
 
   // Prices created without an explicit currency must use the store's default,
   // otherwise a non-USD storefront cannot resolve them.
@@ -324,6 +333,63 @@ function ProductEditorPage() {
     } finally {
       setLinkingInventory(false);
     }
+  }
+
+  function toggleVariantMetafields(variantId: string) {
+    const current = expandedVariantId;
+    if (current === variantId) {
+      if (variantMetafieldSaving[variantId]) {
+        setVariantMetafieldError(
+          "Metafield changes are still saving. Wait for them to finish before collapsing."
+        );
+        return;
+      }
+      if (
+        variantMetafieldDirty[variantId] &&
+        !window.confirm(
+          "Discard unsaved metafield changes for this variant?"
+        )
+      ) {
+        return;
+      }
+      setVariantMetafieldError(null);
+      setVariantMetafieldDirty((dirtyState) => {
+        if (!(variantId in dirtyState)) {
+          return dirtyState;
+        }
+        const next = { ...dirtyState };
+        delete next[variantId];
+        return next;
+      });
+      setExpandedVariantId(null);
+      return;
+    }
+    if (current) {
+      if (variantMetafieldSaving[current]) {
+        setVariantMetafieldError(
+          "Metafield changes are still saving. Wait for them to finish before switching variants."
+        );
+        return;
+      }
+      if (
+        variantMetafieldDirty[current] &&
+        !window.confirm(
+          "Discard unsaved metafield changes for the current variant?"
+        )
+      ) {
+        return;
+      }
+      setVariantMetafieldDirty((dirtyState) => {
+        if (!(current in dirtyState)) {
+          return dirtyState;
+        }
+        const next = { ...dirtyState };
+        delete next[current];
+        return next;
+      });
+    }
+    setVariantMetafieldError(null);
+    setExpandedVariantId(variantId);
   }
 
   async function removeVariant(variantId: string) {
@@ -616,6 +682,12 @@ function ProductEditorPage() {
           </span>
         </div>
 
+        {variantMetafieldError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {variantMetafieldError}
+          </p>
+        ) : null}
+
         {product.variants.length === 0 ? (
           <p className="text-sm text-muted-foreground">No variants yet.</p>
         ) : (
@@ -655,9 +727,7 @@ function ProductEditorPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedVariantId((current) =>
-                                current === variant.id ? null : variant.id
-                              )
+                              toggleVariantMetafields(variant.id)
                             }
                             aria-expanded={expandedVariantId === variant.id}
                             className="text-muted-foreground hover:text-foreground"
@@ -680,6 +750,20 @@ function ProductEditorPage() {
                           <MetafieldsEditor
                             ownerType="product_variant"
                             ownerId={variant.id}
+                            onDirtyChange={(dirty) =>
+                              setVariantMetafieldDirty((current) =>
+                                current[variant.id] === dirty
+                                  ? current
+                                  : { ...current, [variant.id]: dirty }
+                              )
+                            }
+                            onSavingChange={(saving) =>
+                              setVariantMetafieldSaving((current) =>
+                                current[variant.id] === saving
+                                  ? current
+                                  : { ...current, [variant.id]: saving }
+                              )
+                            }
                           />
                         </td>
                       </tr>

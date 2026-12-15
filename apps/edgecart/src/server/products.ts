@@ -3,7 +3,7 @@ import { createProductSchema, updateProductSchema, variantCreateSchema, variantU
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { CommerceError, buildFilterConditions, createProductForStore, createVariantForStore, deletedResponse, deleteProductForStore, deleteVariantForStore, entityResponse, getProductById, listProductsForStore, listResponse, parseListParams, product as productTable, updateProductForStore, updateVariantForStore } from "@edgecart/commerce";
+import { CommerceError, buildFilterConditions, createProductForStore, createVariantForStore, deletedResponse, deleteProductForStore, deleteVariantForStore, entityResponse, getProductById, listProductsForStore, listResponse, parseListParams, product as productTable, restoreProductForStore, updateProductForStore, updateVariantForStore } from "@edgecart/commerce";
 import { PRODUCT_STATUSES } from "@edgecart/contract";
 import type { CreateProductRequest, ProductStatus, UpdateProductRequest, VariantRequest } from "@edgecart/contract";
 import { Hono } from "hono";
@@ -139,6 +139,20 @@ router.delete(
             c.req.param("id")
         );
         return c.json(deletedResponse(id, "product"));
+    }
+);
+
+router.post(
+    "/products/:id/restore",
+    requireSession,
+    requireStore("header", "admin"),
+    async (c) => {
+        const restored = await restoreProductForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id")
+        );
+        return c.json(entityResponse("product", restored));
     }
 );
 

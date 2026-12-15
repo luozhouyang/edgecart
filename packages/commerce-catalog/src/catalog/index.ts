@@ -6,8 +6,14 @@ export {
   createProductForStore,
   updateProductForStore,
   deleteProductForStore,
+  restoreProductForStore,
+  searchProductsForStore,
 } from "./products";
-export type { ProductListResult, ProductListFilters } from "./products";
+export type {
+  ProductListResult,
+  ProductListFilters,
+  ProductSearchOptions,
+} from "./products";
 export type { ProductPricingContext } from "./_hydrate";
 export * from "./variants";
 export {

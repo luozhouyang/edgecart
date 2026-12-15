@@ -1,16 +1,26 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 
+import app from "../../apps/edgecart/src/server/app.ts";
 import {
+  createApiKeyForStore,
   createProductForStore,
+  currency,
   deleteProductForStore,
+  deleteTranslationForStore,
   listProductsForStore,
   product,
+  productSalesChannel,
+  restoreProductForStore,
+  searchProductsForStore,
   store,
+  storeCurrency,
   updateProductForStore,
+  upsertTranslationsForStore,
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { createProductSchema } from "../../packages/api-schemas/src/index.ts";
+import { addStoreMember, signUpAndSignIn } from "./auth-helpers";
 import { resetDatabase, testDb } from "./helpers";
 
 let db: CommerceDatabase;
@@ -94,6 +104,19 @@ async function matchLocalized(
   return results.map((row) => row.productId);
 }
 
+/**
+ * Queries the contentless FTS table without joining product_search_doc so
+ * stale index terms are detected even after their document rows are removed.
+ */
+async function matchLocalizedRaw(match: string): Promise<number[]> {
+  const { results } = await env.DB.prepare(
+    "SELECT rowid FROM product_search_localized WHERE product_search_localized MATCH ? ORDER BY rowid"
+  )
+    .bind(match)
+    .all<{ rowid: number }>();
+  return results.map((row) => row.rowid);
+}
+
 async function matchLegacy(
   match: string,
   targetStoreId = storeId
@@ -144,6 +167,40 @@ async function addLocaleDoc(
     ).bind(docId, fields.title, subtitle, description, fields.handle),
   ]);
   return docId;
+}
+
+interface ProductTranslations {
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  handle?: string;
+}
+
+async function translate(
+  productId: string,
+  locale: string,
+  translations: ProductTranslations,
+  targetStoreId = storeId
+) {
+  return await upsertTranslationsForStore(db, targetStoreId, {
+    entityType: "product",
+    entityId: productId,
+    locale,
+    translations,
+  });
+}
+
+async function searchLocalized(
+  q: string,
+  locale?: string,
+  targetStoreId = storeId
+) {
+  return await searchProductsForStore(
+    db,
+    targetStoreId,
+    { limit: 20, offset: 0, q },
+    { locale }
+  );
 }
 
 beforeEach(async () => {
@@ -343,6 +400,7 @@ describe("localized product search documents", () => {
     expect(await matchLocalized("layer")).toEqual([created.id]);
 
     expect(await matchLocalized("chemise", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("chemise")).toEqual([]);
     const localeDocs = await env.DB.prepare(
       "SELECT count(*) AS n FROM product_search_doc WHERE product_id = ? AND locale <> ''"
     )
@@ -386,6 +444,7 @@ describe("localized product search documents", () => {
     const base = await findBaseDoc(created.id);
     expect(base).not.toBeNull();
     expect(await matchLocalized("veste", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("veste")).toEqual([]);
     const localeDocs = await env.DB.prepare(
       "SELECT count(*) AS n FROM product_search_doc WHERE product_id = ? AND locale <> ''"
     )
@@ -442,6 +501,8 @@ describe("localized product search documents", () => {
     expect(content!.n).toBe(0);
     expect(await matchLocalized("hat")).toEqual([]);
     expect(await matchLocalized("chapeau", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("hat")).toEqual([]);
+    expect(await matchLocalizedRaw("chapeau")).toEqual([]);
   });
 
   test("keeps the legacy product_search index maintained", async () => {
@@ -477,5 +538,511 @@ describe("localized product search documents", () => {
       {}
     );
     expect(afterDelete.products).toHaveLength(0);
+  });
+
+  test("localized search matches translations and falls back to base when locale misses", async () => {
+    const created = await createProduct({
+      title: "Canvas Shoes",
+      subtitle: "Summer sneakers",
+      description: "Lightweight everyday shoes",
+      handle: "canvas-shoes",
+    });
+
+    await translate(created.id, "en", {
+      title: "Canvas Sneakers",
+      subtitle: "Summer trainers",
+      description: "Lightweight everyday sneakers",
+      handle: "canvas-sneakers",
+    });
+    await translate(created.id, "fr", {
+      title: "Chaussures en toile",
+      subtitle: "Baskets d'ete",
+      description: "Chaussures legeres pour tous les jours",
+      handle: "chaussures-en-toile",
+    });
+
+    expect(await matchLocalized("chaussures", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("sneakers", "en")).toEqual([created.id]);
+
+    const localized = await searchLocalized("Chaussures", "fr");
+    expect(localized.count).toBe(1);
+    expect(localized.products.map((entry) => entry.id)).toEqual([created.id]);
+
+    // filters.locale and the optional locale argument both opt into locale search.
+    const viaFilters = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Chaussures" },
+      { locale: "fr" }
+    );
+    expect(viaFilters.products.map((entry) => entry.id)).toEqual([created.id]);
+    const viaArgument = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Chaussures" },
+      {},
+      undefined,
+      "fr"
+    );
+    expect(viaArgument.products.map((entry) => entry.id)).toEqual([created.id]);
+
+    // The French document has no English "Canvas" terms, so the query falls
+    // back to the base index and still matches.
+    const fallback = await searchLocalized("Canvas", "fr");
+    expect(fallback.count).toBe(1);
+    expect(fallback.products.map((entry) => entry.id)).toEqual([created.id]);
+
+    const english = await searchLocalized("Sneakers", "en");
+    expect(english.count).toBe(1);
+    expect(english.products.map((entry) => entry.id)).toEqual([created.id]);
+  });
+
+  test("deleting a translation removes its locale document and falls back to base", async () => {
+    const created = await createProduct({
+      title: "Winter Boots",
+      description: "Warm leather boots",
+      handle: "winter-boots",
+    });
+    const translations = await translate(created.id, "fr", {
+      title: "Bottes d'hiver",
+    });
+    const titleTranslation = translations.find(
+      (entry) => entry.field === "title"
+    );
+    expect(titleTranslation).toBeDefined();
+    expect(await matchLocalized("bottes", "fr")).toEqual([created.id]);
+    expect(await matchLocalizedRaw("bottes")).toHaveLength(1);
+
+    expect((await searchLocalized("Bottes", "fr")).count).toBe(1);
+
+    await deleteTranslationForStore(db, storeId, titleTranslation!.id);
+
+    expect(await matchLocalized("bottes", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("bottes")).toEqual([]);
+    const localeDocs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE product_id = ? AND locale = 'fr'"
+    )
+      .bind(created.id)
+      .first<{ n: number }>();
+    expect(localeDocs!.n).toBe(0);
+
+    // The French word is gone from both indexes; an English keyword falls
+    // back to the base document.
+    expect((await searchLocalized("Bottes", "fr")).count).toBe(0);
+    const fallback = await searchLocalized("Winter", "fr");
+    expect(fallback.count).toBe(1);
+    expect(fallback.products.map((entry) => entry.id)).toEqual([created.id]);
+  });
+
+  test("soft delete hides the product in all locales and restore rebuilds localized docs", async () => {
+    const created = await createProduct({
+      title: "Silk Scarf",
+      subtitle: "Summer accessory",
+      description: "Soft silk scarf",
+      handle: "silk-scarf",
+    });
+    await translate(created.id, "fr", {
+      title: "Foulard en soie",
+      subtitle: "Accessoire d'ete",
+      description: "Foulard doux en soie",
+      handle: "foulard-soie",
+    });
+    expect((await searchLocalized("Foulard", "fr")).count).toBe(1);
+    expect((await searchLocalized("Silk", "fr")).count).toBe(1);
+
+    await deleteProductForStore(db, storeId, created.id);
+
+    expect((await searchLocalized("Foulard", "fr")).count).toBe(0);
+    expect((await searchLocalized("Silk", "fr")).count).toBe(0);
+    expect((await searchLocalized("Silk", undefined)).count).toBe(0);
+    expect(await matchLocalized("foulard", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("foulard")).toEqual([]);
+
+    await restoreProductForStore(db, storeId, created.id);
+
+    const restored = await env.DB.prepare(
+      "SELECT deleted_at FROM product WHERE id = ? AND store_id = ?"
+    )
+      .bind(created.id, storeId)
+      .first<{ deleted_at: number | null }>();
+    expect(restored?.deleted_at).toBeNull();
+    expect(await matchLocalized("foulard", "fr")).toEqual([created.id]);
+    expect(await matchLocalizedRaw("foulard")).toHaveLength(1);
+    expect((await searchLocalized("Foulard", "fr")).count).toBe(1);
+    expect((await searchLocalized("Silk", "fr")).count).toBe(1);
+    expect((await searchLocalized("Silk", undefined)).count).toBe(1);
+  });
+
+  test("base and admin-style queries ignore localized documents", async () => {
+    const created = await createProduct({
+      title: "Classic Jacket",
+      subtitle: "Everyday coat",
+      description: "A classic jacket",
+      handle: "classic-jacket",
+    });
+    await translate(created.id, "fr", {
+      title: "Veste classique",
+      subtitle: "Manteau quotidien",
+      description: "Une veste classique",
+      handle: "veste-classique",
+    });
+
+    expect((await searchLocalized("Veste", undefined)).count).toBe(0);
+    expect((await searchLocalized("Veste", "")).count).toBe(0);
+    const adminLike = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Veste" },
+      { status: "published" }
+    );
+    expect(adminLike.count).toBe(0);
+    expect((await searchLocalized("Classic", undefined)).count).toBe(1);
+
+    // Storefront localized search sees the French document.
+    expect((await searchLocalized("Veste", "fr")).count).toBe(1);
+    // An English-only keyword falls back to the base document.
+    expect((await searchLocalized("Jacket", "fr")).count).toBe(1);
+  });
+
+  test("product base updates rebuild localized documents from translation rows", async () => {
+    const created = await createProduct({
+      title: "Old Jacket",
+      subtitle: "Old subtitle",
+      description: "Old description",
+      handle: "old-jacket",
+    });
+    await translate(created.id, "fr", { title: "Veste" });
+
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([created.id]);
+
+    await updateProductForStore(db, storeId, created.id, {
+      title: "New Jacket",
+      subtitle: "New subtitle",
+      description: "New description",
+      handle: "new-jacket",
+    });
+
+    // The UPDATE trigger clears localized docs; the update path rebuilds them
+    // from the new base fields plus the existing translation rows.
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("new", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("old")).toEqual([]);
+    const base = await findBaseDoc(created.id);
+    expect(await findContent(base!.id)).toMatchObject({
+      title: "New Jacket",
+      subtitle: "New subtitle",
+      description: "New description",
+      handle: "new-jacket",
+    });
+    expect((await searchLocalized("Veste", "fr")).count).toBe(1);
+    expect((await searchLocalized("New", "fr")).count).toBe(1);
+    expect((await searchLocalized("Old", "fr")).count).toBe(0);
+  });
+
+  test("localized search and restore stay store-scoped", async () => {
+    await seedStore(otherStoreId);
+    const own = await createProduct({
+      title: "Own Shoes",
+      description: "Own footwear",
+      handle: "own-shoes",
+    });
+    const other = await createProduct(
+      {
+        title: "Other Shoes",
+        description: "Other footwear",
+        handle: "other-shoes",
+      },
+      otherStoreId
+    );
+    await translate(own.id, "fr", {
+      title: "Chaussures propres",
+      subtitle: "Baskets",
+      description: "Chaussures personnelles",
+      handle: "chaussures-propres",
+    });
+    await translate(
+      other.id,
+      "fr",
+      {
+        title: "Chaussures autres",
+        subtitle: "Bottes",
+        description: "Chaussures differentes",
+        handle: "chaussures-autres",
+      },
+      otherStoreId
+    );
+
+    const ownHits = await searchLocalized("Chaussures", "fr");
+    expect(ownHits.products.map((entry) => entry.id)).toEqual([own.id]);
+    const otherHits = await searchLocalized("Chaussures", "fr", otherStoreId);
+    expect(otherHits.products.map((entry) => entry.id)).toEqual([other.id]);
+
+    const fallback = await searchLocalized("Shoes", "fr");
+    expect(fallback.products.map((entry) => entry.id)).toEqual([own.id]);
+
+    await deleteProductForStore(db, otherStoreId, other.id);
+    await expect(
+      restoreProductForStore(db, storeId, other.id)
+    ).rejects.toThrow(/not found/i);
+    expect(await matchLocalized("chaussures", "fr", otherStoreId)).toEqual([]);
+  });
+
+  test("localized search keeps filters and pagination consistent", async () => {
+    const first = await createProduct({
+      title: "Alpha Item",
+      description: "First",
+      handle: "alpha-item",
+    });
+    const second = await createProduct({
+      title: "Beta Item",
+      description: "Second",
+      handle: "beta-item",
+    });
+    const third = await createProduct({
+      title: "Gamma Item",
+      description: "Third",
+      handle: "gamma-item",
+    });
+    const names = ["alpha", "beta", "gamma"];
+    const products = [first, second, third];
+    for (let index = 0; index < products.length; index += 1) {
+      await translate(products[index]!.id, "fr", {
+        title: `Chaussures ${names[index]}`,
+        subtitle: `Modele ${names[index]}`,
+        description: `Paire ${names[index]}`,
+        handle: `chaussures-${names[index]}`,
+      });
+    }
+
+    const page1 = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 2, offset: 0, q: "Chaussures" },
+      { locale: "fr" }
+    );
+    expect(page1.count).toBe(3);
+    expect(page1.products).toHaveLength(2);
+    const page2 = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 2, offset: 2, q: "Chaussures" },
+      { locale: "fr" }
+    );
+    expect(page2.count).toBe(3);
+    expect(page2.products).toHaveLength(1);
+    expect(
+      new Set([...page1.products, ...page2.products].map((entry) => entry.id))
+    ).toEqual(new Set([first.id, second.id, third.id]));
+
+    const pastEnd = await searchProductsForStore(
+      db,
+      storeId,
+      { limit: 2, offset: 10, q: "Chaussures" },
+      { locale: "fr" }
+    );
+    expect(pastEnd.count).toBe(3);
+    expect(pastEnd.products).toHaveLength(0);
+
+    const fallback = await searchProductsForStore(
+      db,
+      storeId,
+      {
+        limit: 1,
+        offset: 1,
+        q: "Item",
+        order: { field: "title", direction: "asc" },
+      },
+      { locale: "fr" }
+    );
+    expect(fallback.count).toBe(3);
+    expect(fallback.products.map((entry) => entry.id)).toEqual([second.id]);
+
+    await updateProductForStore(db, storeId, third.id, { status: "draft" });
+    const published = await listProductsForStore(
+      db,
+      storeId,
+      { limit: 20, offset: 0, q: "Chaussures" },
+      { status: "published", locale: "fr" }
+    );
+    expect(published.count).toBe(2);
+    expect(published.products.map((entry) => entry.id).sort()).toEqual(
+      [first.id, second.id].sort()
+    );
+  });
+
+  test("orders localized matches by bm25 relevance before default order", async () => {
+    const focused = await createProduct({
+      title: "Alpha",
+      handle: "alpha",
+    });
+    const verbose = await createProduct({
+      title: "Beta",
+      description: "Un related item",
+      handle: "beta",
+    });
+    await translate(focused.id, "fr", {
+      title: "Chaussures",
+      subtitle: "A",
+      description: "",
+      handle: "a",
+    });
+    await translate(verbose.id, "fr", {
+      title: "Beta",
+      subtitle: "Mode",
+      description: "Chaussures dans une description plus longue",
+      handle: "beta",
+    });
+
+    const result = await searchProductsForStore(
+      db,
+      storeId,
+      {
+        limit: 20,
+        offset: 0,
+        q: "Chaussures",
+        order: { field: "created_at", direction: "desc" },
+      },
+      { locale: "fr" }
+    );
+    expect(result.count).toBe(2);
+    expect(result.products.map((entry) => entry.id)).toEqual([
+      focused.id,
+      verbose.id,
+    ]);
+  });
+
+  test("storefront product search honors locale query and x-medusa-locale header", async () => {
+    await db.insert(currency).values({
+      code: "usd",
+      symbol: "$",
+      symbolNative: "$",
+      name: "US Dollar",
+      decimalDigits: 2,
+    });
+    await db.insert(storeCurrency).values({
+      id: "scur_search_http",
+      storeId,
+      currencyCode: "usd",
+      isDefault: true,
+    });
+    const created = await createProduct({
+      title: "Green Tea",
+      description: "Organic green tea",
+      handle: "green-tea",
+    });
+    await translate(created.id, "fr", {
+      title: "The vert",
+      subtitle: "Boisson",
+      description: "The vert biologique",
+      handle: "the-vert",
+    });
+    const key = await createApiKeyForStore(db, storeId, "user_search_http", {
+      title: "Storefront",
+      type: "publishable",
+      salesChannelIds: [],
+    });
+    await db.insert(productSalesChannel).values({
+      productId: created.id,
+      salesChannelId: key.salesChannelIds[0]!,
+    });
+
+    const queryRes = await app.request(
+      `http://localhost/api/store/products?q=vert&locale=fr`,
+      { headers: { "x-publishable-api-key": key.token } }
+    );
+    expect(queryRes.status).toBe(200);
+    const queryBody = (await queryRes.json()) as {
+      products: { id: string; title: string }[];
+      count: number;
+    };
+    expect(queryBody.count).toBe(1);
+    expect(queryBody.products[0]?.id).toBe(created.id);
+    expect(queryBody.products[0]?.title).toBe("The vert");
+
+    const headerRes = await app.request(
+      "http://localhost/api/store/products?q=vert",
+      {
+        headers: {
+          "x-publishable-api-key": key.token,
+          "x-medusa-locale": "fr",
+        },
+      }
+    );
+    expect(headerRes.status).toBe(200);
+    const headerBody = (await headerRes.json()) as {
+      products: { id: string; title: string }[];
+      count: number;
+    };
+    expect(headerBody.count).toBe(1);
+    expect(headerBody.products[0]?.title).toBe("The vert");
+
+    const fallbackRes = await app.request(
+      "http://localhost/api/store/products?q=Green&locale=fr",
+      { headers: { "x-publishable-api-key": key.token } }
+    );
+    expect(fallbackRes.status).toBe(200);
+    const fallbackBody = (await fallbackRes.json()) as {
+      products: { id: string; title: string }[];
+      count: number;
+    };
+    expect(fallbackBody.count).toBe(1);
+    expect(fallbackBody.products[0]?.id).toBe(created.id);
+    expect(fallbackBody.products[0]?.title).toBe("The vert");
+  });
+
+  test("POST /api/products/:id/restore restores a product and rebuilds locale docs", async () => {
+    const created = await createProduct({
+      title: "Wool Scarf",
+      description: "Warm wool scarf",
+      handle: "wool-scarf",
+    });
+    await translate(created.id, "fr", {
+      title: "Echarpe en laine",
+      subtitle: "Accessoire",
+      description: "Echarpe chaude",
+      handle: "echarpe-laine",
+    });
+    await deleteProductForStore(db, storeId, created.id);
+    expect((await searchLocalized("Echarpe", "fr")).count).toBe(0);
+
+    const adminEmail = "restore-admin@example.com";
+    const adminCookie = await signUpAndSignIn(adminEmail);
+    await addStoreMember(storeId, adminEmail, "admin");
+
+    const res = await app.request(
+      `http://localhost/api/products/${created.id}/restore`,
+      {
+        method: "POST",
+        headers: { cookie: adminCookie, "x-store-id": storeId },
+      }
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { product: { id: string } };
+    expect(body.product.id).toBe(created.id);
+    expect((await searchLocalized("Echarpe", "fr")).count).toBe(1);
+    expect(await matchLocalizedRaw("echarpe")).toHaveLength(1);
+
+    const viewerEmail = "restore-viewer@example.com";
+    const viewerCookie = await signUpAndSignIn(viewerEmail);
+    await addStoreMember(storeId, viewerEmail, "viewer");
+    const denied = await app.request(
+      `http://localhost/api/products/${created.id}/restore`,
+      {
+        method: "POST",
+        headers: { cookie: viewerCookie, "x-store-id": storeId },
+      }
+    );
+    expect(denied.status).toBe(404);
+
+    const unauthorized = await app.request(
+      `http://localhost/api/products/${created.id}/restore`,
+      {
+        method: "POST",
+        headers: { "x-store-id": storeId },
+      }
+    );
+    expect(unauthorized.status).toBe(401);
   });
 });

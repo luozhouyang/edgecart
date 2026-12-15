@@ -43,6 +43,7 @@ import {
   assertSalesChannels,
   resolveTagRecords,
 } from "./_inputs";
+import { rebuildProductLocaleSearchDocs } from "./search";
 
 export interface ProductListResult {
   products: ProductDTO[];
@@ -64,6 +65,12 @@ export interface ProductListFilters {
    */
   salesChannelIds?: readonly string[];
   extra?: SQL[];
+  /**
+   * Storefront locale used to search localized documents before falling back
+   * to the base index. Empty or undefined always searches base documents;
+   * admin callers never pass a locale.
+   */
+  locale?: string;
 }
 
 function productOrderColumn(field: string | undefined) {
@@ -108,30 +115,18 @@ export async function listProductsForStore(
   storeId: string,
   params: ListParams,
   filters: ProductListFilters = {},
-  pricingContext?: ProductPricingContext
+  pricingContext?: ProductPricingContext,
+  locale?: string
 ): Promise<ProductListResult> {
+  const activeLocale = (locale ?? filters.locale)?.trim() || undefined;
   const conditions: SQL[] = [
     eq(product.storeId, storeId),
     isNull(product.deletedAt),
   ];
 
-  if (params.q) {
-    const match = toFtsMatchQuery(params.q);
-    if (!match) {
-      conditions.push(sql`1 = 0`);
-    } else {
-      // A correlated subquery keeps all matches visible to count/pagination
-      // and binds only the match expression and store id, well below D1's
-      // bound-parameter ceiling.
-      conditions.push(sql`${product.id} IN (
-        SELECT p.id
-        FROM product_search
-        JOIN product p ON p.rowid = product_search.rowid
-        WHERE product_search MATCH ${match}
-          AND p.store_id = ${storeId}
-          AND p.deleted_at IS NULL
-      )`);
-    }
+  const match = params.q ? toFtsMatchQuery(params.q) : null;
+  if (params.q && !match) {
+    conditions.push(sql`1 = 0`);
   }
 
   if (filters.status) {
@@ -181,16 +176,92 @@ export async function listProductsForStore(
     conditions.push(...filters.extra);
   }
 
+  const orderColumn = productOrderColumn(params.order?.field);
+  const ascending = params.order?.direction === "asc";
+  const orderDirection = ascending ? asc(orderColumn) : desc(orderColumn);
+
+  // Storefront queries with a locale try the localized index first. Only an
+  // empty filtered result falls back to the base index; pagination past the
+  // end of localized matches still reports the localized count.
+  if (match && activeLocale) {
+    const localizedCondition = sql`${product.id} IN (
+      SELECT d.product_id
+      FROM product_search_localized
+      JOIN product_search_doc d ON d.id = product_search_localized.rowid
+      WHERE product_search_localized MATCH ${match}
+        AND d.locale = ${activeLocale}
+        AND d.store_id = ${storeId}
+    )`;
+    const localizedWhere = and(...conditions, localizedCondition);
+    const [{ value: localizedCount }] = await db
+      .select({ value: count() })
+      .from(product)
+      .where(localizedWhere);
+
+    const localizedTotal = Number(localizedCount);
+    if (localizedTotal > 0) {
+      const ranked = await db.all<{ id: string }>(sql`
+        SELECT product.id AS id
+        FROM product_search_localized
+        JOIN product_search_doc d ON d.id = product_search_localized.rowid
+        JOIN product ON product.id = d.product_id
+        WHERE product_search_localized MATCH ${match}
+          AND d.locale = ${activeLocale}
+          AND d.store_id = ${storeId}
+          AND ${sql.join(conditions, sql` AND `)}
+        ORDER BY bm25(product_search_localized) ASC,
+          ${orderColumn} ${ascending ? sql`ASC` : sql`DESC`}
+        LIMIT ${params.limit}
+        OFFSET ${params.offset}
+      `);
+
+      const ids = ranked.map((row) => row.id);
+      if (ids.length === 0) {
+        return { products: [], count: localizedTotal };
+      }
+
+      const matchedRows = await db
+        .select()
+        .from(product)
+        .where(inArray(product.id, ids));
+      const byId = new Map(matchedRows.map((row) => [row.id, row]));
+      const rows = ids
+        .map((id) => byId.get(id))
+        .filter((row): row is (typeof matchedRows)[number] => row !== undefined);
+      const relations = await loadProductRelations(
+        db,
+        storeId,
+        rows,
+        pricingContext
+      );
+
+      return {
+        products: rows.map((row) => toProductDTO(row, relations)),
+        count: localizedTotal,
+      };
+    }
+  }
+
+  if (match) {
+    // A correlated subquery keeps all matches visible to count/pagination
+    // and binds only the match expression and store id, well below D1's
+    // bound-parameter ceiling.
+    conditions.push(sql`${product.id} IN (
+      SELECT p.id
+      FROM product_search
+      JOIN product p ON p.rowid = product_search.rowid
+      WHERE product_search MATCH ${match}
+        AND p.store_id = ${storeId}
+        AND p.deleted_at IS NULL
+    )`);
+  }
+
   const where = and(...conditions);
 
   const [{ value }] = await db
     .select({ value: count() })
     .from(product)
     .where(where);
-
-  const orderColumn = productOrderColumn(params.order?.field);
-  const orderDirection =
-    params.order?.direction === "asc" ? asc(orderColumn) : desc(orderColumn);
 
   const rows = await db
     .select()
@@ -211,6 +282,30 @@ export async function listProductsForStore(
     products: rows.map((row) => toProductDTO(row, relations)),
     count: Number(value),
   };
+}
+
+export interface ProductSearchOptions {
+  locale?: string;
+}
+
+/**
+ * Search products for a storefront locale, falling back to base documents
+ * when the localized index has no matching visible products.
+ */
+export async function searchProductsForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  params: ListParams,
+  options: ProductSearchOptions = {}
+): Promise<ProductListResult> {
+  return await listProductsForStore(
+    db,
+    storeId,
+    params,
+    { locale: options.locale },
+    undefined,
+    options.locale
+  );
 }
 
 export async function getProductById(
@@ -686,6 +781,10 @@ export async function updateProductForStore(
     }
   }
 
+  // The product UPDATE trigger clears localized documents to avoid stale
+  // translations; rebuild them from the updated base fields.
+  await rebuildProductLocaleSearchDocs(db, storeId, productId);
+
   return await getProductById(db, storeId, productId);
 }
 
@@ -733,4 +832,36 @@ export async function deleteProductForStore(
   ]);
 
   return productId;
+}
+
+/**
+ * Restores a soft-deleted product. Clearing `deleted_at` fires the product
+ * UPDATE trigger which refreshes the base search document, then localized
+ * documents are rebuilt from the existing translation rows.
+ */
+export async function restoreProductForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  productId: string
+): Promise<ProductDTO> {
+  const [existing] = await db
+    .select({ id: product.id, deletedAt: product.deletedAt })
+    .from(product)
+    .where(and(eq(product.id, productId), eq(product.storeId, storeId)))
+    .limit(1);
+
+  if (!existing) {
+    throw new CommerceError("not_found", "Product not found");
+  }
+
+  if (existing.deletedAt !== null) {
+    await db
+      .update(product)
+      .set({ deletedAt: null })
+      .where(and(eq(product.id, productId), eq(product.storeId, storeId)));
+  }
+
+  await rebuildProductLocaleSearchDocs(db, storeId, productId);
+
+  return await getProductById(db, storeId, productId);
 }

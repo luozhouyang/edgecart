@@ -152,7 +152,8 @@ export async function listStorefrontProducts(
       status: "published",
       salesChannelIds: context.salesChannelIds,
     },
-    pricingContext
+    pricingContext,
+    locale
   );
 
   return {

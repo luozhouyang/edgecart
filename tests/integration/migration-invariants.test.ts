@@ -412,3 +412,102 @@ test("a reservation can only be split once", async () => {
     )
   ).rejects.toThrow(/UNIQUE constraint/);
 });
+
+test("hard deleting a store clears search documents and contentless FTS terms", async () => {
+  const productId = "prod_store_delete";
+  await run(
+    `insert into product (id, store_id, title, subtitle, description, handle)
+     values (?, ?, 'Store Delete Jacket', 'Sub', 'A warm coat', 'store-delete-jacket')`,
+    productId,
+    STORE_ID
+  );
+  const base = await env.DB.prepare(
+    "select id from product_search_doc where store_id = ? and product_id = ? and locale = ''"
+  )
+    .bind(STORE_ID, productId)
+    .first<{ id: number }>();
+  expect(base).not.toBeNull();
+
+  await run(
+    "insert into product_search_doc (store_id, product_id, locale) values (?, ?, 'fr')",
+    STORE_ID,
+    productId
+  );
+  const localeDoc = await env.DB.prepare(
+    "select id from product_search_doc where store_id = ? and product_id = ? and locale = 'fr'"
+  )
+    .bind(STORE_ID, productId)
+    .first<{ id: number }>();
+  expect(localeDoc).not.toBeNull();
+  await env.DB.batch([
+    env.DB.prepare(
+      `insert into product_search_doc_content
+         (rowid, title, subtitle, description, handle)
+       values (?, 'Chemise Supprimee', '', 'Une chemise', 'chemise-supprimee')`
+    ).bind(localeDoc!.id),
+    env.DB.prepare(
+      `insert into product_search_localized
+         (rowid, title, subtitle, description, handle)
+       values (?, 'Chemise Supprimee', '', 'Une chemise', 'chemise-supprimee')`
+    ).bind(localeDoc!.id),
+  ]);
+
+  const baseMatches = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("jacket")
+    .all<{ rowid: number }>();
+  expect(baseMatches.results.map((row) => row.rowid)).toEqual([base!.id]);
+  const localeMatches = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("chemise")
+    .all<{ rowid: number }>();
+  expect(localeMatches.results.map((row) => row.rowid)).toEqual([
+    localeDoc!.id,
+  ]);
+
+  await run("delete from store where id = ?", STORE_ID);
+
+  const docs = await env.DB.prepare(
+    "select count(*) as n from product_search_doc where store_id = ?"
+  )
+    .bind(STORE_ID)
+    .first<{ n: number }>();
+  expect(docs!.n).toBe(0);
+  const content = await env.DB.prepare(
+    "select count(*) as n from product_search_doc_content where rowid in (?, ?)"
+  )
+    .bind(base!.id, localeDoc!.id)
+    .first<{ n: number }>();
+  expect(content!.n).toBe(0);
+
+  const rawJacket = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("jacket")
+    .all<{ rowid: number }>();
+  expect(rawJacket.results).toEqual([]);
+  const rawCoat = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("coat")
+    .all<{ rowid: number }>();
+  expect(rawCoat.results).toEqual([]);
+  const rawLocale = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("chemise")
+    .all<{ rowid: number }>();
+  expect(rawLocale.results).toEqual([]);
+  const rawLocaleTitle = await env.DB.prepare(
+    "select rowid from product_search_localized where product_search_localized match ? order by rowid"
+  )
+    .bind("supprimee")
+    .all<{ rowid: number }>();
+  expect(rawLocaleTitle.results).toEqual([]);
+
+  await run(
+    "insert into product_search_localized(product_search_localized) values('integrity-check')"
+  );
+});

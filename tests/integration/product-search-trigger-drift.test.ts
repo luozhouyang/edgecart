@@ -395,4 +395,42 @@ describe("product search trigger drift tolerance", () => {
     expect(await matchLocalized("wooden")).toEqual([]);
     await assertFtsIntegrity();
   });
+
+  test("hard deleting a store tolerates missing FTS rows without FTS errors", async () => {
+    const created = await createProduct({
+      title: "Store Delete Boots",
+      description: "A leather boot",
+      handle: "store-delete-boots",
+    });
+    const base = await findBaseDoc(created.id);
+    expect(base).not.toBeNull();
+    const localeDocId = await addLocaleDoc(created.id, "fr", {
+      title: "Bottes Supprimees",
+      description: "Une botte",
+      handle: "bottes-supprimees",
+    });
+    await removeFtsRowForDoc(base!.id);
+    expect(await rawMatchRowids("bottes")).toEqual([localeDocId]);
+
+    await env.DB.prepare("DELETE FROM store WHERE id = ?")
+      .bind(storeId)
+      .run();
+
+    const docs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE store_id = ?"
+    )
+      .bind(storeId)
+      .first<{ n: number }>();
+    expect(docs!.n).toBe(0);
+    const content = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc_content WHERE rowid IN (?, ?)"
+    )
+      .bind(base!.id, localeDocId)
+      .first<{ n: number }>();
+    expect(content!.n).toBe(0);
+    expect(await rawMatchRowids("bottes")).toEqual([]);
+    expect(await rawMatchRowids("supprimees")).toEqual([]);
+    expect(await rawMatchRowids("leather")).toEqual([]);
+    await assertFtsIntegrity();
+  });
 });

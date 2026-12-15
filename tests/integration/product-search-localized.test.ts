@@ -133,6 +133,24 @@ async function matchLocalizedRaw(match: string): Promise<number[]> {
   return results.map((row) => row.rowid);
 }
 
+async function assertFtsIntegrity(): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO product_search_localized(product_search_localized) VALUES('integrity-check')"
+  ).run();
+}
+
+async function findLocaleDoc(
+  productId: string,
+  locale: string,
+  targetStoreId = storeId
+): Promise<SearchDocRow | null> {
+  return await env.DB.prepare(
+    "SELECT id, store_id, product_id, locale FROM product_search_doc WHERE store_id = ? AND product_id = ? AND locale = ?"
+  )
+    .bind(targetStoreId, productId, locale)
+    .first<SearchDocRow>();
+}
+
 async function addLocaleDoc(
   productId: string,
   locale: string,
@@ -524,6 +542,72 @@ describe("localized product search documents", () => {
     expect(await matchLocalizedRaw("chapeau")).toEqual([]);
   });
 
+  test("hard-deleting a store removes docs, content and FTS terms without orphans", async () => {
+    await seedStore(otherStoreId);
+    const doomed = await createProduct({
+      title: "Store Delete Shirt",
+      description: "A cotton shirt",
+      handle: "store-delete-shirt",
+    });
+    await translate(doomed.id, "fr", {
+      title: "Chemise Supprimee",
+      description: "Une chemise",
+    });
+    const survivor = await createProduct(
+      {
+        title: "Other Store Shoes",
+        description: "Other shoes",
+        handle: "other-store-shoes",
+      },
+      otherStoreId
+    );
+    await translate(
+      survivor.id,
+      "fr",
+      {
+        title: "Chaussures Autres",
+        description: "Autres chaussures",
+      },
+      otherStoreId
+    );
+    const doomedBase = await findBaseDoc(doomed.id);
+    const doomedLocale = await findLocaleDoc(doomed.id, "fr");
+    expect(doomedBase).not.toBeNull();
+    expect(doomedLocale).not.toBeNull();
+    expect(await matchLocalized("delete")).toEqual([doomed.id]);
+    expect(await matchLocalized("chemise", "fr")).toEqual([doomed.id]);
+    expect(await matchLocalized("other", "", otherStoreId)).toEqual([
+      survivor.id,
+    ]);
+    expect(await matchLocalized("chaussures", "fr", otherStoreId)).toEqual([
+      survivor.id,
+    ]);
+
+    await env.DB.prepare("DELETE FROM store WHERE id = ?").bind(storeId).run();
+
+    const remainingDocs = await env.DB.prepare(
+      "SELECT count(*) AS n FROM product_search_doc WHERE store_id = ?"
+    )
+      .bind(storeId)
+      .first<{ n: number }>();
+    expect(remainingDocs!.n).toBe(0);
+    expect(await findContent(doomedBase!.id)).toBeNull();
+    expect(await findContent(doomedLocale!.id)).toBeNull();
+    expect(await matchLocalizedRaw("delete")).toEqual([]);
+    expect(await matchLocalizedRaw("shirt")).toEqual([]);
+    expect(await matchLocalizedRaw("chemise")).toEqual([]);
+    expect(await matchLocalizedRaw("supprimee")).toEqual([]);
+
+    // Other stores' search documents and terms are untouched.
+    expect(await matchLocalized("other", "", otherStoreId)).toEqual([
+      survivor.id,
+    ]);
+    expect(await matchLocalized("chaussures", "fr", otherStoreId)).toEqual([
+      survivor.id,
+    ]);
+    await assertFtsIntegrity();
+  });
+
   test("drops the legacy product_search table and triggers while maintaining v2 base docs", async () => {
     const legacyObjects = await env.DB.prepare(
       `SELECT type, name
@@ -855,6 +939,197 @@ describe("localized product search documents", () => {
     expect((await searchLocalized("Veste", "fr")).count).toBe(1);
     expect((await searchLocalized("New", "fr")).count).toBe(1);
     expect((await searchLocalized("Old", "fr")).count).toBe(0);
+  });
+
+  test("updating a product rebuilds all locale docs in the same batch and removes stale locales", async () => {
+    const created = await createProduct({
+      title: "Old Jacket",
+      description: "Old description",
+      handle: "old-jacket",
+    });
+    await translate(created.id, "fr", { title: "Veste Francaise" });
+    await translate(created.id, "de", { title: "Deutsche Jacke" });
+    const staleDocId = await addLocaleDoc(created.id, "es", {
+      title: "Chaqueta Vieja",
+      description: "Una chaqueta vieja",
+      handle: "chaqueta-vieja",
+    });
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("deutsche", "de")).toEqual([created.id]);
+    expect(await matchLocalized("chaqueta", "es")).toEqual([created.id]);
+
+    await updateProductForStore(db, storeId, created.id, {
+      title: "New Jacket",
+      description: "New description",
+      handle: "new-jacket",
+    });
+
+    // Locale search is already available when updateProductForStore resolves.
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("new", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([]);
+    expect(await matchLocalized("deutsche", "de")).toEqual([created.id]);
+    expect(await matchLocalized("new", "de")).toEqual([created.id]);
+    expect(await matchLocalized("old", "de")).toEqual([]);
+    expect((await searchLocalized("Veste", "fr")).count).toBe(1);
+    expect((await searchLocalized("New", "fr")).count).toBe(1);
+    expect((await searchLocalized("Old", "fr")).count).toBe(0);
+
+    // Stale locale docs without translation rows are removed in the batch.
+    expect(await matchLocalized("chaqueta", "es")).toEqual([]);
+    expect(await matchLocalizedRaw("chaqueta")).toEqual([]);
+    expect(await findLocaleDoc(created.id, "es")).toBeNull();
+    expect(await findContent(staleDocId)).toBeNull();
+
+    const frDoc = await findLocaleDoc(created.id, "fr");
+    expect(frDoc).not.toBeNull();
+    expect(await findContent(frDoc!.id)).toEqual({
+      rowid: frDoc!.id,
+      title: "Veste Francaise",
+      subtitle: "",
+      description: "New description",
+      handle: "new-jacket",
+    });
+    await assertFtsIntegrity();
+  });
+
+  test("product update rolls back product and locale search docs when rebuild fails", async () => {
+    const created = await createProduct({
+      title: "Rollback Old Jacket",
+      subtitle: "Old subtitle",
+      description: "Old description",
+      handle: "rollback-old-jacket",
+    });
+    await translate(created.id, "fr", { title: "Veste Rollback" });
+    const baseBefore = await findBaseDoc(created.id);
+    const baseContentBefore = await findContent(baseBefore!.id);
+    const frBefore = await findLocaleDoc(created.id, "fr");
+    const frContentBefore = await findContent(frBefore!.id);
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([created.id]);
+
+    await env.DB.prepare(
+      `CREATE TRIGGER test_fail_product_update_search
+       BEFORE INSERT ON product_search_doc_content
+       BEGIN
+         SELECT RAISE(ABORT, 'update search boom');
+       END`
+    ).run();
+    try {
+      await expect(
+        updateProductForStore(db, storeId, created.id, {
+          title: "Atomic New Jacket",
+          subtitle: "New subtitle",
+          description: "New description",
+          handle: "atomic-new-jacket",
+        })
+      ).rejects.toThrow(/update search boom/);
+    } finally {
+      await env.DB.prepare(
+        "DROP TRIGGER IF EXISTS test_fail_product_update_search"
+      ).run();
+    }
+
+    const productRow = await env.DB.prepare(
+      "SELECT title, subtitle, description, handle FROM product WHERE id = ? AND store_id = ?"
+    )
+      .bind(created.id, storeId)
+      .first<{
+        title: string;
+        subtitle: string | null;
+        description: string | null;
+        handle: string;
+      }>();
+    expect(productRow).toEqual({
+      title: "Rollback Old Jacket",
+      subtitle: "Old subtitle",
+      description: "Old description",
+      handle: "rollback-old-jacket",
+    });
+    expect(await findBaseDoc(created.id)).toMatchObject({ id: baseBefore!.id });
+    expect(await findContent(baseBefore!.id)).toEqual(baseContentBefore);
+    expect(await findLocaleDoc(created.id, "fr")).toMatchObject({
+      id: frBefore!.id,
+    });
+    expect(await findContent(frBefore!.id)).toEqual(frContentBefore);
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("atomic", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("atomic")).toEqual([]);
+    await assertFtsIntegrity();
+
+    await updateProductForStore(db, storeId, created.id, {
+      title: "Atomic New Jacket",
+      subtitle: "New subtitle",
+      description: "New description",
+      handle: "atomic-new-jacket",
+    });
+    expect(await matchLocalized("veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("atomic", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("old", "fr")).toEqual([]);
+    expect(await matchLocalized("old", "")).toEqual([]);
+    expect(await matchLocalized("atomic", "")).toEqual([created.id]);
+    expect((await searchLocalized("Veste", "fr")).count).toBe(1);
+    expect((await searchLocalized("Atomic", "fr")).count).toBe(1);
+    await assertFtsIntegrity();
+  });
+
+  test("product restore rolls back product and locale search docs when rebuild fails", async () => {
+    const created = await createProduct({
+      title: "Restore Rollback Shoes",
+      description: "Restore description",
+      handle: "restore-rollback-shoes",
+    });
+    await translate(created.id, "fr", { title: "Chaussures Restauration" });
+    expect(await matchLocalized("chaussures", "fr")).toEqual([created.id]);
+
+    await deleteProductForStore(db, storeId, created.id);
+    const deletedRow = await env.DB.prepare(
+      "SELECT deleted_at FROM product WHERE id = ? AND store_id = ?"
+    )
+      .bind(created.id, storeId)
+      .first<{ deleted_at: number | null }>();
+    expect(deletedRow?.deleted_at).not.toBeNull();
+    expect(await findLocaleDoc(created.id, "fr")).toBeNull();
+    expect(await matchLocalized("chaussures", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("chaussures")).toEqual([]);
+
+    await env.DB.prepare(
+      `CREATE TRIGGER test_fail_product_restore_search
+       BEFORE INSERT ON product_search_doc_content
+       BEGIN
+         SELECT RAISE(ABORT, 'restore search boom');
+       END`
+    ).run();
+    try {
+      await expect(
+        restoreProductForStore(db, storeId, created.id)
+      ).rejects.toThrow(/restore search boom/);
+    } finally {
+      await env.DB.prepare(
+        "DROP TRIGGER IF EXISTS test_fail_product_restore_search"
+      ).run();
+    }
+
+    const stillDeleted = await env.DB.prepare(
+      "SELECT deleted_at FROM product WHERE id = ? AND store_id = ?"
+    )
+      .bind(created.id, storeId)
+      .first<{ deleted_at: number | null }>();
+    expect(stillDeleted?.deleted_at).toBe(deletedRow?.deleted_at);
+    expect(await findLocaleDoc(created.id, "fr")).toBeNull();
+    expect(await matchLocalized("chaussures", "fr")).toEqual([]);
+    expect(await matchLocalizedRaw("chaussures")).toEqual([]);
+    expect(await findBaseDoc(created.id)).not.toBeNull();
+    await assertFtsIntegrity();
+
+    const restored = await restoreProductForStore(db, storeId, created.id);
+    expect(restored.id).toBe(created.id);
+    expect(await findLocaleDoc(created.id, "fr")).not.toBeNull();
+    expect(await matchLocalized("chaussures", "fr")).toEqual([created.id]);
+    expect((await searchLocalized("Chaussures", "fr")).count).toBe(1);
+    expect((await searchLocalized("Restore")).count).toBe(1);
+    await assertFtsIntegrity();
   });
 
   test("localized search and restore stay store-scoped", async () => {

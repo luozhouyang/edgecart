@@ -16,7 +16,10 @@ import {
   type CommerceDatabase,
 } from "../../packages/commerce/src/index.ts";
 import { createProductSchema } from "../../packages/api-schemas/src/index.ts";
-import { buildProductSearchDocStatements } from "../../packages/commerce-catalog/src/catalog/search.ts";
+import {
+  buildProductLocaleSearchDocStatements,
+  buildProductSearchDocStatements,
+} from "../../packages/commerce-catalog/src/catalog/search.ts";
 import { resetDatabase, testDb } from "./helpers";
 
 let db: CommerceDatabase;
@@ -969,6 +972,83 @@ describe("product search document rebuild helpers", () => {
     expect(await matchLocalized("Veste", "fr")).toEqual([]);
     expect(await matchLocalized("Tissu", "fr")).toEqual([]);
     expect(await matchLocalized("Live", "")).toEqual([created.id]);
+    await assertFtsIntegrity();
+  });
+
+  test("all-locale rebuild statements built before writes use live translation state", async () => {
+    const created = await createProduct({
+      title: "Batch Live Jacket",
+      description: "Base batch description",
+      handle: "batch-live-jacket",
+    });
+    const now = Date.now();
+    const insertTranslationSql = `INSERT INTO translation (
+        id, store_id, entity_type, entity_id, locale, field, value, updated_at
+      ) VALUES (?, ?, 'product', ?, ?, ?, ?, ?)`;
+    const frTranslationId = "tr_test_all_locale_fr";
+    const deTranslationId = "tr_test_all_locale_de";
+
+    // Build the all-locale statements before either translation exists; they
+    // read live rows at execution time and create both documents in one batch.
+    const insertBatch = [
+      env.DB.prepare(insertTranslationSql).bind(
+        frTranslationId,
+        storeId,
+        created.id,
+        "fr",
+        "title",
+        "Veste Batch",
+        now
+      ),
+      env.DB.prepare(insertTranslationSql).bind(
+        deTranslationId,
+        storeId,
+        created.id,
+        "de",
+        "title",
+        "Jacke Batch",
+        now
+      ),
+      ...buildProductLocaleSearchDocStatements(db, storeId, created.id),
+    ];
+    await env.DB.batch(insertBatch);
+
+    const frDoc = await findDoc(created.id, "fr");
+    const deDoc = await findDoc(created.id, "de");
+    expect(frDoc).not.toBeNull();
+    expect(deDoc).not.toBeNull();
+    expect(await findContent(frDoc!.id)).toEqual({
+      rowid: frDoc!.id,
+      title: "Veste Batch",
+      subtitle: "",
+      description: "Base batch description",
+      handle: "batch-live-jacket",
+    });
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("Jacke", "de")).toEqual([created.id]);
+    await assertFtsIntegrity();
+
+    // Deleting one translation and rebuilding all locales in one batch keeps
+    // the surviving locale doc id stable and removes the stale locale terms.
+    const deleteBatch = [
+      env.DB.prepare(
+        "DELETE FROM translation WHERE id = ? AND store_id = ?"
+      ).bind(deTranslationId, storeId),
+      ...buildProductLocaleSearchDocStatements(db, storeId, created.id),
+    ];
+    await env.DB.batch(deleteBatch);
+
+    expect(await findDoc(created.id, "fr")).toMatchObject({ id: frDoc!.id });
+    expect(await findDoc(created.id, "de")).toBeNull();
+    expect(await findContent(deDoc!.id)).toBeNull();
+    expect(await matchLocalized("Veste", "fr")).toEqual([created.id]);
+    expect(await matchLocalized("Jacke", "de")).toEqual([]);
+    const staleDeTerms = await env.DB.prepare(
+      "SELECT rowid FROM product_search_localized WHERE product_search_localized MATCH ? ORDER BY rowid"
+    )
+      .bind("Jacke")
+      .all<{ rowid: number }>();
+    expect(staleDeTerms.results).toEqual([]);
     await assertFtsIntegrity();
   });
 });

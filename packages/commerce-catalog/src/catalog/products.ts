@@ -42,7 +42,7 @@ import {
   assertSalesChannels,
   resolveTagRecords,
 } from "./_inputs";
-import { rebuildProductLocaleSearchDocs } from "./search";
+import { buildProductLocaleSearchDocStatements } from "./search";
 
 export interface ProductListResult {
   products: ProductDTO[];
@@ -70,6 +70,25 @@ export interface ProductListFilters {
    * admin callers never pass a locale.
    */
   locale?: string;
+}
+
+/**
+ * Converts a Drizzle SQLite batch item into a raw D1 prepared statement so
+ * it can share one atomic D1 batch with raw search-index maintenance SQL.
+ */
+function toD1PreparedStatement(
+  db: CommerceDatabase,
+  statement: BatchItem<"sqlite">
+): D1PreparedStatement {
+  const query = (
+    statement as unknown as {
+      toSQL(): { sql: string; params: unknown[] };
+    }
+  ).toSQL();
+  const prepared = db.$client.prepare(query.sql);
+  return query.params.length > 0
+    ? prepared.bind(...query.params)
+    : prepared;
 }
 
 function productOrderColumn(field: string | undefined) {
@@ -777,24 +796,25 @@ export async function updateProductForStore(
     }
   }
 
-  if (statements.length > 0) {
-    try {
-      const [firstStatement, ...restStatements] = statements;
-      await db.batch([firstStatement, ...restStatements]);
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new CommerceError(
-          "duplicate_error",
-          "A product with this handle already exists"
-        );
-      }
-      throw error;
-    }
-  }
-
   // The product UPDATE trigger clears localized documents to avoid stale
-  // translations; rebuild them from the updated base fields.
-  await rebuildProductLocaleSearchDocs(db, storeId, productId);
+  // translations; rebuild them from live translation/base rows in the same
+  // D1 batch so product and search state commit or roll back together.
+  const batchStatements: D1PreparedStatement[] = [
+    ...statements.map((statement) => toD1PreparedStatement(db, statement)),
+    ...buildProductLocaleSearchDocStatements(db, storeId, productId),
+  ];
+
+  try {
+    await db.$client.batch(batchStatements);
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new CommerceError(
+        "duplicate_error",
+        "A product with this handle already exists"
+      );
+    }
+    throw error;
+  }
 
   return await getProductById(db, storeId, productId);
 }
@@ -865,12 +885,14 @@ export async function restoreProductForStore(
     throw new CommerceError("not_found", "Product not found");
   }
 
+  const statements: BatchItem<"sqlite">[] = [];
+
   if (existing.deletedAt !== null) {
     const deletedAt = existing.deletedAt;
     // deleteProductForStore stamps the product and its active children with
     // the same timestamp. Restore only the children deleted by that cascade;
     // children individually deleted earlier keep their `deleted_at`.
-    await db.batch([
+    statements.push(
       db
         .update(productVariant)
         .set({ deletedAt: null })
@@ -904,11 +926,16 @@ export async function restoreProductForStore(
       db
         .update(product)
         .set({ deletedAt: null })
-        .where(and(eq(product.id, productId), eq(product.storeId, storeId))),
-    ]);
+        .where(and(eq(product.id, productId), eq(product.storeId, storeId)))
+    );
   }
 
-  await rebuildProductLocaleSearchDocs(db, storeId, productId);
+  // Rebuild locale docs from the restored/active product and existing
+  // translation rows in the same atomic batch as the product restore.
+  await db.$client.batch([
+    ...statements.map((statement) => toD1PreparedStatement(db, statement)),
+    ...buildProductLocaleSearchDocStatements(db, storeId, productId),
+  ]);
 
   return await getProductById(db, storeId, productId);
 }

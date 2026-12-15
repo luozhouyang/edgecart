@@ -428,45 +428,212 @@ export async function rebuildProductSearchDoc(
 }
 
 /**
- * Rebuilds every locale document for a product from its translation rows.
- * Any locale document that no longer has a matching translation locale is
- * removed. Base documents (`locale = ""`) are left to product triggers.
+ * Builds the SQL-driven statements that synchronize every non-empty locale
+ * document for one product from the live translation and product rows.
+ *
+ * The statements are self-contained and inspect live state at execution time,
+ * so callers can append them after a product UPDATE/restore in the same D1
+ * batch. Ordering is significant:
+ *
+ * 1. Delete old FTS terms for every existing locale document that has stored
+ *    content and an FTS row (guarded so missing FTS rows are repaired).
+ * 2. Retire locale docs whose content row is missing but whose FTS row still
+ *    exists; a fresh doc id is allocated below and the stale terms can never
+ *    join back to a live document.
+ * 3. Create missing locale docs for active products with at least one
+ *    effective translation field.
+ * 4. Upsert content for live locale docs from the current translation rows
+ *    with base product fields as fallback.
+ * 5. Remove content and doc rows for locales that no longer have an active
+ *    product and translation rows.
+ * 6. Insert FTS rows for the live locale documents.
+ *
+ * Base documents (`locale = ""`) are left to the product triggers.
+ */
+export function buildProductLocaleSearchDocStatements(
+  db: CommerceDatabase,
+  storeId: string,
+  productId: string
+): D1PreparedStatement[] {
+  const activeTranslationExists = `EXISTS (
+    SELECT 1 FROM translation t
+    WHERE t.store_id = d.store_id
+      AND t.entity_type = 'product'
+      AND t.entity_id = d.product_id
+      AND t.locale = d.locale
+      AND t.field IN ('title', 'subtitle', 'description', 'handle')
+  )`;
+
+  return [
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_localized (
+         product_search_localized, rowid, title, subtitle, description, handle
+       )
+       SELECT 'delete', d.id, c.title, c.subtitle, c.description, c.handle
+       FROM product_search_doc d
+       JOIN product_search_doc_content c ON c.rowid = d.id
+       WHERE d.store_id = ?
+         AND d.product_id = ?
+         AND d.locale <> ''
+         AND EXISTS (
+           SELECT 1 FROM product_search_localized f WHERE f.rowid = d.id
+         )`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `DELETE FROM product_search_doc
+       WHERE store_id = ?
+         AND product_id = ?
+         AND locale <> ''
+         AND NOT EXISTS (
+           SELECT 1 FROM product_search_doc_content c
+           WHERE c.rowid = product_search_doc.id
+         )
+         AND EXISTS (
+           SELECT 1 FROM product_search_localized f
+           WHERE f.rowid = product_search_doc.id
+         )`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_doc (store_id, product_id, locale)
+       SELECT DISTINCT ?, ?, t.locale
+       FROM translation t
+       JOIN product p ON p.id = t.entity_id AND p.store_id = t.store_id
+       WHERE t.store_id = ?
+         AND t.entity_type = 'product'
+         AND t.entity_id = ?
+         AND t.locale <> ''
+         AND t.field IN ('title', 'subtitle', 'description', 'handle')
+         AND p.deleted_at IS NULL
+       ON CONFLICT DO NOTHING`,
+      [storeId, productId, storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_doc_content (
+         rowid, title, subtitle, description, handle
+       )
+       SELECT d.id,
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'title'
+         ), p.title),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'subtitle'
+         ), COALESCE(p.subtitle, '')),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'description'
+         ), COALESCE(p.description, '')),
+         COALESCE((
+           SELECT t.value FROM translation t
+           WHERE t.store_id = d.store_id
+             AND t.entity_type = 'product'
+             AND t.entity_id = d.product_id
+             AND t.locale = d.locale
+             AND t.field = 'handle'
+         ), p.handle)
+       FROM product_search_doc d
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale <> ''
+         AND p.deleted_at IS NULL
+         AND ${activeTranslationExists}
+       ON CONFLICT(rowid) DO UPDATE SET
+         title = excluded.title,
+         subtitle = excluded.subtitle,
+         description = excluded.description,
+         handle = excluded.handle`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `DELETE FROM product_search_doc_content
+       WHERE rowid IN (
+         SELECT d.id FROM product_search_doc d
+         WHERE d.store_id = ? AND d.product_id = ? AND d.locale <> ''
+           AND (
+             NOT EXISTS (
+               SELECT 1 FROM product p
+               WHERE p.id = d.product_id
+                 AND p.store_id = d.store_id
+                 AND p.deleted_at IS NULL
+             )
+             OR NOT ${activeTranslationExists}
+           )
+       )`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `DELETE FROM product_search_doc
+       WHERE store_id = ? AND product_id = ? AND locale <> ''
+         AND (
+           NOT EXISTS (
+             SELECT 1 FROM product p
+             WHERE p.id = product_search_doc.product_id
+               AND p.store_id = product_search_doc.store_id
+               AND p.deleted_at IS NULL
+           )
+           OR NOT EXISTS (
+             SELECT 1 FROM translation t
+             WHERE t.store_id = product_search_doc.store_id
+               AND t.entity_type = 'product'
+               AND t.entity_id = product_search_doc.product_id
+               AND t.locale = product_search_doc.locale
+               AND t.field IN ('title', 'subtitle', 'description', 'handle')
+           )
+         )`,
+      [storeId, productId]
+    ),
+    prepareStatement(
+      db,
+      `INSERT INTO product_search_localized (
+         rowid, title, subtitle, description, handle
+       )
+       SELECT d.id, c.title, c.subtitle, c.description, c.handle
+       FROM product_search_doc d
+       JOIN product_search_doc_content c ON c.rowid = d.id
+       JOIN product p ON p.id = d.product_id AND p.store_id = d.store_id
+       WHERE d.store_id = ? AND d.product_id = ? AND d.locale <> ''
+         AND p.deleted_at IS NULL
+         AND ${activeTranslationExists}`,
+      [storeId, productId]
+    ),
+  ];
+}
+
+/**
+ * Rebuilds every locale document for a product from its translation rows in
+ * one atomic batch. Any locale document that no longer has a matching
+ * translation locale is removed. Base documents (`locale = ""`) are left to
+ * product triggers.
  */
 export async function rebuildProductLocaleSearchDocs(
   db: CommerceDatabase,
   storeId: string,
   productId: string
 ): Promise<void> {
-  const translationLocales = await db.all<{ locale: string }>(sql`
-    SELECT DISTINCT locale FROM translation
-    WHERE store_id = ${storeId}
-      AND entity_type = 'product'
-      AND entity_id = ${productId}
-      AND locale <> ''
-  `);
-
-  const existingDocs = await db.all<{ locale: string }>(sql`
-    SELECT DISTINCT locale FROM product_search_doc
-    WHERE store_id = ${storeId}
-      AND product_id = ${productId}
-      AND locale <> ''
-  `);
-
-  const locales = new Set<string>();
-  for (const row of translationLocales) {
-    locales.add(row.locale);
-  }
-  for (const row of existingDocs) {
-    locales.add(row.locale);
-  }
-
-  const writer = new ProductSearchBatchWriter(db);
-  for (const locale of Array.from(locales).sort()) {
-    await writer.addGroup(
-      buildProductSearchDocStatements(db, storeId, productId, locale)
-    );
-  }
-  await writer.flush();
+  await executeBatch(
+    db,
+    buildProductLocaleSearchDocStatements(db, storeId, productId)
+  );
 }
 
 /**

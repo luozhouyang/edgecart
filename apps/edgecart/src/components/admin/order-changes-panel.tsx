@@ -1,23 +1,19 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
 import type { OrderChangeDTO, OrderClaimDTO, OrderDTO, OrderExchangeDTO, OrderReturnDTO } from "@edgecart/contract";
 import { Loader2, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import useSWR from "swr";
-
-interface ReturnsResponse {
-  returns: OrderReturnDTO[];
-}
-interface ClaimsResponse {
-  claims: OrderClaimDTO[];
-}
-interface ExchangesResponse {
-  exchanges: OrderExchangeDTO[];
-}
-interface ChangesResponse {
-  orderChanges: OrderChangeDTO[];
-}
 
 /**
  * Returns, claims and exchanges for one order. The API stages every request
@@ -31,44 +27,46 @@ export function OrderChangesPanel({
   order: OrderDTO;
   onChanged: () => Promise<void> | void;
 }) {
-  const { request } = useAdminRequest();
-  const { data: returnData, mutate: mutateReturns } = useSWR<ReturnsResponse>(
-    request ? ["order-returns", order.id] : null,
-    () => request!<ReturnsResponse>(`/orders/${order.id}/returns`),
+  const { api } = useAdminApi();
+  const inputIdPrefix = useId();
+  const { data: returnsData, mutate: mutateReturns } = useSWR<
+    OrderReturnDTO[]
+  >(
+    api ? ["order-returns", order.id] : null,
+    () => api!.orderReturns.list(order.id),
     { revalidateOnFocus: false }
   );
-  const { data: claimData, mutate: mutateClaims } = useSWR<ClaimsResponse>(
-    request ? ["order-claims", order.id] : null,
-    () => request!<ClaimsResponse>(`/orders/${order.id}/claims`),
+  const { data: claimsData, mutate: mutateClaims } = useSWR<OrderClaimDTO[]>(
+    api ? ["order-claims", order.id] : null,
+    () => api!.orderClaims.list(order.id),
     { revalidateOnFocus: false }
   );
-  const { data: exchangeData, mutate: mutateExchanges } =
-    useSWR<ExchangesResponse>(
-      request ? ["order-exchanges", order.id] : null,
-      () => request!<ExchangesResponse>(`/orders/${order.id}/exchanges`),
-      { revalidateOnFocus: false }
-    );
+  const { data: exchangesData, mutate: mutateExchanges } = useSWR<
+    OrderExchangeDTO[]
+  >(
+    api ? ["order-exchanges", order.id] : null,
+    () => api!.orderExchanges.list(order.id),
+    { revalidateOnFocus: false }
+  );
 
-  const { data: changeData, mutate: mutateChanges } =
-    useSWR<ChangesResponse>(
-      request ? ["order-changes", order.id] : null,
-      () => request!<ChangesResponse>(`/orders/${order.id}/order-changes`),
-      { revalidateOnFocus: false }
-    );
+  const { data: changesData, mutate: mutateChanges } = useSWR<
+    OrderChangeDTO[]
+  >(
+    api ? ["order-changes", order.id] : null,
+    () => api!.orderChanges.list(order.id),
+    { revalidateOnFocus: false }
+  );
 
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refundInput, setRefundInput] = useState<Record<string, string>>({});
 
-  const returns = returnData?.returns ?? [];
-  const claims = claimData?.claims ?? [];
-  const exchanges = exchangeData?.exchanges ?? [];
+  const returns = returnsData ?? [];
+  const claims = claimsData ?? [];
+  const exchanges = exchangesData ?? [];
   const changeStatus = new Map(
-    (changeData?.orderChanges ?? []).map((change) => [
-      change.id,
-      change.status,
-    ])
+    (changesData ?? []).map((change) => [change.id, change.status])
   );
 
   async function refresh() {
@@ -99,7 +97,12 @@ export function OrderChangesPanel({
     setBusy(`create-${kind}`);
     setError(null);
     try {
-      await request!(`/orders/${order.id}/${kind}`, { body: { items } });
+      if (!api) throw new Error("Select a store first.");
+      if (kind === "returns") {
+        await api.orderReturns.create(order.id, { items });
+      } else {
+        await api.orderClaims.create(order.id, { items });
+      }
       setQuantities({});
       await refresh();
     } catch (cause) {
@@ -114,7 +117,8 @@ export function OrderChangesPanel({
     setBusy(`confirm-${changeId}`);
     setError(null);
     try {
-      await request!(`/order-changes/${changeId}/confirm`, { method: "POST" });
+      if (!api) throw new Error("Select a store first.");
+      await api.orderChanges.confirm(changeId);
       await refresh();
     } catch (cause) {
       setError(adminErrorMessage(cause));
@@ -132,14 +136,18 @@ export function OrderChangesPanel({
     setBusy(`receive-${id}`);
     setError(null);
     try {
-      await request!(`/${kind}/${id}/receive`, {
-        body: {
-          items: items.map((item) => ({
-            id: item.id,
-            quantity: item.quantity,
-          })),
-        },
-      });
+      if (!api) throw new Error("Select a store first.");
+      const body = {
+        items: items.map((item) => ({
+          id: item.id,
+          quantity: item.quantity,
+        })),
+      };
+      if (kind === "returns") {
+        await api.orderReturns.receive(id, body);
+      } else {
+        await api.orderClaims.receive(id, body);
+      }
       await refresh();
     } catch (cause) {
       setError(adminErrorMessage(cause));
@@ -157,7 +165,12 @@ export function OrderChangesPanel({
     setBusy(`refund-${id}`);
     setError(null);
     try {
-      await request!(`/${kind}/${id}/refund`, { body: { amount } });
+      if (!api) throw new Error("Select a store first.");
+      if (kind === "returns") {
+        await api.orderReturns.refund(id, { amount });
+      } else {
+        await api.orderClaims.refund(id, { amount });
+      }
       await refresh();
     } catch (cause) {
       setError(adminErrorMessage(cause));
@@ -167,70 +180,82 @@ export function OrderChangesPanel({
   }
 
   return (
-    <section className="rounded-lg border p-4">
-      <div className="flex items-center gap-2">
+    <Card className="gap-3 p-4">
+      <CardHeader className="flex flex-row items-center gap-2 p-0">
         <RotateCcw className="h-4 w-4" />
-        <h2 className="text-sm font-semibold">Returns &amp; claims</h2>
-      </div>
+        <CardTitle>Returns &amp; claims</CardTitle>
+      </CardHeader>
 
       {error && (
-        <p className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <Alert
+          variant="destructive"
+          className="mt-2 border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+        >
           {error}
-        </p>
+        </Alert>
       )}
 
       <div className="mt-3 space-y-1.5">
         <p className="text-xs font-medium text-muted-foreground">
           Select items for a new return or claim
         </p>
-        {order.items.map((item) => (
-          <label
-            key={item.id}
-            className="flex items-center justify-between gap-3 text-sm"
-          >
-            <span className="truncate">
-              {item.title}
-              <span className="ml-2 text-xs text-muted-foreground">
-                ordered {item.quantity}
+        {order.items.map((item) => {
+          const inputId = `${inputIdPrefix}-quantity-${item.id}`;
+          return (
+            <Label
+              key={item.id}
+              htmlFor={inputId}
+              className="flex items-center justify-between gap-3 font-normal leading-normal text-sm"
+            >
+              <span className="truncate">
+                {item.title}
+                <span className="ml-2 text-xs text-muted-foreground">
+                  ordered {item.quantity}
+                </span>
               </span>
-            </span>
-            <input
-              value={quantities[item.id] ?? ""}
-              onChange={(event) =>
-                setQuantities((current) => ({
-                  ...current,
-                  [item.id]: event.target.value,
-                }))
-              }
-              inputMode="numeric"
-              placeholder="0"
-              className="h-8 w-16 rounded-md border bg-transparent px-2 text-sm"
-            />
-          </label>
-        ))}
+              <Input
+                id={inputId}
+                value={quantities[item.id] ?? ""}
+                onChange={(event) =>
+                  setQuantities((current) => ({
+                    ...current,
+                    [item.id]: event.target.value,
+                  }))
+                }
+                inputMode="numeric"
+                placeholder="0"
+                className="h-8 w-16 text-sm"
+              />
+            </Label>
+          );
+        })}
         <div className="flex flex-wrap gap-2 pt-1">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => void create("returns")}
             disabled={busy !== null}
-            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            className="gap-1.5 px-3 text-xs font-medium"
           >
             {busy === "create-returns" && (
               <Loader2 className="h-3 w-3 animate-spin" />
             )}
             Create return
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => void create("claims")}
             disabled={busy !== null}
-            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            className="gap-1.5 px-3 text-xs font-medium"
           >
             {busy === "create-claims" && (
               <Loader2 className="h-3 w-3 animate-spin" />
             )}
             Create claim
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -258,14 +283,16 @@ export function OrderChangesPanel({
                 </div>
                 {entry.orderChangeId &&
                   changeStatus.get(entry.orderChangeId) === "requested" && (
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="xs"
                       onClick={() => void confirmChange(entry.orderChangeId)}
                       disabled={busy !== null}
-                      className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
+                      className="px-2.5 text-xs"
                     >
                       Confirm
-                    </button>
+                    </Button>
                   )}
               </div>
               {entry.orderChangeId &&
@@ -274,8 +301,10 @@ export function OrderChangesPanel({
                 entry.items.some(
                   (item) => item.quantity - item.receivedQuantity > 0
                 ) && (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="xs"
                   onClick={() =>
                     void receive(
                       "returns",
@@ -292,17 +321,21 @@ export function OrderChangesPanel({
                     )
                   }
                   disabled={busy !== null}
-                  className="mt-2 rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
+                  className="mt-2 px-2.5 text-xs"
                 >
                   Receive all
-                </button>
+                </Button>
               )}
               {(entry.status === "received" ||
                 entry.status === "partially_received") && (
                   <div className="mt-2 flex items-end gap-2">
-                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    <Label
+                      htmlFor={`${inputIdPrefix}-refund-${entry.id}`}
+                      className="flex flex-col items-start gap-1 text-xs font-normal leading-normal text-muted-foreground"
+                    >
                       Refund (minor units)
-                      <input
+                      <Input
+                        id={`${inputIdPrefix}-refund-${entry.id}`}
                         value={refundInput[entry.id] ?? ""}
                         onChange={(event) =>
                           setRefundInput((current) => ({
@@ -311,17 +344,19 @@ export function OrderChangesPanel({
                           }))
                         }
                         inputMode="numeric"
-                        className="h-8 w-32 rounded-md border bg-transparent px-2 text-sm"
+                        className="h-8 w-32 text-sm"
                       />
-                    </label>
-                    <button
+                    </Label>
+                    <Button
                       type="button"
+                      variant="destructive"
+                      size="sm"
                       onClick={() => void refund("returns", entry.id)}
                       disabled={busy !== null}
-                      className="rounded-md border border-destructive/40 px-2.5 py-1.5 text-xs text-destructive disabled:opacity-40"
+                      className="px-2.5 text-xs"
                     >
                       Record refund
-                    </button>
+                    </Button>
                   </div>
                 )}
             </div>
@@ -346,14 +381,16 @@ export function OrderChangesPanel({
                 </div>
                 {entry.orderChangeId &&
                   changeStatus.get(entry.orderChangeId) === "requested" && (
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="xs"
                       onClick={() => void confirmChange(entry.orderChangeId)}
                       disabled={busy !== null}
-                      className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
+                      className="px-2.5 text-xs"
                     >
                       Confirm
-                    </button>
+                    </Button>
                   )}
                 {entry.orderChangeId &&
                   changeStatus.get(entry.orderChangeId) === "confirmed" &&
@@ -361,8 +398,10 @@ export function OrderChangesPanel({
                   entry.items.some(
                     (item) => item.quantity - item.receivedQuantity > 0
                   ) && (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     onClick={() =>
                       void receive(
                         "claims",
@@ -380,10 +419,10 @@ export function OrderChangesPanel({
                       )
                     }
                     disabled={busy !== null}
-                    className="rounded-md border px-2.5 py-1 text-xs disabled:opacity-40"
+                    className="px-2.5 text-xs"
                   >
                     Receive all
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -406,6 +445,6 @@ export function OrderChangesPanel({
           ))}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

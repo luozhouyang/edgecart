@@ -3,7 +3,21 @@ import type {
   AdminTableCellValue,
   AdminTableBlock,
 } from "@edgecart/plugin-blocks";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { AdminElementView, type AdminElementContext } from "./admin-element-renderer";
 
 export interface AdminTableContext extends AdminElementContext {
@@ -73,9 +87,9 @@ function CellValue({
   }
   if (format === "badge") {
     return (
-      <span className="inline-flex items-center rounded-full border bg-muted/40 px-2 py-0.5 text-xs font-medium">
+      <Badge variant="outline" className="bg-muted/40">
         {String(value)}
-      </span>
+      </Badge>
     );
   }
   if (format === "relative_time") {
@@ -118,14 +132,14 @@ export function AdminTableView({
 
   return (
     <div className="space-y-3">
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/40 text-left text-muted-foreground">
-            <tr>
+      <div className="rounded-lg border">
+        <Table>
+          <TableHeader className="bg-muted/40 text-left text-muted-foreground">
+            <TableRow>
               {block.columns.map((column) => {
                 const sorted = context.query?.sort === column.key;
                 return (
-                  <th
+                  <TableHead
                     key={column.key}
                     scope="col"
                     className="px-3 py-2 font-medium whitespace-nowrap"
@@ -138,10 +152,12 @@ export function AdminTableView({
                     }
                   >
                     {column.sortable ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="link"
+                        size="xs"
                         onClick={() => toggleSort(column.key)}
-                        className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                        className="h-auto gap-1 p-0 text-sm font-medium text-foreground"
                       >
                         {column.label || "Sort"}
                         <span aria-hidden="true">
@@ -151,30 +167,30 @@ export function AdminTableView({
                               : "↓"
                             : "↕"}
                         </span>
-                      </button>
+                      </Button>
                     ) : (
                       column.label
                     )}
-                  </th>
+                  </TableHead>
                 );
               })}
-            </tr>
-          </thead>
-          <tbody className="divide-y">
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {block.rows.length === 0 ? (
-              <tr>
-                <td
+              <TableRow>
+                <TableCell
                   colSpan={block.columns.length}
                   className="px-3 py-8 text-center text-muted-foreground"
                 >
                   {block.empty_text ?? "No rows."}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ) : (
               block.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
+                <TableRow key={rowIndex}>
                   {block.columns.map((column) => (
-                    <td
+                    <TableCell
                       key={column.key}
                       className="px-3 py-2 align-top whitespace-nowrap"
                     >
@@ -183,49 +199,55 @@ export function AdminTableView({
                         format={column.format}
                         context={context}
                       />
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))
             )}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
       {(block.next_cursor || cursor) && (
-        <div className="flex items-center gap-2">
-          {cursor && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={context.disabled}
-              onClick={() =>
-                context.onQueryChange({
-                  ...context.query,
-                  cursor: undefined,
-                })
-              }
-            >
-              First page
-            </Button>
-          )}
-          {block.next_cursor && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={context.disabled}
-              onClick={() =>
-                context.onQueryChange({
-                  ...context.query,
-                  cursor: block.next_cursor,
-                })
-              }
-            >
-              Next page
-            </Button>
-          )}
-        </div>
+        <Pagination className="mx-0 w-auto justify-end">
+          <PaginationContent className="gap-2">
+            {cursor && (
+              <PaginationItem>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={context.disabled}
+                  onClick={() =>
+                    context.onQueryChange({
+                      ...context.query,
+                      cursor: undefined,
+                    })
+                  }
+                >
+                  First page
+                </Button>
+              </PaginationItem>
+            )}
+            {block.next_cursor && (
+              <PaginationItem>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={context.disabled}
+                  onClick={() =>
+                    context.onQueryChange({
+                      ...context.query,
+                      cursor: block.next_cursor,
+                    })
+                  }
+                >
+                  Next page
+                </Button>
+              </PaginationItem>
+            )}
+          </PaginationContent>
+        </Pagination>
       )}
     </div>
   );

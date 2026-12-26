@@ -1,3 +1,4 @@
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   Card,
   CardContent,
@@ -5,6 +6,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type {
   AdminBlock,
   AdminFormBlock,
@@ -38,29 +45,22 @@ function TabsView({
   const [active, setActive] = useState(block.default_tab ?? 0);
   const panel = block.panels[active] ?? block.panels[0];
   return (
-    <div className="space-y-3">
-      <div role="tablist" className="flex flex-wrap gap-1 border-b">
+    <Tabs
+      value={String(active)}
+      onValueChange={(next) => setActive(Number(next))}
+      className="gap-3"
+    >
+      <TabsList variant="line" className="w-full justify-start border-b">
         {block.panels.map((entry, index) => (
-          <button
-            key={`${entry.label}-${index}`}
-            type="button"
-            role="tab"
-            aria-selected={index === active}
-            onClick={() => setActive(index)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-              index === active
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
+          <TabsTrigger key={`${entry.label}-${index}`} value={String(index)}>
             {entry.label}
-          </button>
+          </TabsTrigger>
         ))}
-      </div>
-      <div role="tabpanel">
+      </TabsList>
+      <TabsContent value={String(active)}>
         <AdminBlocks blocks={panel?.blocks ?? []} context={context} />
-      </div>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }
 
@@ -133,39 +133,38 @@ function BlockView({
       return (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {block.items.map((item, index) => (
-            <div
-              key={`${item.label}-${index}`}
-              className="rounded-lg border bg-card px-4 py-3"
-            >
-              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                {item.label}
-              </p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">
-                {String(item.value)}
-              </p>
-              {item.description && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {item.description}
+            <Card key={`${item.label}-${index}`} className="gap-0 py-3">
+              <CardContent className="space-y-1 px-4">
+                <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                  {item.label}
                 </p>
-              )}
-              {item.trend && (
-                <p
-                  className={`mt-1 text-xs font-medium ${
-                    item.trend === "up"
-                      ? "text-emerald-700 dark:text-emerald-300"
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {String(item.value)}
+                </p>
+                {item.description && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {item.description}
+                  </p>
+                )}
+                {item.trend && (
+                  <p
+                    className={`mt-1 text-xs font-medium ${
+                      item.trend === "up"
+                        ? "text-emerald-700 dark:text-emerald-300"
+                        : item.trend === "down"
+                          ? "text-destructive"
+                          : "text-muted-foreground"
+                    }`}
+                  >
+                    {item.trend === "up"
+                      ? "Trending up"
                       : item.trend === "down"
-                        ? "text-destructive"
-                        : "text-muted-foreground"
-                  }`}
-                >
-                  {item.trend === "up"
-                    ? "Trending up"
-                    : item.trend === "down"
-                      ? "Trending down"
-                      : "Flat"}
-                </p>
-              )}
-            </div>
+                        ? "Trending down"
+                        : "Flat"}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
           ))}
         </div>
       );
@@ -248,12 +247,20 @@ function BlockView({
             ? "border-amber-600/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
             : "border-border bg-muted/40";
       return (
-        <div role="note" className={`rounded-lg border px-4 py-3 text-sm ${tone}`}>
-          {block.title && <p className="font-medium">{block.title}</p>}
-          {block.description && (
-            <p className="mt-1 whitespace-pre-line">{block.description}</p>
+        <Alert
+          role="note"
+          variant={block.variant === "error" ? "destructive" : "default"}
+          className={`px-4 py-3 text-sm ${tone}`}
+        >
+          {block.title && (
+            <AlertTitle className="font-medium">{block.title}</AlertTitle>
           )}
-        </div>
+          {block.description && (
+            <AlertDescription className="mt-1 whitespace-pre-line text-current">
+              {block.description}
+            </AlertDescription>
+          )}
+        </Alert>
       );
     }
     case "code":
@@ -295,17 +302,17 @@ function BlockView({
       );
     case "accordion":
       return (
-        <details
+        <Collapsible
           className="rounded-lg border p-3"
-          open={block.default_open === true}
+          defaultOpen={block.default_open === true}
         >
-          <summary className="cursor-pointer text-sm font-medium select-none">
+          <CollapsibleTrigger className="cursor-pointer text-sm font-medium select-none">
             {block.label}
-          </summary>
-          <div className="space-y-3 pt-3">
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
             <AdminBlocks blocks={block.blocks} context={context} />
-          </div>
-        </details>
+          </CollapsibleContent>
+        </Collapsible>
       );
   }
 }

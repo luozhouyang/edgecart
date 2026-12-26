@@ -1,9 +1,13 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import {
-  AdminApiError,
-  createAdminRequest,
-  type AdminRequestOptions,
-} from "@/lib/admin/api";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { AdminApiError } from "@/lib/admin/api";
+import type {
+  AdminThemesResource,
+  ThemeBuiltinSummaryDTO,
+  ThemeCatalogDTO,
+  ThemeInstallationDTO,
+  ThemePreviewDTO,
+  ThemeReleaseDTO,
+} from "@edgecart/contract";
 import type { ThemeValidationReport } from "@edgecart/theme-package";
 import {
   parseThemeManifest,
@@ -13,74 +17,13 @@ import { useCallback } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
 
-type DateLike = string | number;
-
-export interface ThemeBuiltinSummary {
-  id: string;
-  name: string;
-  version: string;
-}
-
-/**
- * Serialized `theme_release` row. The admin API returns camelCase fields and
- * dates as ISO strings, so this is intentionally a local transport type rather
- * than the Drizzle row type from the server package.
- */
-export interface ThemeRelease {
-  id: string;
-  storeId: string;
-  themeId: string;
-  version: string;
-  manifest: Record<string, unknown>;
-  templates: Record<string, unknown>;
-  trustHash: string;
-  manifestHash: string;
-  bundleKey: string;
-  bundleHash: string;
-  signature: string | null;
-  reviewStatus: string;
-  publishedAt: DateLike;
-  yankedAt: DateLike | null;
-}
-
-/** Serialized `theme_installation` row, camelCase. */
-export interface ThemeInstallation {
-  id: string;
-  storeId: string;
-  releaseId: string;
-  previousReleaseId: string | null;
-  themeId: string;
-  version: string;
-  previousVersion: string | null;
-  status: string;
-  grantedCapabilities: string[];
-  trustHash: string;
-  settings: Record<string, unknown>;
-  draftSettings: Record<string, unknown> | null;
-  templateOverrides: Record<string, unknown> | null;
-  draftTemplateOverrides: Record<string, unknown> | null;
-  installedBy: string | null;
-  lastError: string | null;
-  deletedAt: DateLike | null;
-  createdAt: DateLike;
-  updatedAt: DateLike;
-}
-
-export interface ThemeCatalogResponse {
-  builtin: ThemeBuiltinSummary | null;
-  releases: ThemeRelease[];
-  installations: ThemeInstallation[];
-  activeInstallationId: string | null;
-}
+export type ThemeBuiltinSummary = ThemeBuiltinSummaryDTO;
+export type ThemeRelease = ThemeReleaseDTO;
+export type ThemeInstallation = ThemeInstallationDTO;
 
 export interface UploadThemeResult {
   release: ThemeRelease | null;
   report: ThemeValidationReport;
-}
-
-export interface ThemePreviewResult {
-  token: string;
-  url: string;
 }
 
 const CATALOG_KEY = "admin-themes";
@@ -105,13 +48,9 @@ function asAdminApiError(error: unknown): AdminApiError {
   });
 }
 
-async function adminMutation<T>(
-  storeId: string,
-  path: string,
-  options: AdminRequestOptions
-): Promise<T> {
+async function runTheme<T>(task: () => Promise<T>): Promise<T> {
   try {
-    return await createAdminRequest(storeId)<T>(path, options);
+    return await task();
   } catch (error) {
     throw asAdminApiError(error);
   }
@@ -135,20 +74,14 @@ function useRevalidateThemes(storeId: string | null) {
  * keeps SWR idle and returns an empty catalog.
  */
 export function useThemes() {
-  const { storeId, request } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
 
   const { data, error, isLoading, mutate } = useSWR<
-    ThemeCatalogResponse,
+    ThemeCatalogDTO,
     AdminApiError
   >(
-    storeId ? themeCatalogKey(storeId) : null,
-    async () => {
-      try {
-        return await request!<ThemeCatalogResponse>("/themes");
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-    },
+    storeId && api ? themeCatalogKey(storeId) : null,
+    () => runTheme(() => api!.themes.list()),
     { revalidateOnFocus: false }
   );
 
@@ -183,27 +116,31 @@ export function readThemeManifest(
 
 interface ThemeMutationOptions<TArg, TResult> {
   kind: string;
-  run: (storeId: string, arg: TArg) => Promise<TResult>;
+  run: (themes: AdminThemesResource, arg: TArg) => Promise<TResult>;
 }
 
 function useThemeMutation<TArg, TResult>({
   kind,
   run,
 }: ThemeMutationOptions<TArg, TResult>) {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateThemes = useRevalidateThemes(storeId);
-  const key: ThemeMutationKey | null = storeId
-    ? [CATALOG_KEY, storeId, kind]
-    : null;
+  const key: ThemeMutationKey | null =
+    storeId && api ? [CATALOG_KEY, storeId, kind] : null;
 
   const mutation = useSWRMutation<
     TResult,
     AdminApiError,
     ThemeMutationKey | null,
     TArg
-  >(key, async (mutationKey, { arg }) => run(mutationKey[1], arg), {
-    onSuccess: () => revalidateThemes(),
-  });
+  >(
+    key,
+    (_mutationKey, { arg }) =>
+      runTheme(() => run(api!.themes, arg)),
+    {
+      onSuccess: () => revalidateThemes(),
+    }
+  );
 
   return {
     trigger: mutation.trigger,
@@ -212,43 +149,16 @@ function useThemeMutation<TArg, TResult>({
   };
 }
 
-interface ErrorBody {
-  type?: string;
-  message?: string;
-  code?: string;
-}
-
-async function readJsonBody(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch {
-    return null;
-  }
-}
-
-function errorBodyFrom(payload: unknown): ErrorBody | null {
-  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    return null;
-  }
-  const record = payload as Record<string, unknown>;
-  const body: ErrorBody = {};
-  if (typeof record.type === "string") body.type = record.type;
-  if (typeof record.message === "string") body.message = record.message;
-  if (typeof record.code === "string") body.code = record.code;
-  return body;
-}
-
 /**
  * Uploads a theme zip as a raw `application/zip` body. A 422 response still
  * carries a validation report, so it resolves instead of throwing and the UI
  * can render the grouped issues. Other failures become `AdminApiError`s.
  */
 export function useUploadTheme() {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateThemes = useRevalidateThemes(storeId);
-  const key: ThemeMutationKey | null = storeId
-    ? [CATALOG_KEY, storeId, "upload"]
-    : null;
+  const key: ThemeMutationKey | null =
+    storeId && api ? [CATALOG_KEY, storeId, "upload"] : null;
 
   const mutation = useSWRMutation<
     UploadThemeResult,
@@ -257,47 +167,18 @@ export function useUploadTheme() {
     File
   >(
     key,
-    async (mutationKey, { arg: file }) => {
-      const [, mutationStoreId] = mutationKey;
+    async (_mutationKey, { arg: file }) => {
       const bytes = await file.arrayBuffer();
-      let response: Response;
-      try {
-        response = await fetch("/api/themes/upload", {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/zip",
-            "x-store-id": mutationStoreId,
-          },
-          credentials: "include",
-          body: bytes,
-        });
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-
-      const payload = await readJsonBody(response);
-      const record =
-        typeof payload === "object" && payload !== null
-          ? (payload as {
-              release?: ThemeRelease;
-              report?: ThemeValidationReport;
-            })
-          : {};
-
-      if (response.status === 422 && record.report) {
-        return { release: record.release ?? null, report: record.report };
-      }
-      if (!response.ok) {
-        throw new AdminApiError(response.status, errorBodyFrom(payload));
-      }
-      if (!record.report) {
-        throw new AdminApiError(response.status, {
+      const result = await runTheme(() =>
+        api!.themes.upload<ThemeValidationReport>(bytes)
+      );
+      if (!result.report) {
+        throw new AdminApiError(200, {
           type: "invalid_response",
           message: "The upload response did not include a validation report.",
         });
       }
-      return { release: record.release ?? null, report: record.report };
+      return { release: result.release ?? null, report: result.report };
     },
     {
       onSuccess: () => revalidateThemes(),
@@ -312,17 +193,10 @@ export function useUploadTheme() {
 }
 
 export function useInstallTheme() {
-  const mutation = useThemeMutation<string, { installation: ThemeInstallation }>(
-    {
-      kind: "install",
-      run: (storeId, releaseId) =>
-        adminMutation<{ installation: ThemeInstallation }>(
-          storeId,
-          `/themes/${encodeURIComponent(releaseId)}/install`,
-          { method: "POST" }
-        ),
-    }
-  );
+  const mutation = useThemeMutation<string, ThemeInstallationDTO>({
+    kind: "install",
+    run: (themes, releaseId) => themes.install(releaseId),
+  });
 
   return {
     installTheme: mutation.trigger,
@@ -332,14 +206,9 @@ export function useInstallTheme() {
 }
 
 export function useConsentTheme() {
-  const mutation = useThemeMutation<string, { ok?: boolean }>({
+  const mutation = useThemeMutation<string, void>({
     kind: "consent",
-    run: (storeId, installationId) =>
-      adminMutation<{ ok?: boolean }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}/consent`,
-        { method: "POST" }
-      ),
+    run: (themes, installationId) => themes.consent(installationId),
   });
 
   return {
@@ -355,17 +224,9 @@ export interface UpgradeThemeArgs {
 }
 
 export function useUpgradeTheme() {
-  const mutation = useThemeMutation<
-    UpgradeThemeArgs,
-    { installation: ThemeInstallation }
-  >({
+  const mutation = useThemeMutation<UpgradeThemeArgs, ThemeInstallationDTO>({
     kind: "upgrade",
-    run: (storeId, arg) =>
-      adminMutation<{ installation: ThemeInstallation }>(
-        storeId,
-        `/themes/${encodeURIComponent(arg.installationId)}/upgrade`,
-        { method: "POST", body: { releaseId: arg.releaseId } }
-      ),
+    run: (themes, arg) => themes.upgrade(arg.installationId, arg.releaseId),
   });
 
   return {
@@ -376,17 +237,9 @@ export function useUpgradeTheme() {
 }
 
 export function useRollbackTheme() {
-  const mutation = useThemeMutation<
-    string,
-    { installation: ThemeInstallation }
-  >({
+  const mutation = useThemeMutation<string, ThemeInstallationDTO>({
     kind: "rollback",
-    run: (storeId, installationId) =>
-      adminMutation<{ installation: ThemeInstallation }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}/rollback`,
-        { method: "POST" }
-      ),
+    run: (themes, installationId) => themes.rollback(installationId),
   });
 
   return {
@@ -397,14 +250,9 @@ export function useRollbackTheme() {
 }
 
 export function useActivateTheme() {
-  const mutation = useThemeMutation<string, { ok?: boolean }>({
+  const mutation = useThemeMutation<string, void>({
     kind: "activate",
-    run: (storeId, installationId) =>
-      adminMutation<{ ok?: boolean }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}/activate`,
-        { method: "POST" }
-      ),
+    run: (themes, installationId) => themes.activate(installationId),
   });
 
   return {
@@ -415,14 +263,9 @@ export function useActivateTheme() {
 }
 
 export function useDeactivateTheme() {
-  const mutation = useThemeMutation<string, { ok?: boolean }>({
+  const mutation = useThemeMutation<string, void>({
     kind: "deactivate",
-    run: (storeId, installationId) =>
-      adminMutation<{ ok?: boolean }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}/deactivate`,
-        { method: "POST" }
-      ),
+    run: (themes, installationId) => themes.deactivate(installationId),
   });
 
   return {
@@ -433,14 +276,9 @@ export function useDeactivateTheme() {
 }
 
 export function useUninstallTheme() {
-  const mutation = useThemeMutation<string, { ok?: boolean }>({
+  const mutation = useThemeMutation<string, void>({
     kind: "uninstall",
-    run: (storeId, installationId) =>
-      adminMutation<{ ok?: boolean }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}`,
-        { method: "DELETE" }
-      ),
+    run: (themes, installationId) => themes.uninstall(installationId),
   });
 
   return {
@@ -459,18 +297,14 @@ export interface SaveThemeSettingsArgs {
 export function useSaveThemeSettings() {
   const mutation = useThemeMutation<
     SaveThemeSettingsArgs,
-    { installation: ThemeInstallation }
+    ThemeInstallationDTO
   >({
     kind: "settings",
-    run: (storeId, arg) =>
-      adminMutation<{ installation: ThemeInstallation }>(
-        storeId,
-        `/themes/${encodeURIComponent(arg.installationId)}/settings`,
-        {
-          method: "PATCH",
-          body: { settings: arg.settings, mode: arg.mode },
-        }
-      ),
+    run: (themes, arg) =>
+      themes.updateSettings(arg.installationId, {
+        settings: arg.settings,
+        mode: arg.mode,
+      }),
   });
 
   return {
@@ -489,18 +323,14 @@ export interface SaveThemeTemplatesArgs {
 export function useSaveThemeTemplates() {
   const mutation = useThemeMutation<
     SaveThemeTemplatesArgs,
-    { installation: ThemeInstallation }
+    ThemeInstallationDTO
   >({
     kind: "templates",
-    run: (storeId, arg) =>
-      adminMutation<{ installation: ThemeInstallation }>(
-        storeId,
-        `/themes/${encodeURIComponent(arg.installationId)}/templates`,
-        {
-          method: "PUT",
-          body: { templates: arg.templates, mode: arg.mode },
-        }
-      ),
+    run: (themes, arg) =>
+      themes.publishTemplates(arg.installationId, {
+        templates: arg.templates,
+        mode: arg.mode,
+      }),
   });
 
   return {
@@ -511,17 +341,9 @@ export function useSaveThemeTemplates() {
 }
 
 export function useDiscardThemeDraft() {
-  const mutation = useThemeMutation<
-    string,
-    { installation: ThemeInstallation }
-  >({
+  const mutation = useThemeMutation<string, ThemeInstallationDTO>({
     kind: "discard-draft",
-    run: (storeId, installationId) =>
-      adminMutation<{ installation: ThemeInstallation }>(
-        storeId,
-        `/themes/${encodeURIComponent(installationId)}/draft`,
-        { method: "DELETE" }
-      ),
+    run: (themes, installationId) => themes.discardDraft(installationId),
   });
 
   return {
@@ -537,16 +359,9 @@ export interface PreviewThemeArgs {
 }
 
 export function usePreviewTheme() {
-  const mutation = useThemeMutation<PreviewThemeArgs, ThemePreviewResult>({
+  const mutation = useThemeMutation<PreviewThemeArgs, ThemePreviewDTO>({
     kind: "preview",
-    run: (storeId, arg) => {
-      const query = arg.mode === "draft" ? "?mode=draft" : "";
-      return adminMutation<ThemePreviewResult>(
-        storeId,
-        `/themes/${encodeURIComponent(arg.installationId)}/preview${query}`,
-        { method: "POST" }
-      );
-    },
+    run: (themes, arg) => themes.preview(arg.installationId, arg.mode),
   });
 
   return {

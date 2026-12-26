@@ -1,6 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Textarea } from "@/components/ui/textarea";
+import { SelectField } from "@/components/common/select-field";
 import type {
   AdminFormBlock,
   AdminFormField,
@@ -145,13 +149,12 @@ function FieldView({
     case "toggle":
       return (
         <div className="flex items-start gap-2">
-          <input
+          <Checkbox
             id={id}
-            type="checkbox"
             checked={value === true}
-            onChange={(event) => onValue(event.target.checked)}
+            onCheckedChange={(checked) => onValue(checked)}
             disabled={disabled}
-            className="mt-0.5 h-4 w-4 rounded border-input accent-foreground"
+            className="mt-0.5"
           />
           <div className="space-y-1">
             {label}
@@ -172,27 +175,31 @@ function FieldView({
             )}
           </legend>
           <div className="flex flex-wrap gap-3">
-            {field.options.map((option) => (
-              <label
-                key={option.value}
-                className="inline-flex items-center gap-1.5 text-sm"
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.includes(option.value)}
-                  onChange={(event) => {
-                    onValue(
-                      event.target.checked
-                        ? [...selected, option.value]
-                        : selected.filter((entry) => entry !== option.value)
-                    );
-                  }}
-                  disabled={disabled}
-                  className="h-4 w-4 rounded border-input accent-foreground"
-                />
-                {option.label}
-              </label>
-            ))}
+            {field.options.map((option, index) => {
+              const optionId = `${id}-${index}`;
+              return (
+                <div
+                  key={option.value}
+                  className="inline-flex items-center gap-1.5 text-sm"
+                >
+                  <Checkbox
+                    id={optionId}
+                    checked={selected.includes(option.value)}
+                    onCheckedChange={(checked) => {
+                      onValue(
+                        checked
+                          ? [...selected, option.value]
+                          : selected.filter((entry) => entry !== option.value)
+                      );
+                    }}
+                    disabled={disabled}
+                  />
+                  <Label htmlFor={optionId} className="font-normal">
+                    {option.label}
+                  </Label>
+                </div>
+              );
+            })}
           </div>
         </fieldset>
       );
@@ -208,79 +215,91 @@ function FieldView({
               </span>
             )}
           </legend>
-          <div className="flex flex-wrap gap-3">
-            {field.options.map((option) => (
-              <label
-                key={option.value}
-                className="inline-flex items-center gap-1.5 text-sm"
-              >
-                <input
-                  type="radio"
-                  name={id}
-                  checked={value === option.value}
-                  onChange={() => onValue(option.value)}
-                  disabled={disabled}
-                  className="h-4 w-4 border-input accent-foreground"
-                />
-                {option.label}
-              </label>
-            ))}
-          </div>
+          <RadioGroup
+            name={id}
+            value={typeof value === "string" ? value : ""}
+            onValueChange={(next) => onValue(next)}
+            disabled={disabled}
+            className="flex flex-wrap gap-3"
+          >
+            {field.options.map((option, index) => {
+              const optionId = `${id}-${index}`;
+              return (
+                <div
+                  key={option.value}
+                  className="inline-flex items-center gap-1.5 text-sm"
+                >
+                  <RadioGroupItem
+                    id={optionId}
+                    value={option.value}
+                    disabled={disabled}
+                  />
+                  <Label htmlFor={optionId} className="font-normal">
+                    {option.label}
+                  </Label>
+                </div>
+              );
+            })}
+          </RadioGroup>
         </fieldset>
       );
     case "select":
       return (
         <div className="space-y-1.5">
           {label}
-          <select
+          <SelectField
             id={id}
             value={typeof value === "string" ? value : ""}
-            onChange={(event) => onValue(event.target.value)}
+            onValueChange={(next) => onValue(next)}
+            options={[
+              { value: "", label: "Select…", disabled: field.required },
+              ...field.options.map((option) => ({
+                value: option.value,
+                label: option.label,
+              })),
+            ]}
+            placeholder="Select…"
             disabled={disabled}
             required={field.required}
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <option value="" disabled={field.required}>
-              Select…
-            </option>
-            {field.options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       );
-    case "combobox": {
-      const listId = `${id}-options`;
+    case "combobox":
       return (
         <div className="space-y-1.5">
           {label}
           <Input
             id={id}
-            list={listId}
             value={typeof value === "string" ? value : ""}
             onChange={(event) => onValue(event.target.value)}
             placeholder={field.placeholder}
             disabled={disabled}
             required={field.required}
           />
-          <datalist id={listId}>
-            {field.options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </datalist>
+          {field.options.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {field.options.map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={() => onValue(option.value)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
       );
-    }
     case "text_input":
       return (
         <div className="space-y-1.5">
           {label}
           {field.multiline ? (
-            <textarea
+            <Textarea
               id={id}
               value={typeof value === "string" ? value : ""}
               onChange={(event) => onValue(event.target.value)}
@@ -288,7 +307,7 @@ function FieldView({
               disabled={disabled}
               required={field.required}
               rows={4}
-              className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="resize-y"
             />
           ) : (
             <Input

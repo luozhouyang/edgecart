@@ -1,16 +1,26 @@
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { ListPagination } from "@/components/admin/list-pagination";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { AdminApi } from "@edgecart/admin-api";
 import type { CustomerDTO, CustomerGroupDTO } from "@edgecart/contract";
 import { Loader2, UserMinus, UserPlus, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import {
   customerDisplayName,
   GROUP_MEMBER_PICKER_PAGE_SIZE,
-} from "./-customer-helpers";
-import { ListPagination } from "./-list-pagination";
+} from "@/lib/admin/customer-helpers";
 
 export function CustomerGroupMembersDialog({
   group,
@@ -25,8 +35,6 @@ export function CustomerGroupMembersDialog({
   onClose: () => void;
   onChanged: () => Promise<unknown>;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, CustomerDTO | null>>(
@@ -110,18 +118,6 @@ export function CustomerGroupMembersDialog({
     { revalidateOnFocus: false }
   );
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
   const displayError =
     error ??
     (membersError
@@ -138,11 +134,6 @@ export function CustomerGroupMembersDialog({
       return;
     }
     onClose();
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    requestClose();
   }
 
   async function addMember(customer: CustomerDTO) {
@@ -181,46 +172,44 @@ export function CustomerGroupMembersDialog({
   const memberCount = memberData?.count ?? group.customersCount;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
           requestClose();
         }
       }}
-      className="m-auto max-h-[min(46rem,calc(100dvh-2rem))] w-[min(42rem,calc(100vw-2rem))] rounded-lg border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
     >
-      <div className="flex max-h-[inherit] flex-col">
-        <div className="flex items-start justify-between gap-3 border-b p-5">
-          <div>
-            <h2 id={titleId} className="text-lg font-semibold">
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[min(46rem,calc(100dvh-2rem))] w-[min(42rem,calc(100vw-2rem))] max-w-[min(42rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(42rem,calc(100vw-2rem))]"
+      >
+        <DialogHeader className="flex-row items-start justify-between gap-3 space-y-0 border-b p-5 text-left">
+          <div className="space-y-1">
+            <DialogTitle className="text-lg font-semibold">
               Manage group members
-            </h2>
-            <p className="text-sm text-muted-foreground">
+            </DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground">
               {group.name} · {memberCount} member
               {memberCount === 1 ? "" : "s"}
-            </p>
+            </DialogDescription>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={requestClose}
             aria-label="Close member dialog"
-            className="text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
-          </button>
-        </div>
+          </Button>
+        </DialogHeader>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {displayError ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-            >
-              {displayError}
-            </div>
+            <Alert variant="destructive">
+              <AlertDescription>{displayError}</AlertDescription>
+            </Alert>
           ) : null}
 
           <section className="space-y-2">
@@ -253,11 +242,13 @@ export function CustomerGroupMembersDialog({
                           </p>
                         ) : null}
                       </div>
-                      <button
+                      <Button
                         type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => removeMember(customerId)}
                         disabled={Boolean(pendingAction)}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
                         aria-label={`Remove ${
                           customer ? customerDisplayName(customer) : customerId
                         } from ${group.name}`}
@@ -268,7 +259,7 @@ export function CustomerGroupMembersDialog({
                           <UserMinus className="h-3.5 w-3.5" />
                         )}
                         Remove
-                      </button>
+                      </Button>
                     </li>
                   );
                 })}
@@ -278,11 +269,10 @@ export function CustomerGroupMembersDialog({
 
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Add customers</h3>
-            <input
+            <Input
               value={pickerQuery}
               onChange={(event) => setPickerQuery(event.target.value)}
               placeholder="Search customers by email or name"
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             />
             {pickerLoading && !pickerData ? (
               <div className="h-24 animate-pulse rounded-md bg-muted" />
@@ -316,11 +306,13 @@ export function CustomerGroupMembersDialog({
                             Member
                           </span>
                         ) : (
-                          <button
+                          <Button
                             type="button"
+                            variant="outline"
+                            size="sm"
                             onClick={() => addMember(customer)}
                             disabled={Boolean(pendingAction)}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs disabled:opacity-40"
+                            className="h-7 gap-1 px-2 text-xs"
                             aria-label={`Add ${customerDisplayName(customer)} to ${group.name}`}
                           >
                             {adding ? (
@@ -329,7 +321,7 @@ export function CustomerGroupMembersDialog({
                               <UserPlus className="h-3.5 w-3.5" />
                             )}
                             Add
-                          </button>
+                          </Button>
                         )}
                       </li>
                     );
@@ -340,14 +332,13 @@ export function CustomerGroupMembersDialog({
                   offset={pickerData.offset ?? pickerOffset}
                   limit={pickerData.limit ?? GROUP_MEMBER_PICKER_PAGE_SIZE}
                   onOffsetChange={setPickerOffset}
-                  label="customers"
                 />
               </>
             ) : null}
           </section>
         </div>
 
-        <div className="flex justify-end border-t p-5">
+        <DialogFooter className="mx-0 mb-0 justify-end rounded-none border-t bg-transparent p-5">
           <Button
             type="button"
             variant="outline"
@@ -356,8 +347,8 @@ export function CustomerGroupMembersDialog({
           >
             Done
           </Button>
-        </div>
-      </div>
-    </dialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

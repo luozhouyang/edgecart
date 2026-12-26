@@ -1,3 +1,11 @@
+import { Button } from "@/components/ui/button";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination";
+import { cn } from "cn";
+
 export function ListPagination({
   count,
   limit,
@@ -18,41 +26,56 @@ export function ListPagination({
   }
 
   const safeOffset = Math.max(0, Math.min(offset, Math.max(0, count - 1)));
+  const page = Math.floor(safeOffset / limit) + 1;
+  const totalPages = Math.ceil(count / limit);
   const start = safeOffset + 1;
   const end = Math.min(safeOffset + limit, count);
-  const hasMultiplePages = count > limit || safeOffset > 0;
+  const hasMultiplePages = totalPages > 1;
   if (!hasMultiplePages) {
     return null;
   }
 
   return (
-    <nav
-      aria-label="Pagination"
-      className={`flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground ${
-        className ?? ""
-      }`.trim()}
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground",
+        className
+      )}
     >
       <span>
         Showing {start}–{end} of {count}
       </span>
-      <span className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onOffsetChange(Math.max(0, safeOffset - limit))}
-          disabled={disabled || safeOffset === 0}
-          className="h-8 rounded-md border px-3 disabled:opacity-50"
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          onClick={() => onOffsetChange(safeOffset + limit)}
-          disabled={disabled || end >= count}
-          className="h-8 rounded-md border px-3 disabled:opacity-50"
-        >
-          Next
-        </button>
-      </span>
-    </nav>
+      <Pagination className="mx-0 w-auto justify-end">
+        <PaginationContent className="gap-2">
+          <PaginationItem>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOffsetChange(Math.max(0, safeOffset - limit))}
+              disabled={disabled || safeOffset === 0}
+            >
+              Previous
+            </Button>
+          </PaginationItem>
+          <PaginationItem>
+            <span className="px-1 text-xs text-muted-foreground">
+              Page {page} of {totalPages}
+            </span>
+          </PaginationItem>
+          <PaginationItem>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOffsetChange(safeOffset + limit)}
+              disabled={disabled || end >= count}
+            >
+              Next
+            </Button>
+          </PaginationItem>
+        </PaginationContent>
+      </Pagination>
+    </div>
   );
 }

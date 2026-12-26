@@ -1,11 +1,9 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import { AdminApiError, adminErrorMessage, type AdminRequestOptions } from "@/lib/admin/api";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { AdminApiError, adminErrorMessage } from "@/lib/admin/api";
 import type {
-  MarketplaceConnectPollDTO,
   MarketplaceConnectStartDTO,
   MarketplaceConnectionDTO,
   MarketplaceUpdateDTO,
-  PluginInstallationDTO,
 } from "@edgecart/contract";
 import type {
   MarketplaceCatalogItem,
@@ -30,7 +28,7 @@ function asAdminApiError(error: unknown): AdminApiError {
 }
 
 export function useMarketplace() {
-  const { storeId, request } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const [connection, setConnection] = useState<MarketplaceConnectionDTO | null>(
     null
   );
@@ -44,51 +42,42 @@ export function useMarketplace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const call = useCallback(
-    async <T,>(path: string, init?: AdminRequestOptions<object>): Promise<T> => {
-      if (!request) throw new Error("Select a store first");
-      try {
-        return await request<T>(path, init);
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-    },
-    [request]
-  );
+  const requireMarketplace = useCallback(() => {
+    if (!api) {
+      throw new Error("Select a store first");
+    }
+    return api.marketplace;
+  }, [api]);
 
   const loadConnection = useCallback(async () => {
-    if (!storeId || !request) {
+    if (!storeId || !api) {
       setConnection(null);
       return null;
     }
     try {
-      const result = await call<{
-        marketplaceConnection: MarketplaceConnectionDTO | null;
-      }>("/marketplace/connection");
-      setConnection(result.marketplaceConnection);
-      return result.marketplaceConnection;
+      const active = await api.marketplace.getConnection();
+      setConnection(active);
+      return active;
     } catch (requestError) {
       setError(adminErrorMessage(asAdminApiError(requestError)));
       return null;
     }
-  }, [storeId, request, call]);
+  }, [storeId, api]);
 
   const loadCatalog = useCallback(
     async (query = "") => {
-      if (!storeId || !request) {
+      if (!storeId || !api) {
         setCatalog([]);
         return;
       }
       setLoading(true);
       setError(null);
       try {
-        const suffix = query.trim()
-          ? `?q=${encodeURIComponent(query.trim())}&limit=30`
-          : "?limit=30";
-        const page = await call<{
-          items: MarketplaceCatalogItem[];
-          next_cursor: string | null;
-        }>(`/marketplace/catalog${suffix}`);
+        const trimmed = query.trim();
+        const page = await api.marketplace.catalog<MarketplaceCatalogItem>({
+          ...(trimmed ? { q: trimmed } : {}),
+          limit: 30,
+        });
         setCatalog(page.items);
         setNextCursor(page.next_cursor);
       } catch (requestError) {
@@ -97,23 +86,21 @@ export function useMarketplace() {
         setLoading(false);
       }
     },
-    [storeId, request, call]
+    [storeId, api]
   );
 
   const loadUpdates = useCallback(async () => {
-    if (!storeId || !request) {
+    if (!storeId || !api) {
       setUpdates([]);
       return;
     }
     try {
-      const result = await call<{ marketplaceUpdates: MarketplaceUpdateDTO[] }>(
-        "/marketplace/updates"
-      );
-      setUpdates(result.marketplaceUpdates);
+      const rows = await api.marketplace.listUpdates();
+      setUpdates(rows);
     } catch (requestError) {
       setError(adminErrorMessage(asAdminApiError(requestError)));
     }
-  }, [storeId, request, call]);
+  }, [storeId, api]);
 
   const refresh = useCallback(async () => {
     const active = await loadConnection();
@@ -133,62 +120,56 @@ export function useMarketplace() {
     setBusy(true);
     setError(null);
     try {
-      const result = await call<{
-        marketplaceConnectAttempt: MarketplaceConnectStartDTO;
-      }>("/marketplace/connect/start", {
-        method: "POST",
-        body: { scopes: DEFAULT_SCOPES },
+      const next = await requireMarketplace().startConnect({
+        scopes: DEFAULT_SCOPES,
       });
-      setAttempt(result.marketplaceConnectAttempt);
-      return result.marketplaceConnectAttempt;
+      setAttempt(next);
+      return next;
     } catch (requestError) {
       setError(adminErrorMessage(asAdminApiError(requestError)));
       return null;
     } finally {
       setBusy(false);
     }
-  }, [call]);
+  }, [requireMarketplace]);
 
   const pollConnect = useCallback(async () => {
     if (!attempt) return null;
     try {
-      const result = await call<{ marketplaceConnect: MarketplaceConnectPollDTO }>(
-        "/marketplace/connect/poll",
-        { method: "POST", body: {} }
-      );
-      if (result.marketplaceConnect.status === "pending") {
+      const result = await requireMarketplace().pollConnect();
+      if (result.status === "pending") {
         setAttempt((previous) =>
           previous
             ? {
                 ...previous,
-                intervalSeconds: result.marketplaceConnect.intervalSeconds,
+                intervalSeconds: result.intervalSeconds,
               }
             : previous
         );
       }
-      if (result.marketplaceConnect.status === "connected") {
+      if (result.status === "connected") {
         setAttempt(null);
-        setConnection(result.marketplaceConnect.connection);
+        setConnection(result.connection);
         await Promise.all([loadCatalog(), loadUpdates()]);
       }
       if (
-        result.marketplaceConnect.status === "denied" ||
-        result.marketplaceConnect.status === "expired" ||
-        result.marketplaceConnect.status === "cancelled"
+        result.status === "denied" ||
+        result.status === "expired" ||
+        result.status === "cancelled"
       ) {
         setAttempt(null);
         setError(
-          result.marketplaceConnect.status === "denied"
+          result.status === "denied"
             ? "The marketplace connection was denied."
             : "The marketplace connection attempt expired."
         );
       }
-      return result.marketplaceConnect;
+      return result;
     } catch (requestError) {
       setError(adminErrorMessage(asAdminApiError(requestError)));
       return null;
     }
-  }, [attempt, call, loadCatalog, loadUpdates]);
+  }, [attempt, requireMarketplace, loadCatalog, loadUpdates]);
 
   useEffect(() => {
     if (!attempt) return;
@@ -200,14 +181,14 @@ export function useMarketplace() {
   }, [attempt, pollConnect]);
 
   const cancelConnect = useCallback(async () => {
-    await call("/marketplace/connect/cancel", { method: "POST", body: {} });
+    await requireMarketplace().cancelConnect();
     setAttempt(null);
-  }, [call]);
+  }, [requireMarketplace]);
 
   const disconnect = useCallback(async () => {
     setBusy(true);
     try {
-      await call("/marketplace/disconnect", { method: "POST", body: {} });
+      await requireMarketplace().disconnect();
       setConnection(null);
       setCatalog([]);
       setUpdates([]);
@@ -216,30 +197,24 @@ export function useMarketplace() {
     } finally {
       setBusy(false);
     }
-  }, [call]);
+  }, [requireMarketplace]);
 
   const updateSettings = useCallback(
     async (input: { telemetryEnabled?: boolean; syncIntervalMinutes?: number }) => {
-      const result = await call<{
-        marketplaceConnection: MarketplaceConnectionDTO;
-      }>("/marketplace/connection", {
-        method: "PATCH",
-        body: input,
-      });
-      setConnection(result.marketplaceConnection);
-      return result.marketplaceConnection;
+      const updated = await requireMarketplace().updateConnection(input);
+      setConnection(updated);
+      return updated;
     },
-    [call]
+    [requireMarketplace]
   );
 
   const preflight = useCallback(
     async (remoteReleaseId: string) => {
-      const result = await call<{
-        marketplaceRelease: MarketplaceReleasePreflight;
-      }>(`/marketplace/releases/${encodeURIComponent(remoteReleaseId)}`);
-      return result.marketplaceRelease;
+      return await requireMarketplace().preflight<MarketplaceReleasePreflight>(
+        remoteReleaseId
+      );
     },
-    [call]
+    [requireMarketplace]
   );
 
   const install = useCallback(
@@ -251,13 +226,7 @@ export function useMarketplace() {
       setBusy(true);
       setError(null);
       try {
-        const result = await call<{
-          pluginReleaseId: string;
-          pluginInstallation: PluginInstallationDTO;
-        }>("/marketplace/installs", {
-          method: "POST",
-          body: input,
-        });
+        const result = await requireMarketplace().install(input);
         await Promise.all([loadCatalog(), loadUpdates()]);
         return result;
       } catch (requestError) {
@@ -267,25 +236,22 @@ export function useMarketplace() {
         setBusy(false);
       }
     },
-    [call, loadCatalog, loadUpdates]
+    [requireMarketplace, loadCatalog, loadUpdates]
   );
 
   const checkUpdates = useCallback(async () => {
     setBusy(true);
     try {
-      const result = await call<{ marketplaceUpdates: MarketplaceUpdateDTO[] }>(
-        "/marketplace/updates/check",
-        { method: "POST", body: {} }
-      );
-      setUpdates(result.marketplaceUpdates);
-      return result.marketplaceUpdates;
+      const rows = await requireMarketplace().checkUpdates();
+      setUpdates(rows);
+      return rows;
     } catch (requestError) {
       setError(adminErrorMessage(asAdminApiError(requestError)));
       return null;
     } finally {
       setBusy(false);
     }
-  }, [call]);
+  }, [requireMarketplace]);
 
   const applyUpdate = useCallback(
     async (input: {
@@ -295,16 +261,10 @@ export function useMarketplace() {
     }) => {
       setBusy(true);
       try {
-        await call(
-          `/marketplace/updates/${encodeURIComponent(input.pluginId)}/apply`,
-          {
-            method: "POST",
-            body: {
-              trustHash: input.trustHash,
-              grantedCapabilities: input.grantedCapabilities,
-            },
-          }
-        );
+        await requireMarketplace().applyUpdate(input.pluginId, {
+          trustHash: input.trustHash,
+          grantedCapabilities: input.grantedCapabilities,
+        });
         await loadUpdates();
         return true;
       } catch (requestError) {
@@ -314,18 +274,15 @@ export function useMarketplace() {
         setBusy(false);
       }
     },
-    [call, loadUpdates]
+    [requireMarketplace, loadUpdates]
   );
 
   const dismissUpdate = useCallback(
     async (pluginId: string) => {
-      await call(`/marketplace/updates/${encodeURIComponent(pluginId)}/dismiss`, {
-        method: "POST",
-        body: {},
-      });
+      await requireMarketplace().dismissUpdate(pluginId);
       await loadUpdates();
     },
-    [call, loadUpdates]
+    [requireMarketplace, loadUpdates]
   );
 
   return {

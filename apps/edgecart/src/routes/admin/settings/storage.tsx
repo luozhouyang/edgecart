@@ -1,3 +1,4 @@
+import { createFileRoute } from "@tanstack/react-router";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button } from "@/components/ui/button";
 import {
@@ -7,38 +8,20 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
-import { createFileRoute } from "@tanstack/react-router";
+import type { UploadObjectListResponse } from "@edgecart/contract";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
-
-export const Route = createFileRoute("/admin/settings/storage")({
-  head: () => ({ meta: [{ title: "Storage — EdgeCart" }] }),
-  component: StorageSettingsPage,
-});
-
-interface UploadObjectView {
-  id: string;
-  storeId: string;
-  r2Key: string;
-  contentType: string;
-  size: number;
-  sha256: string;
-  url: string;
-  createdAt: string;
-  deletedAt: string | null;
-}
-
-interface UploadObjectsResponse {
-  uploads: UploadObjectView[];
-  count: number;
-}
-
-interface CleanupResponse {
-  cleanup: { scanned: number; deleted: number; kept: number };
-}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -62,10 +45,10 @@ function formatDate(value: string | null | undefined): string {
 }
 
 function StorageSettingsPage() {
-  const { storeId, request } = useAdminRequest();
-  const { data, error, isLoading, mutate } = useSWR<UploadObjectsResponse>(
-    storeId ? ["uploads", storeId] : null,
-    () => request!<UploadObjectsResponse>("/uploads/objects"),
+  const { storeId, api } = useAdminApi();
+  const { data, error, isLoading, mutate } = useSWR<UploadObjectListResponse>(
+    storeId && api ? ["uploads", storeId] : null,
+    () => api!.uploads.listObjects(),
     { revalidateOnFocus: false }
   );
   const [cleaning, setCleaning] = useState(false);
@@ -75,18 +58,16 @@ function StorageSettingsPage() {
   const uploads = data?.uploads ?? [];
 
   async function handleCleanup() {
-    if (!request || cleaning) {
+    if (!api || cleaning) {
       return;
     }
     setCleaning(true);
     setMessage(null);
     setActionError(null);
     try {
-      const result = await request!<CleanupResponse>("/uploads/cleanup", {
-        method: "POST",
-      });
+      const result = await api.uploads.cleanup();
       setMessage(
-        `Cleanup scanned ${result.cleanup.scanned} object(s), deleted ${result.cleanup.deleted}, kept ${result.cleanup.kept}.`
+        `Cleanup scanned ${result.scanned} object(s), deleted ${result.deleted}, kept ${result.kept}.`
       );
       await mutate();
     } catch (cause) {
@@ -115,7 +96,7 @@ function StorageSettingsPage() {
           onClick={() => {
             void handleCleanup();
           }}
-          disabled={!request || cleaning}
+          disabled={!api || cleaning}
         >
           {cleaning ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -158,33 +139,33 @@ function StorageSettingsPage() {
               No uploads have been registered yet.
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">Object key</th>
-                    <th className="px-3 py-2 font-medium">Type</th>
-                    <th className="px-3 py-2 font-medium">Size</th>
-                    <th className="px-3 py-2 font-medium">Uploaded</th>
-                    <th className="px-3 py-2 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
+            <div className="rounded-lg border">
+              <Table className="text-sm">
+                <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <TableRow>
+                    <TableHead className="px-3 py-2 font-medium">Object key</TableHead>
+                    <TableHead className="px-3 py-2 font-medium">Type</TableHead>
+                    <TableHead className="px-3 py-2 font-medium">Size</TableHead>
+                    <TableHead className="px-3 py-2 font-medium">Uploaded</TableHead>
+                    <TableHead className="px-3 py-2 font-medium">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody className="divide-y">
                   {uploads.map((upload) => (
-                    <tr key={upload.id}>
-                      <td className="max-w-xs truncate px-3 py-2 font-mono text-xs">
+                    <TableRow key={upload.id}>
+                      <TableCell className="max-w-xs truncate px-3 py-2 font-mono text-xs">
                         {upload.r2Key}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {upload.contentType}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {formatBytes(upload.size)}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {formatDate(upload.createdAt)}
-                      </td>
-                      <td className="px-3 py-2">
+                      </TableCell>
+                      <TableCell className="px-3 py-2">
                         {upload.deletedAt ? (
                           <span className="text-muted-foreground">
                             Deleted {formatDate(upload.deletedAt)}
@@ -194,11 +175,11 @@ function StorageSettingsPage() {
                             Active
                           </span>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
         </CardContent>
@@ -206,3 +187,8 @@ function StorageSettingsPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/admin/settings/storage")({
+  head: () => ({ meta: [{ title: "Storage — EdgeCart" }] }),
+  component: StorageSettingsPage,
+});

@@ -1,6 +1,6 @@
 import { LoadMoreButton } from "@/components/admin/load-more-button";
 import { MetafieldsEditor } from "@/components/admin/metafields-editor";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { PRODUCT_STATUSES } from "@edgecart/contract";
 import { useAdminProduct } from "@/hooks/use-admin-products";
 import { useLoadMoreList } from "@/hooks/use-load-more-list";
@@ -9,8 +9,24 @@ import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
 import { isProductStatus } from "@/lib/product-status";
 import { formatMoney } from "@/lib/storefront/money";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { SelectField } from "@/components/common/select-field";
+import { useConfirm } from "@/components/common/confirm-dialog";
 import type { InventoryItemDTO, ProductCategoryDTO, ProductCollectionDTO, ProductDTO, ProductStatus } from "@edgecart/contract";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft, ImagePlus, Loader2, Plus, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 
@@ -50,10 +66,11 @@ function formFromProduct(product: ProductDTO): ProductFormState {
 }
 
 function ProductEditorPage() {
-  const { id } = Route.useParams();
+  const { id } = useParams({ strict: false }) as { id: string };
   const navigate = useNavigate();
   const { currentStore, currentStoreId } = useCurrentStore();
-  const { request, api } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
   const { product, error, isLoading, mutate } = useAdminProduct(id);
   const [form, setForm] = useState<ProductFormState | null>(null);
   const [images, setImages] = useState<{ url: string; rank: number }[]>([]);
@@ -114,11 +131,8 @@ function ProductEditorPage() {
     key: currentStoreId ? ["admin-product-categories", currentStoreId] : null,
     pageSize: PICKER_PAGE_SIZE,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<{
-        categories: ProductCategoryDTO[];
-        count: number;
-      }>(`/categories?limit=${limit}&offset=${offset}`);
+      if (!api) return { items: [], count: 0 };
+      const body = await api.categories.list({ limit, offset });
       return { items: body.categories, count: body.count };
     },
   });
@@ -126,11 +140,8 @@ function ProductEditorPage() {
     key: currentStoreId ? ["admin-product-collections", currentStoreId] : null,
     pageSize: PICKER_PAGE_SIZE,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<{
-        collections: ProductCollectionDTO[];
-        count: number;
-      }>(`/collections?limit=${limit}&offset=${offset}`);
+      if (!api) return { items: [], count: 0 };
+      const body = await api.collections.list({ limit, offset });
       return { items: body.collections, count: body.count };
     },
   });
@@ -138,11 +149,8 @@ function ProductEditorPage() {
     key: currentStoreId ? ["admin-product-inventory-items", currentStoreId] : null,
     pageSize: PICKER_PAGE_SIZE,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<{
-        inventoryItems: InventoryItemDTO[];
-        count: number;
-      }>(`/inventory-items?limit=${limit}&offset=${offset}`);
+      if (!api) return { items: [], count: 0 };
+      const body = await api.inventoryItems.list({ limit, offset });
       return { items: body.inventoryItems, count: body.count };
     },
   });
@@ -266,18 +274,13 @@ function ProductEditorPage() {
       });
       if (amount !== null) {
         try {
-          await request!(
-            `/products/${id}/variants/${created.id}/prices`,
-            {
-              body: {
-                currencyCode:
-                  variantCurrency.trim().toLowerCase() ||
-                  storeCurrency ||
-                  "usd",
-                amount,
-              },
-            }
-          );
+          await productApi.variants.prices.create(id, created.id, {
+            currencyCode:
+              variantCurrency.trim().toLowerCase() ||
+              storeCurrency ||
+              "usd",
+            amount,
+          });
         } catch (cause) {
           // The variant already exists; refresh so it is visible and the
           // next attempt does not create a duplicate.
@@ -313,11 +316,9 @@ function ProductEditorPage() {
     setSavingPrice(true);
     setFormError(null);
     try {
-      await request!(`/products/${id}/variants/${variantId}/prices`, {
-        body: {
-          currencyCode: newPriceCurrency.trim().toLowerCase() || storeCurrency || "usd",
-          amount,
-        },
+      await productApi.variants.prices.create(id, variantId, {
+        currencyCode: newPriceCurrency.trim().toLowerCase() || storeCurrency || "usd",
+        amount,
       });
       setNewPriceAmount("");
       await mutate();
@@ -341,15 +342,10 @@ function ProductEditorPage() {
     setLinkingInventory(true);
     setFormError(null);
     try {
-      await request!(
-        `/products/${id}/variants/${variantId}/inventory-items`,
-        {
-          body: {
-            inventoryItemId: linkInventoryItemId,
-            requiredQuantity: requiredQuantity,
-          },
-        }
-      );
+      await productApi.variants.inventoryItems.create(id, variantId, {
+        inventoryItemId: linkInventoryItemId,
+        requiredQuantity,
+      });
       setLinkInventoryItemId("");
       await mutate();
       await inventoryList.refresh();
@@ -361,7 +357,7 @@ function ProductEditorPage() {
     }
   }
 
-  function toggleVariantMetafields(variantId: string) {
+  async function toggleVariantMetafields(variantId: string) {
     const current = expandedVariantId;
     if (current === variantId) {
       if (variantMetafieldSaving[variantId]) {
@@ -370,13 +366,14 @@ function ProductEditorPage() {
         );
         return;
       }
-      if (
-        variantMetafieldDirty[variantId] &&
-        !window.confirm(
-          "Discard unsaved metafield changes for this variant?"
-        )
-      ) {
-        return;
+      if (variantMetafieldDirty[variantId]) {
+        const confirmed = await confirm({
+          title: "Discard unsaved changes?",
+          description: "Discard unsaved metafield changes for this variant?",
+          confirmLabel: "Discard",
+          destructive: true,
+        });
+        if (!confirmed) return;
       }
       setVariantMetafieldError(null);
       setVariantMetafieldDirty((dirtyState) => {
@@ -397,13 +394,15 @@ function ProductEditorPage() {
         );
         return;
       }
-      if (
-        variantMetafieldDirty[current] &&
-        !window.confirm(
-          "Discard unsaved metafield changes for the current variant?"
-        )
-      ) {
-        return;
+      if (variantMetafieldDirty[current]) {
+        const confirmed = await confirm({
+          title: "Discard unsaved changes?",
+          description:
+            "Discard unsaved metafield changes for the current variant?",
+          confirmLabel: "Discard",
+          destructive: true,
+        });
+        if (!confirmed) return;
       }
       setVariantMetafieldDirty((dirtyState) => {
         if (!(current in dirtyState)) {
@@ -419,7 +418,13 @@ function ProductEditorPage() {
   }
 
   async function removeVariant(variantId: string) {
-    if (!window.confirm("Delete this variant?")) return;
+    const confirmed = await confirm({
+      title: "Delete variant?",
+      description: "Delete this variant?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setFormError(null);
     try {
       await productApi.variants.delete(id, variantId);
@@ -430,7 +435,13 @@ function ProductEditorPage() {
   }
 
   async function removeProduct() {
-    if (!window.confirm("Delete this product? This is a soft delete.")) return;
+    const confirmed = await confirm({
+      title: "Delete product?",
+      description: "Delete this product? This is a soft delete.",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     try {
       await productApi.delete(id);
       navigate({ to: "/admin/products", ignoreBlocker: true });
@@ -452,141 +463,160 @@ function ProductEditorPage() {
           <h1 className="mt-2 text-2xl font-bold">{product.title}</h1>
           <p className="text-sm text-muted-foreground">/{product.handle}</p>
         </div>
-        <button
-          type="button"
-          onClick={removeProduct}
-          className="inline-flex items-center gap-2 rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive hover:bg-destructive/5"
-        >
+        <Button type="button" variant="destructive" onClick={() => void removeProduct()}>
           <Trash2 className="h-4 w-4" /> Delete
-        </button>
+        </Button>
       </div>
 
       {(formError || message) && (
-        <div
-          className={`rounded-lg border px-4 py-3 text-sm ${
+        <Alert
+          variant={formError ? "destructive" : "default"}
+          className={
             formError
-              ? "border-destructive/30 bg-destructive/5 text-destructive"
+              ? undefined
               : "border-emerald-500/30 bg-emerald-500/5 text-emerald-700"
-          }`}
+          }
         >
           {formError ?? message}
-        </div>
+        </Alert>
       )}
 
       <form onSubmit={save} className="grid gap-6 xl:grid-cols-3">
         <div className="space-y-4 rounded-lg border bg-card p-5 xl:col-span-2">
           <h2 className="text-base font-semibold">Details</h2>
           <div className="grid gap-4 md:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
+            <Label
+              htmlFor="product-title"
+              className="flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Title</span>
-              <input
+              <Input
+                id="product-title"
                 value={form.title}
                 onChange={(event) =>
                   setForm({ ...form, title: event.target.value })
                 }
                 required
-                className="h-9 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
+            </Label>
+            <Label
+              htmlFor="product-handle"
+              className="flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Handle</span>
-              <input
+              <Input
+                id="product-handle"
                 value={form.handle}
                 onChange={(event) =>
                   setForm({ ...form, handle: event.target.value })
                 }
-                className="h-9 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
+            </Label>
+            <Label
+              htmlFor="product-subtitle"
+              className="flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Subtitle</span>
-              <input
+              <Input
+                id="product-subtitle"
                 value={form.subtitle}
                 onChange={(event) =>
                   setForm({ ...form, subtitle: event.target.value })
                 }
-                className="h-9 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
+            </Label>
+            <Label
+              htmlFor="product-status"
+              className="flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Status</span>
-              <select
+              <SelectField
+                id="product-status"
                 value={form.status}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (isProductStatus(value)) {
-                    setForm({ ...form, status: value });
+                onValueChange={(next) => {
+                  if (isProductStatus(next)) {
+                    setForm({ ...form, status: next });
                   }
                 }}
-                className="h-9 rounded-md border bg-transparent px-2"
-              >
-                {PRODUCT_STATUSES.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-start gap-2 rounded-md border p-3 text-sm md:col-span-2">
-              <input
-                type="checkbox"
+                options={PRODUCT_STATUSES.map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
+            </Label>
+            <div className="flex items-start gap-2 rounded-md border p-3 text-sm md:col-span-2">
+              <Checkbox
+                id="product-giftcard"
                 checked={form.isGiftcard}
-                onChange={(event) =>
-                  setForm({ ...form, isGiftcard: event.target.checked })
+                onCheckedChange={(checked) =>
+                  setForm({ ...form, isGiftcard: checked })
                 }
                 className="mt-0.5"
               />
-              <span>
+              <Label
+                htmlFor="product-giftcard"
+                className="flex-col items-start gap-0 font-normal"
+              >
                 <span className="block font-medium">Gift card product</span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="block text-xs font-normal text-muted-foreground">
                   Each purchased unit is issued as a redeemable gift card after
                   payment. Keep at least one active price per variant.
                 </span>
-              </span>
-            </label>
+              </Label>
+            </div>
           </div>
-          <label className="flex flex-col gap-1 text-sm">
+          <Label
+            htmlFor="product-description"
+            className="flex-col items-start gap-1 font-normal"
+          >
             <span className="text-muted-foreground">Description</span>
-            <textarea
+            <Textarea
+              id="product-description"
               value={form.description}
               onChange={(event) =>
                 setForm({ ...form, description: event.target.value })
               }
               rows={6}
-              className="rounded-md border bg-transparent px-2 py-2"
             />
-          </label>
+          </Label>
           <div className="grid gap-4 md:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
+            <Label
+              htmlFor="product-tags"
+              className="flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">
                 Tags (comma separated)
               </span>
-              <input
+              <Input
+                id="product-tags"
                 value={form.tags}
                 onChange={(event) =>
                   setForm({ ...form, tags: event.target.value })
                 }
-                className="h-9 rounded-md border bg-transparent px-2"
               />
-            </label>
+            </Label>
             <div className="flex flex-col gap-1 text-sm">
-              <label className="flex flex-col gap-1">
+              <Label
+                htmlFor="product-collection"
+                className="flex-col items-start gap-1 font-normal"
+              >
                 <span className="text-muted-foreground">Collection</span>
-                <select
+                <SelectField
+                  id="product-collection"
                   value={form.collectionId}
-                  onChange={(event) =>
-                    setForm({ ...form, collectionId: event.target.value })
+                  onValueChange={(next) =>
+                    setForm({ ...form, collectionId: next })
                   }
-                  className="h-9 rounded-md border bg-transparent px-2"
-                >
-                  <option value="">None</option>
-                  {collectionList.items.map((collection) => (
-                    <option key={collection.id} value={collection.id}>
-                      {collection.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  placeholder="None"
+                  options={[
+                    { value: "", label: "None" },
+                    ...collectionList.items.map((collection) => ({
+                      value: collection.id,
+                      label: collection.title,
+                    })),
+                  ]}
+                />
+              </Label>
               <LoadMoreButton
                 count={collectionList.count}
                 loaded={collectionList.items.length}
@@ -607,17 +637,18 @@ function ProductEditorPage() {
                 </span>
               ) : (
                 categoryList.items.map((category) => (
-                  <label
+                  <Label
                     key={category.id}
-                    className="flex items-center gap-1.5 text-sm"
+                    htmlFor={`product-category-${category.id}`}
+                    className="flex items-center gap-1.5 text-sm font-normal"
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      id={`product-category-${category.id}`}
                       checked={form.categoryIds.includes(category.id)}
-                      onChange={(event) =>
+                      onCheckedChange={(checked) =>
                         setForm({
                           ...form,
-                          categoryIds: event.target.checked
+                          categoryIds: checked
                             ? [...form.categoryIds, category.id]
                             : form.categoryIds.filter(
                                 (id) => id !== category.id
@@ -626,7 +657,7 @@ function ProductEditorPage() {
                       }
                     />
                     {category.name}
-                  </label>
+                  </Label>
                 ))
               )}
             </div>
@@ -639,14 +670,10 @@ function ProductEditorPage() {
             />
           </fieldset>
           <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex h-9 items-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background disabled:opacity-50"
-            >
+            <Button type="submit" disabled={saving}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {saving ? "Saving…" : "Save product"}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -663,24 +690,28 @@ function ProductEditorPage() {
               <ImagePlus className="h-6 w-6" />
             </div>
           )}
-          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted">
+          <Label
+            htmlFor="product-image-upload"
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-normal hover:bg-muted"
+          >
             {uploading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <ImagePlus className="h-4 w-4" />
             )}
             {uploading ? "Uploading…" : "Upload image"}
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void upload(file);
-                event.target.value = "";
-              }}
-            />
-          </label>
+          </Label>
+          <Input
+            id="product-image-upload"
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void upload(file);
+              event.target.value = "";
+            }}
+          />
           {images.length > 0 && (
             <div className="grid grid-cols-3 gap-2">
               {images.map((image, index) => (
@@ -688,8 +719,9 @@ function ProductEditorPage() {
                   key={`${image.url}-${index}`}
                   className="group relative overflow-hidden rounded-md border"
                 >
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     onClick={() =>
                       setForm((current) =>
                         current
@@ -698,16 +730,18 @@ function ProductEditorPage() {
                       )
                     }
                     title="Use as thumbnail"
-                    className="block w-full"
+                    className="block h-auto w-full rounded-none p-0 hover:bg-transparent"
                   >
                     <img
                       src={image.url}
                       alt=""
                       className="aspect-square w-full object-cover"
                     />
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     onClick={() => {
                       setImages((current) =>
                         current.filter(
@@ -721,10 +755,10 @@ function ProductEditorPage() {
                       );
                     }}
                     title="Remove image"
-                    className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white"
+                    className="absolute right-1 top-1 rounded bg-black/60 p-1 text-white hover:bg-black/70 hover:text-white"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>
@@ -751,25 +785,27 @@ function ProductEditorPage() {
           <p className="text-sm text-muted-foreground">No variants yet.</p>
         ) : (
           <div className="overflow-hidden rounded-md border">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2">Variant</th>
-                  <th className="px-3 py-2">SKU</th>
-                  <th className="px-3 py-2">Prices</th>
-                  <th className="px-3 py-2">Stock</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+            <Table className="w-full text-sm">
+              <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <TableRow>
+                  <TableHead className="px-3 py-2">Variant</TableHead>
+                  <TableHead className="px-3 py-2">SKU</TableHead>
+                  <TableHead className="px-3 py-2">Prices</TableHead>
+                  <TableHead className="px-3 py-2">Stock</TableHead>
+                  <TableHead className="px-3 py-2" />
+                </TableRow>
+              </TableHeader>
+              <TableBody className="divide-y">
                 {product.variants.map((variant) => (
                   <Fragment key={variant.id}>
-                    <tr>
-                      <td className="px-3 py-2 font-medium">{variant.title}</td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                    <TableRow>
+                      <TableCell className="px-3 py-2 font-medium">
+                        {variant.title}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {variant.sku ?? "—"}
-                      </td>
-                      <td className="px-3 py-2">
+                      </TableCell>
+                      <TableCell className="px-3 py-2">
                         {variant.prices.length === 0
                           ? "—"
                           : variant.prices
@@ -777,35 +813,39 @@ function ProductEditorPage() {
                                 formatMoney(price.amount, price.currencyCode)
                               )
                               .join(", ")}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {variant.inventoryQuantity ?? "∞"}
-                      </td>
-                      <td className="px-3 py-2 text-right">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-right">
                         <span className="inline-flex items-center gap-3">
-                          <button
+                          <Button
                             type="button"
+                            variant="link"
+                            size="sm"
                             onClick={() =>
-                              toggleVariantMetafields(variant.id)
+                              void toggleVariantMetafields(variant.id)
                             }
                             aria-expanded={expandedVariantId === variant.id}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="h-auto p-0 text-muted-foreground hover:text-foreground"
                           >
                             Metafields
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
-                            onClick={() => removeVariant(variant.id)}
-                            className="text-destructive hover:underline"
+                            variant="link"
+                            size="sm"
+                            onClick={() => void removeVariant(variant.id)}
+                            className="h-auto p-0 text-destructive"
                           >
                             Delete
-                          </button>
+                          </Button>
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                     {expandedVariantId === variant.id ? (
-                      <tr>
-                        <td colSpan={5} className="bg-muted/20 p-4">
+                      <TableRow>
+                        <TableCell colSpan={5} className="bg-muted/20 p-4">
                           <MetafieldsEditor
                             ownerType="product_variant"
                             ownerId={variant.id}
@@ -824,13 +864,13 @@ function ProductEditorPage() {
                               )
                             }
                           />
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ) : null}
                   </Fragment>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
 
@@ -838,114 +878,118 @@ function ProductEditorPage() {
           onSubmit={addVariant}
           className="flex flex-wrap items-end gap-3 border-t pt-4"
         >
-          <label className="flex flex-col gap-1 text-sm">
+          <Label
+            htmlFor="variant-title"
+            className="flex w-40 flex-col items-start gap-1 font-normal"
+          >
             <span className="text-muted-foreground">Title</span>
-            <input
+            <Input
+              id="variant-title"
               value={variantTitle}
               onChange={(event) => setVariantTitle(event.target.value)}
               required
-              className="h-8 w-40 rounded-md border bg-transparent px-2"
             />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
+          </Label>
+          <Label
+            htmlFor="variant-sku"
+            className="flex w-36 flex-col items-start gap-1 font-normal"
+          >
             <span className="text-muted-foreground">SKU</span>
-            <input
+            <Input
+              id="variant-sku"
               value={variantSku}
               onChange={(event) => setVariantSku(event.target.value)}
-              className="h-8 w-36 rounded-md border bg-transparent px-2"
             />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
+          </Label>
+          <Label
+            htmlFor="variant-price"
+            className="flex w-32 flex-col items-start gap-1 font-normal"
+          >
             <span className="text-muted-foreground">Price (minor units)</span>
-            <input
+            <Input
+              id="variant-price"
               value={variantPrice}
               onChange={(event) => setVariantPrice(event.target.value)}
               inputMode="numeric"
-              className="h-8 w-32 rounded-md border bg-transparent px-2"
             />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
+          </Label>
+          <Label
+            htmlFor="variant-currency"
+            className="flex w-20 flex-col items-start gap-1 font-normal"
+          >
             <span className="text-muted-foreground">Currency</span>
-            <input
+            <Input
+              id="variant-currency"
               value={variantCurrency}
               onChange={(event) => setVariantCurrency(event.target.value)}
-              className="h-8 w-20 rounded-md border bg-transparent px-2"
             />
-          </label>
-          <button
-            type="submit"
-            disabled={addingVariant}
-            className="inline-flex h-8 items-center gap-2 rounded-md border px-3 text-sm font-medium disabled:opacity-50"
-          >
+          </Label>
+          <Button type="submit" variant="outline" disabled={addingVariant}>
             <Plus className="h-4 w-4" />
             {addingVariant ? "Adding…" : "Add variant"}
-          </button>
+          </Button>
         </form>
 
         <div className="grid gap-6 border-t pt-4 md:grid-cols-2">
           <form onSubmit={addPrice} className="space-y-2">
             <h3 className="text-sm font-medium">Add price</h3>
-            <select
+            <SelectField
               value={priceVariantId}
-              onChange={(event) => setPriceVariantId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">First variant</option>
-              {product.variants.map((variant) => (
-                <option key={variant.id} value={variant.id}>
-                  {variant.title}
-                </option>
-              ))}
-            </select>
+              onValueChange={setPriceVariantId}
+              placeholder="First variant"
+              options={[
+                { value: "", label: "First variant" },
+                ...product.variants.map((variant) => ({
+                  value: variant.id,
+                  label: variant.title,
+                })),
+              ]}
+            />
             <div className="flex gap-2">
-              <input
+              <Input
                 value={newPriceAmount}
                 onChange={(event) => setNewPriceAmount(event.target.value)}
                 inputMode="numeric"
                 placeholder="Amount (minor units)"
-                className="h-8 flex-1 rounded-md border bg-transparent px-2 text-sm"
+                className="flex-1"
               />
-              <input
+              <Input
                 value={newPriceCurrency}
                 onChange={(event) => setNewPriceCurrency(event.target.value)}
-                className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+                className="w-20"
               />
             </div>
-            <button
-              type="submit"
-              disabled={savingPrice}
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
-            >
+            <Button type="submit" variant="outline" disabled={savingPrice}>
               {savingPrice ? "Adding…" : "Add price"}
-            </button>
+            </Button>
           </form>
 
           <form onSubmit={linkInventory} className="space-y-2">
             <h3 className="text-sm font-medium">Link inventory item</h3>
-            <select
+            <SelectField
               value={linkVariantId}
-              onChange={(event) => setLinkVariantId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">First variant</option>
-              {product.variants.map((variant) => (
-                <option key={variant.id} value={variant.id}>
-                  {variant.title}
-                </option>
-              ))}
-            </select>
-            <select
+              onValueChange={setLinkVariantId}
+              placeholder="First variant"
+              options={[
+                { value: "", label: "First variant" },
+                ...product.variants.map((variant) => ({
+                  value: variant.id,
+                  label: variant.title,
+                })),
+              ]}
+            />
+            <SelectField
               value={linkInventoryItemId}
-              onChange={(event) => setLinkInventoryItemId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">Select inventory item</option>
-              {inventoryList.items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title ?? item.sku ?? item.id}
-                </option>
-              ))}
-            </select>
+              onValueChange={setLinkInventoryItemId}
+              placeholder="Select inventory item"
+              options={[
+                { value: "", label: "Select inventory item" },
+                ...inventoryList.items.map((item) => ({
+                  value: item.id,
+                  label: item.title ?? item.sku ?? item.id,
+                })),
+              ]}
+            />
             <LoadMoreButton
               count={inventoryList.count}
               loaded={inventoryList.items.length}
@@ -954,19 +998,19 @@ function ProductEditorPage() {
               label="inventory items"
             />
             <div className="flex gap-2">
-              <input
+              <Input
                 value={linkQuantity}
                 onChange={(event) => setLinkQuantity(event.target.value)}
                 inputMode="numeric"
-                className="h-8 w-24 rounded-md border bg-transparent px-2 text-sm"
+                className="w-24"
               />
-              <button
+              <Button
                 type="submit"
+                variant="outline"
                 disabled={linkingInventory || !linkInventoryItemId}
-                className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-50"
               >
                 {linkingInventory ? "Linking…" : "Link inventory"}
-              </button>
+              </Button>
             </div>
           </form>
         </div>

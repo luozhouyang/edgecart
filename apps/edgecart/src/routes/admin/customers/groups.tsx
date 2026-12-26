@@ -1,4 +1,25 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { CustomerGroupMembersDialog } from "@/components/admin/customers/customer-group-members-dialog";
+import { GroupCreateDialog } from "@/components/admin/customers/group-create-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { ListPagination } from "@/components/admin/list-pagination";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
@@ -6,24 +27,14 @@ import type {
   CustomerGroupDTO,
   CustomerGroupListResponse,
 } from "@edgecart/contract";
-import { createFileRoute } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2, UsersRound } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-  type MouseEvent,
-  type SyntheticEvent,
-} from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import {
   CUSTOMER_GROUP_PAGE_SIZE,
   clampListOffset,
-} from "./-customer-helpers";
-import { CustomerGroupMembersDialog } from "./-customer-group-members-dialog";
-import { ListPagination } from "./-list-pagination";
+} from "@/lib/admin/customer-helpers";
+import { createFileRoute } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/admin/customers/groups")({
   head: () => ({ meta: [{ title: "Groups — EdgeCart" }] }),
@@ -32,7 +43,8 @@ export const Route = createFileRoute("/admin/customers/groups")({
 
 function CustomerGroupsPage() {
   const { currentStoreId } = useCurrentStore();
-  const { api } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q);
   const [groupOffset, setGroupOffset] = useState(0);
@@ -109,7 +121,13 @@ function CustomerGroupsPage() {
   }
 
   async function removeGroup(id: string) {
-    if (busy || !window.confirm("Delete this customer group?")) return;
+    if (busy) return;
+    const confirmed = await confirm({
+      title: "Delete this customer group?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setError(null);
     setBusy(`delete:${id}`);
     try {
@@ -132,38 +150,36 @@ function CustomerGroupsPage() {
             audiences live in Segments.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
-          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-        >
+        <Button type="button" variant="outline" onClick={() => setCreating(true)}>
           <Plus className="h-4 w-4" /> New group
-        </button>
+        </Button>
       </div>
 
       {(error || groupError) && (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {error ?? adminErrorMessage(groupError)}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>
+            {error ?? adminErrorMessage(groupError)}
+          </AlertDescription>
+        </Alert>
       )}
 
-      <section className="space-y-4 rounded-lg border bg-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <UsersRound className="h-4 w-4" />
-            <h2 className="text-base font-semibold">Groups</h2>
+      <Card className="gap-0 overflow-hidden py-0">
+        <CardHeader className="border-b px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="flex items-center gap-2 text-base font-semibold">
+              <UsersRound className="h-4 w-4" />
+              <h2 className="text-base font-semibold">Groups</h2>
+            </CardTitle>
+            <Input
+              value={q}
+              onChange={(event) => setQ(event.target.value)}
+              placeholder="Search groups"
+              aria-label="Search groups"
+              className="w-56"
+            />
           </div>
-          <input
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-            placeholder="Search groups"
-            aria-label="Search groups"
-            className="h-8 w-56 rounded-md border bg-transparent px-2 text-sm"
-          />
-        </div>
+        </CardHeader>
+        <CardContent className="space-y-4 p-5">
 
         {!groupData ? (
           <div className="h-32 animate-pulse rounded-md bg-muted" />
@@ -171,77 +187,83 @@ function CustomerGroupsPage() {
           <p className="text-sm text-muted-foreground">No groups yet.</p>
         ) : (
           <div className="overflow-hidden rounded-md border">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2">Name</th>
-                  <th className="px-3 py-2">Members</th>
-                  <th className="px-3 py-2">Updated</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+            <Table>
+              <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <TableRow>
+                  <TableHead className="px-3 py-2">Name</TableHead>
+                  <TableHead className="px-3 py-2">Members</TableHead>
+                  <TableHead className="px-3 py-2">Updated</TableHead>
+                  <TableHead className="px-3 py-2" />
+                </TableRow>
+              </TableHeader>
+              <TableBody className="divide-y">
                 {groupData.customerGroups.map((group) => {
                   const editing = editingId === group.id;
                   const rowBusy = busy?.endsWith(group.id) ?? false;
                   return (
-                    <tr key={group.id}>
-                      <td className="px-3 py-2">
+                    <TableRow key={group.id}>
+                      <TableCell className="px-3 py-2">
                         {editing ? (
                           <div className="flex items-center gap-2">
-                            <input
+                            <Input
                               value={editingName}
                               onChange={(event) =>
                                 setEditingName(event.target.value)
                               }
                               aria-label={`New name for ${group.name}`}
-                              className="h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-sm"
+                              className="min-w-0 flex-1"
                               autoFocus
                             />
-                            <button
+                            <Button
                               type="button"
+                              variant="outline"
+                              size="sm"
                               onClick={() => void saveRename(group)}
                               disabled={busy !== null}
-                              className="h-7 rounded-md border px-2 text-xs disabled:opacity-50"
                             >
                               Save
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                               type="button"
+                              variant="outline"
+                              size="sm"
                               onClick={() => {
                                 setEditingId(null);
                                 setEditingName("");
                               }}
                               disabled={busy !== null}
-                              className="h-7 rounded-md border px-2 text-xs disabled:opacity-50"
                             >
                               Cancel
-                            </button>
+                            </Button>
                           </div>
                         ) : (
                           <span className="font-medium">{group.name}</span>
                         )}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-muted-foreground">
                         {group.customersCount} member
                         {group.customersCount === 1 ? "" : "s"}
-                      </td>
-                      <td className="px-3 py-2 text-xs text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-xs text-muted-foreground">
                         {new Date(group.updatedAt).toLocaleString()}
-                      </td>
-                      <td className="px-3 py-2 text-right">
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-right">
                         <span className="inline-flex items-center gap-2">
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={() => setManagingGroup(group)}
                             className="text-muted-foreground hover:text-foreground"
                             aria-label={`Manage members of ${group.name}`}
                             title="Members"
                           >
                             <UsersRound className="h-4 w-4" />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             disabled={editing || rowBusy || busy !== null}
                             onClick={() => {
                               setEditingId(group.id);
@@ -252,9 +274,11 @@ function CustomerGroupsPage() {
                             title="Rename"
                           >
                             <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             disabled={rowBusy || busy !== null}
                             onClick={() => void removeGroup(group.id)}
                             className="text-muted-foreground hover:text-destructive disabled:opacity-40"
@@ -262,14 +286,14 @@ function CustomerGroupsPage() {
                             title="Delete"
                           >
                             <Trash2 className="h-4 w-4" />
-                          </button>
+                          </Button>
                         </span>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
 
@@ -279,10 +303,10 @@ function CustomerGroupsPage() {
             offset={groupData.offset ?? groupOffset}
             limit={groupData.limit ?? CUSTOMER_GROUP_PAGE_SIZE}
             onOffsetChange={setGroupOffset}
-            label="groups"
           />
         ) : null}
-      </section>
+        </CardContent>
+      </Card>
 
       {creating && api ? (
         <GroupCreateDialog
@@ -306,124 +330,5 @@ function CustomerGroupsPage() {
         />
       ) : null}
     </div>
-  );
-}
-
-function GroupCreateDialog({
-  onClose,
-  onCreate,
-}: {
-  onClose: () => void;
-  onCreate: (name: string) => Promise<void>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [name, setName] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const dirty = name.length > 0;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function requestClose() {
-    if (saving) return;
-    if (dirty && !window.confirm("Discard unsaved changes and close?")) {
-      return;
-    }
-    onClose();
-  }
-
-  function handleCancel(event: SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    requestClose();
-  }
-
-  function handleBackdropClick(event: MouseEvent<HTMLDialogElement>) {
-    if (event.target === dialogRef.current) {
-      requestClose();
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError("Group name is required.");
-      return;
-    }
-    setError(null);
-    setSaving(true);
-    try {
-      await onCreate(trimmedName);
-      onClose();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={handleBackdropClick}
-      className="m-auto max-h-[min(40rem,calc(100dvh-2rem))] w-[min(28rem,calc(100vw-2rem))] rounded-lg border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex flex-col">
-        <div className="border-b p-5">
-          <h2 id={titleId} className="text-base font-semibold">
-            New group
-          </h2>
-        </div>
-        <div className="space-y-3 p-5">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Name</span>
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              maxLength={120}
-              autoFocus
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex justify-end gap-2 border-t p-4">
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={saving}
-            className="h-8 rounded-md border px-3 text-sm disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="h-8 rounded-md border bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50"
-          >
-            {saving ? "Creating…" : "Create group"}
-          </button>
-        </div>
-      </form>
-    </dialog>
   );
 }

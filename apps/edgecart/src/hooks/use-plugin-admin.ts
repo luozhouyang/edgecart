@@ -1,9 +1,5 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import {
-  AdminApiError,
-  createAdminRequest,
-  type AdminRequestOptions,
-} from "@/lib/admin/api";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { AdminApiError } from "@/lib/admin/api";
 import type {
   AdminBlockResponse,
   AdminFormValues,
@@ -12,10 +8,6 @@ import type {
 import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
 import useSWR from "swr";
 import useSWRMutation from "swr/mutation";
-
-interface PluginAdminEnvelope {
-  pluginAdmin: AdminBlockResponse;
-}
 
 type PluginAdminQueryKey = readonly [
   "admin-plugin-page",
@@ -40,31 +32,6 @@ function pageKey(
   ] as const;
 }
 
-function asAdminApiError<T>(error: T): AdminApiError {
-  if (error instanceof AdminApiError) {
-    return error;
-  }
-  return new AdminApiError(0, {
-    type: "network_error",
-    message:
-      error instanceof Error && error.message
-        ? error.message
-        : "The console request could not be completed.",
-  });
-}
-
-async function adminConsoleRequest<T>(
-  storeId: string,
-  path: string,
-  options: AdminRequestOptions
-): Promise<T> {
-  try {
-    return await createAdminRequest(storeId)<T>(path, options);
-  } catch (error) {
-    throw asAdminApiError(error);
-  }
-}
-
 /**
  * Loads one host-rendered plugin console page. The request is a POST because
  * the query can contain filters, but it is read-only on the plugin side.
@@ -75,9 +42,9 @@ export function usePluginAdminPage(
   query: AdminQuery | undefined,
   enabled = true
 ) {
-  const { storeId, request } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const key =
-    storeId && installId && enabled
+    storeId && api && installId && enabled
       ? pageKey(storeId, installId, page, query)
       : null;
 
@@ -86,20 +53,8 @@ export function usePluginAdminPage(
     AdminApiError
   >(
     key,
-    async () => {
-      try {
-        const response = await request!<PluginAdminEnvelope>(
-          `/plugins/installs/${encodeURIComponent(installId!)}/admin/page`,
-          {
-            method: "POST",
-            body: { type: "page_load", page, query },
-          }
-        );
-        return response.pluginAdmin;
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-    },
+    () =>
+      api!.plugins.admin.page<AdminBlockResponse>(installId!, page, query),
     { revalidateOnFocus: false }
   );
 
@@ -130,9 +85,9 @@ export function usePluginAdminAction(
   page: string,
   query: AdminQuery | undefined
 ) {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const key =
-    storeId && installId
+    storeId && api && installId
       ? (["admin-plugin-action", storeId, installId, page] as const)
       : null;
 
@@ -143,18 +98,12 @@ export function usePluginAdminAction(
     PluginAdminActionArgs
   >(
     key,
-    async (mutationKey, { arg }) => {
-      const [, mutationStoreId, mutationInstallId] = mutationKey;
-      const response = await adminConsoleRequest<PluginAdminEnvelope>(
-        mutationStoreId,
-        `/plugins/installs/${encodeURIComponent(mutationInstallId)}/admin/action`,
-        {
-          method: "POST",
-          body: { ...arg, page, query },
-        }
-      );
-      return response.pluginAdmin;
-    }
+    (_mutationKey, { arg }) =>
+      api!.plugins.admin.action<AdminBlockResponse>(installId!, {
+        ...arg,
+        page,
+        query,
+      })
   );
 
   return {

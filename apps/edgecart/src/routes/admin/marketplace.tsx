@@ -1,4 +1,7 @@
+import { ConsentPanel } from "@/components/admin/marketplace/consent-panel";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -7,8 +10,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { useMarketplace } from "@/hooks/use-marketplace";
 import type {
@@ -16,7 +21,7 @@ import type {
   MarketplaceReleasePreflight,
 } from "@edgecart/marketplace-contract";
 import type { MarketplaceUpdateDTO } from "@edgecart/contract";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   CheckCircle2,
   ExternalLink,
@@ -109,13 +114,10 @@ function MarketplacePage() {
       </header>
 
       {marketplace.error && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          <ShieldAlert className="mt-0.5 h-4 w-4" aria-hidden="true" />
-          <span>{marketplace.error}</span>
-        </div>
+        <Alert variant="destructive">
+          <ShieldAlert aria-hidden="true" />
+          <AlertDescription>{marketplace.error}</AlertDescription>
+        </Alert>
       )}
 
       <Card>
@@ -123,10 +125,13 @@ function MarketplacePage() {
           <CardTitle className="flex items-center gap-2">
             Marketplace connection
             {connected && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <Badge
+                variant="outline"
+                className="h-auto gap-1 bg-emerald-500/10 py-0.5 text-emerald-700 dark:text-emerald-300"
+              >
                 <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                 Connected
-              </span>
+              </Badge>
             )}
           </CardTitle>
           <CardDescription>
@@ -136,10 +141,12 @@ function MarketplacePage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {needsReauth && (
-            <p className="rounded-md border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-              The marketplace authorization expired. Connect again to resume
-              updates and downloads.
-            </p>
+            <Alert className="border-amber-600/30 bg-amber-500/10">
+              <AlertDescription className="text-amber-900 dark:text-amber-200">
+                The marketplace authorization expired. Connect again to resume
+                updates and downloads.
+              </AlertDescription>
+            </Alert>
           )}
 
           {connected && connection ? (
@@ -195,18 +202,23 @@ function MarketplacePage() {
                     }}
                   />
                 </div>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id="marketplace-telemetry"
                     checked={connection.telemetryEnabled}
-                    onChange={(event) => {
+                    onCheckedChange={(checked) => {
                       void marketplace.updateSettings({
-                        telemetryEnabled: event.target.checked,
+                        telemetryEnabled: checked,
                       });
                     }}
                   />
-                  Send install heartbeat
-                </label>
+                  <Label
+                    htmlFor="marketplace-telemetry"
+                    className="font-normal"
+                  >
+                    Send install heartbeat
+                  </Label>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
@@ -313,9 +325,12 @@ function MarketplacePage() {
                     <CardTitle className="flex items-center gap-2">
                       {update.pluginId}
                       {update.updateKind === "revoked" && (
-                        <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
+                        <Badge
+                          variant="destructive"
+                          className="h-auto py-0.5"
+                        >
                           Revoked
-                        </span>
+                        </Badge>
                       )}
                     </CardTitle>
                     <CardDescription>
@@ -380,7 +395,7 @@ function MarketplacePage() {
             </form>
 
             {marketplace.loading ? (
-              <div className="h-40 animate-pulse rounded-xl bg-muted" />
+              <Skeleton className="h-40 rounded-xl" />
             ) : marketplace.catalog.length === 0 ? (
               <div className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
                 No plugins match this search.
@@ -465,110 +480,6 @@ function MarketplacePage() {
           }}
         />
       )}
-    </div>
-  );
-}
-
-function ConsentPanel({
-  title,
-  preflight,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  title: string;
-  preflight: MarketplaceReleasePreflight;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const release = preflight.release;
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <Card className="max-h-[90vh] w-full max-w-2xl overflow-y-auto">
-        <CardHeader>
-          <CardTitle>{title}</CardTitle>
-          <CardDescription>
-            Review what this release can do before granting consent.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <dl className="grid gap-2 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-muted-foreground">Plugin</dt>
-              <dd className="font-mono text-xs">{release.plugin_id}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Version</dt>
-              <dd>{release.version}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Publisher</dt>
-              <dd>{release.publisher.name}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Trust hash</dt>
-              <dd className="break-all font-mono text-xs">
-                {release.trust_hash}
-              </dd>
-            </div>
-          </dl>
-
-          <div>
-            <h3 className="text-sm font-medium">Capabilities</h3>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              {release.manifest.capabilities.map((capability) => (
-                <li key={capability} className="font-mono text-xs">
-                  {capability}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {release.manifest.allowedHosts &&
-            release.manifest.allowedHosts.length > 0 && (
-              <div>
-                <h3 className="text-sm font-medium">Allowed hosts</h3>
-                <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                  {release.manifest.allowedHosts.map((host) => (
-                    <li key={host} className="font-mono text-xs">
-                      {host}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-          <div>
-            <h3 className="text-sm font-medium">Scan</h3>
-            <p className="text-sm text-muted-foreground">
-              {release.attestation.payload.scan.verdict === "warn"
-                ? "Scan completed with warnings."
-                : "Scan passed."}{" "}
-              Ruleset {release.attestation.payload.scan.ruleset}.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onCancel}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-            <Button type="button" onClick={() => void onConfirm()} disabled={busy}>
-              {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
-              Confirm
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 }

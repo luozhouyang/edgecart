@@ -1,4 +1,9 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
@@ -7,7 +12,7 @@ import type {
   ProductVariantDTO,
 } from "@edgecart/contract";
 import { Loader2, Plus, Search } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import useSWR from "swr";
 
 function variantAmount(
@@ -38,21 +43,25 @@ export function VariantPicker({
   disabled?: boolean;
   onAdd: (variantId: string) => Promise<unknown>;
 }) {
-  const { request, storeId } = useAdminRequest();
+  const { api, storeId } = useAdminApi();
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query);
   const [variantId, setVariantId] = useState("");
   const [busyVariantId, setBusyVariantId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const idPrefix = useId();
 
   const { data, error: searchError, isLoading } = useSWR<ProductListResponse>(
-    storeId && request && debouncedQuery.trim()
+    storeId && api && debouncedQuery.trim()
       ? ["admin-variant-search", storeId, debouncedQuery.trim()]
       : null,
     () =>
-      request!<ProductListResponse>(
-        `/products?q=${encodeURIComponent(debouncedQuery.trim())}&limit=10&fields=id,title,variants.id,variants.title,variants.sku,variants.calculatedPrice,variants.prices`
-      ),
+      api!.products.list({
+        q: debouncedQuery.trim(),
+        limit: 10,
+        fields:
+          "id,title,variants.id,variants.title,variants.sku,variants.calculatedPrice,variants.prices",
+      }),
     { revalidateOnFocus: false, keepPreviousData: true }
   );
 
@@ -84,22 +93,27 @@ export function VariantPicker({
   const products = data?.products ?? [];
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <Card className="gap-3 p-4">
       <div className="flex items-center gap-2">
         <Search className="h-4 w-4 text-muted-foreground" />
         <h2 className="text-sm font-semibold">Add a product</h2>
       </div>
 
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="text-muted-foreground">Search products</span>
-        <input
+      <div className="flex flex-col gap-1 text-sm">
+        <Label
+          htmlFor={`${idPrefix}-search`}
+          className="font-normal text-muted-foreground"
+        >
+          Search products
+        </Label>
+        <Input
+          id={`${idPrefix}-search`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search by title or handle"
           disabled={disabled}
-          className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-40"
         />
-      </label>
+      </div>
 
       {query.trim() && (
         <div className="rounded-md border">
@@ -138,11 +152,13 @@ export function VariantPicker({
                         {variant.id}
                       </p>
                     </div>
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="sm"
                       onClick={() => void add(variant.id)}
                       disabled={disabled || busyVariantId !== null}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs disabled:opacity-40"
+                      className="px-2 text-xs"
                     >
                       {busyVariantId === variant.id ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -150,7 +166,7 @@ export function VariantPicker({
                         <Plus className="h-3 w-3" />
                       )}
                       Add
-                    </button>
+                    </Button>
                   </li>
                 ))
               )}
@@ -160,29 +176,39 @@ export function VariantPicker({
       )}
 
       <form onSubmit={addById} className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-1 flex-col gap-1 text-sm">
-          <span className="text-muted-foreground">Variant id</span>
-          <input
+        <div className="flex flex-1 flex-col gap-1 text-sm">
+          <Label
+            htmlFor={`${idPrefix}-variant-id`}
+            className="font-normal text-muted-foreground"
+          >
+            Variant id
+          </Label>
+          <Input
+            id={`${idPrefix}-variant-id`}
             value={variantId}
             onChange={(event) => setVariantId(event.target.value)}
             placeholder="var_…"
             disabled={disabled}
-            className="h-8 min-w-56 rounded-md border bg-transparent px-2 disabled:opacity-40"
+            className="min-w-56"
           />
-        </label>
-        <button
+        </div>
+        <Button
           type="submit"
+          variant="outline"
           disabled={disabled || busyVariantId !== null}
-          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm disabled:opacity-40"
         >
           {busyVariantId !== null && busyVariantId === variantId.trim() && (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           )}
           Add by id
-        </button>
+        </Button>
       </form>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-    </div>
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+    </Card>
   );
 }

@@ -44,20 +44,20 @@ export function isFormDirty(initial: unknown, current: unknown): boolean {
 
 /**
  * Decides whether an attempted navigation must be blocked while an editor has
- * unsaved changes. `confirm` follows window.confirm semantics: true discards
- * the changes and leaves, false keeps the editor open.
+ * unsaved changes. `confirm` returns true when the user chooses to discard
+ * the changes and leave, false keeps the editor open.
  */
-export function shouldBlockNavigation({
+export async function shouldBlockNavigation({
   dirty,
   message,
   confirm,
 }: {
   dirty: boolean;
   message: string;
-  confirm: (message: string) => boolean;
-}): boolean {
+  confirm: (message: string) => boolean | Promise<boolean>;
+}): Promise<boolean> {
   if (!dirty) {
     return false;
   }
-  return !confirm(message);
+  return !(await confirm(message));
 }

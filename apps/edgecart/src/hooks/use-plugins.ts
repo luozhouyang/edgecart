@@ -1,31 +1,20 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import {
-  AdminApiError,
-  createAdminRequest,
-  type AdminRequestOptions,
-} from "@/lib/admin/api";
-import type { PluginInvocationDTO, PluginSettings } from "@edgecart/contract";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { AdminApiError } from "@/lib/admin/api";
 import type {
-  PluginInstallationRpc,
-  PluginReleaseRpc,
-} from "@edgecart/plugin-runtime";
-import { parsePluginManifest, type PluginManifest } from "@edgecart/plugin-sdk";
+  PluginCatalogDTO,
+  PluginInstallationDTO,
+  PluginInvocationDTO,
+  PluginReleaseDTO,
+  PluginSettings,
+} from "@edgecart/contract";
+import {
+  parsePluginManifest,
+  type PluginManifest,
+  type PluginManifestInput,
+} from "@edgecart/plugin-sdk";
 import { useCallback } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import useSWRMutation from "swr/mutation";
-
-export interface PluginCatalogResponse {
-  pluginReleases: PluginReleaseRpc[];
-  pluginInstallations: PluginInstallationRpc[];
-}
-
-export interface PluginInvocationsResponse {
-  pluginInvocations: PluginInvocationDTO[];
-}
-
-interface PluginInstallationResponse {
-  pluginInstallation: PluginInstallationRpc;
-}
 
 const CATALOG_KEY = "admin-plugins";
 
@@ -43,10 +32,6 @@ function pluginMutationKey(
   return [CATALOG_KEY, storeId, kind];
 }
 
-/**
- * Normalizes transport failures so callers only have to understand
- * `AdminApiError`, mirroring HTTP errors produced by `createAdminRequest`.
- */
 function asAdminApiError<T>(error: T): AdminApiError {
   if (error instanceof AdminApiError) {
     return error;
@@ -60,33 +45,23 @@ function asAdminApiError<T>(error: T): AdminApiError {
   });
 }
 
-async function adminMutation<T>(
-  storeId: string,
-  path: string,
-  options: AdminRequestOptions
-): Promise<T> {
+async function runAdmin<T>(task: () => Promise<T>): Promise<T> {
   try {
-    return await createAdminRequest(storeId)<T>(path, options);
+    return await task();
   } catch (error) {
     throw asAdminApiError(error);
   }
 }
 
 export function usePluginCatalog() {
-  const { storeId, request } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
 
   const { data, error, isLoading, mutate } = useSWR<
-    PluginCatalogResponse,
+    PluginCatalogDTO,
     AdminApiError
   >(
-    storeId ? pluginCatalogKey(storeId) : null,
-    async () => {
-      try {
-        return await request!<PluginCatalogResponse>("/plugins");
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-    },
+    storeId && api ? pluginCatalogKey(storeId) : null,
+    () => runAdmin(() => api!.plugins.list()),
     { revalidateOnFocus: false }
   );
 
@@ -99,34 +74,24 @@ export function usePluginCatalog() {
   };
 }
 
-export function usePluginInvocations(
-  installId: string | null,
-  limit = 50
-) {
-  const { storeId, request } = useAdminRequest();
+export function usePluginInvocations(installId: string | null, limit = 50) {
+  const { storeId, api } = useAdminApi();
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
 
   const { data, error, isLoading, mutate } = useSWR<
-    PluginInvocationsResponse,
+    PluginInvocationDTO[],
     AdminApiError
   >(
-    storeId && installId
+    storeId && api && installId
       ? ["admin-plugin-invocations", storeId, installId, safeLimit]
       : null,
-    async () => {
-      try {
-        return await request!<PluginInvocationsResponse>(
-          `/plugins/installs/${encodeURIComponent(installId!)}/invocations?limit=${safeLimit}`
-        );
-      } catch (requestError) {
-        throw asAdminApiError(requestError);
-      }
-    },
+    () =>
+      runAdmin(() => api!.plugins.listInvocations(installId!, safeLimit)),
     { revalidateOnFocus: false }
   );
 
   return {
-    invocations: data?.pluginInvocations ?? [],
+    invocations: data ?? [],
     error,
     isLoading,
     mutate,
@@ -151,32 +116,25 @@ export interface InstallPluginArgs {
 }
 
 export function useInstallPlugin() {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId ? pluginMutationKey(storeId, "install") : null;
+  const key = storeId && api ? pluginMutationKey(storeId, "install") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationRpc,
+    PluginInstallationDTO,
     AdminApiError,
     PluginMutationKey | null,
     InstallPluginArgs
   >(
     key,
-    async (mutationKey, { arg }) => {
-      const response = await adminMutation<PluginInstallationResponse>(
-        mutationKey[1],
-        "/plugins/installs",
-        {
-          method: "POST",
-          body: {
-            releaseId: arg.releaseId,
-            trustHash: arg.trustHash,
-            grantedCapabilities: arg.grantedCapabilities,
-          },
-        }
-      );
-      return response.pluginInstallation;
-    },
+    (_mutationKey, { arg }) =>
+      runAdmin(() =>
+        api!.plugins.install({
+          releaseId: arg.releaseId,
+          trustHash: arg.trustHash,
+          grantedCapabilities: arg.grantedCapabilities,
+        })
+      ),
     {
       onSuccess: () => revalidateCatalog(),
     }
@@ -195,26 +153,21 @@ export interface SetPluginEnabledArgs {
 }
 
 export function useSetPluginEnabled() {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId ? pluginMutationKey(storeId, "toggle") : null;
+  const key = storeId && api ? pluginMutationKey(storeId, "toggle") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationRpc,
+    PluginInstallationDTO,
     AdminApiError,
     PluginMutationKey | null,
     SetPluginEnabledArgs
   >(
     key,
-    async (mutationKey, { arg }) => {
-      const action = arg.enabled ? "enable" : "disable";
-      const response = await adminMutation<PluginInstallationResponse>(
-        mutationKey[1],
-        `/plugins/installs/${encodeURIComponent(arg.installationId)}/${action}`,
-        { method: "POST" }
-      );
-      return response.pluginInstallation;
-    },
+    (_mutationKey, { arg }) =>
+      runAdmin(() =>
+        api!.plugins.setEnabled(arg.installationId, arg.enabled)
+      ),
     {
       onSuccess: () => revalidateCatalog(),
     }
@@ -233,25 +186,21 @@ export interface UpdatePluginSettingsArgs {
 }
 
 export function useUpdatePluginSettings() {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId ? pluginMutationKey(storeId, "settings") : null;
+  const key = storeId && api ? pluginMutationKey(storeId, "settings") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationRpc,
+    PluginInstallationDTO,
     AdminApiError,
     PluginMutationKey | null,
     UpdatePluginSettingsArgs
   >(
     key,
-    async (mutationKey, { arg }) => {
-      const response = await adminMutation<PluginInstallationResponse>(
-        mutationKey[1],
-        `/plugins/installs/${encodeURIComponent(arg.installationId)}`,
-        { method: "PATCH", body: { settings: arg.settings } }
-      );
-      return response.pluginInstallation;
-    },
+    (_mutationKey, { arg }) =>
+      runAdmin(() =>
+        api!.plugins.updateSettings(arg.installationId, arg.settings)
+      ),
     {
       onSuccess: () => revalidateCatalog(),
     }
@@ -265,25 +214,19 @@ export function useUpdatePluginSettings() {
 }
 
 export function useUninstallPlugin() {
-  const { storeId } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId ? pluginMutationKey(storeId, "uninstall") : null;
+  const key = storeId && api ? pluginMutationKey(storeId, "uninstall") : null;
 
   const mutation = useSWRMutation<
-    PluginInstallationRpc,
+    PluginInstallationDTO,
     AdminApiError,
     PluginMutationKey | null,
     string
   >(
     key,
-    async (mutationKey, { arg: installationId }) => {
-      const response = await adminMutation<PluginInstallationResponse>(
-        mutationKey[1],
-        `/plugins/installs/${encodeURIComponent(installationId)}`,
-        { method: "DELETE" }
-      );
-      return response.pluginInstallation;
-    },
+    (_mutationKey, { arg: installationId }) =>
+      runAdmin(() => api!.plugins.uninstall(installationId)),
     {
       onSuccess: () => revalidateCatalog(),
     }
@@ -302,13 +245,13 @@ export function useUninstallPlugin() {
  * invalid manifests are reported as `null` instead of thrown.
  */
 export function readPluginManifest(
-  release: PluginReleaseRpc | null | undefined
+  release: PluginReleaseDTO | null | undefined
 ): PluginManifest | null {
   if (!release) {
     return null;
   }
   try {
-    return parsePluginManifest(release.manifest);
+    return parsePluginManifest(release.manifest as unknown as PluginManifestInput);
   } catch {
     return null;
   }
@@ -319,7 +262,7 @@ export function readPluginManifest(
  * rules; disabling the button here avoids a pointless round-trip.
  */
 export function pluginInstallBlockReason(
-  release: PluginReleaseRpc,
+  release: PluginReleaseDTO,
   manifest: PluginManifest | null
 ): string | null {
   if (release.yankedAt) {

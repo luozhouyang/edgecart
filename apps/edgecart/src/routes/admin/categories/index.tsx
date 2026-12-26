@@ -1,52 +1,36 @@
 import { ListPagination } from "@/components/admin/list-pagination";
-import { LoadMoreButton } from "@/components/admin/load-more-button";
-import { MetafieldsEditor } from "@/components/admin/metafields-editor";
-import { MetadataField } from "@/components/admin/metadata-field";
+import { CategoryEditDialog } from "@/components/admin/categories/category-edit-dialog";
+import { CollectionEditDialog } from "@/components/admin/categories/collection-edit-dialog";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import { useLoadMoreList } from "@/hooks/use-load-more-list";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { AdminRequest } from "@edgecart/admin-api";
 import type {
-  Metadata,
+  CategoryListResponse,
+  CollectionListResponse,
   ProductCategoryDTO,
   ProductCollectionDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { FolderTree, Pencil, Plus, Tag, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
-import {
-  buildCategoryUpdatePayload,
-  buildCollectionUpdatePayload,
-  parseMetadataJson,
-} from "../-editor-payloads";
+
+const CATALOG_PAGE_SIZE = 100;
 
 export const Route = createFileRoute("/admin/categories/")({
   head: () => ({ meta: [{ title: "Catalog — EdgeCart" }] }),
   component: CategoriesPage,
 });
 
-const CATALOG_PAGE_SIZE = 100;
-
-interface CategoryListResponse {
-  categories: ProductCategoryDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-
-interface CollectionListResponse {
-  collections: ProductCollectionDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-
 function CategoriesPage() {
   const { currentStoreId } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
   const [categoryOffset, setCategoryOffset] = useState(0);
   const [collectionOffset, setCollectionOffset] = useState(0);
 
@@ -60,10 +44,15 @@ function CategoriesPage() {
       currentStoreId
         ? ["admin-categories", currentStoreId, categoryOffset]
         : null,
-      () =>
-        request!<CategoryListResponse>(
-          `/categories?limit=${CATALOG_PAGE_SIZE}&offset=${categoryOffset}`
-        ),
+      () => {
+        if (!api) {
+          throw new Error("Select a store before loading categories.");
+        }
+        return api.categories.list({
+          limit: CATALOG_PAGE_SIZE,
+          offset: categoryOffset,
+        });
+      },
       { revalidateOnFocus: false }
     );
   const {
@@ -74,10 +63,15 @@ function CategoriesPage() {
     currentStoreId
       ? ["admin-collections", currentStoreId, collectionOffset]
       : null,
-    () =>
-      request!<CollectionListResponse>(
-        `/collections?limit=${CATALOG_PAGE_SIZE}&offset=${collectionOffset}`
-      ),
+    () => {
+      if (!api) {
+        throw new Error("Select a store before loading collections.");
+      }
+      return api.collections.list({
+        limit: CATALOG_PAGE_SIZE,
+        offset: collectionOffset,
+      });
+    },
     { revalidateOnFocus: false }
   );
 
@@ -132,11 +126,10 @@ function CategoriesPage() {
     if (!categoryName.trim()) return;
     setError(null);
     try {
-      await request!("/categories", {
-        body: {
-          name: categoryName.trim(),
-          ...(categoryHandle.trim() ? { handle: categoryHandle.trim() } : {}),
-        },
+      if (!api) throw new Error("Select a store first.");
+      await api.categories.create({
+        name: categoryName.trim(),
+        ...(categoryHandle.trim() ? { handle: categoryHandle.trim() } : {}),
       });
       setCategoryName("");
       setCategoryHandle("");
@@ -154,13 +147,12 @@ function CategoriesPage() {
     if (!collectionTitle.trim()) return;
     setError(null);
     try {
-      await request!("/collections", {
-        body: {
-          title: collectionTitle.trim(),
-          ...(collectionHandle.trim()
-            ? { handle: collectionHandle.trim() }
-            : {}),
-        },
+      if (!api) throw new Error("Select a store first.");
+      await api.collections.create({
+        title: collectionTitle.trim(),
+        ...(collectionHandle.trim()
+          ? { handle: collectionHandle.trim() }
+          : {}),
       });
       setCollectionTitle("");
       setCollectionHandle("");
@@ -174,12 +166,24 @@ function CategoriesPage() {
   }
 
   async function remove(kind: "categories" | "collections", id: string) {
-    if (!window.confirm(`Delete this ${kind.slice(0, -1)}?`)) return;
+    const kindLabel = kind === "categories" ? "category" : "collection";
+    const confirmed = await confirm({
+      title: `Delete ${kindLabel}?`,
+      description: `Delete this ${kindLabel}?`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setError(null);
     try {
-      await request!(`/${kind}/${id}`, { method: "DELETE" });
-      if (kind === "categories") await mutateCategories();
-      else await mutateCollections();
+      if (!api) throw new Error("Select a store first.");
+      if (kind === "categories") {
+        await api.categories.delete(id);
+        await mutateCategories();
+      } else {
+        await api.collections.delete(id);
+        await mutateCollections();
+      }
     } catch (cause) {
       setError(adminErrorMessage(cause));
     }
@@ -195,9 +199,9 @@ function CategoriesPage() {
       </div>
 
       {(error || categoryError || collectionError) && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <Alert variant="destructive">
           {error ?? adminErrorMessage(categoryError ?? collectionError)}
-        </div>
+        </Alert>
       )}
 
       <div className="grid gap-6 xl:grid-cols-2">
@@ -207,30 +211,33 @@ function CategoriesPage() {
             <h2 className="text-base font-semibold">Categories</h2>
           </div>
           <form onSubmit={addCategory} className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col gap-1 text-sm">
+            <Label
+              htmlFor="category-name"
+              className="flex w-44 flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Name</span>
-              <input
+              <Input
+                id="category-name"
                 value={categoryName}
                 onChange={(event) => setCategoryName(event.target.value)}
                 required
-                className="h-8 w-44 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
+            </Label>
+            <Label
+              htmlFor="category-handle"
+              className="flex w-36 flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Handle</span>
-              <input
+              <Input
+                id="category-handle"
                 value={categoryHandle}
                 onChange={(event) => setCategoryHandle(event.target.value)}
                 placeholder="auto"
-                className="h-8 w-36 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            </Label>
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add
-            </button>
+            </Button>
           </form>
           <div className="divide-y rounded-md border">
             {(categoryData?.categories ?? []).length === 0 ? (
@@ -250,22 +257,26 @@ function CategoriesPage() {
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => setEditingCategory(category)}
                       className="text-muted-foreground hover:text-foreground"
                       aria-label={`Edit ${category.name}`}
                     >
                       <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      onClick={() => remove("categories", category.id)}
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => void remove("categories", category.id)}
                       className="text-muted-foreground hover:text-destructive"
                       aria-label={`Delete ${category.name}`}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </button>
+                    </Button>
                   </span>
                 </div>
               ))
@@ -288,30 +299,33 @@ function CategoriesPage() {
             onSubmit={addCollection}
             className="flex flex-wrap items-end gap-2"
           >
-            <label className="flex flex-col gap-1 text-sm">
+            <Label
+              htmlFor="collection-title"
+              className="flex w-44 flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Title</span>
-              <input
+              <Input
+                id="collection-title"
                 value={collectionTitle}
                 onChange={(event) => setCollectionTitle(event.target.value)}
                 required
-                className="h-8 w-44 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
+            </Label>
+            <Label
+              htmlFor="collection-handle"
+              className="flex w-36 flex-col items-start gap-1 font-normal"
+            >
               <span className="text-muted-foreground">Handle</span>
-              <input
+              <Input
+                id="collection-handle"
                 value={collectionHandle}
                 onChange={(event) => setCollectionHandle(event.target.value)}
                 placeholder="auto"
-                className="h-8 w-36 rounded-md border bg-transparent px-2"
               />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            </Label>
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add
-            </button>
+            </Button>
           </form>
           <div className="divide-y rounded-md border">
             {(collectionData?.collections ?? []).length === 0 ? (
@@ -331,22 +345,26 @@ function CategoriesPage() {
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => setEditingCollection(collection)}
                       className="text-muted-foreground hover:text-foreground"
                       aria-label={`Edit ${collection.title}`}
                     >
                       <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      onClick={() => remove("collections", collection.id)}
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => void remove("collections", collection.id)}
                       className="text-muted-foreground hover:text-destructive"
                       aria-label={`Delete ${collection.title}`}
                     >
                       <Trash2 className="h-4 w-4" />
-                    </button>
+                    </Button>
                   </span>
                 </div>
               ))
@@ -361,526 +379,21 @@ function CategoriesPage() {
         </section>
       </div>
 
-      {editingCategory && request ? (
+      {editingCategory && api ? (
         <CategoryEditDialog
           category={editingCategory}
-          storeId={currentStoreId}
-          request={request}
           onClose={() => setEditingCategory(null)}
           onSaved={mutateCategories}
         />
       ) : null}
 
-      {editingCollection && request ? (
+      {editingCollection && api ? (
         <CollectionEditDialog
           collection={editingCollection}
-          request={request}
           onClose={() => setEditingCollection(null)}
           onSaved={mutateCollections}
         />
       ) : null}
     </div>
-  );
-}
-
-function CategoryEditDialog({
-  category,
-  storeId,
-  request,
-  onClose,
-  onSaved,
-}: {
-  category: ProductCategoryDTO;
-  storeId: string;
-  request: AdminRequest;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const parentCategories = useLoadMoreList<ProductCategoryDTO>({
-    key: ["admin-category-parent-options", storeId],
-    pageSize: CATALOG_PAGE_SIZE,
-    fetchPage: async (offset, limit) => {
-      const body = await request<{
-        categories: ProductCategoryDTO[];
-        count: number;
-      }>(`/categories?limit=${limit}&offset=${offset}`);
-      return { items: body.categories, count: body.count };
-    },
-  });
-  const [form, setForm] = useState({
-    name: category.name,
-    handle: category.handle,
-    description: category.description ?? "",
-    parentCategoryId: category.parentCategoryId ?? "",
-    rank: String(category.rank ?? 0),
-    isActive: category.isActive,
-    isInternal: category.isInternal,
-    metadata: JSON.stringify(category.metadata ?? {}, null, 2),
-  });
-  const [saving, setSaving] = useState(false);
-  const [metafieldDirty, setMetafieldDirty] = useState(false);
-  const [metafieldSaving, setMetafieldSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function updateField<K extends keyof typeof form>(
-    key: K,
-    value: (typeof form)[K]
-  ) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function requestClose() {
-    if (saving) {
-      return;
-    }
-    if (metafieldSaving) {
-      setError(
-        "Metafield changes are still saving. Wait for them to finish before closing."
-      );
-      return;
-    }
-    if (
-      metafieldDirty &&
-      !window.confirm(
-        "Discard unsaved metafield changes and close the category editor?"
-      )
-    ) {
-      return;
-    }
-    onClose();
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    requestClose();
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) {
-      return;
-    }
-    if (metafieldSaving) {
-      setError(
-        "Metafield changes are still saving. Wait for them to finish before saving the category."
-      );
-      return;
-    }
-    if (
-      metafieldDirty &&
-      !window.confirm(
-        "Unsaved metafield changes will be discarded if you save the category now. Continue?"
-      )
-    ) {
-      return;
-    }
-
-    let metadata: Metadata;
-    try {
-      metadata = parseMetadataJson(form.metadata);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Invalid metadata.");
-      return;
-    }
-
-    const payload = buildCategoryUpdatePayload(category, {
-      name: form.name,
-      handle: form.handle,
-      description: form.description,
-      parentCategoryId: form.parentCategoryId,
-      rank: form.rank,
-      isActive: form.isActive,
-      isInternal: form.isInternal,
-      metadata,
-    });
-
-    setError(null);
-    setSaving(true);
-
-    try {
-      if (Object.keys(payload).length > 0) {
-        await request(`/categories/${category.id}`, {
-          body: { ...payload, updatedAt: category.updatedAt },
-        });
-      }
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
-          requestClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            Edit category
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Move the category by choosing another parent. Cycles are rejected.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Name</span>
-            <input
-              value={form.name}
-              onChange={(event) => updateField("name", event.target.value)}
-              required
-              maxLength={200}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Handle</span>
-            <input
-              value={form.handle}
-              onChange={(event) => updateField("handle", event.target.value)}
-              maxLength={80}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Description</span>
-            <textarea
-              value={form.description}
-              onChange={(event) =>
-                updateField("description", event.target.value)
-              }
-              rows={3}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5"
-            />
-          </label>
-          <div className="flex flex-col gap-1 text-sm">
-            <label className="flex flex-col gap-1">
-              <span className="text-muted-foreground">Parent category</span>
-              <select
-                value={form.parentCategoryId}
-                onChange={(event) =>
-                  updateField("parentCategoryId", event.target.value)
-                }
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                <option value="">No parent</option>
-                {parentCategories.items
-                  .filter((entry) => entry.id !== category.id)
-                  .map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <LoadMoreButton
-              count={parentCategories.count}
-              loaded={parentCategories.items.length}
-              loading={parentCategories.isLoadingMore}
-              onLoadMore={parentCategories.loadMore}
-              label="categories"
-            />
-          </div>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Rank</span>
-            <input
-              type="number"
-              value={form.rank}
-              onChange={(event) => updateField("rank", event.target.value)}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <MetadataField
-            value={form.metadata}
-            onChange={(value) => updateField("metadata", value)}
-            disabled={saving}
-          />
-          <MetafieldsEditor
-            ownerType="category"
-            ownerId={category.id}
-            onDirtyChange={setMetafieldDirty}
-            onSavingChange={setMetafieldSaving}
-          />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.isActive}
-              onChange={(event) =>
-                updateField("isActive", event.target.checked)
-              }
-            />
-            Active in the storefront
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.isInternal}
-              onChange={(event) =>
-                updateField("isInternal", event.target.checked)
-              }
-            />
-            Internal category
-          </label>
-
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t p-5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={requestClose}
-            disabled={saving || metafieldSaving}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving || metafieldSaving}>
-            {saving ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
-
-function CollectionEditDialog({
-  collection,
-  request,
-  onClose,
-  onSaved,
-}: {
-  collection: ProductCollectionDTO;
-  request: AdminRequest;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [form, setForm] = useState({
-    title: collection.title,
-    handle: collection.handle,
-    externalId: collection.externalId ?? "",
-    metadata: JSON.stringify(collection.metadata ?? {}, null, 2),
-  });
-  const [saving, setSaving] = useState(false);
-  const [metafieldDirty, setMetafieldDirty] = useState(false);
-  const [metafieldSaving, setMetafieldSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function updateField<K extends keyof typeof form>(
-    key: K,
-    value: (typeof form)[K]
-  ) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function requestClose() {
-    if (saving) {
-      return;
-    }
-    if (metafieldSaving) {
-      setError(
-        "Metafield changes are still saving. Wait for them to finish before closing."
-      );
-      return;
-    }
-    if (
-      metafieldDirty &&
-      !window.confirm(
-        "Discard unsaved metafield changes and close the collection editor?"
-      )
-    ) {
-      return;
-    }
-    onClose();
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    requestClose();
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) {
-      return;
-    }
-    if (metafieldSaving) {
-      setError(
-        "Metafield changes are still saving. Wait for them to finish before saving the collection."
-      );
-      return;
-    }
-    if (
-      metafieldDirty &&
-      !window.confirm(
-        "Unsaved metafield changes will be discarded if you save the collection now. Continue?"
-      )
-    ) {
-      return;
-    }
-
-    let metadata: Metadata;
-    try {
-      metadata = parseMetadataJson(form.metadata);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Invalid metadata.");
-      return;
-    }
-
-    const payload = buildCollectionUpdatePayload(collection, {
-      title: form.title,
-      handle: form.handle,
-      externalId: form.externalId,
-      metadata,
-    });
-
-    setError(null);
-    setSaving(true);
-
-    try {
-      if (Object.keys(payload).length > 0) {
-        await request(`/collections/${collection.id}`, {
-          body: { ...payload, updatedAt: collection.updatedAt },
-        });
-      }
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
-          requestClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            Edit collection
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Collections group products for merchandising.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Title</span>
-            <input
-              value={form.title}
-              onChange={(event) => updateField("title", event.target.value)}
-              required
-              maxLength={200}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Handle</span>
-            <input
-              value={form.handle}
-              onChange={(event) => updateField("handle", event.target.value)}
-              maxLength={80}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">External ID</span>
-            <input
-              value={form.externalId}
-              onChange={(event) =>
-                updateField("externalId", event.target.value)
-              }
-              maxLength={100}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <MetadataField
-            value={form.metadata}
-            onChange={(value) => updateField("metadata", value)}
-            disabled={saving}
-          />
-          <MetafieldsEditor
-            ownerType="collection"
-            ownerId={collection.id}
-            onDirtyChange={setMetafieldDirty}
-            onSavingChange={setMetafieldSaving}
-          />
-
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t p-5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={requestClose}
-            disabled={saving || metafieldSaving}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving || metafieldSaving}>
-            {saving ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      </form>
-    </dialog>
   );
 }

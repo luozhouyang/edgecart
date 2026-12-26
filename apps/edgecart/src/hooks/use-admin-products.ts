@@ -1,9 +1,9 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import type { ProductListQuery, ProductDTO, ProductListResponse } from "@edgecart/contract";
 import useSWR from "swr";
 
 export function useAdminProducts(query: ProductListQuery) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const key = JSON.stringify(query);
 
   const { data, error, isLoading, mutate } =
@@ -22,7 +22,7 @@ export function useAdminProducts(query: ProductListQuery) {
 }
 
 export function useAdminProduct(productId: string | null) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const { data, error, isLoading, mutate } = useSWR<ProductDTO>(
     storeId && api && productId ? ["admin-product", storeId, productId] : null,
     () => {

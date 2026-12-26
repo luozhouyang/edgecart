@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ChevronRight,
   Database,
@@ -10,11 +10,6 @@ import {
   Truck,
   type LucideIcon,
 } from "lucide-react";
-
-export const Route = createFileRoute("/admin/settings/")({
-  head: () => ({ meta: [{ title: "Settings — EdgeCart" }] }),
-  component: SettingsPage,
-});
 
 type SettingsLink =
   | "/admin/settings/store"
@@ -114,3 +109,8 @@ function SettingsPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/admin/settings/")({
+  head: () => ({ meta: [{ title: "Settings — EdgeCart" }] }),
+  component: SettingsPage,
+});

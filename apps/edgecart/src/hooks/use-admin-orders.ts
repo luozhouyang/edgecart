@@ -1,4 +1,4 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import type { OrderStatus, FulfillmentDTO, OrderDTO, PaymentCollectionListResponse, OrderListResponse } from "@edgecart/contract";
 import useSWR from "swr";
 
@@ -11,7 +11,7 @@ export interface OrderListQuery {
 }
 
 export function useAdminOrders(query: OrderListQuery, enabled = true) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const key = JSON.stringify(query);
 
   const { data, error, isLoading, mutate } = useSWR<
@@ -37,7 +37,7 @@ export function useAdminOrders(query: OrderListQuery, enabled = true) {
 }
 
 export function useAdminOrder(orderId: string) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const { data, error, isLoading, mutate } = useSWR<OrderDTO>(
     storeId && api ? ["admin-order", storeId, orderId] : null,
     () => {
@@ -53,7 +53,7 @@ export function useAdminOrder(orderId: string) {
 }
 
 export function useOrderFulfillments(orderId: string | null) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const { data, error, isLoading, mutate } = useSWR<FulfillmentDTO[]>(
     storeId && api && orderId ? ["admin-order-fulfillments", storeId, orderId] : null,
     () => {
@@ -74,7 +74,7 @@ export function useOrderFulfillments(orderId: string | null) {
 }
 
 export function useOrderPaymentCollection(order: OrderDTO | null) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const { data, error, isLoading, mutate } = useSWR<
     PaymentCollectionListResponse
   >(

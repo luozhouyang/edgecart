@@ -1,3 +1,4 @@
+import { useConfirm } from "@/components/common/confirm-dialog";
 import { shouldBlockNavigation } from "@/lib/admin/form-dirty";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useRef } from "react";
@@ -14,6 +15,7 @@ export function useUnsavedChangesGuard({
   dirty: boolean;
   message: string;
 }) {
+  const confirm = useConfirm();
   const dirtyRef = useRef(dirty);
   const messageRef = useRef(message);
   dirtyRef.current = dirty;
@@ -24,9 +26,14 @@ export function useUnsavedChangesGuard({
       shouldBlockNavigation({
         dirty: dirtyRef.current,
         message: messageRef.current,
-        confirm: (prompt) => window.confirm(prompt),
+        confirm: (prompt) =>
+          confirm({
+            title: prompt,
+            confirmLabel: "Discard changes",
+            destructive: true,
+          }),
       }),
-    []
+    [confirm]
   );
 
   const enableBeforeUnload = useCallback(() => dirtyRef.current, []);

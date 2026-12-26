@@ -1,4 +1,7 @@
+import { useConfirm } from "@/components/common/confirm-dialog";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -9,6 +12,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useCommerceRules,
   type CommerceRuleDocumentRequest,
@@ -62,11 +66,12 @@ function statusTone(status: string): string {
 
 function StatusBadge({ status }: { status: string }) {
   return (
-    <span
-      className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium capitalize ${statusTone(status)}`}
+    <Badge
+      variant="secondary"
+      className={`capitalize ${statusTone(status)}`}
     >
       {status}
-    </span>
+    </Badge>
   );
 }
 
@@ -112,16 +117,16 @@ function SimulationResult({
   return (
     <div className="space-y-4" aria-live="polite">
       {simulation.block ? (
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        <Alert
+          variant="destructive"
+          className="border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         >
           <p className="font-medium">Checkout blocked</p>
           <p>
             Rule <code>{simulation.block.ruleId}</code>:{" "}
             {simulation.block.reason}
           </p>
-        </div>
+        </Alert>
       ) : kind === "checkout" ? (
         <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-700">
           Checkout is allowed by this rule set.
@@ -286,6 +291,7 @@ export function CommerceRuleSetPage({
   kind: CommerceRuleKind;
   showSettingsBackLink?: boolean;
 }) {
+  const confirm = useConfirm();
   const {
     storeId,
     ruleSets,
@@ -364,11 +370,12 @@ export function CommerceRuleSetPage({
   }
 
   async function onActivate(ruleSet: CommerceRuleSetDTO) {
-    if (
-      !window.confirm(
-        `Activate version ${ruleSet.version}? The currently active ${kind} rule set is archived and new carts use this version immediately.`
-      )
-    ) {
+    const confirmed = await confirm({
+      title: `Activate version ${ruleSet.version}?`,
+      description: `The currently active ${kind} rule set is archived and new carts use this version immediately.`,
+      confirmLabel: "Activate",
+    });
+    if (!confirmed) {
       return;
     }
     setActionError(null);
@@ -382,15 +389,16 @@ export function CommerceRuleSetPage({
   }
 
   async function onArchive(ruleSet: CommerceRuleSetDTO) {
-    if (
-      !window.confirm(
-        `Archive version ${ruleSet.version}?${
-          ruleSet.status === "active"
-            ? ` The store will have no active ${kind} rules.`
-            : ""
-        }`
-      )
-    ) {
+    const confirmed = await confirm({
+      title: `Archive version ${ruleSet.version}?`,
+      description:
+        ruleSet.status === "active"
+          ? `The store will have no active ${kind} rules.`
+          : "",
+      confirmLabel: "Archive",
+      destructive: ruleSet.status === "active",
+    });
+    if (!confirmed) {
       return;
     }
     setActionError(null);
@@ -452,11 +460,12 @@ export function CommerceRuleSetPage({
         <p className="text-sm text-muted-foreground">Loading rule sets...</p>
       ) : null}
       {error ? (
-        <Card>
-          <CardContent className="p-4 text-sm text-destructive">
-            Failed to load {label.toLowerCase()}: {adminErrorMessage(error)}
-          </CardContent>
-        </Card>
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+        >
+          Failed to load {label.toLowerCase()}: {adminErrorMessage(error)}
+        </Alert>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
@@ -475,7 +484,7 @@ export function CommerceRuleSetPage({
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="commerce-rules-json">Rules JSON</Label>
-              <textarea
+              <Textarea
                 id="commerce-rules-json"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -484,7 +493,7 @@ export function CommerceRuleSetPage({
                 aria-describedby={
                   parseError ? "commerce-rules-json-error" : undefined
                 }
-                className="min-h-[420px] w-full rounded-lg border border-input bg-transparent p-3 font-mono text-xs leading-5 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="field-sizing-fixed min-h-[420px] p-3 font-mono text-xs leading-5"
               />
               {parseError ? (
                 <p
@@ -533,9 +542,9 @@ export function CommerceRuleSetPage({
               </p>
             ) : null}
             {actionError ? (
-              <p role="alert" className="text-sm text-destructive">
+              <Alert variant="destructive" className="px-3 py-2 text-sm">
                 {actionError}
-              </p>
+              </Alert>
             ) : null}
           </CardContent>
         </Card>
@@ -569,9 +578,9 @@ export function CommerceRuleSetPage({
             </Button>
 
             {simulationError ? (
-              <p role="alert" className="text-sm text-destructive">
+              <Alert variant="destructive" className="px-3 py-2 text-sm">
                 {simulationError}
-              </p>
+              </Alert>
             ) : null}
             {simulation ? (
               <SimulationResult simulation={simulation} kind={kind} />

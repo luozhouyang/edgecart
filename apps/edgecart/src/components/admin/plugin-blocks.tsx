@@ -1,5 +1,26 @@
-import { Card, CardContent } from "@/components/ui/card";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { SelectField } from "@/components/common/select-field";
 import {
   isSafeBlockUrl,
   parseAdminConfig,
@@ -106,58 +127,68 @@ const CALLOUT_CLASSES: Record<
 function CalloutView({ block }: { block: CalloutBlock }) {
   const tone = block.tone ?? "info";
   return (
-    <div
+    <Alert
       role="note"
-      className={`rounded-lg border px-3 py-2.5 text-sm ${CALLOUT_CLASSES[tone]}`}
+      variant={tone === "danger" ? "destructive" : "default"}
+      className={`px-3 py-2.5 text-sm ${CALLOUT_CLASSES[tone]}`}
     >
-      {block.title && <p className="font-semibold">{block.title}</p>}
-      <p className="break-words whitespace-pre-line">{block.text}</p>
-    </div>
+      {block.title && <AlertTitle className="font-semibold">{block.title}</AlertTitle>}
+      <AlertDescription className="break-words whitespace-pre-line text-current">
+        {block.text}
+      </AlertDescription>
+    </Alert>
   );
 }
 
 function TableView({ block }: { block: TableBlock }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full text-sm">
+    <Card className="gap-0 overflow-hidden py-0">
+      <Table className="caption-top">
         {block.caption && (
-          <caption className="border-b bg-muted/40 px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+          <TableCaption className="mt-0 border-b bg-muted/40 px-3 py-2 text-left text-xs font-medium text-muted-foreground">
             {block.caption}
-          </caption>
+          </TableCaption>
         )}
-        <thead className="bg-muted/30 text-left text-xs tracking-wide text-muted-foreground uppercase">
-          <tr>
+        <TableHeader className="bg-muted/30 text-left text-xs tracking-wide text-muted-foreground uppercase">
+          <TableRow>
             {block.columns.map((column) => (
-              <th key={column.key} scope="col" className="px-3 py-2 font-medium">
+              <TableHead
+                key={column.key}
+                scope="col"
+                className="px-3 py-2 font-medium"
+              >
                 {column.label}
-              </th>
+              </TableHead>
             ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y">
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {block.rows.length === 0 ? (
-            <tr>
-              <td
+            <TableRow>
+              <TableCell
                 colSpan={block.columns.length}
                 className="px-3 py-3 text-muted-foreground"
               >
                 No rows.
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ) : (
             block.rows.map((row, index) => (
-              <tr key={index}>
+              <TableRow key={index}>
                 {block.columns.map((column) => (
-                  <td key={column.key} className="px-3 py-2 align-top">
+                  <TableCell
+                    key={column.key}
+                    className="px-3 py-2 align-top"
+                  >
                     {row[column.key] ?? ""}
-                  </td>
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))
           )}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </Table>
+    </Card>
   );
 }
 
@@ -170,40 +201,44 @@ function isExternalHttpUrl(href: string): boolean {
   }
 }
 
-const LINK_CLASSES = {
-  primary:
-    "bg-primary text-primary-foreground hover:bg-primary/80",
-  secondary:
-    "border border-border bg-background hover:bg-muted",
-} as const;
-
 function LinkView({ block }: { block: LinkBlock }) {
-  const className = `inline-flex w-fit items-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${LINK_CLASSES[block.variant ?? "secondary"]}`;
-
   // The parser enforces this as well; refusing unsafe URLs here means a
   // caller that bypasses the parser still cannot emit a dangerous href.
   if (!isSafeBlockUrl(block.href)) {
     return <span className="text-sm text-muted-foreground">{block.label}</span>;
   }
 
+  const variant = block.variant === "primary" ? "default" : "outline";
+
   if (isExternalHttpUrl(block.href)) {
     return (
-      <a
-        href={block.href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={className}
+      <Button
+        nativeButton={false}
+        variant={variant}
+        className="w-fit"
+        render={
+          <a
+            href={block.href}
+            target="_blank"
+            rel="noopener noreferrer"
+          />
+        }
       >
         {block.label}
         <span className="sr-only"> (opens in a new tab)</span>
-      </a>
+      </Button>
     );
   }
 
   return (
-    <a href={block.href} className={className}>
+    <Button
+      nativeButton={false}
+      variant={variant}
+      className="w-fit"
+      render={<a href={block.href} />}
+    >
       {block.label}
-    </a>
+    </Button>
   );
 }
 
@@ -221,81 +256,72 @@ function FieldControl({
   switch (field.type) {
     case "textarea":
       return (
-        <textarea
+        <Textarea
           id={id}
           name={field.name}
           placeholder={field.placeholder}
           required={field.required}
           disabled
           rows={3}
-          className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+          className="resize-y"
         />
       );
     case "select":
       return (
-        <select
+        <SelectField
           id={id}
           name={field.name}
           required={field.required}
           disabled
-          defaultValue=""
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <option value="" disabled>
-            Select…
-          </option>
-          {(field.options ?? []).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          value=""
+          onValueChange={() => undefined}
+          placeholder="Select…"
+          options={(field.options ?? []).map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+        />
       );
     case "checkbox":
       return (
-        <input
+        <Checkbox
           id={id}
           name={field.name}
-          type="checkbox"
           required={field.required}
           disabled
-          className="h-4 w-4 disabled:cursor-not-allowed disabled:opacity-60"
         />
       );
     case "number":
       return (
-        <input
+        <Input
           id={id}
           name={field.name}
           type="number"
           placeholder={field.placeholder}
           required={field.required}
           disabled
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
         />
       );
     case "email":
       return (
-        <input
+        <Input
           id={id}
           name={field.name}
           type="email"
           placeholder={field.placeholder}
           required={field.required}
           disabled
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
         />
       );
     default:
       return (
-        <input
+        <Input
           id={id}
           name={field.name}
           type="text"
           placeholder={field.placeholder}
           required={field.required}
           disabled
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
         />
       );
   }
@@ -306,11 +332,16 @@ function FormView({ block }: { block: FormBlock }) {
   const noteId = `${baseId}-note`;
 
   return (
-    <div className="rounded-lg border p-3">
-      {block.title && <p className="text-sm font-semibold">{block.title}</p>}
-      {block.description && (
-        <p className="mt-1 text-xs text-muted-foreground">{block.description}</p>
-      )}
+    <Card className="gap-0 py-0">
+      <CardHeader className="px-3 pt-3 pb-0">
+        {block.title && <CardTitle className="text-sm">{block.title}</CardTitle>}
+        {block.description && (
+          <CardDescription className="text-xs">
+            {block.description}
+          </CardDescription>
+        )}
+      </CardHeader>
+      <CardContent className="p-3">
       <fieldset
         disabled
         aria-describedby={noteId}
@@ -336,7 +367,8 @@ function FormView({ block }: { block: FormBlock }) {
       <p id={noteId} className="mt-2 text-xs text-muted-foreground">
         This form is read-only in the admin.
       </p>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
 

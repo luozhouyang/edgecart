@@ -8,16 +8,7 @@ import type {
   CreateCommerceRuleSetRequest,
   SimulateCommerceRulesRequest,
 } from "@edgecart/contract";
-import { useAdminRequest } from "@/hooks/use-admin-request";
-
-export interface CommerceRuleSetListResponse {
-  ruleSets: CommerceRuleSetDTO[];
-  active: CommerceRuleSetDTO | null;
-}
-
-export interface CommerceRuleSetResponse {
-  commerceRuleSet: CommerceRuleSetDTO;
-}
+import { useAdminApi } from "@/hooks/use-admin-api";
 
 export type CommerceRuleDocumentRequest = CreateCommerceRuleSetRequest;
 
@@ -33,22 +24,28 @@ export type CommercePendingAction =
  * list so version history and the active pointer always reflect the server.
  */
 export function useCommerceRules(kind: CommerceRuleKind) {
-  const { storeId, request } = useAdminRequest();
-  const basePath = kind === "discount" ? "/discount-rules" : "/checkout-rules";
-  const { data, error, isLoading, mutate } =
-    useSWR<CommerceRuleSetListResponse>(
-      storeId ? ["commerce-rules", kind, storeId] : null,
-      () => request!<CommerceRuleSetListResponse>(basePath),
-      { revalidateOnFocus: false }
-    );
+  const { storeId, api } = useAdminApi();
+  const { data, error, isLoading, mutate } = useSWR<{
+    ruleSets: CommerceRuleSetDTO[];
+    active: CommerceRuleSetDTO | null;
+  }>(
+    storeId && api ? ["commerce-rules", kind, storeId] : null,
+    () => {
+      if (!api) {
+        throw new Error(`Select a store before loading ${kind} rules`);
+      }
+      return api.commerceRules.list(kind);
+    },
+    { revalidateOnFocus: false }
+  );
   const [pendingAction, setPendingAction] =
     useState<CommercePendingAction>(null);
 
-  function requireRequest() {
-    if (!request) {
+  function requireApi() {
+    if (!api) {
       throw new Error(`Select a store before editing ${kind} rules`);
     }
-    return request;
+    return api.commerceRules;
   }
 
   async function run<T>(
@@ -67,46 +64,32 @@ export function useCommerceRules(kind: CommerceRuleKind) {
     document: CommerceRuleDocumentRequest
   ): Promise<CommerceRuleSetDTO> {
     return run("save", async () => {
-      const result = await requireRequest()<CommerceRuleSetResponse>(
-        basePath,
-        { method: "POST", body: document }
-      );
+      const result = await requireApi().create(kind, document);
       await mutate();
-      return result.commerceRuleSet;
+      return result;
     });
   }
 
   async function activate(id: string): Promise<CommerceRuleSetDTO> {
     return run(`activate:${id}`, async () => {
-      const result = await requireRequest()<CommerceRuleSetResponse>(
-        `${basePath}/${encodeURIComponent(id)}/activate`,
-        { method: "POST" }
-      );
+      const result = await requireApi().activate(kind, id);
       await mutate();
-      return result.commerceRuleSet;
+      return result;
     });
   }
 
   async function archive(id: string): Promise<CommerceRuleSetDTO> {
     return run(`archive:${id}`, async () => {
-      const result = await requireRequest()<CommerceRuleSetResponse>(
-        `${basePath}/${encodeURIComponent(id)}`,
-        { method: "DELETE" }
-      );
+      const result = await requireApi().archive(kind, id);
       await mutate();
-      return result.commerceRuleSet;
+      return result;
     });
   }
 
   async function simulate(
     input: SimulateCommerceRulesRequest
   ): Promise<CommerceSimulationResponse> {
-    return run("simulate", () =>
-      requireRequest()<CommerceSimulationResponse>(
-        `${basePath}/simulate`,
-        { method: "POST", body: input }
-      )
-    );
+    return run("simulate", () => requireApi().simulate(kind, input));
   }
 
   return {

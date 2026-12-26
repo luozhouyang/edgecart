@@ -1,5 +1,19 @@
 import { LoadMoreButton } from "@/components/admin/load-more-button";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
 import {
@@ -20,16 +34,9 @@ import { Link } from "@tanstack/react-router";
 import { Loader2, Pencil } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
-import { AddressForm } from "./-address-form";
-import { TotalsPanel } from "./-totals-panel";
-import { VariantPicker } from "./-variant-picker";
-
-interface ShippingOptionListResponse {
-  shippingOptions: ShippingOptionDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
+import { AddressForm } from "./address-form";
+import { TotalsPanel } from "./totals-panel";
+import { VariantPicker } from "./variant-picker";
 
 function newKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -78,7 +85,8 @@ export function OrderEditPanel({
   collection: PaymentCollectionDTO | null;
   onChanged: () => Promise<void>;
 }) {
-  const { api, request, storeId } = useAdminRequest();
+  const { api, storeId } = useAdminApi();
+  const confirm = useConfirm();
   const ordersApi = api?.orders ?? null;
 
   const {
@@ -107,10 +115,8 @@ export function OrderEditPanel({
   const shippingList = useLoadMoreList<ShippingOptionDTO>({
     key: storeId ? ["admin-edit-shipping-options", storeId] : null,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<ShippingOptionListResponse>(
-        `/shipping-options?limit=${limit}&offset=${offset}`
-      );
+      if (!api) return { items: [], count: 0 };
+      const body = await api.shippingOptions.list({ limit, offset });
       return { items: body.shippingOptions, count: body.count };
     },
   });
@@ -257,13 +263,12 @@ export function OrderEditPanel({
 
   async function confirmEdit() {
     if (!edit) return;
-    if (
-      !window.confirm(
-        `Apply this edit to order #${order.displayId}? This writes order version ${
-          edit.change.version + 1
-        }.`
-      )
-    ) {
+    const shouldConfirm = await confirm({
+      title: `Apply this edit to order #${order.displayId}?`,
+      description: `This writes order version ${edit.change.version + 1}.`,
+      confirmLabel: "Confirm edit",
+    });
+    if (!shouldConfirm) {
       return;
     }
     setBusy("confirm");
@@ -305,11 +310,14 @@ export function OrderEditPanel({
 
   async function cancelEdit() {
     if (!edit) return;
-    if (
-      !window.confirm(
-        "Cancel this edit? Staged changes are discarded and the order stays as it is."
-      )
-    ) {
+    const shouldCancel = await confirm({
+      title: "Cancel this edit?",
+      description:
+        "Staged changes are discarded and the order stays as it is.",
+      confirmLabel: "Cancel edit",
+      destructive: true,
+    });
+    if (!shouldCancel) {
       return;
     }
     setBusy("cancel");
@@ -383,13 +391,15 @@ export function OrderEditPanel({
     return (
       <section className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
         <p>{adminErrorMessage(editError)}</p>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="xs"
           onClick={() => void mutateEdit()}
-          className="rounded-md border border-destructive/40 px-3 py-1 text-xs"
+          className="border-destructive/40"
         >
           Retry
-        </button>
+        </Button>
       </section>
     );
   }
@@ -412,18 +422,18 @@ export function OrderEditPanel({
                 Open draft editor
               </Link>
             )}
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => void startEdit()}
               disabled={blockedReason !== null || busy !== null}
               title={blockedReason ?? undefined}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm disabled:opacity-40"
             >
               {busy === "start" && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
               Edit order
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -471,27 +481,27 @@ export function OrderEditPanel({
                   outside the platform.
                 </p>
                 <div className="flex items-end gap-2">
-                  <label className="flex flex-col gap-1 text-sm">
-                    <span className="text-xs text-muted-foreground">
+                  <div className="flex flex-col gap-1 text-sm">
+                    <Label
+                      htmlFor="edit-manual-amount"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
                       Amount
-                    </span>
-                    <input
+                    </Label>
+                    <Input
+                      id="edit-manual-amount"
                       value={manualAmount}
                       onChange={(event) => setManualAmount(event.target.value)}
                       inputMode="decimal"
-                      className="h-8 w-32 rounded-md border bg-transparent px-2"
+                      className="w-32"
                     />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={busy !== null}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-40"
-                  >
+                  </div>
+                  <Button type="submit" disabled={busy !== null}>
                     {busy === "manual" && (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     )}
                     Record manual payment
-                  </button>
+                  </Button>
                 </div>
               </form>
             ))}
@@ -515,6 +525,10 @@ export function OrderEditPanel({
   const stagedDifferenceDue = Math.max(0, edit.cart.total - alreadyPaid);
   const stagingDisabled = busy !== null || blockedReason !== null;
   const addressBusy = busy === "shipping-address" || busy === "billing-address";
+  const selectedShippingOptionId =
+    edit.cart.shippingMethods.length === 1
+      ? (edit.cart.shippingMethods[0]?.shippingOptionId ?? "")
+      : "";
 
   async function saveAddress(
     kind: "set_shipping_address" | "set_billing_address",
@@ -534,18 +548,19 @@ export function OrderEditPanel({
         <div className="flex items-center gap-2">
           <Pencil className="h-4 w-4" />
           <h2 className="text-sm font-semibold">Editing order</h2>
-          <span className="rounded-full border bg-background px-2 py-0.5 text-xs">
+          <Badge variant="outline" className="bg-background">
             staged on v{edit.change.version}
-          </span>
+          </Badge>
         </div>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="xs"
           onClick={() => void cancelEdit()}
           disabled={busy !== null}
-          className="rounded-md border px-3 py-1 text-xs disabled:opacity-40"
         >
           Cancel edit
-        </button>
+        </Button>
       </div>
 
       <div className="space-y-5 p-4">
@@ -566,17 +581,19 @@ export function OrderEditPanel({
               disabled until the versions match; refresh after the other
               change finishes, or cancel and start a new edit.
             </p>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
               onClick={() => void refreshAll()}
               disabled={busy !== null}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-700/40 px-2.5 py-1 text-xs disabled:opacity-40"
+              className="border-amber-700/40"
             >
               {busy === "refresh" && (
                 <Loader2 className="h-3 w-3 animate-spin" />
               )}
               Refresh order and edit
-            </button>
+            </Button>
           </div>
         )}
 
@@ -601,18 +618,28 @@ export function OrderEditPanel({
               order.
             </p>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-2">Item</th>
-                  <th className="px-4 py-2 text-right">Original</th>
-                  <th className="px-4 py-2 text-right">Unit</th>
-                  <th className="px-4 py-2 text-right">Qty</th>
-                  <th className="px-4 py-2 text-right">Total</th>
-                  <th className="px-4 py-2" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+            <Table className="text-sm">
+              <TableHeader className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <TableRow>
+                  <TableHead className="px-4 py-2 text-muted-foreground">
+                    Item
+                  </TableHead>
+                  <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                    Original
+                  </TableHead>
+                  <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                    Unit
+                  </TableHead>
+                  <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                    Qty
+                  </TableHead>
+                  <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                    Total
+                  </TableHead>
+                  <TableHead className="px-4 py-2" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {edit.cart.items.map((item) => {
                   const originalId = item.metadata?.orderLineItemId;
                   const original =
@@ -646,8 +673,8 @@ export function OrderEditPanel({
                     />
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
           <div className="border-t p-4">
             <VariantPicker
@@ -688,8 +715,10 @@ export function OrderEditPanel({
                   </li>
                 ))}
                 <li>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() =>
                       void stage("shipping", () =>
                         orders.edits.addAction(changeId, {
@@ -698,10 +727,10 @@ export function OrderEditPanel({
                       )
                     }
                     disabled={stagingDisabled}
-                    className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                    className="text-muted-foreground hover:text-destructive"
                   >
                     Remove shipping method
-                  </button>
+                  </Button>
                 </li>
               </ul>
             ) : (
@@ -724,46 +753,50 @@ export function OrderEditPanel({
               </p>
             ) : (
               <>
-                <ul className="space-y-2">
+                <RadioGroup
+                  value={selectedShippingOptionId}
+                  onValueChange={(next) => {
+                    if (typeof next === "string" && next) {
+                      void stage("shipping", () =>
+                        orders.edits.addAction(changeId, {
+                          action: "set_shipping_method",
+                          shippingOptionId: next,
+                        })
+                      );
+                    }
+                  }}
+                  className="space-y-2"
+                >
                   {shippingOptions.map((option) => {
                     const amount = shippingOptionAmount(option, currencyCode);
                     const unavailable = amount === null;
-                    const selected =
-                      edit.cart.shippingMethods.length === 1 &&
-                      edit.cart.shippingMethods[0]?.shippingOptionId ===
-                        option.id;
+                    const selected = selectedShippingOptionId === option.id;
+                    const radioId = `edit-shipping-option-${option.id}`;
                     return (
-                      <li key={option.id}>
-                        <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="radio"
-                              name="edit-shipping-option"
-                              checked={selected}
-                              disabled={stagingDisabled || unavailable}
-                              onChange={() =>
-                                void stage("shipping", () =>
-                                  orders.edits.addAction(changeId, {
-                                    action: "set_shipping_method",
-                                    shippingOptionId: option.id,
-                                  })
-                                )
-                              }
-                            />
-                            {option.name}
-                          </span>
-                          <span className="font-medium">
-                            {unavailable
-                              ? "Unavailable"
-                              : amount === 0
-                                ? "Free"
-                                : formatMoney(amount, currencyCode)}
-                          </span>
-                        </label>
-                      </li>
+                      <Label
+                        key={option.id}
+                        htmlFor={radioId}
+                        className={`flex items-center justify-between rounded-md border p-2.5 text-sm font-normal ${unavailable ? "opacity-60" : "cursor-pointer"} ${selected ? "border-foreground" : ""}`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <RadioGroupItem
+                            id={radioId}
+                            value={option.id}
+                            disabled={stagingDisabled || unavailable}
+                          />
+                          {option.name}
+                        </span>
+                        <span className="font-medium">
+                          {unavailable
+                            ? "Unavailable"
+                            : amount === 0
+                              ? "Free"
+                              : formatMoney(amount, currencyCode)}
+                        </span>
+                      </Label>
                     );
                   })}
-                </ul>
+                </RadioGroup>
                 <LoadMoreButton
                   className="mt-2"
                   count={shippingList.count}
@@ -790,24 +823,29 @@ export function OrderEditPanel({
             className="space-y-3 rounded-lg border p-4"
           >
             <h3 className="text-sm font-semibold">Customer email</h3>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Email</span>
-              <input
+            <div className="flex flex-col gap-1 text-sm">
+              <Label
+                htmlFor="edit-customer-email"
+                className="font-normal text-muted-foreground"
+              >
+                Email
+              </Label>
+              <Input
+                id="edit-customer-email"
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 maxLength={320}
                 disabled={stagingDisabled}
-                className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-40"
               />
-            </label>
-            <button
+            </div>
+            <Button
               type="submit"
+              variant="outline"
               disabled={stagingDisabled || !email.trim()}
-              className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
             >
               Stage email
-            </button>
+            </Button>
             <p className="text-xs text-muted-foreground">
               Expected order version: {edit.change.version}. Current order
               version: {order.version}.
@@ -852,8 +890,10 @@ export function OrderEditPanel({
                         −{formatMoney(promotion.amount, currencyCode)}
                       </span>
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() =>
                         void stage("promotion", () =>
                           orders.edits.addAction(changeId, {
@@ -863,10 +903,10 @@ export function OrderEditPanel({
                         )
                       }
                       disabled={stagingDisabled}
-                      className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                      className="text-muted-foreground hover:text-destructive"
                     >
                       Remove
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -886,23 +926,29 @@ export function OrderEditPanel({
               }}
               className="flex items-end gap-2"
             >
-              <label className="flex flex-1 flex-col gap-1 text-sm">
-                <span className="text-muted-foreground">Discount code</span>
-                <input
+              <div className="flex flex-1 flex-col gap-1 text-sm">
+                <Label
+                  htmlFor="edit-promotion-code"
+                  className="font-normal text-muted-foreground"
+                >
+                  Discount code
+                </Label>
+                <Input
+                  id="edit-promotion-code"
                   value={promotionCode}
                   onChange={(event) => setPromotionCode(event.target.value)}
                   maxLength={64}
                   disabled={stagingDisabled}
-                  className="h-8 rounded-md border bg-transparent px-2 uppercase disabled:opacity-40"
+                  className="uppercase"
                 />
-              </label>
-              <button
+              </div>
+              <Button
                 type="submit"
+                variant="outline"
                 disabled={stagingDisabled || !promotionCode.trim()}
-                className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
               >
                 Apply
-              </button>
+              </Button>
             </form>
           </div>
 
@@ -930,15 +976,15 @@ export function OrderEditPanel({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => void cancelEdit()}
               disabled={busy !== null}
-              className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-40"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               onClick={() => void confirmEdit()}
               disabled={busy !== null || versionMismatch || blockedReason !== null}
@@ -947,13 +993,12 @@ export function OrderEditPanel({
                   ? "Refresh or cancel the edit before confirming."
                   : blockedReason ?? undefined
               }
-              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
             >
               {busy === "confirm" && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
               Confirm edit
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -986,53 +1031,56 @@ function EditLineRow({
   const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 10_000;
 
   return (
-    <tr>
-      <td className="px-4 py-2.5">
+    <TableRow>
+      <TableCell className="px-4 py-2.5">
         <span className="block">{item.title}</span>
         {item.variantTitle && (
           <span className="text-xs text-muted-foreground">
             {item.variantTitle}
           </span>
         )}
-      </td>
-      <td className="px-4 py-2.5 text-right text-muted-foreground">
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right text-muted-foreground">
         {originalQuantity ?? "—"}
-      </td>
-      <td className="px-4 py-2.5 text-right">
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right">
         {formatMoney(item.unitPrice, currencyCode)}
-      </td>
-      <td className="px-4 py-2.5 text-right">
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right">
         <div className="flex items-center justify-end gap-1.5">
-          <input
+          <Input
             value={quantity}
             onChange={(event) => setQuantity(event.target.value)}
             inputMode="numeric"
             disabled={busy}
-            className="h-8 w-16 rounded-md border bg-transparent px-2 text-right text-sm disabled:opacity-40"
+            className="w-16 text-right text-sm"
           />
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             onClick={() => void onQuantity(parsed)}
             disabled={busy || !valid || parsed === item.quantity}
-            className="rounded-md border px-2 py-1 text-xs disabled:opacity-40"
           >
             Update
-          </button>
+          </Button>
         </div>
-      </td>
-      <td className="px-4 py-2.5 text-right">
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right">
         {formatMoney(item.total, currencyCode)}
-      </td>
-      <td className="px-4 py-2.5 text-right">
-        <button
+      </TableCell>
+      <TableCell className="px-4 py-2.5 text-right">
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           onClick={() => void onRemove()}
           disabled={busy}
-          className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+          className="text-muted-foreground hover:text-destructive"
         >
           Remove
-        </button>
-      </td>
-    </tr>
+        </Button>
+      </TableCell>
+    </TableRow>
   );
 }

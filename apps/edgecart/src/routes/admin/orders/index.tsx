@@ -1,5 +1,21 @@
+import { ListPagination } from "@/components/admin/list-pagination";
+import { StatusBadge } from "@/components/admin/orders/status-badge";
+import { SelectField } from "@/components/common/select-field";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminOrders } from "@/hooks/use-admin-orders";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { isOrderStatus } from "@/lib/order-status";
@@ -10,15 +26,22 @@ import {
   ORDER_STATUSES,
 } from "@edgecart/contract";
 import type { OrderStatus } from "@edgecart/contract";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  useNavigate,
+  useSearch,
+} from "@tanstack/react-router";
 import { FileText, PackageOpen, Plus, ReceiptText } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
-import { DraftCreateDialog } from "./-draft-create-dialog";
+import { DraftCreateDialog } from "@/components/admin/orders/draft-create-dialog";
 
 interface OrdersSearch {
   view?: "drafts";
 }
+
+const PAGE_SIZE = 20;
 
 export const Route = createFileRoute("/admin/orders/")({
   head: () => ({ meta: [{ title: "Orders — EdgeCart" }] }),
@@ -27,33 +50,11 @@ export const Route = createFileRoute("/admin/orders/")({
   component: OrdersPage,
 });
 
-const PAGE_SIZE = 20;
-
-function StatusBadge({ value }: { value: string }) {
-  const tone =
-    value.includes("refund") || value === "canceled" || value === "not_paid"
-      ? "bg-destructive/10 text-destructive"
-      : value.startsWith("partially")
-        ? "bg-amber-500/10 text-amber-700"
-        : value === "captured" ||
-            value === "authorized" ||
-            value === "fulfilled" ||
-            value === "delivered" ||
-            value === "shipped"
-          ? "bg-emerald-500/10 text-emerald-700"
-          : "bg-muted text-muted-foreground";
-  return (
-    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs ${tone}`}>
-      {value.replaceAll("_", " ")}
-    </span>
-  );
-}
-
 function OrdersPage() {
   const { currentStore } = useCurrentStore();
-  const { api } = useAdminRequest();
+  const { api } = useAdminApi();
   const navigate = useNavigate();
-  const { view } = Route.useSearch();
+  const { view } = useSearch({ strict: false }) as OrdersSearch;
   const activeView = view === "drafts" ? "drafts" : "orders";
   const [status, setStatus] = useState<OrderStatus | "">("");
   const [paymentStatus, setPaymentStatus] = useState("");
@@ -99,11 +100,7 @@ function OrdersPage() {
   }
 
   const orders = data?.orders ?? [];
-  const totalPages = data ? Math.ceil(data.count / PAGE_SIZE) : 0;
   const drafts = draftData?.orders ?? [];
-  const draftTotalPages = draftData
-    ? Math.ceil(draftData.count / PAGE_SIZE)
-    : 0;
 
   function switchView(next: "orders" | "drafts") {
     setPage(0);
@@ -133,123 +130,128 @@ function OrdersPage() {
           </p>
         </div>
         {activeView === "drafts" && (
-          <button
-            type="button"
-            onClick={() => setCreatingDraft(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"
-          >
+          <Button type="button" size="lg" onClick={() => setCreatingDraft(true)}>
             <Plus className="h-4 w-4" />
             New draft
-          </button>
+          </Button>
         )}
       </div>
 
-      <div role="tablist" className="flex flex-wrap gap-1 border-b">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeView === "orders"}
-          onClick={() => switchView("orders")}
-          className={
-            activeView === "orders"
-              ? "-mb-px inline-flex items-center gap-1.5 border-b-2 border-foreground px-3 py-2 text-sm font-medium"
-              : "-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+      <Tabs
+        value={activeView}
+        onValueChange={(next) => {
+          if (next === "orders" || next === "drafts") {
+            switchView(next);
           }
+        }}
+      >
+        <TabsList
+          variant="line"
+          className="h-auto w-full flex-wrap justify-start gap-1 border-b"
         >
-          <ReceiptText className="h-4 w-4" />
-          Orders
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeView === "drafts"}
-          onClick={() => switchView("drafts")}
-          className={
-            activeView === "drafts"
-              ? "-mb-px inline-flex items-center gap-1.5 border-b-2 border-foreground px-3 py-2 text-sm font-medium"
-              : "-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
-          }
-        >
-          <FileText className="h-4 w-4" />
-          Drafts
-        </button>
-      </div>
+          <TabsTrigger value="orders" className="h-auto gap-1.5 px-3 py-2">
+            <ReceiptText className="h-4 w-4" />
+            Orders
+          </TabsTrigger>
+          <TabsTrigger value="drafts" className="h-auto gap-1.5 px-3 py-2">
+            <FileText className="h-4 w-4" />
+            Drafts
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {activeView === "orders" && (
         <div className="flex flex-wrap gap-3">
-          <label className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Status</span>
-            <select
+          <div className="flex items-center gap-2 text-sm">
+            <Label
+              htmlFor="orders-status-filter"
+              className="font-normal text-muted-foreground"
+            >
+              Status
+            </Label>
+            <SelectField
+              id="orders-status-filter"
               value={status}
-              onChange={(event) => {
-                const value = event.target.value;
-                setStatus(value === "" || isOrderStatus(value) ? value : "");
+              onValueChange={(next) => {
+                setStatus(next === "" || isOrderStatus(next) ? next : "");
                 setPage(0);
               }}
-              className="h-8 rounded-md border bg-transparent px-2 text-sm"
+              options={[
+                { value: "", label: "All" },
+                ...ORDER_STATUSES.map((value) => ({
+                  value,
+                  label: value.replaceAll("_", " "),
+                })),
+              ]}
+              className="w-auto min-w-28"
+            />
+          </div>
+          <div className="flex items-center gap-2 text-sm">
+            <Label
+              htmlFor="orders-payment-filter"
+              className="font-normal text-muted-foreground"
             >
-              <option value="">All</option>
-              {ORDER_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Payment</span>
-            <select
+              Payment
+            </Label>
+            <SelectField
+              id="orders-payment-filter"
               value={paymentStatus}
-              onChange={(event) => {
-                setPaymentStatus(event.target.value);
+              onValueChange={(next) => {
+                setPaymentStatus(next);
                 setPage(0);
               }}
-              className="h-8 rounded-md border bg-transparent px-2 text-sm"
+              options={[
+                { value: "", label: "All" },
+                ...ORDER_PAYMENT_STATUSES.map((value) => ({
+                  value,
+                  label: value.replaceAll("_", " "),
+                })),
+              ]}
+              className="w-auto min-w-28"
+            />
+          </div>
+          <div className="flex items-center gap-2 text-sm">
+            <Label
+              htmlFor="orders-fulfillment-filter"
+              className="font-normal text-muted-foreground"
             >
-              <option value="">All</option>
-              {ORDER_PAYMENT_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Fulfillment</span>
-            <select
+              Fulfillment
+            </Label>
+            <SelectField
+              id="orders-fulfillment-filter"
               value={fulfillmentStatus}
-              onChange={(event) => {
-                setFulfillmentStatus(event.target.value);
+              onValueChange={(next) => {
+                setFulfillmentStatus(next);
                 setPage(0);
               }}
-              className="h-8 rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">All</option>
-              {ORDER_FULFILLMENT_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={[
+                { value: "", label: "All" },
+                ...ORDER_FULFILLMENT_STATUSES.map((value) => ({
+                  value,
+                  label: value.replaceAll("_", " "),
+                })),
+              ]}
+              className="w-auto min-w-28"
+            />
+          </div>
         </div>
       )}
 
       {activeView === "orders" && error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {adminErrorMessage(error)}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>{adminErrorMessage(error)}</AlertDescription>
+        </Alert>
       )}
       {activeView === "drafts" && draftError && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {adminErrorMessage(draftError)}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>{adminErrorMessage(draftError)}</AlertDescription>
+        </Alert>
       )}
 
       {activeView === "orders" ? (
         <>
           {isLoading ? (
-            <div className="h-48 animate-pulse rounded-lg bg-muted" />
+            <Skeleton className="h-48 w-full rounded-lg" />
           ) : orders.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-16 text-muted-foreground">
               <PackageOpen className="h-8 w-8" />
@@ -257,21 +259,33 @@ function OrdersPage() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2.5">Order</th>
-                    <th className="px-4 py-2.5">Date</th>
-                    <th className="px-4 py-2.5">Customer</th>
-                    <th className="px-4 py-2.5">Payment</th>
-                    <th className="px-4 py-2.5">Fulfillment</th>
-                    <th className="px-4 py-2.5 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
+              <Table className="text-sm">
+                <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <TableRow>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Order
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Date
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Customer
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Payment
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Fulfillment
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-right text-muted-foreground">
+                      Total
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {orders.map((order) => (
-                    <tr key={order.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3">
+                    <TableRow key={order.id} className="hover:bg-muted/30">
+                      <TableCell className="px-4 py-3">
                         <Link
                           to="/admin/orders/$id"
                           params={{ id: order.id }}
@@ -279,84 +293,72 @@ function OrdersPage() {
                         >
                           #{order.displayId}
                         </Link>
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-4 py-3 text-muted-foreground">
                         {new Date(order.createdAt).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3">{order.email ?? "Guest"}</td>
-                      <td className="px-4 py-3">
+                      </TableCell>
+                      <TableCell className="px-4 py-3">
+                        {order.email ?? "Guest"}
+                      </TableCell>
+                      <TableCell className="px-4 py-3">
                         <StatusBadge value={order.paymentStatus} />
-                      </td>
-                      <td className="px-4 py-3">
+                      </TableCell>
+                      <TableCell className="px-4 py-3">
                         <StatusBadge value={order.fulfillmentStatus} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
+                      </TableCell>
+                      <TableCell className="px-4 py-3 text-right">
                         {formatMoney(order.total, order.currencyCode)}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
-          {totalPages > 1 && (
-            <div className="flex items-center justify-end gap-3 text-sm">
-              <button
-                type="button"
-                onClick={() => setPage((current) => Math.max(0, current - 1))}
-                disabled={page === 0}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <span className="text-muted-foreground">
-                Page {page + 1} of {totalPages}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setPage((current) =>
-                    current + 1 < totalPages ? current + 1 : current
-                  )
-                }
-                disabled={page + 1 >= totalPages}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
-          )}
+          <ListPagination
+            count={data?.count ?? 0}
+            limit={PAGE_SIZE}
+            offset={page * PAGE_SIZE}
+            onOffsetChange={(offset) =>
+              setPage(Math.floor(offset / PAGE_SIZE))
+            }
+          />
         </>
       ) : (
         <>
           {draftsLoading ? (
-            <div className="h-48 animate-pulse rounded-lg bg-muted" />
+            <Skeleton className="h-48 w-full rounded-lg" />
           ) : drafts.length === 0 ? (
             <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-16 text-muted-foreground">
               <FileText className="h-8 w-8" />
               <p className="text-sm">No draft orders yet.</p>
-              <button
+              <Button
                 type="button"
+                variant="link"
                 onClick={() => setCreatingDraft(true)}
-                className="text-sm text-foreground underline underline-offset-4"
+                className="text-foreground"
               >
                 Create the first draft
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="overflow-hidden rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2.5">Draft</th>
-                    <th className="px-4 py-2.5">Created</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
+              <Table className="text-sm">
+                <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <TableRow>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Draft
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-muted-foreground">
+                      Created
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {drafts.map((draft) => (
-                    <tr key={draft.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3">
+                    <TableRow key={draft.id} className="hover:bg-muted/30">
+                      <TableCell className="px-4 py-3">
                         <Link
                           to="/admin/orders/drafts/$id"
                           params={{ id: draft.id }}
@@ -364,14 +366,14 @@ function OrdersPage() {
                         >
                           #{draft.displayId}
                         </Link>
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="px-4 py-3 text-muted-foreground">
                         {new Date(draft.createdAt).toLocaleString()}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
 
@@ -380,35 +382,14 @@ function OrdersPage() {
             to see them.
           </p>
 
-          {draftTotalPages > 1 && (
-            <div className="flex items-center justify-end gap-3 text-sm">
-              <button
-                type="button"
-                onClick={() =>
-                  setDraftPage((current) => Math.max(0, current - 1))
-                }
-                disabled={draftPage === 0}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <span className="text-muted-foreground">
-                Page {draftPage + 1} of {draftTotalPages}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setDraftPage((current) =>
-                    current + 1 < draftTotalPages ? current + 1 : current
-                  )
-                }
-                disabled={draftPage + 1 >= draftTotalPages}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
-          )}
+          <ListPagination
+            count={draftData?.count ?? 0}
+            limit={PAGE_SIZE}
+            offset={draftPage * PAGE_SIZE}
+            onOffsetChange={(offset) =>
+              setDraftPage(Math.floor(offset / PAGE_SIZE))
+            }
+          />
         </>
       )}
 

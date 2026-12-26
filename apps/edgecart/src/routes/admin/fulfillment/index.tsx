@@ -1,12 +1,19 @@
 import { ListPagination } from "@/components/admin/list-pagination";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SelectField } from "@/components/common/select-field";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { FulfillmentSetDTO, ServiceZoneDTO, ShippingOptionDTO, TaxRateDTO, TaxRegionDTO } from "@edgecart/contract";
-import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Trash2, Truck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/fulfillment/")({
@@ -14,46 +21,28 @@ export const Route = createFileRoute("/admin/fulfillment/")({
   component: FulfillmentPage,
 });
 
-interface SetsResponse {
-  fulfillmentSets: FulfillmentSetDTO[];
-}
-interface ZonesResponse {
-  serviceZones: ServiceZoneDTO[];
-}
 const OPTIONS_PAGE_SIZE = 100;
-
-interface OptionsResponse {
-  shippingOptions: ShippingOptionDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-interface TaxRegionsResponse {
-  taxRegions: TaxRegionDTO[];
-}
-interface TaxRatesResponse {
-  taxRates: TaxRateDTO[];
-}
 
 function FulfillmentPage() {
   const { currentStore, currentStoreId } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
   const {
     data: setData,
     mutate: mutateSets,
     error: setsError,
-  } = useSWR<SetsResponse>(
+  } = useSWR<FulfillmentSetDTO[]>(
     currentStoreId ? ["admin-sets", currentStoreId] : null,
-    () => request!<SetsResponse>("/fulfillment-sets"),
+    () => api!.fulfillmentSets.list(),
     { revalidateOnFocus: false }
   );
   const {
     data: zoneData,
     mutate: mutateZones,
     error: zonesError,
-  } = useSWR<ZonesResponse>(
+  } = useSWR<ServiceZoneDTO[]>(
     currentStoreId ? ["admin-zones", currentStoreId] : null,
-    () => request!<ZonesResponse>("/service-zones"),
+    () => api!.serviceZones.list(),
     { revalidateOnFocus: false }
   );
   const [optionOffset, setOptionOffset] = useState(0);
@@ -66,12 +55,13 @@ function FulfillmentPage() {
     data: optionData,
     mutate: mutateOptions,
     error: optionsError,
-  } = useSWR<OptionsResponse>(
+  } = useSWR(
     currentStoreId ? ["admin-options", currentStoreId, optionOffset] : null,
     () =>
-      request!<OptionsResponse>(
-        `/shipping-options?limit=${OPTIONS_PAGE_SIZE}&offset=${optionOffset}`
-      ),
+      api!.shippingOptions.list({
+        limit: OPTIONS_PAGE_SIZE,
+        offset: optionOffset,
+      }),
     { revalidateOnFocus: false }
   );
 
@@ -92,18 +82,18 @@ function FulfillmentPage() {
     data: taxRegionData,
     mutate: mutateTaxRegions,
     error: taxRegionsError,
-  } = useSWR<TaxRegionsResponse>(
+  } = useSWR<TaxRegionDTO[]>(
     currentStoreId ? ["admin-tax-regions", currentStoreId] : null,
-    () => request!<TaxRegionsResponse>("/tax-regions"),
+    () => api!.taxRegions.list(),
     { revalidateOnFocus: false }
   );
   const {
     data: taxRateData,
     mutate: mutateTaxRates,
     error: taxRatesError,
-  } = useSWR<TaxRatesResponse>(
+  } = useSWR<TaxRateDTO[]>(
     currentStoreId ? ["admin-tax-rates", currentStoreId] : null,
-    () => request!<TaxRatesResponse>("/tax-rates"),
+    () => api!.taxRates.list(),
     { revalidateOnFocus: false }
   );
 
@@ -157,9 +147,8 @@ function FulfillmentPage() {
     event.preventDefault();
     if (!setName.trim()) return;
     await run(async () => {
-      await request!("/fulfillment-sets", {
-        body: { name: setName.trim() },
-      });
+      if (!api) throw new Error("Select a store first.");
+      await api.fulfillmentSets.create({ name: setName.trim() });
       setSetName("");
       await mutateSets();
     });
@@ -169,12 +158,11 @@ function FulfillmentPage() {
     event.preventDefault();
     if (!zoneName.trim() || !zoneSetId) return;
     await run(async () => {
-      await request!("/service-zones", {
-        body: {
-          name: zoneName.trim(),
-          fulfillmentSetId: zoneSetId,
-          geoZones: [{ countryCode: zoneCountry.trim().toLowerCase() }],
-        },
+      if (!api) throw new Error("Select a store first.");
+      await api.serviceZones.create({
+        name: zoneName.trim(),
+        fulfillmentSetId: zoneSetId,
+        geoZones: [{ countryCode: zoneCountry.trim().toLowerCase() }],
       });
       setZoneName("");
       await mutateZones();
@@ -190,20 +178,19 @@ function FulfillmentPage() {
       return;
     }
     await run(async () => {
-      await request!("/shipping-options", {
-        body: {
-          name: optionName.trim(),
-          serviceZoneId: optionZoneId,
-          prices: [
-            {
-              currencyCode:
-                optionCurrency.trim().toLowerCase() ||
-                storeCurrency ||
-                "usd",
-              amount,
-            },
-          ],
-        },
+      if (!api) throw new Error("Select a store first.");
+      await api.shippingOptions.create({
+        name: optionName.trim(),
+        serviceZoneId: optionZoneId,
+        prices: [
+          {
+            currencyCode:
+              optionCurrency.trim().toLowerCase() ||
+              storeCurrency ||
+              "usd",
+            amount,
+          },
+        ],
       });
       await mutateOptions();
       if (optionOffset !== 0) {
@@ -213,9 +200,16 @@ function FulfillmentPage() {
   }
 
   async function removeOption(id: string) {
-    if (!window.confirm("Delete this shipping option?")) return;
+    const confirmed = await confirm({
+      title: "Delete shipping option?",
+      description: "Delete this shipping option?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     await run(async () => {
-      await request!(`/shipping-options/${id}`, { method: "DELETE" });
+      if (!api) throw new Error("Select a store first.");
+      await api.shippingOptions.delete(id);
       await mutateOptions();
     });
   }
@@ -223,8 +217,9 @@ function FulfillmentPage() {
   async function addTaxRegion(event: FormEvent) {
     event.preventDefault();
     await run(async () => {
-      await request!("/tax-regions", {
-        body: { countryCode: taxCountry.trim().toLowerCase() },
+      if (!api) throw new Error("Select a store first.");
+      await api.taxRegions.create({
+        countryCode: taxCountry.trim().toLowerCase(),
       });
       await mutateTaxRegions();
     });
@@ -232,7 +227,7 @@ function FulfillmentPage() {
 
   async function addTaxRate(event: FormEvent) {
     event.preventDefault();
-    const regionId = taxRegionId || taxRegionData?.taxRegions[0]?.id;
+    const regionId = taxRegionId || taxRegionData?.[0]?.id;
     if (!regionId || !taxName.trim()) return;
     const rate = Number(taxRate);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
@@ -240,31 +235,37 @@ function FulfillmentPage() {
       return;
     }
     await run(async () => {
-      await request!("/tax-rates", {
-        body: {
-          taxRegionId: regionId,
-          name: taxName.trim(),
-          rate,
-          isDefault: taxDefault,
-        },
+      if (!api) throw new Error("Select a store first.");
+      await api.taxRates.create({
+        taxRegionId: regionId,
+        name: taxName.trim(),
+        rate,
+        isDefault: taxDefault,
       });
       await mutateTaxRates();
     });
   }
 
   async function removeTaxRate(id: string) {
-    if (!window.confirm("Delete this tax rate?")) return;
+    const confirmed = await confirm({
+      title: "Delete tax rate?",
+      description: "Delete this tax rate?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     await run(async () => {
-      await request!(`/tax-rates/${id}`, { method: "DELETE" });
+      if (!api) throw new Error("Select a store first.");
+      await api.taxRates.delete(id);
       await mutateTaxRates();
     });
   }
 
-  const zones = zoneData?.serviceZones ?? [];
-  const sets = setData?.fulfillmentSets ?? [];
+  const zones = zoneData ?? [];
+  const sets = setData ?? [];
   const options = optionData?.shippingOptions ?? [];
-  const taxRegions = taxRegionData?.taxRegions ?? [];
-  const taxRates = taxRateData?.taxRates ?? [];
+  const taxRegions = taxRegionData ?? [];
+  const taxRates = taxRateData ?? [];
 
   return (
     <div className="space-y-6 p-8">
@@ -282,7 +283,7 @@ function FulfillmentPage() {
         optionsError ||
         taxRegionsError ||
         taxRatesError) && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+        <Alert variant="destructive">
           {error ??
             adminErrorMessage(
               setsError ??
@@ -291,7 +292,7 @@ function FulfillmentPage() {
                 taxRegionsError ??
                 taxRatesError
             )}
-        </div>
+        </Alert>
       )}
 
       <section className="space-y-4 rounded-lg border bg-card p-5">
@@ -303,18 +304,14 @@ function FulfillmentPage() {
         <div className="grid gap-6 lg:grid-cols-3">
           <form onSubmit={addSet} className="space-y-2">
             <h3 className="text-sm font-medium">Fulfillment set</h3>
-            <input
+            <Input
               value={setName}
               onChange={(event) => setSetName(event.target.value)}
               placeholder="General"
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             />
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add set
-            </button>
+            </Button>
             <ul className="space-y-1 pt-2 text-sm text-muted-foreground">
               {sets.map((set) => (
                 <li key={set.id}>{set.name}</li>
@@ -324,36 +321,29 @@ function FulfillmentPage() {
 
           <form onSubmit={addZone} className="space-y-2">
             <h3 className="text-sm font-medium">Service zone</h3>
-            <select
+            <SelectField
               value={zoneSetId}
-              onChange={(event) => setZoneSetId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">Select fulfillment set</option>
-              {sets.map((set) => (
-                <option key={set.id} value={set.id}>
-                  {set.name}
-                </option>
-              ))}
-            </select>
-            <input
+              onValueChange={setZoneSetId}
+              placeholder="Select fulfillment set"
+              options={[
+                { value: "", label: "Select fulfillment set" },
+                ...sets.map((set) => ({ value: set.id, label: set.name })),
+              ]}
+            />
+            <Input
               value={zoneName}
               onChange={(event) => setZoneName(event.target.value)}
               placeholder="Domestic"
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             />
-            <input
+            <Input
               value={zoneCountry}
               onChange={(event) => setZoneCountry(event.target.value)}
               placeholder="US"
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm uppercase"
+              className="uppercase"
             />
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add zone
-            </button>
+            </Button>
             <ul className="space-y-1 pt-2 text-sm text-muted-foreground">
               {zones.map((zone) => (
                 <li key={zone.id}>{zone.name}</li>
@@ -363,43 +353,36 @@ function FulfillmentPage() {
 
           <form onSubmit={addOption} className="space-y-2">
             <h3 className="text-sm font-medium">Shipping option</h3>
-            <select
+            <SelectField
               value={optionZoneId}
-              onChange={(event) => setOptionZoneId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">Select service zone</option>
-              {zones.map((zone) => (
-                <option key={zone.id} value={zone.id}>
-                  {zone.name}
-                </option>
-              ))}
-            </select>
-            <input
+              onValueChange={setOptionZoneId}
+              placeholder="Select service zone"
+              options={[
+                { value: "", label: "Select service zone" },
+                ...zones.map((zone) => ({ value: zone.id, label: zone.name })),
+              ]}
+            />
+            <Input
               value={optionName}
               onChange={(event) => setOptionName(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
             />
             <div className="flex gap-2">
-              <input
+              <Input
                 value={optionAmount}
                 onChange={(event) => setOptionAmount(event.target.value)}
                 inputMode="numeric"
                 placeholder="0"
-                className="h-8 w-24 rounded-md border bg-transparent px-2 text-sm"
+                className="w-24"
               />
-              <input
+              <Input
                 value={optionCurrency}
                 onChange={(event) => setOptionCurrency(event.target.value)}
-                className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+                className="w-20"
               />
             </div>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add option
-            </button>
+            </Button>
           </form>
         </div>
 
@@ -421,14 +404,16 @@ function FulfillmentPage() {
                     {option.serviceZoneId ?? "no zone"}
                   </span>
                 </span>
-                <button
+                <Button
                   type="button"
-                  onClick={() => removeOption(option.id)}
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => void removeOption(option.id)}
                   className="text-muted-foreground hover:text-destructive"
                   aria-label={`Delete ${option.name}`}
                 >
                   <Trash2 className="h-4 w-4" />
-                </button>
+                </Button>
               </div>
             ))
           )}
@@ -446,18 +431,15 @@ function FulfillmentPage() {
         <div className="grid gap-6 lg:grid-cols-2">
           <form onSubmit={addTaxRegion} className="space-y-2">
             <h3 className="text-sm font-medium">Tax region</h3>
-            <input
+            <Input
               value={taxCountry}
               onChange={(event) => setTaxCountry(event.target.value)}
               placeholder="US"
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm uppercase"
+              className="uppercase"
             />
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add region
-            </button>
+            </Button>
             <ul className="space-y-1 pt-2 text-sm text-muted-foreground">
               {taxRegions.map((region) => (
                 <li key={region.id}>
@@ -470,46 +452,47 @@ function FulfillmentPage() {
 
           <form onSubmit={addTaxRate} className="space-y-2">
             <h3 className="text-sm font-medium">Tax rate</h3>
-            <select
+            <SelectField
               value={taxRegionId}
-              onChange={(event) => setTaxRegionId(event.target.value)}
-              className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
-            >
-              <option value="">First tax region</option>
-              {taxRegions.map((region) => (
-                <option key={region.id} value={region.id}>
-                  {region.countryCode}
-                  {region.provinceCode ? ` / ${region.provinceCode}` : ""}
-                </option>
-              ))}
-            </select>
+              onValueChange={setTaxRegionId}
+              placeholder="First tax region"
+              options={[
+                { value: "", label: "First tax region" },
+                ...taxRegions.map((region) => ({
+                  value: region.id,
+                  label: `${region.countryCode}${
+                    region.provinceCode ? ` / ${region.provinceCode}` : ""
+                  }`,
+                })),
+              ]}
+            />
             <div className="flex gap-2">
-              <input
+              <Input
                 value={taxName}
                 onChange={(event) => setTaxName(event.target.value)}
-                className="h-8 flex-1 rounded-md border bg-transparent px-2 text-sm"
+                className="flex-1"
               />
-              <input
+              <Input
                 value={taxRate}
                 onChange={(event) => setTaxRate(event.target.value)}
                 inputMode="decimal"
-                className="h-8 w-20 rounded-md border bg-transparent px-2 text-sm"
+                className="w-20"
               />
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
+            <Label
+              htmlFor="tax-rate-default"
+              className="flex items-center gap-2 font-normal"
+            >
+              <Checkbox
+                id="tax-rate-default"
                 checked={taxDefault}
-                onChange={(event) => setTaxDefault(event.target.checked)}
+                onCheckedChange={(checked) => setTaxDefault(checked)}
               />
               Applies to every line by default
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
+            </Label>
+            <Button type="submit" variant="outline">
               <Plus className="h-4 w-4" /> Add rate
-            </button>
+            </Button>
           </form>
         </div>
 
@@ -528,14 +511,16 @@ function FulfillmentPage() {
                     {rate.rate}%{rate.isDefault ? " · default" : ""}
                   </span>
                 </span>
-                <button
+                <Button
                   type="button"
-                  onClick={() => removeTaxRate(rate.id)}
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => void removeTaxRate(rate.id)}
                   className="text-muted-foreground hover:text-destructive"
                   aria-label={`Delete ${rate.name}`}
                 >
                   <Trash2 className="h-4 w-4" />
-                </button>
+                </Button>
               </div>
             ))
           )}

@@ -1,7 +1,5 @@
-import { useCurrentStore } from "@/hooks/use-stores";
-import { createAdminRequest } from "@/lib/admin/api";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import type { DashboardResponse } from "@edgecart/contract";
-import { useMemo } from "react";
 import useSWR from "swr";
 
 export type {
@@ -12,14 +10,15 @@ export type {
 export type { DashboardResponse };
 
 export function useDashboard() {
-  const { currentStoreId } = useCurrentStore();
-  const request = useMemo(
-    () => (currentStoreId ? createAdminRequest(currentStoreId) : null),
-    [currentStoreId]
-  );
+  const { storeId, api } = useAdminApi();
   const { data, error, isLoading, mutate } = useSWR<DashboardResponse>(
-    currentStoreId ? ["admin-dashboard", currentStoreId] : null,
-    () => request!<DashboardResponse>("/dashboard"),
+    storeId && api ? ["admin-dashboard", storeId] : null,
+    () => {
+      if (!api) {
+        throw new Error("Select a store before loading the dashboard");
+      }
+      return api.dashboard.get();
+    },
     { revalidateOnFocus: false }
   );
 

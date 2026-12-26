@@ -1,5 +1,18 @@
+import { SelectField } from "@/components/common/select-field";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
 import {
   applyMetafieldValueRemoval,
@@ -18,6 +31,7 @@ import type {
   MetafieldOwnerType,
 } from "@edgecart/contract";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import {
   useEffect,
   useId,
@@ -101,21 +115,19 @@ function MetafieldsSection({
   onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
 }) {
   return (
-    <section
-      className={`space-y-4 rounded-lg border bg-card p-5 ${
-        className ?? ""
-      }`.trim()}
+    <Card
+      className={cn("gap-4 p-5", className)}
       onKeyDown={onKeyDown}
     >
-      <div>
-        <h2 className="text-base font-semibold">Metafields</h2>
-        <p className="text-xs text-muted-foreground">
+      <CardHeader className="gap-1 p-0">
+        <CardTitle>Metafields</CardTitle>
+        <CardDescription className="text-xs">
           Custom data for this record. Only changed values are saved; use
           Remove value to delete a stored metafield.
-        </p>
-      </div>
-      {children}
-    </section>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-0">{children}</CardContent>
+    </Card>
   );
 }
 
@@ -135,7 +147,7 @@ export function MetafieldsEditor({
   /** Increment to discard unsaved edits and restore the last saved values. */
   resetKey?: number;
 }) {
-  const { storeId, api } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const baseId = useId();
   // Unmatched form attributes detach controls from any enclosing form (for
   // example the customer edit drawer) so native validation on those controls
@@ -260,13 +272,13 @@ export function MetafieldsEditor({
   if (definitionsError) {
     return (
       <MetafieldsSection className={className}>
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
         >
           Metafield definitions could not be loaded:{" "}
           {adminErrorMessage(definitionsError)}
-        </p>
+        </Alert>
         <Button
           type="button"
           variant="outline"
@@ -300,13 +312,13 @@ export function MetafieldsEditor({
   if (valuesError) {
     return (
       <MetafieldsSection className={className}>
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
         >
           Metafield values could not be loaded:{" "}
           {adminErrorMessage(valuesError)}
-        </p>
+        </Alert>
         <Button
           type="button"
           variant="outline"
@@ -357,10 +369,8 @@ export function MetafieldsEditor({
     const value = draft?.[definition.id] ?? "";
     const validations = definition.validations ?? {};
     const disabled = busy;
-    const inputClass =
-      "h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50";
-    const textareaClass =
-      "w-full rounded-md border bg-transparent px-2 py-1.5 text-sm disabled:opacity-50";
+    const inputClass = "h-9 text-sm";
+    const textareaClass = "field-sizing-fixed min-h-0 text-sm";
     const onChange = (next: string) => updateField(definition.id, next);
     const describedBy = fieldErrors[definition.id]
       ? `${id}-error`
@@ -370,7 +380,7 @@ export function MetafieldsEditor({
       const itemType = definition.type.slice(5);
       const isTextList = itemType === "single_line_text";
       return (
-        <textarea
+        <Textarea
           id={id}
           form={detachedFormId}
           value={value}
@@ -392,7 +402,7 @@ export function MetafieldsEditor({
     switch (definition.type) {
       case "single_line_text":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="text"
@@ -406,7 +416,7 @@ export function MetafieldsEditor({
         );
       case "multi_line_text":
         return (
-          <textarea
+          <Textarea
             id={id}
             form={detachedFormId}
             value={value}
@@ -420,7 +430,7 @@ export function MetafieldsEditor({
         );
       case "integer":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="number"
@@ -437,7 +447,7 @@ export function MetafieldsEditor({
         );
       case "decimal":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="number"
@@ -455,24 +465,26 @@ export function MetafieldsEditor({
       case "boolean": {
         const hasStoredValue = storedValuesByDefinition.has(definition.id);
         return (
-          <select
+          <SelectField
             id={id}
-            form={detachedFormId}
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onValueChange={onChange}
             disabled={disabled}
             aria-describedby={describedBy}
             className={inputClass}
-          >
-            {!hasStoredValue ? <option value="">Not set</option> : null}
-            <option value="true">True</option>
-            <option value="false">False</option>
-          </select>
+            options={[
+              ...(!hasStoredValue
+                ? [{ value: "", label: "Not set" }]
+                : []),
+              { value: "true", label: "True" },
+              { value: "false", label: "False" },
+            ]}
+          />
         );
       }
       case "date":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="date"
@@ -485,7 +497,7 @@ export function MetafieldsEditor({
         );
       case "date_time":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="datetime-local"
@@ -499,7 +511,7 @@ export function MetafieldsEditor({
         );
       case "url":
         return (
-          <input
+          <Input
             id={id}
             form={detachedFormId}
             type="url"
@@ -513,7 +525,7 @@ export function MetafieldsEditor({
         );
       case "json":
         return (
-          <textarea
+          <Textarea
             id={id}
             form={detachedFormId}
             value={value}
@@ -523,7 +535,7 @@ export function MetafieldsEditor({
             placeholder={'{"key": "value"}'}
             disabled={disabled}
             aria-describedby={describedBy}
-            className={`${textareaClass} font-mono text-xs`}
+            className={cn(textareaClass, "font-mono text-xs")}
           />
         );
       default:
@@ -685,31 +697,34 @@ export function MetafieldsEditor({
             <div key={definition.id} className="space-y-1.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <label
+                  <Label
                     htmlFor={id}
-                    className="block text-sm font-medium"
+                    className="block text-sm font-medium leading-normal"
                   >
                     {definition.name}
-                  </label>
+                  </Label>
                   <p className="font-mono text-xs text-muted-foreground">
                     {definition.namespace}.{definition.key}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {storedValue ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
+                      size="xs"
                       onClick={() => void handleRemoveValue(definition)}
                       disabled={busy}
                       aria-label={`Remove ${definition.name} value`}
-                      className="text-xs text-destructive hover:underline disabled:opacity-50"
+                      className="h-auto px-0 text-xs text-destructive disabled:opacity-50"
                     >
                       {removingId === definition.id
                         ? "Removing…"
                         : "Remove value"}
-                    </button>
+                    </Button>
                   ) : null}
-                  <span
+                  <Badge
+                    variant="outline"
                     title={
                       isPublic
                         ? "Visible to the storefront"
@@ -717,12 +732,12 @@ export function MetafieldsEditor({
                     }
                     className={
                       isPublic
-                        ? "shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
-                        : "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                        ? "shrink-0 border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        : "shrink-0 px-2 text-[11px] font-medium text-muted-foreground"
                     }
                   >
                     {isPublic ? "Public" : "Private"}
-                  </span>
+                  </Badge>
                 </div>
               </div>
               {definition.description ? (
@@ -749,12 +764,12 @@ export function MetafieldsEditor({
       </div>
 
       {serverError ? (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
         >
           {serverError}
-        </p>
+        </Alert>
       ) : null}
 
       <div className="flex items-center justify-end gap-3">

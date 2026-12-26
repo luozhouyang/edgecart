@@ -1,5 +1,9 @@
+import { createFileRoute } from "@tanstack/react-router";
 import { MetafieldsEditor } from "@/components/admin/metafields-editor";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { SelectField } from "@/components/common/select-field";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,7 +14,9 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useCurrentStore, useUpdateStore } from "@/hooks/use-stores";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { adminErrorMessage, uploadAdminImage } from "@/lib/admin/api";
@@ -20,15 +26,9 @@ import type {
   StoreStatus,
   UpdateStoreRequest,
 } from "@edgecart/contract";
-import { createFileRoute } from "@tanstack/react-router";
 import { ImagePlus, Loader2, Star } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import useSWR from "swr";
-
-export const Route = createFileRoute("/admin/settings/store")({
-  head: () => ({ meta: [{ title: "Store settings — EdgeCart" }] }),
-  component: StoreSettingsPage,
-});
 
 interface StoreSettingsForm {
   name: string;
@@ -56,15 +56,15 @@ function formFromStore(store: Store): StoreSettingsForm {
 
 function StoreSettingsPage() {
   const { currentStore, currentStoreId, currentRole } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { api } = useAdminApi();
   const { updateStore, isUpdating } = useUpdateStore();
   const {
     data: localeData,
     error: localeLoadError,
     mutate: mutateLocales,
   } = useSWR<{ locales: StoreLocaleDTO[] }>(
-    currentStoreId ? ["admin-store-locales", currentStoreId] : null,
-    () => request!<{ locales: StoreLocaleDTO[] }>("/store-locales"),
+    currentStoreId && api ? ["admin-store-locales", currentStoreId] : null,
+    () => api!.stores.locales.list(),
     { revalidateOnFocus: false }
   );
   const [form, setForm] = useState<StoreSettingsForm | null>(null);
@@ -76,6 +76,8 @@ function StoreSettingsPage() {
   const [localeBusy, setLocaleBusy] = useState(false);
   const [metafieldDirty, setMetafieldDirty] = useState(false);
   const [metafieldResetKey, setMetafieldResetKey] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const confirm = useConfirm();
 
   useUnsavedChangesGuard({
     dirty: metafieldDirty,
@@ -94,7 +96,7 @@ function StoreSettingsPage() {
   if (!currentStore || !form) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-foreground" />
+        <Skeleton className="h-8 w-8 rounded-full" />
       </div>
     );
   }
@@ -186,7 +188,8 @@ function StoreSettingsPage() {
     setLocaleError(null);
     setLocaleBusy(true);
     try {
-      await request!("/store-locales", { body: { localeCode } });
+      if (!api) throw new Error("Select a store first.");
+      await api.stores.locales.create({ localeCode });
       setNewLocale("");
       await mutateLocales();
     } catch (cause) {
@@ -204,7 +207,8 @@ function StoreSettingsPage() {
     setLocaleError(null);
     setLocaleBusy(true);
     try {
-      await request!(`/store-locales/${id}/default`, { method: "POST" });
+      if (!api) throw new Error("Select a store first.");
+      await api.stores.locales.setDefault(id);
       await mutateLocales();
     } catch (cause) {
       setLocaleError(adminErrorMessage(cause));
@@ -214,14 +218,21 @@ function StoreSettingsPage() {
   }
 
   async function removeLocale(id: string) {
-    if (!window.confirm("Remove this locale from the store?")) {
+    const confirmed = await confirm({
+      title: "Remove locale?",
+      description: "Remove this locale from the store?",
+      confirmLabel: "Remove",
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
 
     setLocaleError(null);
     setLocaleBusy(true);
     try {
-      await request!(`/store-locales/${id}`, { method: "DELETE" });
+      if (!api) throw new Error("Select a store first.");
+      await api.stores.locales.delete(id);
       await mutateLocales();
     } catch (cause) {
       setLocaleError(adminErrorMessage(cause));
@@ -307,28 +318,26 @@ function StoreSettingsPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="store-status">Status</Label>
-              <select
+              <SelectField
                 id="store-status"
                 value={form.status}
-                onChange={(event) =>
-                  updateField("status", event.target.value as StoreStatus)
+                onValueChange={(next) =>
+                  updateField("status", next as StoreStatus)
                 }
+                options={STATUS_OPTIONS.map((status) => ({
+                  value: status,
+                  label: status,
+                }))}
                 disabled={!canEdit || isUpdating}
-                className="h-9 w-full rounded-md border bg-transparent px-2 text-sm capitalize disabled:pointer-events-none disabled:opacity-50"
-              >
-                {STATUS_OPTIONS.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
+                className="capitalize"
+              />
               <p className="text-xs text-muted-foreground">
                 Only an active store is served by the storefront.
               </p>
             </div>
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="store-description">Description</Label>
-              <textarea
+              <Textarea
                 id="store-description"
                 value={form.description}
                 onChange={(event) =>
@@ -337,7 +346,7 @@ function StoreSettingsPage() {
                 rows={3}
                 maxLength={2000}
                 disabled={!canEdit || isUpdating}
-                className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80"
+                className="resize-y"
               />
             </div>
           </CardContent>
@@ -362,27 +371,35 @@ function StoreSettingsPage() {
                 <ImagePlus className="h-6 w-6 text-muted-foreground" />
               </div>
             )}
-            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium hover:bg-muted">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!canEdit || uploading || isUpdating}
+            >
               {uploading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <ImagePlus className="h-4 w-4" />
               )}
               {uploading ? "Uploading…" : "Upload logo"}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
-                className="sr-only"
-                disabled={!canEdit || uploading || isUpdating}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) {
-                    void handleUpload(file);
-                  }
-                  event.target.value = "";
-                }}
-              />
-            </label>
+            </Button>
+            <Input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+              className="sr-only"
+              aria-label="Upload logo"
+              tabIndex={-1}
+              disabled={!canEdit || uploading || isUpdating}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) {
+                  void handleUpload(file);
+                }
+                event.target.value = "";
+              }}
+            />
             {form.logoUrl ? (
               <Button
                 type="button"
@@ -444,7 +461,7 @@ function StoreSettingsPage() {
                   Could not load locales. Refresh the page to try again.
                 </p>
               ) : (
-                <div className="h-16 animate-pulse rounded-md bg-muted" />
+                <Skeleton className="h-16" />
               )
             ) : locales.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -460,9 +477,9 @@ function StoreSettingsPage() {
                     <span className="font-medium">{entry.localeCode}</span>
                     <span className="flex items-center gap-2">
                       {entry.isDefault ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                        <Badge variant="secondary" className="gap-1 font-normal">
                           <Star className="h-3 w-3" /> Default
-                        </span>
+                        </Badge>
                       ) : (
                         <Button
                           type="button"
@@ -494,9 +511,15 @@ function StoreSettingsPage() {
             )}
 
             <form onSubmit={addLocale} className="flex items-end gap-2">
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-muted-foreground">Add locale</span>
+              <div className="flex flex-col gap-1 text-sm">
+                <Label
+                  htmlFor="store-new-locale"
+                  className="font-normal text-muted-foreground"
+                >
+                  Add locale
+                </Label>
                 <Input
+                  id="store-new-locale"
                   value={newLocale}
                   onChange={(event) => setNewLocale(event.target.value)}
                   placeholder="fr-FR"
@@ -504,7 +527,7 @@ function StoreSettingsPage() {
                   disabled={!canEdit || localeBusy}
                   className="w-40"
                 />
-              </label>
+              </div>
               <Button type="submit" disabled={!canEdit || localeBusy}>
                 {localeBusy ? "Saving…" : "Add locale"}
               </Button>
@@ -544,3 +567,8 @@ function StoreSettingsPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/admin/settings/store")({
+  head: () => ({ meta: [{ title: "Store settings — EdgeCart" }] }),
+  component: StoreSettingsPage,
+});

@@ -1,4 +1,13 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useOrderFulfillments } from "@/hooks/use-admin-orders";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { FulfillmentDTO, OrderDTO } from "@edgecart/contract";
@@ -21,7 +30,7 @@ export function FulfillmentPanel({
   order: OrderDTO;
   onChanged: () => Promise<void>;
 }) {
-  const { api } = useAdminRequest();
+  const { api } = useAdminApi();
   const {
     fulfillments,
     error: loadError,
@@ -105,12 +114,12 @@ export function FulfillmentPanel({
   }
 
   return (
-    <div className="rounded-lg border">
-      <h2 className="border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold">
-        Fulfillment
-      </h2>
+    <Card className="gap-0 overflow-hidden py-0">
+      <CardHeader className="border-b bg-muted/40 px-4 py-2.5">
+        <CardTitle>Fulfillment</CardTitle>
+      </CardHeader>
 
-      <div className="space-y-4 p-4">
+      <CardContent className="space-y-4 p-4">
         {isLoading ? (
           <p className="text-sm text-muted-foreground">
             Loading fulfillments…
@@ -162,22 +171,24 @@ export function FulfillmentPanel({
                         {fulfillment.shippedAt &&
                           !fulfillment.deliveredAt &&
                           !fulfillment.canceledAt && (
-                            <button
+                            <Button
                               type="button"
+                              variant="outline"
+                              size="xs"
                               onClick={() => deliver(fulfillment)}
                               disabled={busy !== null}
-                              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium disabled:opacity-40"
+                              className="gap-1 px-2 py-1 text-xs font-medium"
                             >
                               <PackageCheck className="h-3 w-3" />
                               Mark delivered
-                            </button>
+                            </Button>
                           )}
                       </span>
                     </div>
 
                     {!fulfillment.shippedAt && !fulfillment.canceledAt && (
                       <div className="flex gap-1.5">
-                        <input
+                        <Input
                           value={tracking[fulfillment.id] ?? ""}
                           onChange={(event) =>
                             setTracking((current) => ({
@@ -186,20 +197,22 @@ export function FulfillmentPanel({
                             }))
                           }
                           placeholder="Tracking number"
-                          className="h-8 w-full rounded-md border bg-transparent px-2 text-sm"
+                          className="h-8 text-sm"
                         />
-                        <button
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="xs"
                           onClick={() => ship(fulfillment)}
                           disabled={
                             busy !== null ||
                             !(tracking[fulfillment.id] ?? "").trim()
                           }
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 font-medium disabled:opacity-40"
+                          className="gap-1 whitespace-nowrap px-2 py-1 text-xs font-medium"
                         >
                           <Truck className="h-3 w-3" />
                           Mark shipped
-                        </button>
+                        </Button>
                       </div>
                     )}
                   </li>
@@ -215,17 +228,18 @@ export function FulfillmentPanel({
               </p>
             )}
 
-            <button
+            <Button
               type="button"
+              size="lg"
               onClick={createFulfillment}
               disabled={busy !== null || openItems.length === 0}
-              className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-40"
+              className="w-full gap-1"
             >
               {busy === "create" && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
               Fulfill all open items
-            </button>
+            </Button>
 
             {openItems.length === 0 && fulfillments.length === 0 && (
               <p className="text-xs text-muted-foreground">
@@ -234,13 +248,16 @@ export function FulfillmentPanel({
             )}
           </>
         )}
-      </div>
+      </CardContent>
 
       {error && (
-        <p className="mx-4 mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <Alert
+          variant="destructive"
+          className="mx-4 mb-4 border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+        >
           {error}
-        </p>
+        </Alert>
       )}
-    </div>
+    </Card>
   );
 }

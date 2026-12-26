@@ -1,69 +1,53 @@
 import { LoadMoreButton } from "@/components/admin/load-more-button";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import { AddressForm } from "@/components/admin/orders/address-form";
+import { ConvertDraftDialog } from "@/components/admin/orders/convert-draft-dialog";
+import { DraftLineRow } from "@/components/admin/orders/draft-line-row";
+import { TotalsPanel } from "@/components/admin/orders/totals-panel";
+import { VariantPicker } from "@/components/admin/orders/variant-picker";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { SelectField } from "@/components/common/select-field";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useLoadMoreList } from "@/hooks/use-load-more-list";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage, AdminApiError } from "@/lib/admin/api";
 import { formatMoney, majorToMinor } from "@/lib/storefront/money";
 import type {
   CartAddressRequest,
-  CartLineItemDTO,
   CustomerDTO,
   DraftOrderDTO,
-  OrderDTO,
   RegionDTO,
   SalesChannelDTO,
   ShippingMethodRequest,
   ShippingOptionDTO,
 } from "@edgecart/contract";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Loader2, Trash2 } from "lucide-react";
 import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+  createFileRoute,
+  Link,
+  useNavigate,
+  useParams,
+} from "@tanstack/react-router";
+import { Loader2, Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import useSWR from "swr";
-import { AddressForm } from "./-address-form";
-import { TotalsPanel } from "./-totals-panel";
-import { VariantPicker } from "./-variant-picker";
 
 export const Route = createFileRoute("/admin/orders/drafts/$id")({
   head: () => ({ meta: [{ title: "Draft order — EdgeCart" }] }),
   component: DraftOrderPage,
 });
-
-interface RegionListResponse {
-  regions: RegionDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-interface SalesChannelListResponse {
-  salesChannels: SalesChannelDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-interface CustomerListResponse {
-  customers: CustomerDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-interface ShippingOptionListResponse {
-  shippingOptions: ShippingOptionDTO[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-
-function newKey(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 function shippingOptionAmount(
   option: ShippingOptionDTO,
@@ -80,10 +64,11 @@ function shippingOptionAmount(
 }
 
 function DraftOrderPage() {
-  const { id } = Route.useParams();
+  const { id } = useParams({ strict: false }) as { id: string };
   const { currentStoreId } = useCurrentStore();
-  const { api, request } = useAdminRequest();
+  const { api } = useAdminApi();
   const navigate = useNavigate();
+  const confirm = useConfirm();
 
   const {
     data: draft,
@@ -99,30 +84,28 @@ function DraftOrderPage() {
   const regionList = useLoadMoreList<RegionDTO>({
     key: currentStoreId ? ["admin-draft-regions", currentStoreId] : null,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<RegionListResponse>(
-        `/regions?limit=${limit}&offset=${offset}`
-      );
+      if (!api) return { items: [], count: 0 };
+      const body = await api.regions.list({ limit, offset });
       return { items: body.regions, count: body.count };
     },
   });
   const channelList = useLoadMoreList<SalesChannelDTO>({
     key: currentStoreId ? ["admin-draft-channels", currentStoreId] : null,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<SalesChannelListResponse>(
-        `/sales-channels?limit=${limit}&offset=${offset}`
-      );
+      if (!api) return { items: [], count: 0 };
+      const body = await api.salesChannels.list({ limit, offset });
       return { items: body.salesChannels, count: body.count };
     },
   });
   const customerList = useLoadMoreList<CustomerDTO>({
     key: currentStoreId ? ["admin-draft-customers", currentStoreId] : null,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<CustomerListResponse>(
-        `/customers?limit=${limit}&offset=${offset}&fields=id,email,firstName,lastName`
-      );
+      if (!api) return { items: [], count: 0 };
+      const body = await api.customers.list({
+        limit,
+        offset,
+        fields: "id,email,firstName,lastName",
+      });
       return { items: body.customers, count: body.count };
     },
   });
@@ -131,10 +114,8 @@ function DraftOrderPage() {
       ? ["admin-draft-shipping-options", currentStoreId]
       : null,
     fetchPage: async (offset, limit) => {
-      if (!request) return { items: [], count: 0 };
-      const body = await request<ShippingOptionListResponse>(
-        `/shipping-options?limit=${limit}&offset=${offset}`
-      );
+      if (!api) return { items: [], count: 0 };
+      const body = await api.shippingOptions.list({ limit, offset });
       return { items: body.shippingOptions, count: body.count };
     },
   });
@@ -173,7 +154,7 @@ function DraftOrderPage() {
   }
 
   if (isLoading || (!draft && !error)) {
-    return <div className="m-8 h-64 animate-pulse rounded-lg bg-muted" />;
+    return <Skeleton className="m-8 h-64" />;
   }
 
   if (error || !draft || !api) {
@@ -231,6 +212,20 @@ function DraftOrderPage() {
     cart.items.length > 0 &&
     (!requiresShipping || cart.shippingMethods.length > 0);
   const canDelete = cart.items.length === 0;
+  const selectedShippingOptionId =
+    cart.shippingMethods.length === 1
+      ? (cart.shippingMethods[0]?.shippingOptionId ?? "")
+      : "";
+  const customerDefaultLabel = customerLoading
+    ? "Loading customers…"
+    : customerError
+      ? "Customer list unavailable"
+      : "No linked customer";
+  const regionDefaultLabel = regionLoading
+    ? "Loading regions…"
+    : regionError
+      ? "Regions unavailable"
+      : "No region";
 
   function fail(cause: unknown) {
     setErrorMessage(adminErrorMessage(cause));
@@ -363,7 +358,13 @@ function DraftOrderPage() {
 
   async function deleteDraft() {
     if (!canDelete) return;
-    if (!window.confirm("Delete this empty draft? This cannot be undone.")) {
+    const shouldDelete = await confirm({
+      title: "Delete this empty draft?",
+      description: "This cannot be undone.",
+      confirmLabel: "Delete draft",
+      destructive: true,
+    });
+    if (!shouldDelete) {
       return;
     }
     setBusy("delete");
@@ -397,7 +398,7 @@ function DraftOrderPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <Button
             type="button"
             onClick={() => setConverting(true)}
             disabled={!canConvert || busy !== null}
@@ -408,12 +409,12 @@ function DraftOrderPage() {
                   ? "Add at least one item before converting."
                   : "Choose a shipping method before converting."
             }
-            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
           >
             Convert to order
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="destructive"
             onClick={() => void deleteDraft()}
             disabled={!canDelete || busy !== null}
             title={
@@ -421,25 +422,26 @@ function DraftOrderPage() {
                 ? undefined
                 : "Remove every item before deleting a draft."
             }
-            className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 px-3 py-1.5 text-sm text-destructive disabled:opacity-40"
           >
             <Trash2 className="h-4 w-4" />
             Delete draft
-          </button>
+          </Button>
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2 text-xs">
-        <span className="rounded-full border px-2.5 py-1">Draft order</span>
-        <span className="rounded-full border px-2.5 py-1">
+        <Badge variant="outline" className="px-2.5">
+          Draft order
+        </Badge>
+        <Badge variant="outline" className="px-2.5">
           Currency: {currencyCode.toUpperCase()}
-        </span>
-        <span className="rounded-full border px-2.5 py-1">
+        </Badge>
+        <Badge variant="outline" className="px-2.5">
           Region: {regionLabel}
-        </span>
-        <span className="rounded-full border px-2.5 py-1">
+        </Badge>
+        <Badge variant="outline" className="px-2.5">
           Channel: {channelLabel}
-        </span>
+        </Badge>
       </div>
       <LoadMoreButton
         count={channelList.count}
@@ -450,15 +452,17 @@ function DraftOrderPage() {
       />
 
       {auxiliaryErrors.length > 0 && (
-        <div className="rounded-lg border border-amber-600/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
-          {auxiliaryErrors.join(" · ")}
-        </div>
+        <Alert className="border-amber-600/30 bg-amber-500/10 text-amber-900 dark:text-amber-200">
+          <AlertDescription className="text-amber-900 dark:text-amber-200">
+            {auxiliaryErrors.join(" · ")}
+          </AlertDescription>
+        </Alert>
       )}
 
       {errorMessage && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {errorMessage}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
       )}
 
       {!canConvert && (
@@ -484,17 +488,25 @@ function DraftOrderPage() {
                 This draft has no items yet.
               </p>
             ) : (
-              <table className="w-full text-sm">
-                <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2">Item</th>
-                    <th className="px-4 py-2 text-right">Unit</th>
-                    <th className="px-4 py-2 text-right">Qty</th>
-                    <th className="px-4 py-2 text-right">Total</th>
-                    <th className="px-4 py-2" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
+              <Table className="text-sm">
+                <TableHeader className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <TableRow>
+                    <TableHead className="px-4 py-2 text-muted-foreground">
+                      Item
+                    </TableHead>
+                    <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                      Unit
+                    </TableHead>
+                    <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                      Qty
+                    </TableHead>
+                    <TableHead className="px-4 py-2 text-right text-muted-foreground">
+                      Total
+                    </TableHead>
+                    <TableHead className="px-4 py-2" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {cart.items.map((item) => (
                     <DraftLineRow
                       key={item.id}
@@ -513,8 +525,8 @@ function DraftOrderPage() {
                       }
                     />
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             )}
           </div>
 
@@ -546,14 +558,16 @@ function DraftOrderPage() {
                         {formatMoney(method.total, currencyCode)}
                       </span>
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() => void removeShippingMethod(method.id)}
                       disabled={busy !== null}
-                      className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                      className="text-muted-foreground hover:text-destructive"
                     >
                       Remove
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -573,38 +587,45 @@ function DraftOrderPage() {
               </p>
             ) : (
               <>
-                <ul className="space-y-2">
+                <RadioGroup
+                  value={selectedShippingOptionId}
+                  onValueChange={(next) => {
+                    if (typeof next === "string" && next) {
+                      void setShippingOption(next);
+                    }
+                  }}
+                  className="space-y-2"
+                >
                   {shippingOptions.map((option) => {
                     const amount = shippingOptionAmount(option, currencyCode);
                     const unavailable = amount === null;
-                    const selected =
-                      cart.shippingMethods.length === 1 &&
-                      cart.shippingMethods[0]?.shippingOptionId === option.id;
+                    const selected = selectedShippingOptionId === option.id;
+                    const radioId = `draft-shipping-${option.id}`;
                     return (
-                      <li key={option.id}>
-                        <label className={`flex items-center justify-between rounded-md border p-2.5 text-sm has-[:checked]:border-foreground ${unavailable ? "opacity-60" : "cursor-pointer"}`}>
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="radio"
-                              name="draft-shipping-option"
-                              checked={selected}
-                              disabled={busy !== null || unavailable}
-                              onChange={() => void setShippingOption(option.id)}
-                            />
-                            {option.name}
-                          </span>
-                          <span className="font-medium">
-                            {unavailable
-                              ? "Unavailable"
-                              : amount === 0
-                                ? "Free"
-                                : formatMoney(amount, currencyCode)}
-                          </span>
-                        </label>
-                      </li>
+                      <Label
+                        key={option.id}
+                        htmlFor={radioId}
+                        className={`flex items-center justify-between rounded-md border p-2.5 text-sm font-normal ${unavailable ? "opacity-60" : "cursor-pointer"} ${selected ? "border-foreground" : ""}`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <RadioGroupItem
+                            id={radioId}
+                            value={option.id}
+                            disabled={busy !== null || unavailable}
+                          />
+                          {option.name}
+                        </span>
+                        <span className="font-medium">
+                          {unavailable
+                            ? "Unavailable"
+                            : amount === 0
+                              ? "Free"
+                              : formatMoney(amount, currencyCode)}
+                        </span>
+                      </Label>
                     );
                   })}
-                </ul>
+                </RadioGroup>
                 <LoadMoreButton
                   className="mt-2"
                   count={shippingList.count}
@@ -620,35 +641,43 @@ function DraftOrderPage() {
               onSubmit={setCustomShipping}
               className="mt-3 flex flex-wrap items-end gap-2 border-t pt-3"
             >
-              <label className="flex flex-1 flex-col gap-1 text-sm">
-                <span className="text-muted-foreground">Custom name</span>
-                <input
+              <div className="flex flex-1 flex-col gap-1 text-sm">
+                <Label
+                  htmlFor="draft-custom-shipping-name"
+                  className="font-normal text-muted-foreground"
+                >
+                  Custom name
+                </Label>
+                <Input
+                  id="draft-custom-shipping-name"
                   value={customShippingName}
                   onChange={(event) =>
                     setCustomShippingName(event.target.value)
                   }
                   placeholder="Custom shipping"
-                  className="h-8 min-w-44 rounded-md border bg-transparent px-2"
+                  className="min-w-44"
                 />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-muted-foreground">Amount</span>
-                <input
+              </div>
+              <div className="flex flex-col gap-1 text-sm">
+                <Label
+                  htmlFor="draft-custom-shipping-amount"
+                  className="font-normal text-muted-foreground"
+                >
+                  Amount
+                </Label>
+                <Input
+                  id="draft-custom-shipping-amount"
                   value={customShippingAmount}
                   onChange={(event) =>
                     setCustomShippingAmount(event.target.value)
                   }
                   inputMode="decimal"
-                  className="h-8 w-28 rounded-md border bg-transparent px-2"
+                  className="w-28"
                 />
-              </label>
-              <button
-                type="submit"
-                disabled={busy !== null}
-                className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
-              >
+              </div>
+              <Button type="submit" variant="outline" disabled={busy !== null}>
                 Set custom
-              </button>
+              </Button>
             </form>
           </div>
 
@@ -671,43 +700,49 @@ function DraftOrderPage() {
         <section className="space-y-4">
           <form onSubmit={saveCustomer} className="space-y-3 rounded-lg border p-4">
             <h2 className="text-sm font-semibold">Customer</h2>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Email</span>
-              <input
+            <div className="flex flex-col gap-1 text-sm">
+              <Label
+                htmlFor="draft-customer-email"
+                className="font-normal text-muted-foreground"
+              >
+                Email
+              </Label>
+              <Input
+                id="draft-customer-email"
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 maxLength={320}
-                className="h-8 rounded-md border bg-transparent px-2"
               />
-            </label>
+            </div>
             <div className="flex flex-col gap-1 text-sm">
-              <label className="flex flex-col gap-1">
-                <span className="text-muted-foreground">Customer record</span>
-                <select
-                  value={customerId}
-                  onChange={(event) => setCustomerId(event.target.value)}
-                  className="h-8 rounded-md border bg-transparent px-2"
+              <div className="flex flex-col gap-1">
+                <Label
+                  htmlFor="draft-customer-record"
+                  className="font-normal text-muted-foreground"
                 >
-                  <option value="">
-                    {customerLoading
-                      ? "Loading customers…"
-                      : customerError
-                        ? "Customer list unavailable"
-                        : "No linked customer"}
-                  </option>
-                  {customers.map((customer) => (
-                    <option key={customer.id} value={customer.id}>
-                      {customer.email ??
+                  Customer record
+                </Label>
+                <SelectField
+                  id="draft-customer-record"
+                  value={customerId}
+                  onValueChange={setCustomerId}
+                  options={[
+                    { value: "", label: customerDefaultLabel },
+                    ...customers.map((customer) => ({
+                      value: customer.id,
+                      label:
+                        customer.email ??
                         ([customer.firstName, customer.lastName]
                           .filter(Boolean)
                           .join(" ")
                           .trim() ||
-                          customer.id)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                          customer.id),
+                    })),
+                  ]}
+                  placeholder={customerDefaultLabel}
+                />
+              </div>
               <LoadMoreButton
                 count={customerList.count}
                 loaded={customerList.items.length}
@@ -716,42 +751,38 @@ function DraftOrderPage() {
                 label="customers"
               />
             </div>
-            <button
-              type="submit"
-              disabled={busy !== null}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm disabled:opacity-40"
-            >
+            <Button type="submit" variant="outline" disabled={busy !== null}>
               {busy === "customer" && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
               Save customer
-            </button>
+            </Button>
           </form>
 
           <div className="space-y-3 rounded-lg border p-4">
             <h2 className="text-sm font-semibold">Region</h2>
             <div className="flex flex-col gap-1 text-sm">
-              <label className="flex flex-col gap-1">
-                <span className="text-muted-foreground">Region</span>
-                <select
-                  value={regionId}
-                  onChange={(event) => setRegionId(event.target.value)}
-                  className="h-8 rounded-md border bg-transparent px-2"
+              <div className="flex flex-col gap-1">
+                <Label
+                  htmlFor="draft-region"
+                  className="font-normal text-muted-foreground"
                 >
-                  <option value="">
-                    {regionLoading
-                      ? "Loading regions…"
-                      : regionError
-                        ? "Regions unavailable"
-                        : "No region"}
-                  </option>
-                  {regions.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name} · {entry.currencyCode.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  Region
+                </Label>
+                <SelectField
+                  id="draft-region"
+                  value={regionId}
+                  onValueChange={setRegionId}
+                  options={[
+                    { value: "", label: regionDefaultLabel },
+                    ...regions.map((entry) => ({
+                      value: entry.id,
+                      label: `${entry.name} · ${entry.currencyCode.toUpperCase()}`,
+                    })),
+                  ]}
+                  placeholder={regionDefaultLabel}
+                />
+              </div>
               <LoadMoreButton
                 count={regionList.count}
                 loaded={regionList.items.length}
@@ -765,14 +796,14 @@ function DraftOrderPage() {
               {currencyCode.toUpperCase()}. Changing currency is rejected once
               the draft has items.
             </p>
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => void saveRegion()}
               disabled={busy !== null}
-              className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
             >
               Update region
-            </button>
+            </Button>
           </div>
 
           <TotalsPanel totals={cart} currencyCode={currencyCode} />
@@ -792,35 +823,43 @@ function DraftOrderPage() {
                         −{formatMoney(promotion.amount, currencyCode)}
                       </span>
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() => void removePromotion(promotion.id)}
                       disabled={busy !== null}
-                      className="text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                      className="text-muted-foreground hover:text-destructive"
                     >
                       Remove
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
             )}
             <form onSubmit={applyPromotion} className="flex items-end gap-2">
-              <label className="flex flex-1 flex-col gap-1 text-sm">
-                <span className="text-muted-foreground">Discount code</span>
-                <input
+              <div className="flex flex-1 flex-col gap-1 text-sm">
+                <Label
+                  htmlFor="draft-promotion-code"
+                  className="font-normal text-muted-foreground"
+                >
+                  Discount code
+                </Label>
+                <Input
+                  id="draft-promotion-code"
                   value={promotionCode}
                   onChange={(event) => setPromotionCode(event.target.value)}
                   maxLength={64}
-                  className="h-8 rounded-md border bg-transparent px-2 uppercase"
+                  className="uppercase"
                 />
-              </label>
-              <button
+              </div>
+              <Button
                 type="submit"
+                variant="outline"
                 disabled={busy !== null || !promotionCode.trim()}
-                className="inline-flex h-8 items-center rounded-md border px-3 text-sm disabled:opacity-40"
               >
                 Apply
-              </button>
+              </Button>
             </form>
           </div>
         </section>
@@ -848,248 +887,3 @@ function DraftOrderPage() {
   );
 }
 
-function DraftLineRow({
-  item,
-  currencyCode,
-  busy,
-  onQuantity,
-  onRemove,
-}: {
-  item: CartLineItemDTO;
-  currencyCode: string;
-  busy: boolean;
-  onQuantity: (quantity: number) => Promise<unknown>;
-  onRemove: () => Promise<unknown>;
-}) {
-  const [quantity, setQuantity] = useState(String(item.quantity));
-
-  useEffect(() => {
-    setQuantity(String(item.quantity));
-  }, [item.quantity]);
-
-  const parsed = Number(quantity);
-  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 10_000;
-
-  return (
-    <tr>
-      <td className="px-4 py-2.5">
-        <span className="block">{item.title}</span>
-        {item.variantTitle && (
-          <span className="text-xs text-muted-foreground">
-            {item.variantTitle}
-          </span>
-        )}
-      </td>
-      <td className="px-4 py-2.5 text-right">
-        {formatMoney(item.unitPrice, currencyCode)}
-      </td>
-      <td className="px-4 py-2.5 text-right">
-        <div className="flex items-center justify-end gap-1.5">
-          <input
-            value={quantity}
-            onChange={(event) => setQuantity(event.target.value)}
-            inputMode="numeric"
-            disabled={busy}
-            className="h-8 w-16 rounded-md border bg-transparent px-2 text-right text-sm disabled:opacity-40"
-          />
-          <button
-            type="button"
-            onClick={() => void onQuantity(parsed)}
-            disabled={busy || !valid || parsed === item.quantity}
-            className="rounded-md border px-2 py-1 text-xs disabled:opacity-40"
-          >
-            Update
-          </button>
-        </div>
-      </td>
-      <td className="px-4 py-2.5 text-right">
-        {formatMoney(item.total, currencyCode)}
-      </td>
-      <td className="px-4 py-2.5 text-right">
-        <button
-          type="button"
-          onClick={() => void onRemove()}
-          disabled={busy}
-          aria-label={`Remove ${item.title}`}
-          className="text-muted-foreground hover:text-destructive disabled:opacity-40"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </td>
-    </tr>
-  );
-}
-
-function ConvertDraftDialog({
-  draft,
-  onClose,
-  onConvert,
-}: {
-  draft: DraftOrderDTO;
-  onClose: () => void;
-  onConvert: (
-    payment: "manual" | "pending",
-    noNotification: boolean,
-    idempotencyKey: string
-  ) => Promise<OrderDTO>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [payment, setPayment] = useState<"manual" | "pending">("manual");
-  const [noNotification, setNoNotification] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const key = useRef(newKey());
-  const currencyCode = draft.cart.currencyCode;
-  const zeroTotal = draft.cart.total === 0;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await onConvert(payment, noNotification, key.current);
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            Convert draft
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            The hidden cart becomes an order and the draft flag is cleared.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <dl className="space-y-1.5 text-sm">
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Items</dt>
-              <dd>{draft.cart.items.length}</dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Shipping</dt>
-              <dd>
-                {draft.cart.shippingMethods.map((method) => method.name).join(", ") ||
-                  "None"}
-              </dd>
-            </div>
-            <div className="flex justify-between border-t pt-2 font-semibold">
-              <dt>Total</dt>
-              <dd>{formatMoney(draft.cart.total, currencyCode)}</dd>
-            </div>
-          </dl>
-
-          <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium">Payment</legend>
-            <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-              <input
-                type="radio"
-                name="draft-payment"
-                checked={payment === "manual"}
-                onChange={() => setPayment("manual")}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block font-medium">Manual payment</span>
-                <span className="block text-xs text-muted-foreground">
-                  {zeroTotal
-                    ? "The total is zero, so no money is collected; the order completes."
-                    : "Records the full total as captured offline and completes the order."}
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-              <input
-                type="radio"
-                name="draft-payment"
-                checked={payment === "pending"}
-                onChange={() => setPayment("pending")}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="block font-medium">Payment pending</span>
-                <span className="block text-xs text-muted-foreground">
-                  {zeroTotal
-                    ? "No payment collection is created for a zero total; the order stays unpaid."
-                    : "Creates a payment collection and leaves the order unpaid for a later payment."}
-                </span>
-              </span>
-            </label>
-          </fieldset>
-
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={noNotification}
-              onChange={(event) => setNoNotification(event.target.checked)}
-            />
-            Do not notify the customer
-          </label>
-
-          {error && (
-            <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t p-5">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="rounded-md border px-3 py-1.5 text-sm disabled:opacity-40"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
-          >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Convert to order
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}

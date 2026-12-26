@@ -12,7 +12,7 @@ import {
   buildMetadataPatch,
   parseMetadataJson,
   type CustomerEditDraft,
-} from "../../apps/edgecart/src/routes/admin/-editor-payloads.ts";
+} from "../../apps/edgecart/src/lib/admin/editor-payloads.ts";
 
 function makeAddress(
   overrides: Partial<CustomerAddressDTO> = {}

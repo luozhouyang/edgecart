@@ -1,4 +1,8 @@
+import { StatCard, Trend } from "@/components/admin/dashboard/dashboard-stats";
 import { StoreInfoCard } from "@/components/store/store-info-card";
+import { SelectField } from "@/components/common/select-field";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -6,76 +10,20 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useDashboard } from "@/hooks/use-dashboard";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
 import { useSession } from "@/lib/auth-client";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
   DollarSign,
   Package,
   ReceiptText,
   Users,
 } from "lucide-react";
-
-export const Route = createFileRoute("/admin/")({
-  head: () => ({ meta: [{ title: "Dashboard — EdgeCart" }] }),
-  component: DashboardPage,
-});
-
-function Trend({ value }: { value: number }) {
-  if (value === 0) {
-    return (
-      <span className="text-xs text-muted-foreground">No change</span>
-    );
-  }
-  const positive = value > 0;
-  return (
-    <span
-      className={`inline-flex items-center gap-1 text-xs ${
-        positive ? "text-emerald-600" : "text-destructive"
-      }`}
-    >
-      {positive ? (
-        <ArrowUpIcon className="h-3 w-3" />
-      ) : (
-        <ArrowDownIcon className="h-3 w-3" />
-      )}
-      {Math.abs(value)}%
-    </span>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  hint,
-  icon,
-}: {
-  label: string;
-  value: string;
-  hint: ReactNode;
-  icon: ReactNode;
-}) {
-  return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
-          {label}
-        </CardTitle>
-        <span className="text-muted-foreground">{icon}</span>
-      </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-bold">{value}</div>
-        <div className="mt-1 text-xs text-muted-foreground">{hint}</div>
-      </CardContent>
-    </Card>
-  );
-}
 
 function DashboardPage() {
   const { isPending } = useSession();
@@ -86,7 +34,7 @@ function DashboardPage() {
   if (isPending) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-foreground" />
+        <Skeleton className="h-8 w-8 rounded-full" />
       </div>
     );
   }
@@ -136,18 +84,13 @@ function DashboardPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {adminErrorMessage(error)}
-        </div>
+        <Alert variant="destructive">{adminErrorMessage(error)}</Alert>
       )}
 
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-32 animate-pulse rounded-xl bg-muted"
-            />
+            <Skeleton key={index} className="h-32 rounded-xl" />
           ))}
         </div>
       ) : data ? (
@@ -206,26 +149,20 @@ function DashboardPage() {
                   </CardDescription>
                 </div>
                 {currencyBreakdowns.length > 1 && (
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span>Chart currency</span>
-                    <select
+                    <SelectField
                       aria-label="Chart currency"
                       value={chartCurrencyCode}
-                      onChange={(event) =>
-                        setSelectedCurrency(event.target.value)
-                      }
-                      className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
-                    >
-                      {currencyBreakdowns.map((entry) => (
-                        <option
-                          key={entry.currencyCode}
-                          value={entry.currencyCode}
-                        >
-                          {entry.currencyCode.toUpperCase()}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      onValueChange={(next) => setSelectedCurrency(next)}
+                      options={currencyBreakdowns.map((entry) => ({
+                        value: entry.currencyCode,
+                        label: entry.currencyCode.toUpperCase(),
+                      }))}
+                      className="h-8 w-[4.5rem]"
+                      size="sm"
+                    />
+                  </div>
                 )}
               </CardHeader>
               <CardContent className="space-y-5">
@@ -236,16 +173,17 @@ function DashboardPage() {
                     const isDefault =
                       entry.currencyCode === data.currencyCode;
                     return (
-                      <button
+                      <Button
                         key={entry.currencyCode}
                         type="button"
+                        variant="outline"
                         onClick={() =>
                           setSelectedCurrency(entry.currencyCode)
                         }
                         aria-pressed={active}
-                        className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                        className={`flex h-auto w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm whitespace-normal ${
                           active
-                            ? "border-foreground/40 bg-muted/60"
+                            ? "border-foreground/40 bg-muted/60 hover:bg-muted/60"
                             : "border-border hover:bg-muted/40"
                         }`}
                       >
@@ -277,7 +215,7 @@ function DashboardPage() {
                             </span>
                           </span>
                         </span>
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -362,3 +300,8 @@ function DashboardPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/admin/")({
+  head: () => ({ meta: [{ title: "Dashboard — EdgeCart" }] }),
+  component: DashboardPage,
+});

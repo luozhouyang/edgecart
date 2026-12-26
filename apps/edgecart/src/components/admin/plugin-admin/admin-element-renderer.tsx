@@ -1,4 +1,7 @@
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/common/select-field";
+import { useConfirm } from "@/components/common/confirm-dialog";
 import type {
   AdminActionElement,
   AdminButtonElement,
@@ -7,6 +10,7 @@ import type {
   AdminNavigateTarget,
 } from "@edgecart/plugin-blocks";
 import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
+import { useId, useState } from "react";
 
 export interface AdminElementContext {
   installId: string;
@@ -89,31 +93,34 @@ function MenuElementView({
   element: AdminMenuElement;
   context: AdminElementContext;
 }) {
+  const id = useId();
+  const [value, setValue] = useState("");
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <span className="text-muted-foreground">{element.label}</span>
-      <select
-        defaultValue=""
-        disabled={context.disabled}
-        onChange={(event) => {
-          const value = event.target.value;
-          event.target.value = "";
-          if (value) {
-            context.onAction(element, value, context.blockId);
-          }
-        }}
-        className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+    <div className="flex items-center gap-2 text-sm">
+      <Label
+        htmlFor={id}
+        className="font-normal text-muted-foreground"
       >
-        <option value="" disabled>
-          Select…
-        </option>
-        {element.items.map((item) => (
-          <option key={item.value} value={item.value}>
-            {item.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        {element.label}
+      </Label>
+      <SelectField
+        id={id}
+        value={value}
+        onValueChange={(next) => {
+          if (!next) return;
+          setValue(next);
+          context.onAction(element, next, context.blockId);
+          setValue("");
+        }}
+        options={element.items.map((item) => ({
+          value: item.value,
+          label: item.label,
+        }))}
+        placeholder="Select…"
+        disabled={context.disabled}
+        className="w-auto"
+      />
+    </div>
   );
 }
 
@@ -124,6 +131,7 @@ export function AdminElementView({
   element: AdminActionElement;
   context: AdminElementContext;
 }) {
+  const confirm = useConfirm();
   if (element.type === "link") {
     return <LinkElementView element={element} installId={context.installId} />;
   }
@@ -137,14 +145,18 @@ export function AdminElementView({
       size="sm"
       variant={buttonVariant(element.style)}
       disabled={context.disabled}
-      onClick={() => {
-        if (
-          element.confirm &&
-          !window.confirm(
-            `${element.confirm.title}\n\n${element.confirm.text}`
-          )
-        ) {
-          return;
+      onClick={async () => {
+        if (element.confirm) {
+          const confirmed = await confirm({
+            title: element.confirm.title,
+            description: element.confirm.text,
+            confirmLabel: element.confirm.confirm,
+            cancelLabel: element.confirm.deny,
+            destructive: element.confirm.style === "danger",
+          });
+          if (!confirmed) {
+            return;
+          }
         }
         context.onAction(element, element.value, context.blockId);
       }}

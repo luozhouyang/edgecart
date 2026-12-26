@@ -1,80 +1,45 @@
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import type { AdminRequest } from "@/lib/admin/api";
-import type { PluginInstallationDTO, PluginPublisherDTO, PluginPublisherKeyDTO, PluginReleaseDTO, PluginReviewDTO, PluginUsageDTO } from "@edgecart/contract";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import type {
+  CreatePluginPublisherRequest,
+  PluginPublisherWithKeysDTO,
+  PluginRegistryReleaseDTO,
+  PluginRegistryReleasePageDTO,
+  PluginRegistryReleaseQuery,
+  PluginRegistryUsageDTO,
+  UpgradePluginInstallRequest,
+} from "@edgecart/contract";
 import { useMemo } from "react";
 import useSWR from "swr";
 
-export interface PublisherWithKeys extends PluginPublisherDTO {
-  keys: PluginPublisherKeyDTO[];
-}
-
-export interface AdminPublisherListResponse {
-  publishers: PublisherWithKeys[];
-}
-
-export interface RegistryRelease extends PluginReleaseDTO {
-  publisher: PluginPublisherDTO | null;
-}
-
-export interface AdminReleaseListResponse {
-  releases: RegistryRelease[];
-  count: number;
-  limit: number;
-  offset: number;
-}
-
-export interface AdminUsageResponse {
-  period: string;
-  usage: PluginUsageDTO[];
-}
-
-export interface ReviewDecisionResponse {
-  release: PluginReleaseDTO;
-  review: PluginReviewDTO;
-}
-
-export interface CreatePublisherInput {
-  name: string;
-  email?: string;
-  homepage?: string;
-  publicKey: string;
-}
-
-export interface UpgradeInstallInput {
-  releaseId: string;
-  trustHash: string;
-  grantedCapabilities: string[];
-}
+export type PublisherWithKeys = PluginPublisherWithKeysDTO;
+export type RegistryRelease = PluginRegistryReleaseDTO;
+export type CreatePublisherInput = CreatePluginPublisherRequest;
+export type UpgradeInstallInput = UpgradePluginInstallRequest;
+export type ReleaseQueueQuery = PluginRegistryReleaseQuery;
 
 function currentPeriod(): string {
   return new Date().toISOString().slice(0, 7);
 }
 
 export function usePluginRegistryPublishers() {
-  const { storeId, request } = useAdminRequest();
-  const { data, error, isLoading, mutate } =
-    useSWR<AdminPublisherListResponse>(
-      storeId ? ["plugin-registry-publishers", storeId] : null,
-      () => request!<AdminPublisherListResponse>("/plugin-registry/publishers"),
-      { revalidateOnFocus: false }
-    );
+  const { storeId, api } = useAdminApi();
+  const { data, error, isLoading, mutate } = useSWR<
+    PluginPublisherWithKeysDTO[]
+  >(
+    storeId && api ? ["plugin-registry-publishers", storeId] : null,
+    () => api!.pluginRegistry.listPublishers(),
+    { revalidateOnFocus: false }
+  );
   return {
-    publishers: data?.publishers ?? [],
+    publishers: data ?? [],
     error,
     isLoading,
     mutate,
   };
 }
 
-export interface ReleaseQueueQuery {
-  reviewStatus?: string;
-  pluginId?: string;
-  limit?: number;
-  offset?: number;
-}
-
 export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
-  const { storeId, request } = useAdminRequest();
+  const { storeId, api } = useAdminApi();
   const search = new URLSearchParams();
   search.set("limit", String(query.limit ?? 50));
   search.set("offset", String(query.offset ?? 0));
@@ -82,15 +47,13 @@ export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
   if (query.pluginId) search.set("pluginId", query.pluginId);
   const searchString = search.toString();
 
-  const { data, error, isLoading, mutate } =
-    useSWR<AdminReleaseListResponse>(
-      storeId ? ["plugin-registry-releases", storeId, searchString] : null,
-      () =>
-        request!<AdminReleaseListResponse>(
-          `/plugin-registry/releases?${searchString}`
-        ),
-      { revalidateOnFocus: false }
-    );
+  const { data, error, isLoading, mutate } = useSWR<
+    PluginRegistryReleasePageDTO
+  >(
+    storeId && api ? ["plugin-registry-releases", storeId, searchString] : null,
+    () => api!.pluginRegistry.listReleases(query),
+    { revalidateOnFocus: false }
+  );
 
   return {
     releases: data?.releases ?? [],
@@ -102,79 +65,54 @@ export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
 }
 
 export function usePluginRegistryUsage(period: string) {
-  const { storeId, request } = useAdminRequest();
-  const { data, error, isLoading, mutate } = useSWR<AdminUsageResponse>(
-    storeId ? ["plugin-registry-usage", storeId, period] : null,
-    () =>
-      request!<AdminUsageResponse>(
-        `/plugin-registry/usage?period=${encodeURIComponent(period)}`
-      ),
+  const { storeId, api } = useAdminApi();
+  const { data, error, isLoading, mutate } = useSWR<PluginRegistryUsageDTO>(
+    storeId && api ? ["plugin-registry-usage", storeId, period] : null,
+    () => api!.pluginRegistry.getUsage(period),
     { revalidateOnFocus: false }
   );
   return { usage: data?.usage ?? [], error, isLoading, mutate };
 }
 
 /**
- * Mutations for the registry page. `request` is null until a store is
- * selected; every action throws a readable error in that state.
+ * Mutations for the registry page. `api` is null until a store is selected;
+ * every action throws a readable error in that state.
  */
 export function usePluginRegistryActions() {
-  const { request } = useAdminRequest();
+  const { api } = useAdminApi();
 
   return useMemo(() => {
-    const requireRequest = (): AdminRequest => {
-      if (!request) throw new Error("Select a store first");
-      return request;
+    const requireRegistry = () => {
+      if (!api) {
+        throw new Error("Select a store first");
+      }
+      return api.pluginRegistry;
     };
 
     return {
       createPublisher(input: CreatePublisherInput) {
-        return requireRequest()<{ publisher: PluginPublisherDTO }>(
-          "/plugin-registry/publishers",
-          { method: "POST", body: input }
-        );
+        return requireRegistry().createPublisher(input);
       },
       createPublisherKey(publisherId: string, name: string) {
-        return requireRequest()<{
-          key: string;
-          publisherKey: PluginPublisherKeyDTO;
-        }>(`/plugin-registry/publishers/${publisherId}/keys`, {
-          method: "POST",
-          body: { name },
-        });
+        return requireRegistry().createPublisherKey(publisherId, name);
       },
       suspendPublisher(publisherId: string) {
-        return requireRequest()<{ publisher: PluginPublisherDTO }>(
-          `/plugin-registry/publishers/${publisherId}`,
-          { method: "DELETE" }
-        );
+        return requireRegistry().suspendPublisher(publisherId);
       },
       revokePublisherKey(publisherId: string, keyId: string) {
-        return requireRequest()<{ publisherKey: PluginPublisherKeyDTO }>(
-          `/plugin-registry/publishers/${publisherId}/keys/${keyId}`,
-          { method: "DELETE" }
-        );
+        return requireRegistry().revokePublisherKey(publisherId, keyId);
       },
       approveRelease(releaseId: string, note?: string) {
-        return requireRequest()<ReviewDecisionResponse>(
-          `/plugin-registry/releases/${releaseId}/approve`,
-          { method: "POST", body: note ? { note } : {} }
-        );
+        return requireRegistry().approveRelease(releaseId, note);
       },
       rejectRelease(releaseId: string, note?: string) {
-        return requireRequest()<ReviewDecisionResponse>(
-          `/plugin-registry/releases/${releaseId}/reject`,
-          { method: "POST", body: note ? { note } : {} }
-        );
+        return requireRegistry().rejectRelease(releaseId, note);
       },
       upgradeInstall(installId: string, input: UpgradeInstallInput) {
-        return requireRequest()<{ pluginInstallation: PluginInstallationDTO }>(
-          `/plugin-registry/installs/${installId}/upgrade`,
-          { method: "POST", body: input }
-        );
+        return requireRegistry().upgradeInstall(installId, input);
       },
     };
-  }, [request]);
+  }, [api]);
 }
 
 export { currentPeriod };

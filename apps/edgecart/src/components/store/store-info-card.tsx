@@ -1,5 +1,6 @@
 import { Store as StoreIcon } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -44,9 +45,10 @@ export function StoreInfoCard({ className }: { className?: string }) {
         <div className="space-y-2 text-sm">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Status:</span>
-            <span
+            <Badge
+              variant="outline"
               className={cn(
-                "capitalize px-2 py-1 rounded-full text-xs",
+                "h-auto py-1 capitalize",
                 currentStore.status === "active" &&
                   "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
                 currentStore.status === "inactive" &&
@@ -56,7 +58,7 @@ export function StoreInfoCard({ className }: { className?: string }) {
               )}
             >
               {currentStore.status}
-            </span>
+            </Badge>
           </div>
           {currentStore.domain && (
             <div className="flex justify-between">

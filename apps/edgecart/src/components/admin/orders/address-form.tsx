@@ -1,6 +1,9 @@
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { CartAddressDTO, CartAddressRequest } from "@edgecart/contract";
 import { Loader2 } from "lucide-react";
-import type { FormEvent } from "react";
+import { useId, type FormEvent } from "react";
 
 const FIELDS = [
   { name: "firstName", label: "First name", autoComplete: "given-name" },
@@ -40,6 +43,8 @@ export function AddressForm({
   busy: boolean;
   onSubmit: (address: CartAddressRequest) => Promise<unknown>;
 }) {
+  const idPrefix = useId();
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) {
@@ -61,31 +66,29 @@ export function AddressForm({
     >
       <h2 className="mb-3 text-sm font-semibold">{title}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
-        {FIELDS.map((field) => (
-          <label
-            key={field.name}
-            className="flex flex-col gap-1 text-sm"
-          >
-            <span className="text-muted-foreground">{field.label}</span>
-            <input
-              name={field.name}
-              defaultValue={initial?.[field.name] ?? ""}
-              autoComplete={field.autoComplete}
-              maxLength={field.name === "countryCode" ? 2 : 255}
-              disabled={busy}
-              className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-40"
-            />
-          </label>
-        ))}
+        {FIELDS.map((field) => {
+          const id = `${idPrefix}-${field.name}`;
+          return (
+            <div key={field.name} className="flex flex-col gap-1 text-sm">
+              <Label htmlFor={id} className="font-normal text-muted-foreground">
+                {field.label}
+              </Label>
+              <Input
+                id={id}
+                name={field.name}
+                defaultValue={initial?.[field.name] ?? ""}
+                autoComplete={field.autoComplete}
+                maxLength={field.name === "countryCode" ? 2 : 255}
+                disabled={busy}
+              />
+            </div>
+          );
+        })}
       </div>
-      <button
-        type="submit"
-        disabled={busy}
-        className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm disabled:opacity-40"
-      >
+      <Button type="submit" variant="outline" disabled={busy} className="mt-3">
         {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
         {submitLabel}
-      </button>
+      </Button>
     </form>
   );
 }

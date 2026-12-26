@@ -1,3 +1,6 @@
+import { Button } from "@/components/ui/button";
+import { cn } from "cn";
+
 export function LoadMoreButton({
   count,
   loaded,
@@ -19,21 +22,24 @@ export function LoadMoreButton({
   const remaining = count - loaded;
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground ${
-        className ?? ""
-      }`.trim()}
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground",
+        className
+      )}
     >
       <span>
         Showing {loaded} of {count} {label}
       </span>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         onClick={onLoadMore}
         disabled={loading}
-        className="rounded-md border px-2.5 py-1 text-xs font-medium text-foreground disabled:opacity-50"
+        className="px-2.5 font-medium text-xs text-foreground"
       >
         {loading ? "Loading…" : `Load more (${remaining} remaining)`}
-      </button>
+      </Button>
     </div>
   );
 }

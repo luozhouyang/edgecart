@@ -3,7 +3,7 @@ import type { PromotionRuleDTO } from "@edgecart/contract";
 import {
   diffPromotionRules,
   type EditableRule,
-} from "@/routes/admin/promotions/-rule-editor";
+} from "@/lib/admin/promotion-rule-editor";
 
 const existing: PromotionRuleDTO[] = [
   {

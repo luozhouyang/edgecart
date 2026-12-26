@@ -1,3 +1,9 @@
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
 import { useId } from "react";
 
 export function MetadataField({
@@ -13,11 +19,14 @@ export function MetadataField({
   const helpId = `${id}-help`;
 
   return (
-    <div className="flex flex-col gap-1 text-sm">
-      <label htmlFor={id} className="text-muted-foreground">
+    <Field>
+      <FieldLabel
+        htmlFor={id}
+        className="font-normal leading-normal text-muted-foreground"
+      >
         Metadata (JSON)
-      </label>
-      <textarea
+      </FieldLabel>
+      <Textarea
         id={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -25,11 +34,11 @@ export function MetadataField({
         spellCheck={false}
         disabled={disabled}
         aria-describedby={helpId}
-        className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
+        className="field-sizing-fixed min-h-0 resize-y font-mono text-xs"
       />
-      <p id={helpId} className="text-xs text-muted-foreground">
+      <FieldDescription id={helpId} className="text-xs">
         JSON object. Only changed keys are sent; removing a key clears it.
-      </p>
-    </div>
+      </FieldDescription>
+    </Field>
   );
 }

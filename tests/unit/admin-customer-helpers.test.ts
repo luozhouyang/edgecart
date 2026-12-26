@@ -12,7 +12,7 @@ import {
   listPageInfo,
   validateCustomerAddressDraft,
   type CustomerAddressDraft,
-} from "../../apps/edgecart/src/routes/admin/customers/-customer-helpers.ts";
+} from "../../apps/edgecart/src/lib/admin/customer-helpers.ts";
 
 function makeAddress(
   overrides: Partial<CustomerAddressDTO> = {}

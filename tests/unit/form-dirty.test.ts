@@ -44,22 +44,22 @@ describe("admin form dirty helpers", () => {
     expect(valuesEqual([1, { a: null }], [1, { a: null, b: 1 }])).toBe(false);
   });
 
-  test("does not prompt or block navigation for clean forms", () => {
+  test("does not prompt or block navigation for clean forms", async () => {
     let prompts = 0;
     const confirm = () => {
       prompts += 1;
       return false;
     };
     expect(
-      shouldBlockNavigation({ dirty: false, message: "Leave?", confirm })
+      await shouldBlockNavigation({ dirty: false, message: "Leave?", confirm })
     ).toBe(false);
     expect(prompts).toBe(0);
   });
 
-  test("blocks navigation only when the leave confirmation is cancelled", () => {
+  test("blocks navigation only when the leave confirmation is cancelled", async () => {
     const prompts: string[] = [];
     expect(
-      shouldBlockNavigation({
+      await shouldBlockNavigation({
         dirty: true,
         message: "Discard unsaved changes?",
         confirm: (message) => {
@@ -69,10 +69,10 @@ describe("admin form dirty helpers", () => {
       })
     ).toBe(true);
     expect(
-      shouldBlockNavigation({
+      await shouldBlockNavigation({
         dirty: true,
         message: "Discard unsaved changes?",
-        confirm: () => true,
+        confirm: async () => true,
       })
     ).toBe(false);
     expect(prompts).toEqual(["Discard unsaved changes?"]);

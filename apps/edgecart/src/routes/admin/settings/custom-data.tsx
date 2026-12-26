@@ -1,5 +1,14 @@
 import { ListPagination } from "@/components/admin/list-pagination";
 import { SettingsBackLink } from "@/components/admin/settings-back-link";
+import {
+  MetafieldDefinitionDialog,
+  OWNER_TYPE_LABELS,
+  TYPE_LABELS,
+  supportsStorefrontPublic,
+} from "@/components/admin/settings/metafield-definition-drawer";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -8,48 +17,27 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useAdminRequest } from "@/hooks/use-admin-request";
-import { useCurrentStore } from "@/hooks/use-stores";
 import {
-  AdminApiError,
-  adminErrorMessage,
-  type AdminApi,
-} from "@/lib/admin/api";
-import { isFormDirty } from "@/lib/admin/form-dirty";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { useCurrentStore } from "@/hooks/use-stores";
+import { AdminApiError, adminErrorMessage } from "@/lib/admin/api";
 import {
   METAFIELD_OWNER_TYPES,
-  METAFIELD_STOREFRONT_VISIBILITIES,
-  METAFIELD_TYPES,
-  type CreateMetafieldDefinitionRequest,
   type MetafieldDefinitionDTO,
   type MetafieldDefinitionListResponse,
   type MetafieldOwnerType,
-  type MetafieldStorefrontVisibility,
-  type MetafieldType,
-  type MetafieldValidations,
-  type UpdateMetafieldDefinitionRequest,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
-
-export const Route = createFileRoute("/admin/settings/custom-data")({
-  head: () => ({ meta: [{ title: "Custom data — EdgeCart" }] }),
-  component: CustomDataSettingsPage,
-});
-
-const OWNER_TYPE_LABELS: Record<MetafieldOwnerType, string> = {
-  product: "Products",
-  product_variant: "Product variants",
-  collection: "Collections",
-  category: "Categories",
-  customer: "Customers",
-  order: "Orders",
-  store: "Store",
-};
 
 const OWNER_TYPE_DESCRIPTIONS: Record<MetafieldOwnerType, string> = {
   product: "Custom fields attached to products.",
@@ -61,56 +49,19 @@ const OWNER_TYPE_DESCRIPTIONS: Record<MetafieldOwnerType, string> = {
   store: "Custom fields attached to the store itself.",
 };
 
-const TYPE_LABELS: Record<MetafieldType, string> = {
-  single_line_text: "Single-line text",
-  multi_line_text: "Multi-line text",
-  integer: "Integer",
-  decimal: "Decimal",
-  boolean: "Boolean",
-  date: "Date",
-  date_time: "Date and time",
-  url: "URL",
-  json: "JSON",
-  "list.single_line_text": "List of single-line text",
-  "list.integer": "List of integers",
-  "list.decimal": "List of decimals",
-};
 
 const DEFINITIONS_PAGE_SIZE = 100;
-const IDENTIFIER_PATTERN = /^[a-z][a-z0-9_]*$/;
-const PUBLIC_OWNER_TYPES: readonly MetafieldOwnerType[] = [
-  "product",
-  "product_variant",
-  "collection",
-  "category",
-];
-
-function supportsStorefrontPublic(ownerType: MetafieldOwnerType): boolean {
-  return PUBLIC_OWNER_TYPES.includes(ownerType);
-}
 
 function formatDate(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
 }
 
-function typeShape(type: MetafieldType): {
-  isList: boolean;
-  isText: boolean;
-  isNumber: boolean;
-} {
-  const isList = type.startsWith("list.");
-  const base = isList ? type.slice(5) : type;
-  return {
-    isList,
-    isText: base === "single_line_text" || base === "multi_line_text",
-    isNumber: base === "integer" || base === "decimal",
-  };
-}
 
 function CustomDataSettingsPage() {
   const { currentStoreId, currentRole } = useCurrentStore();
-  const { api } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
   const [dialog, setDialog] = useState<
     | { mode: "create" }
     | { mode: "edit"; definition: MetafieldDefinitionDTO }
@@ -169,7 +120,13 @@ function CustomDataSettingsPage() {
     const prompt = hasValues
       ? `"${definition.name}" has ${definition.valueCount} stored value(s). Delete the definition and all of its values?`
       : `Delete the "${definition.name}" definition?`;
-    if (!window.confirm(prompt)) {
+    const confirmed = await confirm({
+      title: "Delete definition?",
+      description: prompt,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) {
       return;
     }
 
@@ -187,9 +144,12 @@ function CustomDataSettingsPage() {
         cause instanceof AdminApiError &&
         cause.status === 409
       ) {
-        const confirmed = window.confirm(
-          `"${definition.name}" now has stored values. Delete it and all values anyway?`
-        );
+        const confirmed = await confirm({
+          title: "Delete definition?",
+          description: `"${definition.name}" now has stored values. Delete it and all values anyway?`,
+          confirmLabel: "Delete",
+          destructive: true,
+        });
         if (confirmed) {
           try {
             await api.metafields.deleteDefinition(definition.id, {
@@ -242,22 +202,10 @@ function CustomDataSettingsPage() {
         </Card>
       ) : null}
 
-      {error ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </div>
-      ) : null}
+      {error ? <Alert variant="destructive">{error}</Alert> : null}
 
       {loadError ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {adminErrorMessage(loadError)}
-        </div>
+        <Alert variant="destructive">{adminErrorMessage(loadError)}</Alert>
       ) : null}
 
       {!data && !loadError ? (
@@ -279,20 +227,20 @@ function CustomDataSettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto rounded-lg border">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Name</th>
-                      <th className="px-3 py-2 font-medium">Key</th>
-                      <th className="px-3 py-2 font-medium">Type</th>
-                      <th className="px-3 py-2 font-medium">Visibility</th>
-                      <th className="px-3 py-2 font-medium">Values</th>
-                      <th className="px-3 py-2 font-medium">Updated</th>
-                      {canEdit ? <th className="px-3 py-2" /> : null}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
+              <div className="rounded-lg border">
+                <Table className="text-sm">
+                  <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                    <TableRow>
+                      <TableHead className="px-3 py-2 font-medium">Name</TableHead>
+                      <TableHead className="px-3 py-2 font-medium">Key</TableHead>
+                      <TableHead className="px-3 py-2 font-medium">Type</TableHead>
+                      <TableHead className="px-3 py-2 font-medium">Visibility</TableHead>
+                      <TableHead className="px-3 py-2 font-medium">Values</TableHead>
+                      <TableHead className="px-3 py-2 font-medium">Updated</TableHead>
+                      {canEdit ? <TableHead className="px-3 py-2" /> : null}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody className="divide-y">
                     {group.items.map((definition) => {
                       const effectiveVisibility = supportsStorefrontPublic(
                         definition.ownerType
@@ -300,43 +248,46 @@ function CustomDataSettingsPage() {
                         ? definition.storefrontVisibility
                         : "none";
                       return (
-                      <tr key={definition.id}>
-                        <td className="px-3 py-2">
+                      <TableRow key={definition.id}>
+                        <TableCell className="px-3 py-2">
                           <div className="font-medium">{definition.name}</div>
                           {definition.description ? (
                             <div className="max-w-xs truncate text-xs text-muted-foreground">
                               {definition.description}
                             </div>
                           ) : null}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-xs">
+                        </TableCell>
+                        <TableCell className="px-3 py-2 font-mono text-xs">
                           {definition.namespace}.{definition.key}
-                        </td>
-                        <td className="px-3 py-2 text-muted-foreground">
+                        </TableCell>
+                        <TableCell className="px-3 py-2 text-muted-foreground">
                           {TYPE_LABELS[definition.type]}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span
+                        </TableCell>
+                        <TableCell className="px-3 py-2">
+                          <Badge
+                            variant="outline"
                             className={
                               effectiveVisibility === "public"
-                                ? "rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-900"
-                                : "rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                                ? "h-auto bg-emerald-100 py-0.5 text-emerald-900"
+                                : "h-auto bg-muted py-0.5 text-muted-foreground"
                             }
                           >
                             {effectiveVisibility}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-muted-foreground">
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="px-3 py-2 text-muted-foreground">
                           {definition.valueCount}
-                        </td>
-                        <td className="px-3 py-2 text-muted-foreground">
+                        </TableCell>
+                        <TableCell className="px-3 py-2 text-muted-foreground">
                           {formatDate(definition.updatedAt)}
-                        </td>
+                        </TableCell>
                         {canEdit ? (
-                          <td className="px-3 py-2 text-right">
+                          <TableCell className="px-3 py-2 text-right">
                             <span className="inline-flex items-center gap-1">
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-sm"
                                 onClick={() => {
                                   setDialog({
                                     mode: "edit",
@@ -347,26 +298,28 @@ function CustomDataSettingsPage() {
                                 aria-label={`Edit ${definition.name}`}
                               >
                                 <Pencil className="h-4 w-4" />
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-sm"
                                 onClick={() => {
                                   void handleDelete(definition);
                                 }}
                                 disabled={busyId === definition.id}
-                                className="text-muted-foreground hover:text-destructive disabled:opacity-50"
+                                className="text-muted-foreground hover:text-destructive"
                                 aria-label={`Delete ${definition.name}`}
                               >
                                 <Trash2 className="h-4 w-4" />
-                              </button>
+                              </Button>
                             </span>
-                          </td>
+                          </TableCell>
                         ) : null}
-                      </tr>
+                      </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             </CardContent>
           </Card>
@@ -403,566 +356,7 @@ function CustomDataSettingsPage() {
   );
 }
 
-interface DefinitionFormState {
-  ownerType: MetafieldOwnerType;
-  namespace: string;
-  key: string;
-  name: string;
-  description: string;
-  type: MetafieldType;
-  storefrontVisibility: MetafieldStorefrontVisibility;
-  minLength: string;
-  maxLength: string;
-  min: string;
-  max: string;
-  minItems: string;
-  maxItems: string;
-  regex: string;
-  choices: string;
-}
-
-function formFromDefinition(
-  definition: MetafieldDefinitionDTO | null
-): DefinitionFormState {
-  const validations = definition?.validations ?? {};
-  return {
-    ownerType: definition?.ownerType ?? "product",
-    namespace: definition?.namespace ?? "",
-    key: definition?.key ?? "",
-    name: definition?.name ?? "",
-    description: definition?.description ?? "",
-    type: definition?.type ?? "single_line_text",
-    storefrontVisibility:
-      definition && supportsStorefrontPublic(definition.ownerType)
-        ? definition.storefrontVisibility
-        : "none",
-    minLength: validations.minLength?.toString() ?? "",
-    maxLength: validations.maxLength?.toString() ?? "",
-    min: validations.min?.toString() ?? "",
-    max: validations.max?.toString() ?? "",
-    minItems: validations.minItems?.toString() ?? "",
-    maxItems: validations.maxItems?.toString() ?? "",
-    regex: validations.regex ?? "",
-    choices: (validations.choices ?? []).join(", "),
-  };
-}
-
-function parseNumberField(value: string): number | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) {
-    throw new Error("Validation bounds must be valid numbers.");
-  }
-  return parsed;
-}
-
-function buildValidations(
-  form: DefinitionFormState
-): MetafieldValidations | null {
-  const { isList, isText, isNumber } = typeShape(form.type);
-  const validations: MetafieldValidations = {};
-  if (isText) {
-    const minLength = parseNumberField(form.minLength);
-    const maxLength = parseNumberField(form.maxLength);
-    if (minLength !== undefined) validations.minLength = minLength;
-    if (maxLength !== undefined) validations.maxLength = maxLength;
-    if (form.regex.trim()) {
-      validations.regex = form.regex;
-    }
-    const choices = form.choices
-      .split(",")
-      .map((choice) => choice.trim())
-      .filter((choice) => choice.length > 0);
-    if (choices.length > 100) {
-      throw new Error("At most 100 choices are allowed.");
-    }
-    if (choices.some((choice) => choice.length > 100)) {
-      throw new Error("Each choice must be at most 100 characters.");
-    }
-    if (choices.length > 0) {
-      validations.choices = choices;
-    }
-  }
-  if (isNumber) {
-    const min = parseNumberField(form.min);
-    const max = parseNumberField(form.max);
-    if (min !== undefined) validations.min = min;
-    if (max !== undefined) validations.max = max;
-  }
-  if (isList) {
-    const minItems = parseNumberField(form.minItems);
-    const maxItems = parseNumberField(form.maxItems);
-    if (minItems !== undefined) validations.minItems = minItems;
-    if (maxItems !== undefined) validations.maxItems = maxItems;
-  }
-  return Object.keys(validations).length > 0 ? validations : null;
-}
-
-function MetafieldDefinitionDialog({
-  api,
-  definition,
-  onClose,
-  onSaved,
-}: {
-  api: AdminApi;
-  definition: MetafieldDefinitionDTO | null;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [initialForm] = useState<DefinitionFormState>(() =>
-    formFromDefinition(definition)
-  );
-  const [form, setForm] = useState<DefinitionFormState>(initialForm);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const isEdit = definition !== null;
-  const shape = typeShape(form.type);
-  const dirty = isFormDirty(initialForm, form);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function updateField<K extends keyof DefinitionFormState>(
-    key: K,
-    value: DefinitionFormState[K]
-  ) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function requestClose() {
-    if (saving) {
-      return;
-    }
-    if (
-      dirty &&
-      !window.confirm(
-        "Discard unsaved changes and close the definition editor?"
-      )
-    ) {
-      return;
-    }
-    onClose();
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    requestClose();
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) {
-      return;
-    }
-    const namespace = form.namespace;
-    const key = form.key;
-    const name = form.name.trim();
-    const description = form.description.trim();
-    if (!namespace || !key || !name) {
-      setError("Namespace, key, and name are required.");
-      return;
-    }
-    if (
-      namespace.length > 32 ||
-      !IDENTIFIER_PATTERN.test(namespace) ||
-      key.length > 32 ||
-      !IDENTIFIER_PATTERN.test(key)
-    ) {
-      setError(
-        "Namespace and key must start with a lowercase letter, use only lowercase letters, numbers, and underscores, and be at most 32 characters."
-      );
-      return;
-    }
-    if (name.length > 100) {
-      setError("Name must be at most 100 characters.");
-      return;
-    }
-    if (description.length > 500) {
-      setError("Description must be at most 500 characters.");
-      return;
-    }
-    const storefrontVisibility = supportsStorefrontPublic(form.ownerType)
-      ? form.storefrontVisibility
-      : "none";
-
-    let validations: MetafieldValidations | null;
-    try {
-      validations = buildValidations(form);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Invalid validations.");
-      return;
-    }
-
-    setError(null);
-    setSaving(true);
-    try {
-      if (definition) {
-        const payload: UpdateMetafieldDefinitionRequest = {
-          namespace,
-          key,
-          name,
-          description: description || null,
-          type: form.type,
-          validations,
-          storefrontVisibility,
-        };
-        await api.metafields.updateDefinition(definition.id, payload);
-      } else {
-        const payload: CreateMetafieldDefinitionRequest = {
-          ownerType: form.ownerType,
-          namespace,
-          key,
-          name,
-          description: description || undefined,
-          type: form.type,
-          validations: validations ?? undefined,
-          storefrontVisibility,
-        };
-        await api.metafields.createDefinition(payload);
-      }
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      try {
-        await onSaved();
-      } catch {
-        // Keep the original save error when revalidation also fails.
-      }
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
-          requestClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(30rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            {isEdit ? "Edit definition" : "New definition"}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Definitions describe typed values that can be attached to
-            resources in this store.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <div className="space-y-2">
-            <Label htmlFor="metafield-owner-type">Owner type</Label>
-            <select
-              id="metafield-owner-type"
-              value={form.ownerType}
-              onChange={(event) => {
-                const ownerType = event.target.value as MetafieldOwnerType;
-                setForm((current) => ({
-                  ...current,
-                  ownerType,
-                  storefrontVisibility: supportsStorefrontPublic(ownerType)
-                    ? current.storefrontVisibility
-                    : "none",
-                }));
-              }}
-              disabled={isEdit || saving}
-              className="h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
-            >
-              {METAFIELD_OWNER_TYPES.map((ownerType) => (
-                <option key={ownerType} value={ownerType}>
-                  {OWNER_TYPE_LABELS[ownerType]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="metafield-namespace">Namespace</Label>
-              <Input
-                id="metafield-namespace"
-                value={form.namespace}
-                onChange={(event) =>
-                  updateField("namespace", event.target.value)
-                }
-                maxLength={32}
-                pattern="[a-z][a-z0-9_]*"
-                placeholder="specs"
-                required
-                disabled={saving}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="metafield-key">Key</Label>
-              <Input
-                id="metafield-key"
-                value={form.key}
-                onChange={(event) => updateField("key", event.target.value)}
-                maxLength={32}
-                pattern="[a-z][a-z0-9_]*"
-                placeholder="material"
-                required
-                disabled={saving}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="metafield-name">Name</Label>
-            <Input
-              id="metafield-name"
-              value={form.name}
-              onChange={(event) => updateField("name", event.target.value)}
-              maxLength={100}
-              placeholder="Material"
-              required
-              disabled={saving}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="metafield-description">Description</Label>
-            <textarea
-              id="metafield-description"
-              value={form.description}
-              onChange={(event) =>
-                updateField("description", event.target.value)
-              }
-              rows={2}
-              maxLength={500}
-              disabled={saving}
-              className="w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="metafield-type">Type</Label>
-              <select
-                id="metafield-type"
-                value={form.type}
-                onChange={(event) =>
-                  updateField("type", event.target.value as MetafieldType)
-                }
-                disabled={saving}
-                className="h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
-              >
-                {METAFIELD_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="metafield-visibility">Storefront visibility</Label>
-              <select
-                id="metafield-visibility"
-                value={form.storefrontVisibility}
-                onChange={(event) =>
-                  updateField(
-                    "storefrontVisibility",
-                    event.target.value as MetafieldStorefrontVisibility
-                  )
-                }
-                disabled={saving || !supportsStorefrontPublic(form.ownerType)}
-                className="h-9 w-full rounded-md border bg-transparent px-2 text-sm disabled:opacity-50"
-              >
-                {supportsStorefrontPublic(form.ownerType) ? (
-                  METAFIELD_STOREFRONT_VISIBILITIES.map((visibility) => (
-                    <option key={visibility} value={visibility}>
-                      {visibility === "public" ? "Public (storefront)" : "None"}
-                    </option>
-                  ))
-                ) : (
-                  <option value="none">None (never public)</option>
-                )}
-              </select>
-            </div>
-          </div>
-
-          <fieldset className="space-y-3 rounded-md border p-3">
-            <legend className="px-1 text-sm font-medium">Validations</legend>
-            {!shape.isText && !shape.isNumber && !shape.isList ? (
-              <p className="text-xs text-muted-foreground">
-                This type has no additional validation rules.
-              </p>
-            ) : (
-              <>
-                {shape.isText ? (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-min-length">Min length</Label>
-                      <Input
-                        id="metafield-min-length"
-                        type="number"
-                        min={0}
-                        value={form.minLength}
-                        onChange={(event) =>
-                          updateField("minLength", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-max-length">Max length</Label>
-                      <Input
-                        id="metafield-max-length"
-                        type="number"
-                        min={0}
-                        value={form.maxLength}
-                        onChange={(event) =>
-                          updateField("maxLength", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-                {shape.isNumber ? (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-min">Min value</Label>
-                      <Input
-                        id="metafield-min"
-                        type="number"
-                        step="any"
-                        value={form.min}
-                        onChange={(event) =>
-                          updateField("min", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-max">Max value</Label>
-                      <Input
-                        id="metafield-max"
-                        type="number"
-                        step="any"
-                        value={form.max}
-                        onChange={(event) =>
-                          updateField("max", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-                {shape.isList ? (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-min-items">Min items</Label>
-                      <Input
-                        id="metafield-min-items"
-                        type="number"
-                        min={0}
-                        value={form.minItems}
-                        onChange={(event) =>
-                          updateField("minItems", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-max-items">Max items</Label>
-                      <Input
-                        id="metafield-max-items"
-                        type="number"
-                        min={0}
-                        value={form.maxItems}
-                        onChange={(event) =>
-                          updateField("maxItems", event.target.value)
-                        }
-                        disabled={saving}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-                {shape.isText ? (
-                  <>
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-regex">Regex pattern</Label>
-                      <Input
-                        id="metafield-regex"
-                        value={form.regex}
-                        onChange={(event) =>
-                          updateField("regex", event.target.value)
-                        }
-                        placeholder="^[a-z0-9-]+$"
-                        disabled={saving}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="metafield-choices">
-                        Allowed choices
-                      </Label>
-                      <Input
-                        id="metafield-choices"
-                        value={form.choices}
-                        onChange={(event) =>
-                          updateField("choices", event.target.value)
-                        }
-                        placeholder="red, blue, green"
-                        disabled={saving}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Comma-separated. Leave empty to allow any value.
-                      </p>
-                    </div>
-                  </>
-                ) : null}
-              </>
-            )}
-          </fieldset>
-
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t p-5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={requestClose}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving
-              ? "Saving…"
-              : isEdit
-                ? "Save changes"
-                : "Create definition"}
-          </Button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
+export const Route = createFileRoute("/admin/settings/custom-data")({
+  head: () => ({ meta: [{ title: "Custom data — EdgeCart" }] }),
+  component: CustomDataSettingsPage,
+});

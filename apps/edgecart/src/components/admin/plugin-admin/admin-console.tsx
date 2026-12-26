@@ -1,8 +1,10 @@
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type {
-  PluginInstallationRpc,
-  PluginReleaseRpc,
-} from "@edgecart/plugin-runtime";
+  PluginInstallationDTO,
+  PluginReleaseDTO,
+} from "@edgecart/contract";
 import type {
   AdminBlockResponse,
   AdminFormBlock,
@@ -20,8 +22,8 @@ import { AdminBlocks, type AdminBlockContext } from "./admin-block-renderer";
 import { adminHref } from "./admin-element-renderer";
 
 export interface AdminConsoleProps {
-  installation: PluginInstallationRpc;
-  release: PluginReleaseRpc;
+  installation: PluginInstallationDTO;
+  release: PluginReleaseDTO;
   manifest: PluginManifest;
   pages: AdminPageDefinition[];
   page: string;
@@ -51,19 +53,22 @@ function AdminToast({
         ? "border-destructive/30 bg-destructive/5 text-destructive"
         : "border-border bg-muted text-foreground";
   return (
-    <div
+    <Alert
       role="status"
-      className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${tone}`}
+      variant={toast.type === "error" ? "destructive" : "default"}
+      className={`flex items-start justify-between gap-3 px-4 py-3 text-sm ${tone}`}
     >
-      <span>{toast.message}</span>
-      <button
+      <AlertTitle className="font-normal">{toast.message}</AlertTitle>
+      <Button
         type="button"
+        variant="link"
+        size="xs"
         onClick={onClose}
-        className="text-xs underline underline-offset-4"
+        className="h-auto p-0 text-xs text-current underline underline-offset-4"
       >
         Dismiss
-      </button>
-    </div>
+      </Button>
+    </Alert>
   );
 }
 
@@ -182,11 +187,12 @@ export function AdminConsole({
           </Link>
           <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
             {pluginName}
-            <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${statusClass(installation.status)}`}
+            <Badge
+              variant="outline"
+              className={statusClass(installation.status)}
             >
               {installation.status.replaceAll("_", " ")}
-            </span>
+            </Badge>
           </h1>
           <p className="text-sm text-muted-foreground">
             {installation.pluginId} · v{installation.version}
@@ -246,12 +252,12 @@ export function AdminConsole({
           {toast && <AdminToast toast={toast} onClose={() => setToast(null)} />}
 
           {(pageError || actionError) && (
-            <div
-              role="alert"
-              className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            <Alert
+              variant="destructive"
+              className="border-destructive/30 bg-destructive/5 px-4 py-3 text-sm"
             >
               {actionError ?? adminErrorMessage(pageError)}
-            </div>
+            </Alert>
           )}
 
           {isLoading && !current ? (

@@ -1,27 +1,31 @@
+import { CampaignEditDialog } from "@/components/admin/promotions/campaign-edit-dialog";
+import { PromotionEditDialog } from "@/components/admin/promotions/promotion-edit-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useAdminRequest } from "@/hooks/use-admin-request";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useConfirm } from "@/components/common/confirm-dialog";
+import { useAdminApi } from "@/hooks/use-admin-api";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { AdminRequest } from "@edgecart/admin-api";
-import {
-  CAMPAIGN_BUDGET_TYPES,
-  PROMOTION_STATUSES,
-} from "@edgecart/contract";
-import type {
-  CampaignDTO,
-  PromotionDTO,
-  PromotionStatus,
-  UpdateCampaignRequest,
-  UpdatePromotionRequest,
-} from "@edgecart/contract";
-import {
-  diffPromotionRules,
-  formatRule,
-  parseRules,
-} from "./-rule-editor";
-import { createFileRoute } from "@tanstack/react-router";
+import type { CampaignDTO, PromotionDTO } from "@edgecart/contract";
 import { BadgePercent, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/promotions/")({
@@ -29,33 +33,29 @@ export const Route = createFileRoute("/admin/promotions/")({
   component: PromotionsPage,
 });
 
-interface PromotionListResponse {
-  promotions: PromotionDTO[];
-}
-
-interface CampaignListResponse {
-  campaigns: CampaignDTO[];
-}
-
 function PromotionsPage() {
   const { currentStoreId } = useCurrentStore();
-  const { request } = useAdminRequest();
+  const { api } = useAdminApi();
+  const confirm = useConfirm();
+  const codeId = useId();
+  const percentId = useId();
+  const campaignNameId = useId();
   const {
     data: promotionData,
     error: promotionError,
     mutate: mutatePromotions,
-  } = useSWR<PromotionListResponse>(
+  } = useSWR<PromotionDTO[]>(
     currentStoreId ? ["admin-promotions", currentStoreId] : null,
-    () => request!<PromotionListResponse>("/promotions"),
+    () => api!.promotions.list(),
     { revalidateOnFocus: false }
   );
   const {
     data: campaignData,
     error: campaignError,
     mutate: mutateCampaigns,
-  } = useSWR<CampaignListResponse>(
+  } = useSWR<CampaignDTO[]>(
     currentStoreId ? ["admin-campaigns", currentStoreId] : null,
-    () => request!<CampaignListResponse>("/campaigns"),
+    () => api!.campaigns.list(),
     { revalidateOnFocus: false }
   );
 
@@ -88,15 +88,14 @@ function PromotionsPage() {
     }
     setError(null);
     try {
-      await request!("/promotions", {
-        body: {
-          code: code.trim().toUpperCase(),
-          status: "active",
-          applicationMethod: {
-            type: "percentage",
-            targetType: "order",
-            value,
-          },
+      if (!api) throw new Error("Select a store first.");
+      await api.promotions.create({
+        code: code.trim().toUpperCase(),
+        status: "active",
+        applicationMethod: {
+          type: "percentage",
+          targetType: "order",
+          value,
         },
       });
       setCode("");
@@ -107,10 +106,16 @@ function PromotionsPage() {
   }
 
   async function removePromotion(id: string) {
-    if (!window.confirm("Delete this promotion?")) return;
+    const confirmed = await confirm({
+      title: "Delete this promotion?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setError(null);
     try {
-      await request!(`/promotions/${id}`, { method: "DELETE" });
+      if (!api) throw new Error("Select a store first.");
+      await api.promotions.delete(id);
       await mutatePromotions();
     } catch (cause) {
       setError(adminErrorMessage(cause));
@@ -122,9 +127,8 @@ function PromotionsPage() {
     if (!campaignName.trim()) return;
     setError(null);
     try {
-      await request!("/campaigns", {
-        body: { name: campaignName.trim() },
-      });
+      if (!api) throw new Error("Select a store first.");
+      await api.campaigns.create({ name: campaignName.trim() });
       setCampaignName("");
       await mutateCampaigns();
     } catch (cause) {
@@ -133,10 +137,16 @@ function PromotionsPage() {
   }
 
   async function removeCampaign(id: string) {
-    if (!window.confirm("Delete this campaign?")) return;
+    const confirmed = await confirm({
+      title: "Delete this campaign?",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (!confirmed) return;
     setError(null);
     try {
-      await request!(`/campaigns/${id}`, { method: "DELETE" });
+      if (!api) throw new Error("Select a store first.");
+      await api.campaigns.delete(id);
       await mutateCampaigns();
     } catch (cause) {
       setError(adminErrorMessage(cause));
@@ -153,710 +163,224 @@ function PromotionsPage() {
       </div>
 
       {(error || promotionError || campaignError) && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {error ?? adminErrorMessage(promotionError ?? campaignError)}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>
+            {error ?? adminErrorMessage(promotionError ?? campaignError)}
+          </AlertDescription>
+        </Alert>
       )}
 
       <div className="grid gap-6 xl:grid-cols-3">
-        <section className="space-y-4 rounded-lg border bg-card p-5 xl:col-span-2">
-          <div className="flex items-center gap-2">
-            <BadgePercent className="h-4 w-4" />
-            <h2 className="text-base font-semibold">Promotions</h2>
-          </div>
-          <form
-            onSubmit={addPromotion}
-            className="flex flex-wrap items-end gap-2 border-b pb-4"
-          >
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Code</span>
-              <input
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-                required
-                placeholder="SAVE10"
-                className="h-8 w-36 rounded-md border bg-transparent px-2 uppercase"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Order discount %</span>
-              <input
-                value={percent}
-                onChange={(event) => setPercent(event.target.value)}
-                inputMode="decimal"
-                className="h-8 w-24 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
-              <Plus className="h-4 w-4" /> Add
-            </button>
-          </form>
+        <section className="xl:col-span-2">
+          <Card className="h-full">
+            <CardHeader className="flex flex-row items-center gap-2">
+              <BadgePercent className="h-4 w-4" />
+              <CardTitle>
+                <h2 className="text-base font-semibold">Promotions</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                onSubmit={addPromotion}
+                className="flex flex-wrap items-end gap-2 border-b pb-4"
+              >
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={codeId} className="text-muted-foreground">
+                    Code
+                  </Label>
+                  <Input
+                    id={codeId}
+                    value={code}
+                    onChange={(event) => setCode(event.target.value)}
+                    required
+                    placeholder="SAVE10"
+                    className="w-36 uppercase"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={percentId} className="text-muted-foreground">
+                    Order discount %
+                  </Label>
+                  <Input
+                    id={percentId}
+                    value={percent}
+                    onChange={(event) => setPercent(event.target.value)}
+                    inputMode="decimal"
+                    className="w-24"
+                  />
+                </div>
+                <Button type="submit" variant="outline">
+                  <Plus className="h-4 w-4" /> Add
+                </Button>
+              </form>
 
-          {!promotionData ? (
-            <div className="h-32 animate-pulse rounded-md bg-muted" />
-          ) : promotionData.promotions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No promotions yet.
-            </p>
-          ) : (
-            <div className="overflow-hidden rounded-md border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2">Code</th>
-                    <th className="px-3 py-2">Type</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Used</th>
-                    <th className="px-3 py-2" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {promotionData.promotions.map((promotion) => (
-                    <tr key={promotion.id}>
-                      <td className="px-3 py-2 font-medium">
-                        {promotion.code ??
-                          (promotion.isAutomatic ? "Automatic" : "No code")}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {promotion.type}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {promotion.status}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {promotion.used}
-                        {promotion.limit ? ` / ${promotion.limit}` : ""}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <span className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditingPromotion(promotion)}
-                            className="text-muted-foreground hover:text-foreground"
-                            aria-label="Edit promotion"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removePromotion(promotion.id)}
-                            className="text-muted-foreground hover:text-destructive"
-                            aria-label="Delete promotion"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+              {!promotionData ? (
+                <div className="h-32 animate-pulse rounded-md bg-muted" />
+              ) : promotionData.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No promotions yet.
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded-md border">
+                  <Table>
+                    <TableHeader className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                      <TableRow>
+                        <TableHead className="px-3 py-2">Code</TableHead>
+                        <TableHead className="px-3 py-2">Type</TableHead>
+                        <TableHead className="px-3 py-2">Status</TableHead>
+                        <TableHead className="px-3 py-2">Used</TableHead>
+                        <TableHead className="px-3 py-2" />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="divide-y">
+                      {promotionData.map((promotion) => (
+                        <TableRow key={promotion.id}>
+                          <TableCell className="px-3 py-2 font-medium">
+                            {promotion.code ??
+                              (promotion.isAutomatic
+                                ? "Automatic"
+                                : "No code")}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-muted-foreground">
+                            {promotion.type}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-muted-foreground">
+                            {promotion.status}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-muted-foreground">
+                            {promotion.used}
+                            {promotion.limit ? ` / ${promotion.limit}` : ""}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-right">
+                            <span className="inline-flex items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() => setEditingPromotion(promotion)}
+                                className="text-muted-foreground hover:text-foreground"
+                                aria-label="Edit promotion"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onClick={() =>
+                                  void removePromotion(promotion.id)
+                                }
+                                className="text-muted-foreground hover:text-destructive"
+                                aria-label="Delete promotion"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </span>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </section>
 
-        <section className="space-y-4 rounded-lg border bg-card p-5">
-          <div className="flex items-center gap-2">
-            <Megaphone className="h-4 w-4" />
-            <h2 className="text-base font-semibold">Campaigns</h2>
-          </div>
-          <form onSubmit={addCampaign} className="flex items-end gap-2">
-            <label className="flex flex-1 flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Name</span>
-              <input
-                value={campaignName}
-                onChange={(event) => setCampaignName(event.target.value)}
-                required
-                className="h-8 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
-              <Plus className="h-4 w-4" /> Add
-            </button>
-          </form>
-          <div className="divide-y rounded-md border">
-            {(campaignData?.campaigns ?? []).length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">
-                No campaigns yet.
-              </p>
-            ) : (
-              campaignData?.campaigns.map((campaign) => (
-                <div
-                  key={campaign.id}
-                  className="flex items-center justify-between px-3 py-2 text-sm"
-                >
-                  <span>
-                    <span className="font-medium">{campaign.name}</span>
-                    {campaign.budget && (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        budget {campaign.budget.used}/{campaign.budget.limit}
-                      </span>
-                    )}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setEditingCampaign(campaign)}
-                      className="text-muted-foreground hover:text-foreground"
-                      aria-label={`Edit ${campaign.name}`}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeCampaign(campaign.id)}
-                      className="text-muted-foreground hover:text-destructive"
-                      aria-label={`Delete ${campaign.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </span>
+        <section>
+          <Card className="h-full">
+            <CardHeader className="flex flex-row items-center gap-2">
+              <Megaphone className="h-4 w-4" />
+              <CardTitle>
+                <h2 className="text-base font-semibold">Campaigns</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={addCampaign} className="flex items-end gap-2">
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <Label
+                    htmlFor={campaignNameId}
+                    className="text-muted-foreground"
+                  >
+                    Name
+                  </Label>
+                  <Input
+                    id={campaignNameId}
+                    value={campaignName}
+                    onChange={(event) => setCampaignName(event.target.value)}
+                    required
+                  />
                 </div>
-              ))
-            )}
-          </div>
+                <Button type="submit" variant="outline">
+                  <Plus className="h-4 w-4" /> Add
+                </Button>
+              </form>
+              <div className="divide-y rounded-md border">
+                {(campaignData ?? []).length === 0 ? (
+                  <p className="p-4 text-sm text-muted-foreground">
+                    No campaigns yet.
+                  </p>
+                ) : (
+                  (campaignData ?? []).map((campaign) => (
+                    <div
+                      key={campaign.id}
+                      className="flex items-center justify-between px-3 py-2 text-sm"
+                    >
+                      <span>
+                        <span className="font-medium">{campaign.name}</span>
+                        {campaign.budget && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            budget {campaign.budget.used}/{campaign.budget.limit}
+                          </span>
+                        )}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => setEditingCampaign(campaign)}
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`Edit ${campaign.name}`}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() => void removeCampaign(campaign.id)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label={`Delete ${campaign.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
         </section>
       </div>
 
-      {editingPromotion && request ? (
+      {editingPromotion && api ? (
         <PromotionEditDialog
           promotion={editingPromotion}
-          campaigns={campaignData?.campaigns ?? []}
-          request={request}
+          campaigns={campaignData ?? []}
           onClose={() => setEditingPromotion(null)}
           onSaved={mutatePromotions}
         />
       ) : null}
 
-      {editingCampaign && request ? (
+      {editingCampaign && api ? (
         <CampaignEditDialog
           campaign={editingCampaign}
-          request={request}
           onClose={() => setEditingCampaign(null)}
           onSaved={mutateCampaigns}
         />
       ) : null}
     </div>
-  );
-}
-
-function toIsoOrNull(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) {
-    throw new Error(
-      "Use a valid ISO timestamp, for example 2026-12-01T00:00:00.000Z."
-    );
-  }
-  return date.toISOString();
-}
-
-function PromotionEditDialog({
-  promotion,
-  campaigns,
-  request,
-  onClose,
-  onSaved,
-}: {
-  promotion: PromotionDTO;
-  campaigns: CampaignDTO[];
-  request: AdminRequest;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [form, setForm] = useState({
-    code: promotion.code ?? "",
-    status: promotion.status,
-    limit: promotion.limit === null ? "" : String(promotion.limit),
-    campaignId: promotion.campaignId ?? "",
-    isAutomatic: promotion.isAutomatic,
-    isTaxInclusive: promotion.isTaxInclusive,
-    rules: JSON.stringify(promotion.rules.map(formatRule), null, 2),
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function updateField<K extends keyof typeof form>(
-    key: K,
-    value: (typeof form)[K]
-  ) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) {
-      return;
-    }
-
-    setError(null);
-    setSaving(true);
-
-    try {
-      const limit = form.limit.trim();
-      if (limit && (!/^\d+$/.test(limit) || Number(limit) <= 0)) {
-        throw new Error("Usage limit must be a positive whole number.");
-      }
-
-      const desiredRules = parseRules(form.rules);
-      const trimmedCode = form.code.trim();
-      const payload: UpdatePromotionRequest = {
-        status: form.status as PromotionStatus,
-        isAutomatic: form.isAutomatic,
-        isTaxInclusive: form.isTaxInclusive,
-        limit: limit ? Number(limit) : null,
-        campaignId: form.campaignId || null,
-        // An empty field clears the code instead of leaving the old one.
-        code: trimmedCode ? trimmedCode : null,
-      };
-
-      await request(`/promotions/${promotion.id}`, {
-        body: { ...payload, updatedAt: promotion.updatedAt },
-      });
-
-      // The API has no bulk rule replacement or rule update endpoint. The
-      // helper keeps changed ids in both lists, and create runs before delete
-      // so a rejected create leaves the existing rules intact. A failure after
-      // some creates but before the deletes can still leave a partial set; the
-      // dialog keeps the JSON and reports the error. Known limitation until
-      // rules get an atomic replace endpoint.
-      const { toCreate, toDelete } = diffPromotionRules(
-        promotion.rules,
-        desiredRules
-      );
-
-      for (const rule of toCreate) {
-        const { id: _id, ...body } = rule;
-        await request(`/promotions/${promotion.id}/rules`, {
-          body,
-        });
-      }
-      for (const ruleId of toDelete) {
-        await request(`/promotion-rules/${ruleId}`, { method: "DELETE" });
-      }
-
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(36rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            Edit promotion
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Change availability, usage limits, campaign membership and rules.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Code</span>
-              <input
-                value={form.code}
-                onChange={(event) => updateField("code", event.target.value)}
-                placeholder={form.isAutomatic ? "Automatic" : "No code"}
-                maxLength={64}
-                className="h-8 rounded-md border bg-transparent px-2 uppercase"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Status</span>
-              <select
-                value={form.status}
-                onChange={(event) => updateField("status", event.target.value)}
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                {PROMOTION_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Usage limit</span>
-              <input
-                value={form.limit}
-                onChange={(event) => updateField("limit", event.target.value)}
-                inputMode="numeric"
-                placeholder="Unlimited"
-                className="h-8 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Campaign</span>
-              <select
-                value={form.campaignId}
-                onChange={(event) =>
-                  updateField("campaignId", event.target.value)
-                }
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                <option value="">No campaign</option>
-                {campaigns.map((campaign) => (
-                  <option key={campaign.id} value={campaign.id}>
-                    {campaign.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.isAutomatic}
-                onChange={(event) =>
-                  updateField("isAutomatic", event.target.checked)
-                }
-              />
-              Automatic
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.isTaxInclusive}
-                onChange={(event) =>
-                  updateField("isTaxInclusive", event.target.checked)
-                }
-              />
-              Tax inclusive
-            </label>
-          </div>
-
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">
-              Rules JSON (attribute, operator, values)
-            </span>
-            <textarea
-              value={form.rules}
-              onChange={(event) => updateField("rules", event.target.value)}
-              rows={9}
-              spellCheck={false}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-xs"
-            />
-          </label>
-
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t p-5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
-
-function CampaignEditDialog({
-  campaign,
-  request,
-  onClose,
-  onSaved,
-}: {
-  campaign: CampaignDTO;
-  request: AdminRequest;
-  onClose: () => void;
-  onSaved: () => Promise<unknown>;
-}) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [form, setForm] = useState({
-    name: campaign.name,
-    description: campaign.description ?? "",
-    campaignIdentifier: campaign.campaignIdentifier ?? "",
-    budgetType: campaign.budget?.type ?? "",
-    budgetLimit:
-      campaign.budget?.limit === null || campaign.budget?.limit === undefined
-        ? ""
-        : String(campaign.budget.limit),
-    budgetUsed: campaign.budget ? String(campaign.budget.used) : "",
-    startsAt: campaign.startsAt ?? "",
-    endsAt: campaign.endsAt ?? "",
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-    return () => {
-      if (dialog?.open) {
-        dialog.close();
-      }
-    };
-  }, []);
-
-  function updateField<K extends keyof typeof form>(
-    key: K,
-    value: (typeof form)[K]
-  ) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function handleCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
-    event.preventDefault();
-    if (!saving) {
-      onClose();
-    }
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) {
-      return;
-    }
-
-    setError(null);
-    setSaving(true);
-
-    try {
-      const payload: UpdateCampaignRequest = {
-        name: form.name.trim(),
-        description: form.description.trim() || null,
-        campaignIdentifier: form.campaignIdentifier.trim() || null,
-        startsAt: toIsoOrNull(form.startsAt),
-        endsAt: toIsoOrNull(form.endsAt),
-      };
-
-      if (form.budgetType) {
-        const limit = form.budgetLimit.trim();
-        if (limit && (!/^\d+$/.test(limit) || Number(limit) <= 0)) {
-          throw new Error("Budget limit must be a positive whole number.");
-        }
-        const used = form.budgetUsed.trim();
-        if (used && (!/^\d+$/.test(used) || Number(used) < 0)) {
-          throw new Error("Budget used must be a non-negative whole number.");
-        }
-
-        payload.budgetType = form.budgetType as "spend" | "usage";
-        payload.budgetLimit = limit ? Number(limit) : null;
-        if (used) {
-          payload.budgetUsed = Number(used);
-        }
-      } else {
-        payload.budgetType = null;
-        payload.budgetLimit = null;
-      }
-
-      await request(`/campaigns/${campaign.id}`, {
-        body: { ...payload, updatedAt: campaign.updatedAt },
-      });
-      await onSaved();
-      onClose();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onCancel={handleCancel}
-      onClick={(event) => {
-        if (event.target === dialogRef.current && !saving) {
-          onClose();
-        }
-      }}
-      className="m-0 ml-auto h-dvh w-[min(32rem,100vw)] max-w-none rounded-none border-l bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
-    >
-      <form onSubmit={handleSubmit} className="flex h-full flex-col">
-        <div className="space-y-1 border-b p-5">
-          <h2 id={titleId} className="text-lg font-semibold">
-            Edit campaign
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Campaign budgets gate the promotions that belong to them.
-          </p>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Name</span>
-            <input
-              value={form.name}
-              onChange={(event) => updateField("name", event.target.value)}
-              required
-              maxLength={120}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Identifier</span>
-            <input
-              value={form.campaignIdentifier}
-              onChange={(event) =>
-                updateField("campaignIdentifier", event.target.value)
-              }
-              maxLength={120}
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Description</span>
-            <textarea
-              value={form.description}
-              onChange={(event) =>
-                updateField("description", event.target.value)
-              }
-              rows={2}
-              maxLength={500}
-              className="w-full resize-y rounded-md border bg-transparent px-2 py-1.5"
-            />
-          </label>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Budget type</span>
-              <select
-                value={form.budgetType}
-                onChange={(event) =>
-                  updateField("budgetType", event.target.value)
-                }
-                className="h-8 rounded-md border bg-transparent px-2"
-              >
-                <option value="">No budget</option>
-                {CAMPAIGN_BUDGET_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {type}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Limit</span>
-              <input
-                value={form.budgetLimit}
-                onChange={(event) =>
-                  updateField("budgetLimit", event.target.value)
-                }
-                inputMode="numeric"
-                disabled={!form.budgetType}
-                className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-50"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Used</span>
-              <input
-                value={form.budgetUsed}
-                onChange={(event) =>
-                  updateField("budgetUsed", event.target.value)
-                }
-                inputMode="numeric"
-                disabled={!form.budgetType}
-                className="h-8 rounded-md border bg-transparent px-2 disabled:opacity-50"
-              />
-            </label>
-          </div>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Starts at (ISO)</span>
-            <input
-              value={form.startsAt}
-              onChange={(event) => updateField("startsAt", event.target.value)}
-              placeholder="2026-12-01T00:00:00.000Z"
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">Ends at (ISO)</span>
-            <input
-              value={form.endsAt}
-              onChange={(event) => updateField("endsAt", event.target.value)}
-              placeholder="2027-01-01T00:00:00.000Z"
-              className="h-8 rounded-md border bg-transparent px-2"
-            />
-          </label>
-
-          {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex justify-end gap-2 border-t p-5">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : "Save changes"}
-          </Button>
-        </div>
-      </form>
-    </dialog>
   );
 }

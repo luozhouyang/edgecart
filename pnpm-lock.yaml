@@ -864,9 +864,6 @@ importers:
       '@edgecart/api-schemas':
         specifier: workspace:*
         version: link:../api-schemas
-      '@edgecart/commerce-cart':
-        specifier: workspace:*
-        version: link:../commerce-cart
       '@edgecart/commerce-core':
         specifier: workspace:*
         version: link:../commerce-core

@@ -28,6 +28,7 @@ const ALLOWED = {
   "@edgecart/commerce-catalog": [
     "@edgecart/api-schemas",
     "@edgecart/commerce-core",
+    "@edgecart/commerce-sales",
     "@edgecart/contract",
   ],
   "@edgecart/commerce-observability": [
@@ -53,6 +54,7 @@ const ALLOWED = {
     "@edgecart/commerce-core",
     "@edgecart/commerce-cart",
     "@edgecart/commerce-observability",
+    "@edgecart/commerce-sales",
     "@edgecart/contract",
   ],
   "@edgecart/commerce-payments": [
@@ -72,8 +74,23 @@ const ALLOWED = {
     "@edgecart/commerce-payments",
     "@edgecart/contract",
   ],
+  "@edgecart/commerce-rules": [
+    "@edgecart/api-schemas",
+    "@edgecart/commerce-core",
+    "@edgecart/contract",
+  ],
 };
-const FACADE_DEPS = Object.keys(ALLOWED);
+const FACADE_DEPS = [
+  "@edgecart/commerce-cart",
+  "@edgecart/commerce-catalog",
+  "@edgecart/commerce-core",
+  "@edgecart/commerce-observability",
+  "@edgecart/commerce-order-changes",
+  "@edgecart/commerce-orders",
+  "@edgecart/commerce-payments",
+  "@edgecart/commerce-sales",
+  "@edgecart/commerce-storefront",
+];
 
 const expectedPackageNames = new Set([FACADE, ...Object.keys(ALLOWED)]);
 const errors = [];
@@ -95,10 +112,16 @@ function walk(dir) {
 
 function importsOf(text) {
   const specifiers = new Set();
-  for (const match of text.matchAll(/from\s+["']([^"']+)["']/g)) {
+  // Restrict matches to import/export statements; raw SQL also contains
+  // `from "order"` and must not be treated as a module dependency.
+  for (const match of text.matchAll(
+    /^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm
+  )) {
     specifiers.add(match[1]);
   }
-  for (const match of text.matchAll(/import\s+["']([^"']+)["']/g)) {
+  for (const match of text.matchAll(
+    /^\s*import\s*["']([^"']+)["']/gm
+  )) {
     specifiers.add(match[1]);
   }
   return specifiers;
@@ -187,7 +210,7 @@ for (const pkgDir of packageDirs) {
     name === FACADE
       ? [".", "./schema", "./currency"]
       : name === "@edgecart/commerce-core"
-        ? [".", "./schema"]
+        ? [".", "./schema", "./customer-stats-sql"]
         : ["."];
   const actualExports = Object.keys(manifest.exports ?? {}).sort();
   if (JSON.stringify(actualExports) !== JSON.stringify([...allowedExports].sort())) {

@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@edgecart/api-schemas": "workspace:*",
-    "@edgecart/commerce-cart": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/contract": "workspace:*",
     "drizzle-orm": "catalog:"

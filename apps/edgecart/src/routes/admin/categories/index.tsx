@@ -16,9 +16,9 @@ import type {
   ProductCollectionDTO,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { FolderTree, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import useSWR from "swr";
 
 const CATALOG_PAGE_SIZE = 100;
 
@@ -39,41 +39,37 @@ function CategoriesPage() {
     setCollectionOffset(0);
   }, [currentStoreId]);
 
-  const { data: categoryData, error: categoryError, mutate: mutateCategories } =
-    useSWR<CategoryListResponse>(
-      currentStoreId
-        ? ["admin-categories", currentStoreId, categoryOffset]
-        : null,
-      () => {
-        if (!api) {
-          throw new Error("Select a store before loading categories.");
-        }
-        return api.categories.list({
+  const { data: categoryData, error: categoryError, refetch: mutateCategories } =
+    useQuery<CategoryListResponse>({
+      queryKey: [
+        "admin-categories",
+        currentStoreId ?? "none",
+        categoryOffset,
+      ],
+      queryFn: () =>
+        api!.categories.list({
           limit: CATALOG_PAGE_SIZE,
           offset: categoryOffset,
-        });
-      },
-      { revalidateOnFocus: false }
-    );
+        }),
+      enabled: Boolean(currentStoreId && api),
+    });
   const {
     data: collectionData,
     error: collectionError,
-    mutate: mutateCollections,
-  } = useSWR<CollectionListResponse>(
-    currentStoreId
-      ? ["admin-collections", currentStoreId, collectionOffset]
-      : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading collections.");
-      }
-      return api.collections.list({
+    refetch: mutateCollections,
+  } = useQuery<CollectionListResponse>({
+    queryKey: [
+      "admin-collections",
+      currentStoreId ?? "none",
+      collectionOffset,
+    ],
+    queryFn: () =>
+      api!.collections.list({
         limit: CATALOG_PAGE_SIZE,
         offset: collectionOffset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled: Boolean(currentStoreId && api),
+  });
 
   useEffect(() => {
     if (

@@ -12,9 +12,9 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { FulfillmentSetDTO, ServiceZoneDTO, ShippingOptionDTO, TaxRateDTO, TaxRegionDTO } from "@edgecart/contract";
 import { Plus, Trash2, Truck } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/fulfillment/")({
   head: () => ({ meta: [{ title: "Shipping & tax — EdgeCart" }] }),
@@ -27,24 +27,25 @@ function FulfillmentPage() {
   const { currentStore, currentStoreId } = useCurrentStore();
   const { api } = useAdminApi();
   const confirm = useConfirm();
+  const enabled = Boolean(currentStoreId && api);
   const {
     data: setData,
-    mutate: mutateSets,
+    refetch: mutateSets,
     error: setsError,
-  } = useSWR<FulfillmentSetDTO[]>(
-    currentStoreId ? ["admin-sets", currentStoreId] : null,
-    () => api!.fulfillmentSets.list(),
-    { revalidateOnFocus: false }
-  );
+  } = useQuery<FulfillmentSetDTO[]>({
+    queryKey: ["admin-sets", currentStoreId ?? "none"],
+    queryFn: () => api!.fulfillmentSets.list(),
+    enabled,
+  });
   const {
     data: zoneData,
-    mutate: mutateZones,
+    refetch: mutateZones,
     error: zonesError,
-  } = useSWR<ServiceZoneDTO[]>(
-    currentStoreId ? ["admin-zones", currentStoreId] : null,
-    () => api!.serviceZones.list(),
-    { revalidateOnFocus: false }
-  );
+  } = useQuery<ServiceZoneDTO[]>({
+    queryKey: ["admin-zones", currentStoreId ?? "none"],
+    queryFn: () => api!.serviceZones.list(),
+    enabled,
+  });
   const [optionOffset, setOptionOffset] = useState(0);
 
   useEffect(() => {
@@ -53,17 +54,17 @@ function FulfillmentPage() {
 
   const {
     data: optionData,
-    mutate: mutateOptions,
+    refetch: mutateOptions,
     error: optionsError,
-  } = useSWR(
-    currentStoreId ? ["admin-options", currentStoreId, optionOffset] : null,
-    () =>
+  } = useQuery({
+    queryKey: ["admin-options", currentStoreId ?? "none", optionOffset],
+    queryFn: () =>
       api!.shippingOptions.list({
         limit: OPTIONS_PAGE_SIZE,
         offset: optionOffset,
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled,
+  });
 
   useEffect(() => {
     if (
@@ -80,22 +81,22 @@ function FulfillmentPage() {
   }, [optionData, optionOffset]);
   const {
     data: taxRegionData,
-    mutate: mutateTaxRegions,
+    refetch: mutateTaxRegions,
     error: taxRegionsError,
-  } = useSWR<TaxRegionDTO[]>(
-    currentStoreId ? ["admin-tax-regions", currentStoreId] : null,
-    () => api!.taxRegions.list(),
-    { revalidateOnFocus: false }
-  );
+  } = useQuery<TaxRegionDTO[]>({
+    queryKey: ["admin-tax-regions", currentStoreId ?? "none"],
+    queryFn: () => api!.taxRegions.list(),
+    enabled,
+  });
   const {
     data: taxRateData,
-    mutate: mutateTaxRates,
+    refetch: mutateTaxRates,
     error: taxRatesError,
-  } = useSWR<TaxRateDTO[]>(
-    currentStoreId ? ["admin-tax-rates", currentStoreId] : null,
-    () => api!.taxRates.list(),
-    { revalidateOnFocus: false }
-  );
+  } = useQuery<TaxRateDTO[]>({
+    queryKey: ["admin-tax-rates", currentStoreId ?? "none"],
+    queryFn: () => api!.taxRates.list(),
+    enabled,
+  });
 
   const [setName, setSetName] = useState("");
   const [zoneName, setZoneName] = useState("");

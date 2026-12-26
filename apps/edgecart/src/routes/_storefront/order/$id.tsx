@@ -24,6 +24,7 @@ import {
   storeOrderToken,
 } from "@/lib/storefront/session";
 import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, useParams } from "@tanstack/react-router";
 import {
   CheckCircle2,
@@ -36,7 +37,6 @@ import {
   Receipt,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import useSWR from "swr";
 
 function statusLabel(order: OrderDTO): string {
   if (order.canceledAt) return "Canceled";
@@ -77,7 +77,7 @@ function paymentLabel(order: OrderDTO): string {
 
 function OrderPage() {
   const { id } = useParams({ strict: false }) as { id: string };
-  const { api, locale } = useStorefront();
+  const { api, config, locale } = useStorefront();
   // A token arriving from an email link is persisted before the request so
   // the page works exactly like the tab that placed the order.
   const [linkedToken] = useState(readOrderTokenFromHash);
@@ -91,20 +91,20 @@ function OrderPage() {
     clearOrderTokenHash();
   }, [id, linkedToken]);
 
-  const { data, error, isLoading } = useSWR<OrderDTO>(
-    ["storefront-order", id, token],
-    () => api.orders.get(id, { guestToken: token ?? undefined }),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
-  );
+  const { data, error, isLoading } = useQuery<OrderDTO>({
+    queryKey: ["storefront-order", config.store.id, id, token],
+    queryFn: () => api.orders.get(id, { guestToken: token ?? undefined }),
+  });
 
   // Gift cards bought on this order. The list only carries card metadata;
   // codes are revealed one card at a time from an explicit button so loading
   // or hydrating the order page never requests a reveal or writes an audit row.
-  const { data: purchasedGiftCards } = useSWR<GiftCardDTO[]>(
-    data ? ["storefront-order-gift-cards", id, token] : null,
-    () => listOrderGiftCards(api, id, { guestToken: token ?? undefined }),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
-  );
+  const { data: purchasedGiftCards } = useQuery<GiftCardDTO[]>({
+    queryKey: ["storefront-order-gift-cards", config.store.id, id, token],
+    queryFn: () =>
+      listOrderGiftCards(api, id, { guestToken: token ?? undefined }),
+    enabled: Boolean(data),
+  });
   const [giftCardReveals, setGiftCardReveals] =
     useState<OrderGiftCardRevealState>({});
   const inFlightReveals = useRef(new Set<string>());

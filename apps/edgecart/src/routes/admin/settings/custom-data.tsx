@@ -35,9 +35,9 @@ import {
   type MetafieldOwnerType,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 
 const OWNER_TYPE_DESCRIPTIONS: Record<MetafieldOwnerType, string> = {
   product: "Custom fields attached to products.",
@@ -78,19 +78,21 @@ function CustomDataSettingsPage() {
   const {
     data,
     error: loadError,
-    mutate,
-  } = useSWR<MetafieldDefinitionListResponse>(
-    currentStoreId
-      ? ["admin-metafield-definitions", currentStoreId, offset]
-      : null,
-    () =>
+    refetch: mutate,
+  } = useQuery<MetafieldDefinitionListResponse>({
+    queryKey: [
+      "admin-metafield-definitions",
+      currentStoreId ?? "none",
+      offset,
+    ],
+    queryFn: () =>
       api!.metafields.listDefinitions({
         limit: DEFINITIONS_PAGE_SIZE,
         offset,
         order: "name",
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(currentStoreId && api),
+  });
 
   useEffect(() => {
     if (!data || offset === 0 || offset < data.count) {

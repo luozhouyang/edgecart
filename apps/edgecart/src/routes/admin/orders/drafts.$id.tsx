@@ -40,9 +40,9 @@ import {
   useNavigate,
   useParams,
 } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/orders/drafts/$id")({
   head: () => ({ meta: [{ title: "Draft order — EdgeCart" }] }),
@@ -69,17 +69,23 @@ function DraftOrderPage() {
   const { api } = useAdminApi();
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const queryClient = useQueryClient();
+  const draftKey = [
+    "admin-draft-order",
+    currentStoreId ?? "none",
+    id,
+  ] as const;
 
   const {
     data: draft,
     error,
     isLoading,
-    mutate,
-  } = useSWR<DraftOrderDTO>(
-    api && currentStoreId ? ["admin-draft-order", currentStoreId, id] : null,
-    () => api!.orders.drafts.get(id),
-    { revalidateOnFocus: false }
-  );
+    refetch: refetchDraft,
+  } = useQuery<DraftOrderDTO>({
+    queryKey: draftKey,
+    queryFn: () => api!.orders.drafts.get(id),
+    enabled: Boolean(api && currentStoreId),
+  });
 
   const regionList = useLoadMoreList<RegionDTO>({
     key: currentStoreId ? ["admin-draft-regions", currentStoreId] : null,
@@ -239,7 +245,7 @@ function DraftOrderPage() {
     setErrorMessage(null);
     try {
       const updated = await action();
-      await mutate(updated, { revalidate: false });
+      queryClient.setQueryData(draftKey, updated);
       return updated;
     } catch (cause) {
       fail(cause);
@@ -257,7 +263,7 @@ function DraftOrderPage() {
     setErrorMessage(null);
     try {
       await action();
-      await mutate();
+      await refetchDraft();
     } catch (cause) {
       fail(cause);
     } finally {
@@ -282,9 +288,10 @@ function DraftOrderPage() {
   }
 
   /**
-   * Adding and removing are separate requests. Mutate after every response so
-   * a failed removal cannot leave SWR showing the pre-add cart (and a retry
-   * adding a third method). On failure, refetch the real cart.
+   * Adding and removing are separate requests. Update the query cache after
+   * every response so a failed removal cannot leave the page showing the
+   * pre-add cart (and a retry adding a third method). On failure, refetch the
+   * real cart.
    */
   async function replaceShipping(input: ShippingMethodRequest) {
     const existingIds = cart.shippingMethods.map((method) => method.id);
@@ -292,15 +299,15 @@ function DraftOrderPage() {
     setErrorMessage(null);
     try {
       let updated = await drafts.addShippingMethod(id, input);
-      await mutate(updated, { revalidate: false });
+      queryClient.setQueryData(draftKey, updated);
       for (const methodId of existingIds) {
         updated = await drafts.removeShippingMethod(id, methodId);
-        await mutate(updated, { revalidate: false });
+        queryClient.setQueryData(draftKey, updated);
       }
     } catch (cause) {
       fail(cause);
       try {
-        await mutate();
+        await refetchDraft();
       } catch {
         // The mutation error is already visible; keep the original message.
       }

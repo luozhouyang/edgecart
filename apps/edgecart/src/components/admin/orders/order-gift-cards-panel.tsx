@@ -2,8 +2,8 @@ import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
 import type { GiftCardDTO, PaymentCollectionDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import useSWR from "swr";
 
 export function OrderGiftCardsPanel({
   orderId,
@@ -26,20 +26,20 @@ export function OrderGiftCardsPanel({
     )
   ).sort();
 
-  const purchased = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
-    api && storeId
-      ? ["admin-order-gift-cards", storeId, orderId]
-      : null,
-    () => api!.giftCards.list({ orderId, limit: 100 }),
-    { revalidateOnFocus: false }
-  );
-  const usedDetails = useSWR<GiftCardDTO[]>(
-    api && storeId && usedCardIds.length > 0
-      ? ["admin-order-used-gift-cards", storeId, usedCardIds.join(",")]
-      : null,
-    () => Promise.all(usedCardIds.map((id) => api!.giftCards.get(id))),
-    { revalidateOnFocus: false }
-  );
+  const purchased = useQuery<{ giftCards: GiftCardDTO[]; count: number }>({
+    queryKey: ["admin-order-gift-cards", storeId ?? "none", orderId],
+    queryFn: () => api!.giftCards.list({ orderId, limit: 100 }),
+    enabled: Boolean(api && storeId),
+  });
+  const usedDetails = useQuery<GiftCardDTO[]>({
+    queryKey: [
+      "admin-order-used-gift-cards",
+      storeId ?? "none",
+      usedCardIds.join(","),
+    ],
+    queryFn: () => Promise.all(usedCardIds.map((id) => api!.giftCards.get(id))),
+    enabled: Boolean(api && storeId && usedCardIds.length > 0),
+  });
 
   const cards = purchased.data?.giftCards ?? [];
   const loadError = purchased.error || usedDetails.error;

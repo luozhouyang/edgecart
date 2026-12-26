@@ -1,5 +1,6 @@
+import { useAdminApi } from "@/hooks/use-admin-api";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import useSWR from "swr";
 
 import type {
   CommerceRuleKind,
@@ -8,7 +9,6 @@ import type {
   CreateCommerceRuleSetRequest,
   SimulateCommerceRulesRequest,
 } from "@edgecart/contract";
-import { useAdminApi } from "@/hooks/use-admin-api";
 
 export type CommerceRuleDocumentRequest = CreateCommerceRuleSetRequest;
 
@@ -25,19 +25,19 @@ export type CommercePendingAction =
  */
 export function useCommerceRules(kind: CommerceRuleKind) {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<{
+  const {
+    data,
+    error,
+    isLoading,
+    refetch: mutate,
+  } = useQuery<{
     ruleSets: CommerceRuleSetDTO[];
     active: CommerceRuleSetDTO | null;
-  }>(
-    storeId && api ? ["commerce-rules", kind, storeId] : null,
-    () => {
-      if (!api) {
-        throw new Error(`Select a store before loading ${kind} rules`);
-      }
-      return api.commerceRules.list(kind);
-    },
-    { revalidateOnFocus: false }
-  );
+  }>({
+    queryKey: ["commerce-rules", kind, storeId ?? "none"],
+    queryFn: () => api!.commerceRules.list(kind),
+    enabled: Boolean(storeId && api),
+  });
   const [pendingAction, setPendingAction] =
     useState<CommercePendingAction>(null);
 

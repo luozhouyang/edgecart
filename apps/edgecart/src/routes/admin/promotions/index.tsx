@@ -24,9 +24,9 @@ import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { CampaignDTO, PromotionDTO } from "@edgecart/contract";
 import { BadgePercent, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/promotions/")({
   head: () => ({ meta: [{ title: "Promotions — EdgeCart" }] }),
@@ -40,24 +40,25 @@ function PromotionsPage() {
   const codeId = useId();
   const percentId = useId();
   const campaignNameId = useId();
+  const enabled = Boolean(currentStoreId && api);
   const {
     data: promotionData,
     error: promotionError,
-    mutate: mutatePromotions,
-  } = useSWR<PromotionDTO[]>(
-    currentStoreId ? ["admin-promotions", currentStoreId] : null,
-    () => api!.promotions.list(),
-    { revalidateOnFocus: false }
-  );
+    refetch: mutatePromotions,
+  } = useQuery<PromotionDTO[]>({
+    queryKey: ["admin-promotions", currentStoreId ?? "none"],
+    queryFn: () => api!.promotions.list(),
+    enabled,
+  });
   const {
     data: campaignData,
     error: campaignError,
-    mutate: mutateCampaigns,
-  } = useSWR<CampaignDTO[]>(
-    currentStoreId ? ["admin-campaigns", currentStoreId] : null,
-    () => api!.campaigns.list(),
-    { revalidateOnFocus: false }
-  );
+    refetch: mutateCampaigns,
+  } = useQuery<CampaignDTO[]>({
+    queryKey: ["admin-campaigns", currentStoreId ?? "none"],
+    queryFn: () => api!.campaigns.list(),
+    enabled,
+  });
 
   const [code, setCode] = useState("");
   const [percent, setPercent] = useState("10");

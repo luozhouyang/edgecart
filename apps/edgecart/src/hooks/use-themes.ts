@@ -13,9 +13,12 @@ import {
   parseThemeManifest,
   type ThemeManifest,
 } from "@edgecart/theme-sdk";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback } from "react";
-import useSWR, { useSWRConfig } from "swr";
-import useSWRMutation from "swr/mutation";
 
 export type ThemeBuiltinSummary = ThemeBuiltinSummaryDTO;
 export type ThemeRelease = ThemeReleaseDTO;
@@ -27,13 +30,10 @@ export interface UploadThemeResult {
 }
 
 const CATALOG_KEY = "admin-themes";
-const STOREFRONT_THEME_KEY = "storefront-theme";
 
 export function themeCatalogKey(storeId: string) {
   return [CATALOG_KEY, storeId] as const;
 }
-
-type ThemeMutationKey = readonly [typeof CATALOG_KEY, string, string];
 
 function asAdminApiError(error: unknown): AdminApiError {
   if (error instanceof AdminApiError) {
@@ -57,33 +57,32 @@ async function runTheme<T>(task: () => Promise<T>): Promise<T> {
 }
 
 function useRevalidateThemes(storeId: string | null) {
-  const { mutate } = useSWRConfig();
+  const queryClient = useQueryClient();
   return useCallback(async () => {
     if (!storeId) {
       return;
     }
-    await Promise.all([
-      mutate(themeCatalogKey(storeId)),
-      mutate(STOREFRONT_THEME_KEY),
-    ]);
-  }, [mutate, storeId]);
+    await queryClient.invalidateQueries({ queryKey: themeCatalogKey(storeId) });
+  }, [queryClient, storeId]);
 }
 
 /**
  * Loads the installed/built-in catalog for the current store. A missing store
- * keeps SWR idle and returns an empty catalog.
+ * keeps the query idle and returns an empty catalog.
  */
 export function useThemes() {
   const { storeId, api } = useAdminApi();
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     ThemeCatalogDTO,
     AdminApiError
-  >(
-    storeId && api ? themeCatalogKey(storeId) : null,
-    () => runTheme(() => api!.themes.list()),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: storeId
+      ? themeCatalogKey(storeId)
+      : (["admin-themes", "none"] as const),
+    queryFn: () => runTheme(() => api!.themes.list()),
+    enabled: Boolean(storeId && api),
+  });
 
   return {
     builtin: data?.builtin ?? null,
@@ -115,36 +114,29 @@ export function readThemeManifest(
 }
 
 interface ThemeMutationOptions<TArg, TResult> {
-  kind: string;
   run: (themes: AdminThemesResource, arg: TArg) => Promise<TResult>;
 }
 
 function useThemeMutation<TArg, TResult>({
-  kind,
   run,
 }: ThemeMutationOptions<TArg, TResult>) {
   const { storeId, api } = useAdminApi();
   const revalidateThemes = useRevalidateThemes(storeId);
-  const key: ThemeMutationKey | null =
-    storeId && api ? [CATALOG_KEY, storeId, kind] : null;
 
-  const mutation = useSWRMutation<
-    TResult,
-    AdminApiError,
-    ThemeMutationKey | null,
-    TArg
-  >(
-    key,
-    (_mutationKey, { arg }) =>
-      runTheme(() => run(api!.themes, arg)),
-    {
-      onSuccess: () => revalidateThemes(),
-    }
-  );
+  const mutation = useMutation<TResult, AdminApiError, TArg>({
+    mutationFn: (arg) =>
+      runTheme(async () => {
+        if (!api) {
+          throw new Error("Select a store first.");
+        }
+        return run(api.themes, arg);
+      }),
+    onSuccess: () => revalidateThemes(),
+  });
 
   return {
-    trigger: mutation.trigger,
-    isMutating: mutation.isMutating,
+    trigger: mutation.mutateAsync,
+    isMutating: mutation.isPending,
     error: mutation.error,
   };
 }
@@ -157,21 +149,16 @@ function useThemeMutation<TArg, TResult>({
 export function useUploadTheme() {
   const { storeId, api } = useAdminApi();
   const revalidateThemes = useRevalidateThemes(storeId);
-  const key: ThemeMutationKey | null =
-    storeId && api ? [CATALOG_KEY, storeId, "upload"] : null;
 
-  const mutation = useSWRMutation<
-    UploadThemeResult,
-    AdminApiError,
-    ThemeMutationKey | null,
-    File
-  >(
-    key,
-    async (_mutationKey, { arg: file }) => {
+  const mutation = useMutation<UploadThemeResult, AdminApiError, File>({
+    mutationFn: async (file) => {
       const bytes = await file.arrayBuffer();
-      const result = await runTheme(() =>
-        api!.themes.upload<ThemeValidationReport>(bytes)
-      );
+      const result = await runTheme(async () => {
+        if (!api) {
+          throw new Error("Select a store first.");
+        }
+        return api.themes.upload<ThemeValidationReport>(bytes);
+      });
       if (!result.report) {
         throw new AdminApiError(200, {
           type: "invalid_response",
@@ -180,21 +167,18 @@ export function useUploadTheme() {
       }
       return { release: result.release ?? null, report: result.report };
     },
-    {
-      onSuccess: () => revalidateThemes(),
-    }
-  );
+    onSuccess: () => revalidateThemes(),
+  });
 
   return {
-    uploadTheme: mutation.trigger,
-    isUploading: mutation.isMutating,
+    uploadTheme: mutation.mutateAsync,
+    isUploading: mutation.isPending,
     error: mutation.error,
   };
 }
 
 export function useInstallTheme() {
   const mutation = useThemeMutation<string, ThemeInstallationDTO>({
-    kind: "install",
     run: (themes, releaseId) => themes.install(releaseId),
   });
 
@@ -207,7 +191,6 @@ export function useInstallTheme() {
 
 export function useConsentTheme() {
   const mutation = useThemeMutation<string, void>({
-    kind: "consent",
     run: (themes, installationId) => themes.consent(installationId),
   });
 
@@ -225,7 +208,6 @@ export interface UpgradeThemeArgs {
 
 export function useUpgradeTheme() {
   const mutation = useThemeMutation<UpgradeThemeArgs, ThemeInstallationDTO>({
-    kind: "upgrade",
     run: (themes, arg) => themes.upgrade(arg.installationId, arg.releaseId),
   });
 
@@ -238,7 +220,6 @@ export function useUpgradeTheme() {
 
 export function useRollbackTheme() {
   const mutation = useThemeMutation<string, ThemeInstallationDTO>({
-    kind: "rollback",
     run: (themes, installationId) => themes.rollback(installationId),
   });
 
@@ -251,7 +232,6 @@ export function useRollbackTheme() {
 
 export function useActivateTheme() {
   const mutation = useThemeMutation<string, void>({
-    kind: "activate",
     run: (themes, installationId) => themes.activate(installationId),
   });
 
@@ -264,7 +244,6 @@ export function useActivateTheme() {
 
 export function useDeactivateTheme() {
   const mutation = useThemeMutation<string, void>({
-    kind: "deactivate",
     run: (themes, installationId) => themes.deactivate(installationId),
   });
 
@@ -277,7 +256,6 @@ export function useDeactivateTheme() {
 
 export function useUninstallTheme() {
   const mutation = useThemeMutation<string, void>({
-    kind: "uninstall",
     run: (themes, installationId) => themes.uninstall(installationId),
   });
 
@@ -299,7 +277,6 @@ export function useSaveThemeSettings() {
     SaveThemeSettingsArgs,
     ThemeInstallationDTO
   >({
-    kind: "settings",
     run: (themes, arg) =>
       themes.updateSettings(arg.installationId, {
         settings: arg.settings,
@@ -325,7 +302,6 @@ export function useSaveThemeTemplates() {
     SaveThemeTemplatesArgs,
     ThemeInstallationDTO
   >({
-    kind: "templates",
     run: (themes, arg) =>
       themes.publishTemplates(arg.installationId, {
         templates: arg.templates,
@@ -342,7 +318,6 @@ export function useSaveThemeTemplates() {
 
 export function useDiscardThemeDraft() {
   const mutation = useThemeMutation<string, ThemeInstallationDTO>({
-    kind: "discard-draft",
     run: (themes, installationId) => themes.discardDraft(installationId),
   });
 
@@ -360,7 +335,6 @@ export interface PreviewThemeArgs {
 
 export function usePreviewTheme() {
   const mutation = useThemeMutation<PreviewThemeArgs, ThemePreviewDTO>({
-    kind: "preview",
     run: (themes, arg) => themes.preview(arg.installationId, arg.mode),
   });
 

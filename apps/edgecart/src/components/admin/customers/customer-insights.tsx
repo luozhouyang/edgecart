@@ -9,39 +9,36 @@ import type {
   GiftCardDTO,
   OrderDTO,
 } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import useSWR from "swr";
 
 export function CustomerInsights({ customerId }: { customerId: string }) {
   const { api, storeId } = useAdminApi();
-  const orders = useSWR<{ orders: OrderDTO[]; count: number }>(
-    api && storeId
-      ? ["admin-customer-orders", storeId, customerId]
-      : null,
-    () => api!.orders.list({ customerId, limit: 5 }),
-    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
-  );
-  const groups = useSWR<CustomerGroupDTO[]>(
-    api && storeId
-      ? ["admin-customer-groups-for-customer", storeId, customerId]
-      : null,
-    () => api!.customers.groups(customerId),
-    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
-  );
-  const segments = useSWR<CustomerSegmentDTO[]>(
-    api && storeId
-      ? ["admin-customer-segments", storeId, customerId]
-      : null,
-    () => api!.customers.segments(customerId),
-    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
-  );
-  const giftCards = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
-    api && storeId
-      ? ["admin-customer-gift-cards", storeId, customerId]
-      : null,
-    () => api!.giftCards.list({ customerId, limit: 5 }),
-    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
-  );
+  const enabled = Boolean(api && storeId);
+  const orders = useQuery<{ orders: OrderDTO[]; count: number }>({
+    queryKey: ["admin-customer-orders", storeId, customerId],
+    queryFn: () => api!.orders.list({ customerId, limit: 5 }),
+    enabled,
+    refetchOnMount: "always",
+  });
+  const groups = useQuery<CustomerGroupDTO[]>({
+    queryKey: ["admin-customer-groups-for-customer", storeId, customerId],
+    queryFn: () => api!.customers.groups(customerId),
+    enabled,
+    refetchOnMount: "always",
+  });
+  const segments = useQuery<CustomerSegmentDTO[]>({
+    queryKey: ["admin-customer-segments", storeId, customerId],
+    queryFn: () => api!.customers.segments(customerId),
+    enabled,
+    refetchOnMount: "always",
+  });
+  const giftCards = useQuery<{ giftCards: GiftCardDTO[]; count: number }>({
+    queryKey: ["admin-customer-gift-cards", storeId, customerId],
+    queryFn: () => api!.giftCards.list({ customerId, limit: 5 }),
+    enabled,
+    refetchOnMount: "always",
+  });
 
   const orderRows = orders.data?.orders ?? [];
   const groupRows = groups.data ?? [];

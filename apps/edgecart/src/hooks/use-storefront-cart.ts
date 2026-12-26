@@ -10,13 +10,13 @@ import {
   getStoredCartId,
   storeCartId,
 } from "@/lib/storefront/session";
-import { useCallback, useEffect, useState } from "react";
-import useSWR, { useSWRConfig } from "swr";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-const cartKeyPrefix = "storefront-cart";
+const CART_KEY = "storefront-cart";
 
-export function storefrontCartKey(storeHandle: string): string {
-  return `${cartKeyPrefix}:${storeHandle}`;
+export function storefrontCartKey(storeHandle: string) {
+  return [CART_KEY, storeHandle] as const;
 }
 
 interface LoadedCart {
@@ -54,15 +54,18 @@ async function loadStoredCart(
  */
 export function useStorefrontCart() {
   const { config, api } = useStorefront();
-  const { mutate: globalMutate } = useSWRConfig();
+  const queryClient = useQueryClient();
   const storeHandle = config.store.handle;
-  const key = storefrontCartKey(storeHandle);
-
-  const { data, error, isLoading, mutate } = useSWR<LoadedCart>(
-    key,
-    () => loadStoredCart(storeHandle, api),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
+  const queryKey = useMemo(
+    () => storefrontCartKey(storeHandle),
+    [storeHandle]
   );
+
+  const { data, error, isLoading, refetch } = useQuery<LoadedCart>({
+    queryKey,
+    queryFn: () => loadStoredCart(storeHandle, api),
+    staleTime: 5_000,
+  });
 
   // `data` is undefined until the first fetch resolves; treat a missing
   // sessionStorage id as "no cart yet" without a loading flash.
@@ -91,10 +94,10 @@ export function useStorefrontCart() {
       }
 
       const cart = await run(cartId);
-      await mutate({ cart, cartId }, { revalidate: false });
+      queryClient.setQueryData(queryKey, { cart, cartId });
       return cart;
     },
-    [api, config.defaultRegion, data?.cartId, mutate, storeHandle]
+    [api, config.defaultRegion, data?.cartId, queryClient, queryKey, storeHandle]
   );
 
   const addItem = useCallback(
@@ -208,15 +211,15 @@ export function useStorefrontCart() {
   );
 
   const refresh = useCallback(async () => {
-    await globalMutate(key);
-  }, [globalMutate, key]);
+    await refetch();
+  }, [refetch]);
 
   return {
     cart: data?.cart ?? null,
     cartId: data?.cartId ?? null,
     isLoading: !hydrated || isLoading,
     error,
-    mutate,
+    mutate: refetch,
     refresh,
     addItem,
     updateItem,

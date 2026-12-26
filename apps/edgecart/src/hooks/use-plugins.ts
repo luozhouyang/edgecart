@@ -12,24 +12,17 @@ import {
   type PluginManifest,
   type PluginManifestInput,
 } from "@edgecart/plugin-sdk";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback } from "react";
-import useSWR, { useSWRConfig } from "swr";
-import useSWRMutation from "swr/mutation";
 
 const CATALOG_KEY = "admin-plugins";
 
 export function pluginCatalogKey(storeId: string) {
   return [CATALOG_KEY, storeId] as const;
-}
-
-type PluginMutationKind = "install" | "toggle" | "settings" | "uninstall";
-type PluginMutationKey = readonly [typeof CATALOG_KEY, string, PluginMutationKind];
-
-function pluginMutationKey(
-  storeId: string,
-  kind: PluginMutationKind
-): PluginMutationKey {
-  return [CATALOG_KEY, storeId, kind];
 }
 
 function asAdminApiError<T>(error: T): AdminApiError {
@@ -56,14 +49,16 @@ async function runAdmin<T>(task: () => Promise<T>): Promise<T> {
 export function usePluginCatalog() {
   const { storeId, api } = useAdminApi();
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     PluginCatalogDTO,
     AdminApiError
-  >(
-    storeId && api ? pluginCatalogKey(storeId) : null,
-    () => runAdmin(() => api!.plugins.list()),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: storeId
+      ? pluginCatalogKey(storeId)
+      : (["admin-plugins", "none"] as const),
+    queryFn: () => runAdmin(() => api!.plugins.list()),
+    enabled: Boolean(storeId && api),
+  });
 
   return {
     releases: data?.pluginReleases ?? [],
@@ -78,17 +73,20 @@ export function usePluginInvocations(installId: string | null, limit = 50) {
   const { storeId, api } = useAdminApi();
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     PluginInvocationDTO[],
     AdminApiError
-  >(
-    storeId && api && installId
-      ? ["admin-plugin-invocations", storeId, installId, safeLimit]
-      : null,
-    () =>
+  >({
+    queryKey: [
+      "admin-plugin-invocations",
+      storeId ?? "none",
+      installId ?? "none",
+      safeLimit,
+    ],
+    queryFn: () =>
       runAdmin(() => api!.plugins.listInvocations(installId!, safeLimit)),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(storeId && api && installId),
+  });
 
   return {
     invocations: data ?? [],
@@ -100,13 +98,13 @@ export function usePluginInvocations(installId: string | null, limit = 50) {
 
 /** Revalidates the shared catalog after any successful mutation. */
 function useRevalidateCatalog(storeId: string | null) {
-  const { mutate } = useSWRConfig();
+  const queryClient = useQueryClient();
   return useCallback(async () => {
     if (!storeId) {
       return;
     }
-    await mutate(pluginCatalogKey(storeId));
-  }, [mutate, storeId]);
+    await queryClient.invalidateQueries({ queryKey: pluginCatalogKey(storeId) });
+  }, [queryClient, storeId]);
 }
 
 export interface InstallPluginArgs {
@@ -118,31 +116,35 @@ export interface InstallPluginArgs {
 export function useInstallPlugin() {
   const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId && api ? pluginMutationKey(storeId, "install") : null;
 
-  const mutation = useSWRMutation<
+  const mutation = useMutation<
     PluginInstallationDTO,
     AdminApiError,
-    PluginMutationKey | null,
     InstallPluginArgs
-  >(
-    key,
-    (_mutationKey, { arg }) =>
-      runAdmin(() =>
-        api!.plugins.install({
+  >({
+    mutationFn: (arg) => {
+      if (!storeId || !api) {
+        return Promise.reject(
+          new AdminApiError(0, {
+            type: "invalid_request",
+            message: "Select a store first.",
+          })
+        );
+      }
+      return runAdmin(() =>
+        api.plugins.install({
           releaseId: arg.releaseId,
           trustHash: arg.trustHash,
           grantedCapabilities: arg.grantedCapabilities,
         })
-      ),
-    {
-      onSuccess: () => revalidateCatalog(),
-    }
-  );
+      );
+    },
+    onSuccess: () => revalidateCatalog(),
+  });
 
   return {
-    install: mutation.trigger,
-    isInstalling: mutation.isMutating,
+    install: mutation.mutateAsync,
+    isInstalling: mutation.isPending,
     error: mutation.error,
   };
 }
@@ -155,27 +157,31 @@ export interface SetPluginEnabledArgs {
 export function useSetPluginEnabled() {
   const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId && api ? pluginMutationKey(storeId, "toggle") : null;
 
-  const mutation = useSWRMutation<
+  const mutation = useMutation<
     PluginInstallationDTO,
     AdminApiError,
-    PluginMutationKey | null,
     SetPluginEnabledArgs
-  >(
-    key,
-    (_mutationKey, { arg }) =>
-      runAdmin(() =>
-        api!.plugins.setEnabled(arg.installationId, arg.enabled)
-      ),
-    {
-      onSuccess: () => revalidateCatalog(),
-    }
-  );
+  >({
+    mutationFn: (arg) => {
+      if (!storeId || !api) {
+        return Promise.reject(
+          new AdminApiError(0, {
+            type: "invalid_request",
+            message: "Select a store first.",
+          })
+        );
+      }
+      return runAdmin(() =>
+        api.plugins.setEnabled(arg.installationId, arg.enabled)
+      );
+    },
+    onSuccess: () => revalidateCatalog(),
+  });
 
   return {
-    setEnabled: mutation.trigger,
-    isToggling: mutation.isMutating,
+    setEnabled: mutation.mutateAsync,
+    isToggling: mutation.isPending,
     error: mutation.error,
   };
 }
@@ -188,27 +194,31 @@ export interface UpdatePluginSettingsArgs {
 export function useUpdatePluginSettings() {
   const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId && api ? pluginMutationKey(storeId, "settings") : null;
 
-  const mutation = useSWRMutation<
+  const mutation = useMutation<
     PluginInstallationDTO,
     AdminApiError,
-    PluginMutationKey | null,
     UpdatePluginSettingsArgs
-  >(
-    key,
-    (_mutationKey, { arg }) =>
-      runAdmin(() =>
-        api!.plugins.updateSettings(arg.installationId, arg.settings)
-      ),
-    {
-      onSuccess: () => revalidateCatalog(),
-    }
-  );
+  >({
+    mutationFn: (arg) => {
+      if (!storeId || !api) {
+        return Promise.reject(
+          new AdminApiError(0, {
+            type: "invalid_request",
+            message: "Select a store first.",
+          })
+        );
+      }
+      return runAdmin(() =>
+        api.plugins.updateSettings(arg.installationId, arg.settings)
+      );
+    },
+    onSuccess: () => revalidateCatalog(),
+  });
 
   return {
-    updateSettings: mutation.trigger,
-    isSaving: mutation.isMutating,
+    updateSettings: mutation.mutateAsync,
+    isSaving: mutation.isPending,
     error: mutation.error,
   };
 }
@@ -216,25 +226,29 @@ export function useUpdatePluginSettings() {
 export function useUninstallPlugin() {
   const { storeId, api } = useAdminApi();
   const revalidateCatalog = useRevalidateCatalog(storeId);
-  const key = storeId && api ? pluginMutationKey(storeId, "uninstall") : null;
 
-  const mutation = useSWRMutation<
+  const mutation = useMutation<
     PluginInstallationDTO,
     AdminApiError,
-    PluginMutationKey | null,
     string
-  >(
-    key,
-    (_mutationKey, { arg: installationId }) =>
-      runAdmin(() => api!.plugins.uninstall(installationId)),
-    {
-      onSuccess: () => revalidateCatalog(),
-    }
-  );
+  >({
+    mutationFn: (installationId) => {
+      if (!storeId || !api) {
+        return Promise.reject(
+          new AdminApiError(0, {
+            type: "invalid_request",
+            message: "Select a store first.",
+          })
+        );
+      }
+      return runAdmin(() => api.plugins.uninstall(installationId));
+    },
+    onSuccess: () => revalidateCatalog(),
+  });
 
   return {
-    uninstall: mutation.trigger,
-    isUninstalling: mutation.isMutating,
+    uninstall: mutation.mutateAsync,
+    isUninstalling: mutation.isPending,
     error: mutation.error,
   };
 }

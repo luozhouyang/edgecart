@@ -33,7 +33,8 @@ const provider = readFileSync(
   "utf8"
 );
 for (const forbidden of [
-  "useSWR",
+  "useQuery",
+  "useQueryClient",
   "fetchActiveTheme",
   "currentStorefrontThemeUrl",
 ]) {
@@ -48,7 +49,7 @@ const storefrontProvider = readFileSync(
   join(root, "apps/edgecart/src/components/storefront/storefront-provider.tsx"),
   "utf8"
 );
-for (const forbidden of ["useSWR", "fetchStorefrontConfig"]) {
+for (const forbidden of ["useQuery", "fetchStorefrontConfig"]) {
   if (storefrontProvider.includes(forbidden)) {
     errors.push(
       `storefront-provider.tsx still contains ${forbidden}; config must come from SSR bootstrap`

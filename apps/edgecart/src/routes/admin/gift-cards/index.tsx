@@ -30,8 +30,8 @@ import { formatMoney } from "@/lib/storefront/money";
 import type { GiftCardDTO, GiftCardStatus } from "@edgecart/contract";
 import { Gift, Plus, Slash } from "lucide-react";
 import { useId, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/gift-cards/")({
   head: () => ({ meta: [{ title: "Gift cards — EdgeCart" }] }),
@@ -58,26 +58,24 @@ function GiftCardsPage() {
   const {
     data,
     error: listError,
-    mutate,
-  } = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
-    currentStoreId
-      ? [
-          "admin-gift-cards",
-          currentStoreId,
-          statusFilter,
-          customerFilter,
-          offset,
-        ]
-      : null,
-    () =>
+    refetch: mutate,
+  } = useQuery<{ giftCards: GiftCardDTO[]; count: number }>({
+    queryKey: [
+      "admin-gift-cards",
+      currentStoreId ?? "none",
+      statusFilter,
+      customerFilter,
+      offset,
+    ],
+    queryFn: () =>
       api!.giftCards.list({
         status: statusFilter || undefined,
         customerId: customerFilter.trim() || undefined,
         limit: PAGE_SIZE,
         offset,
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(currentStoreId && api),
+  });
 
   const currencies = currentStore?.supportedCurrencies ?? [];
 

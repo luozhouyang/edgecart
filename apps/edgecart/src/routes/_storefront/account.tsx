@@ -14,9 +14,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { signOut, useSession } from "@/lib/auth-client";
 import { formatMoney } from "@/lib/storefront/money";
 import type { CustomerDTO, OrderListResponse } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { LogOut } from "lucide-react";
-import useSWR from "swr";
 
 interface AccountData {
   customer: CustomerDTO;
@@ -24,12 +24,12 @@ interface AccountData {
 }
 
 function AccountPage() {
-  const { api, locale } = useStorefront();
+  const { api, config, locale } = useStorefront();
   const { data: session, isPending } = useSession();
   const signedIn = Boolean(session?.user);
-  const { data, error, mutate, isLoading } = useSWR<AccountData>(
-    signedIn ? ["store-account", session?.user.id] : null,
-    async () => {
+  const { data, error, refetch: mutate, isLoading } = useQuery<AccountData>({
+    queryKey: ["store-account", config.store.id, session?.user.id ?? "none"],
+    queryFn: async () => {
       // Ensure the buyer record exists before reading orders/addresses.
       await api.customers.ensure();
       const customer = await api.customers.get();
@@ -39,8 +39,8 @@ function AccountPage() {
       const orders = await api.orders.list({ limit: 20 });
       return { customer, orders };
     },
-    { revalidateOnFocus: false },
-  );
+    enabled: signedIn,
+  });
 
   if (isPending) {
     return (

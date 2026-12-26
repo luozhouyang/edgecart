@@ -21,11 +21,12 @@ import { useConfirm } from "@/components/common/confirm-dialog";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatDate } from "@/lib/admin/format-date";
 import { formatMoney } from "@/lib/storefront/money";
+import { useCurrentStore } from "@/hooks/use-stores";
 import type { AdminApi } from "@edgecart/admin-api";
 import type { GiftCardDetailDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Check, Clock, Eye, RefreshCw, Slash } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import useSWR from "swr";
 import { CodeOnce } from "./code-once";
 
 export function GiftCardDetailDialog({
@@ -40,6 +41,7 @@ export function GiftCardDetailDialog({
   onChanged: () => Promise<unknown>;
 }) {
   const confirm = useConfirm();
+  const { currentStoreId } = useCurrentStore();
   const extendExpiryId = useId();
   const [oneTimeCode, setOneTimeCode] = useState<{
     code: string;
@@ -51,11 +53,11 @@ export function GiftCardDetailDialog({
   const [showExtend, setShowExtend] = useState(false);
   const [expiresAtInput, setExpiresAtInput] = useState("");
 
-  const { data, error: loadError, mutate } = useSWR<GiftCardDetailDTO>(
-    ["admin-gift-card", giftCardId],
-    () => api.giftCards.get(giftCardId),
-    { revalidateOnFocus: false }
-  );
+  const { data, error: loadError, refetch: mutate } =
+    useQuery<GiftCardDetailDTO>({
+      queryKey: ["admin-gift-card", currentStoreId ?? "none", giftCardId],
+      queryFn: () => api.giftCards.get(giftCardId),
+    });
 
   async function requestClose() {
     if (oneTimeCode) {

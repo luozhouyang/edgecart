@@ -14,9 +14,9 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { AdminApi } from "@edgecart/admin-api";
 import type { CustomerDTO, CustomerGroupDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, UserMinus, UserPlus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import useSWR from "swr";
 import {
   customerDisplayName,
   GROUP_MEMBER_PICKER_PAGE_SIZE,
@@ -48,12 +48,11 @@ export function CustomerGroupMembersDialog({
     data: memberData,
     error: membersError,
     isLoading: membersLoading,
-    mutate: mutateMembers,
-  } = useSWR<{ customerIds: string[]; count: number }>(
-    ["admin-customer-group-members", storeId, group.id],
-    () => api.customerGroups.members.list(group.id),
-    { revalidateOnFocus: false }
-  );
+    refetch: mutateMembers,
+  } = useQuery<{ customerIds: string[]; count: number }>({
+    queryKey: ["admin-customer-group-members", storeId, group.id],
+    queryFn: () => api.customerGroups.members.list(group.id),
+  });
 
   const memberIds = useMemo(
     () => memberData?.customerIds ?? [],
@@ -101,22 +100,21 @@ export function CustomerGroupMembersDialog({
     data: pickerData,
     error: pickerError,
     isLoading: pickerLoading,
-  } = useSWR(
-    [
+  } = useQuery({
+    queryKey: [
       "admin-group-member-picker",
       storeId,
       group.id,
       debouncedPickerQuery,
       pickerOffset,
     ],
-    () =>
+    queryFn: () =>
       api.customers.list({
         limit: GROUP_MEMBER_PICKER_PAGE_SIZE,
         offset: pickerOffset,
         q: debouncedPickerQuery.trim() || undefined,
       }),
-    { revalidateOnFocus: false }
-  );
+  });
 
   const displayError =
     error ??

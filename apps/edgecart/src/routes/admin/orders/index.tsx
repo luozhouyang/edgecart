@@ -33,8 +33,8 @@ import {
   useSearch,
 } from "@tanstack/react-router";
 import { FileText, PackageOpen, Plus, ReceiptText } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import useSWR from "swr";
 import { DraftCreateDialog } from "@/components/admin/orders/draft-create-dialog";
 
 interface OrdersSearch {
@@ -78,18 +78,20 @@ function OrdersPage() {
     data: draftData,
     error: draftError,
     isLoading: draftsLoading,
-    mutate: mutateDrafts,
-  } = useSWR(
-    activeView === "drafts" && currentStore && api
-      ? ["admin-draft-orders", currentStore.id, draftPage]
-      : null,
-    () =>
+    refetch: mutateDrafts,
+  } = useQuery({
+    queryKey: [
+      "admin-draft-orders",
+      currentStore?.id ?? "none",
+      draftPage,
+    ],
+    queryFn: () =>
       api!.orders.drafts.list({
         limit: PAGE_SIZE,
         offset: draftPage * PAGE_SIZE,
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(activeView === "drafts" && currentStore && api),
+  });
 
   if (!currentStore) {
     return (

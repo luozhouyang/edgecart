@@ -1,9 +1,12 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
+import { createQueryClient } from "@/lib/query-client";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
+  const queryClient = createQueryClient();
   return createTanStackRouter({
     routeTree,
+    context: { queryClient },
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,

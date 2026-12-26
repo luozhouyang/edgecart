@@ -17,9 +17,9 @@ import {
 import type { ProductVariantDTO } from "@edgecart/contract";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronLeft, ImageOff, ShoppingBag } from "lucide-react";
 import { useMemo, useState } from "react";
-import useSWR from "swr";
 
 function variantPrice(
   variant: ProductVariantDTO,
@@ -51,22 +51,19 @@ export function ProductDetail({ context }: ThemeSectionProps) {
 
   const regionId = config.defaultRegion?.id;
 
-  const { data, error: loadError, isLoading } = useSWR(
-    ["storefront-product", handle, regionId, locale],
-    () =>
+  const { data, error: loadError, isLoading } = useQuery({
+    queryKey: ["storefront-product", config.store.id, handle, regionId, locale],
+    queryFn: () =>
       api.products.list({
         handle,
         limit: 1,
         regionId: regionId,
       }),
-    {
-      revalidateOnFocus: false,
-      fallbackData: initial
-        ? { products: [initial.product], count: 1, offset: 0, limit: 1 }
-        : undefined,
-      revalidateOnMount: initial ? false : undefined,
-    }
-  );
+    initialData: initial
+      ? { products: [initial.product], count: 1, offset: 0, limit: 1 }
+      : undefined,
+    staleTime: initial ? 30_000 : 0,
+  });
 
   const product = selectedProduct(initial, data);
   const variants = useMemo(

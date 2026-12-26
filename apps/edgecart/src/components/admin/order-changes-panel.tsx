@@ -11,9 +11,9 @@ import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
 import { formatMoney } from "@/lib/storefront/money";
 import type { OrderChangeDTO, OrderClaimDTO, OrderDTO, OrderExchangeDTO, OrderReturnDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
-import useSWR from "swr";
 
 /**
  * Returns, claims and exchanges for one order. The API stages every request
@@ -27,35 +27,36 @@ export function OrderChangesPanel({
   order: OrderDTO;
   onChanged: () => Promise<void> | void;
 }) {
-  const { api } = useAdminApi();
+  const { api, storeId } = useAdminApi();
   const inputIdPrefix = useId();
-  const { data: returnsData, mutate: mutateReturns } = useSWR<
+  const enabled = Boolean(api && storeId);
+  const { data: returnsData, refetch: mutateReturns } = useQuery<
     OrderReturnDTO[]
-  >(
-    api ? ["order-returns", order.id] : null,
-    () => api!.orderReturns.list(order.id),
-    { revalidateOnFocus: false }
-  );
-  const { data: claimsData, mutate: mutateClaims } = useSWR<OrderClaimDTO[]>(
-    api ? ["order-claims", order.id] : null,
-    () => api!.orderClaims.list(order.id),
-    { revalidateOnFocus: false }
-  );
-  const { data: exchangesData, mutate: mutateExchanges } = useSWR<
+  >({
+    queryKey: ["order-returns", storeId ?? "none", order.id],
+    queryFn: () => api!.orderReturns.list(order.id),
+    enabled,
+  });
+  const { data: claimsData, refetch: mutateClaims } = useQuery<OrderClaimDTO[]>({
+    queryKey: ["order-claims", storeId ?? "none", order.id],
+    queryFn: () => api!.orderClaims.list(order.id),
+    enabled,
+  });
+  const { data: exchangesData, refetch: mutateExchanges } = useQuery<
     OrderExchangeDTO[]
-  >(
-    api ? ["order-exchanges", order.id] : null,
-    () => api!.orderExchanges.list(order.id),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: ["order-exchanges", storeId ?? "none", order.id],
+    queryFn: () => api!.orderExchanges.list(order.id),
+    enabled,
+  });
 
-  const { data: changesData, mutate: mutateChanges } = useSWR<
+  const { data: changesData, refetch: mutateChanges } = useQuery<
     OrderChangeDTO[]
-  >(
-    api ? ["order-changes", order.id] : null,
-    () => api!.orderChanges.list(order.id),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: ["order-changes", storeId ?? "none", order.id],
+    queryFn: () => api!.orderChanges.list(order.id),
+    enabled,
+  });
 
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);

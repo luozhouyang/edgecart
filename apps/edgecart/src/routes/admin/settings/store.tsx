@@ -27,8 +27,8 @@ import type {
   UpdateStoreRequest,
 } from "@edgecart/contract";
 import { ImagePlus, Loader2, Star } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import useSWR from "swr";
 
 interface StoreSettingsForm {
   name: string;
@@ -61,12 +61,12 @@ function StoreSettingsPage() {
   const {
     data: localeData,
     error: localeLoadError,
-    mutate: mutateLocales,
-  } = useSWR<{ locales: StoreLocaleDTO[] }>(
-    currentStoreId && api ? ["admin-store-locales", currentStoreId] : null,
-    () => api!.stores.locales.list(),
-    { revalidateOnFocus: false }
-  );
+    refetch: mutateLocales,
+  } = useQuery<{ locales: StoreLocaleDTO[] }>({
+    queryKey: ["admin-store-locales", currentStoreId ?? "none"],
+    queryFn: () => api!.stores.locales.list(),
+    enabled: Boolean(currentStoreId && api),
+  });
   const [form, setForm] = useState<StoreSettingsForm | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);

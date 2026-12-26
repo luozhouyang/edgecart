@@ -30,6 +30,7 @@ import type {
   MetafieldDTO,
   MetafieldOwnerType,
 } from "@edgecart/contract";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -40,7 +41,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import useSWR from "swr";
 
 const DEFINITIONS_LIMIT = 100;
 
@@ -148,6 +148,7 @@ export function MetafieldsEditor({
   resetKey?: number;
 }) {
   const { storeId, api } = useAdminApi();
+  const queryClient = useQueryClient();
   const baseId = useId();
   // Unmatched form attributes detach controls from any enclosing form (for
   // example the customer edit drawer) so native validation on those controls
@@ -156,39 +157,42 @@ export function MetafieldsEditor({
   const dirtyRef = useRef(false);
   const resetKeyRef = useRef(resetKey);
 
-  const definitionsKey =
-    storeId && api
-      ? (["admin-metafield-definitions", storeId, ownerType] as const)
-      : null;
-  const valuesKey =
-    storeId && api && ownerId
-      ? (["admin-metafields", storeId, ownerType, ownerId] as const)
-      : null;
+  const definitionsKey = [
+    "admin-metafield-definitions",
+    storeId ?? "none",
+    ownerType,
+  ] as const;
+  const valuesKey = [
+    "admin-metafields",
+    storeId ?? "none",
+    ownerType,
+    ownerId ?? "none",
+  ] as const;
 
   const {
     data: definitionsData,
     error: definitionsError,
-    mutate: mutateDefinitions,
-  } = useSWR<MetafieldDefinitionListResponse>(
-    definitionsKey,
-    () =>
+    refetch: mutateDefinitions,
+  } = useQuery<MetafieldDefinitionListResponse>({
+    queryKey: definitionsKey,
+    queryFn: () =>
       api!.metafields.listDefinitions({
         ownerType,
         limit: DEFINITIONS_LIMIT,
         order: "name",
       }),
-    { revalidateOnFocus: false, revalidateOnReconnect: false }
-  );
+    enabled: Boolean(storeId && api),
+  });
 
   const {
     data: valuesData,
     error: valuesError,
-    mutate: mutateValues,
-  } = useSWR<MetafieldDTO[]>(
-    valuesKey,
-    () => api!.metafields.listValues({ ownerType, ownerId }),
-    { revalidateOnFocus: false, revalidateOnReconnect: false }
-  );
+    refetch: mutateValues,
+  } = useQuery<MetafieldDTO[]>({
+    queryKey: valuesKey,
+    queryFn: () => api!.metafields.listValues({ ownerType, ownerId }),
+    enabled: Boolean(storeId && api && ownerId),
+  });
 
   const [initialDraft, setInitialDraft] = useState<MetafieldFormDraft | null>(
     null
@@ -573,19 +577,16 @@ export function MetafieldsEditor({
       setDraft(next);
       setFieldErrors({});
       setSavedMessage("Metafields saved.");
-      await mutateValues(savedValues, { revalidate: false });
-      const results = await Promise.allSettled([
+      queryClient.setQueryData(valuesKey, savedValues);
+      const results = await Promise.all([
         mutateValues(),
         mutateDefinitions(),
       ]);
-      const failure = results.find(
-        (result): result is PromiseRejectedResult =>
-          result.status === "rejected"
-      );
+      const failure = results.find((result) => result.error);
       if (failure) {
         setServerError(
           `Metafields saved, but refreshing data failed: ${adminErrorMessage(
-            failure.reason
+            failure.error
           )}`
         );
       }
@@ -634,19 +635,16 @@ export function MetafieldsEditor({
         return next;
       });
       setSavedMessage("Value removed.");
-      await mutateValues(remainingValues, { revalidate: false });
-      const results = await Promise.allSettled([
+      queryClient.setQueryData(valuesKey, remainingValues);
+      const results = await Promise.all([
         mutateValues(),
         mutateDefinitions(),
       ]);
-      const failure = results.find(
-        (result): result is PromiseRejectedResult =>
-          result.status === "rejected"
-      );
+      const failure = results.find((result) => result.error);
       if (failure) {
         setServerError(
           `Value removed, but refreshing data failed: ${adminErrorMessage(
-            failure.reason
+            failure.error
           )}`
         );
       }

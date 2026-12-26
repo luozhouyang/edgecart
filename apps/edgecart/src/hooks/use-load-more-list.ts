@@ -1,5 +1,5 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
-import useSWRInfinite from "swr/infinite";
 
 export interface LoadMoreListPage<T> {
   items: T[];
@@ -20,61 +20,48 @@ export function useLoadMoreList<T>({
   fetchPage: (offset: number, limit: number) => Promise<LoadMoreListPage<T>>;
   pageSize?: number;
 }) {
-  const serializedKey = key ? JSON.stringify(key) : null;
   const fetchPageRef = useRef(fetchPage);
   fetchPageRef.current = fetchPage;
 
-  const { data, error, isLoading, isValidating, size, setSize, mutate } =
-    useSWRInfinite<LoadMoreListPage<T>>(
-      (index, previousPageData) => {
-        if (!serializedKey) return null;
-        if (
-          index > 0 &&
-          previousPageData &&
-          previousPageData.items.length < pageSize
-        ) {
-          return null;
-        }
-        return [
-          "admin-load-more",
-          serializedKey,
-          pageSize,
-          index,
-        ] as [string, string, number, number];
-      },
-      async ([, , , index]) => {
-        const pageIndex = index as number;
-        return await fetchPageRef.current(pageIndex * pageSize, pageSize);
-      },
-      {
-        revalidateOnFocus: false,
-        revalidateOnReconnect: false,
-        revalidateFirstPage: false,
-        persistSize: false,
+  const query = useInfiniteQuery({
+    queryKey: ["admin-load-more", key, pageSize] as const,
+    queryFn: async ({ pageParam }) =>
+      await fetchPageRef.current(pageParam, pageSize),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce(
+        (total, page) => total + page.items.length,
+        0
+      );
+      if (lastPage.items.length < pageSize || loaded >= lastPage.count) {
+        return undefined;
       }
-    );
+      return loaded;
+    },
+    enabled: key !== null,
+  });
 
-  const pages = data ?? [];
+  const pages = query.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
   const count = pages[0]?.count ?? 0;
-  const hasMore = pages.length > 0 && items.length < count;
-  const isLoadingMore = isValidating && size > 1;
+  const hasMore = query.hasNextPage ?? false;
+  const isLoadingMore = query.isFetchingNextPage;
 
   const loadMore = useCallback(() => {
-    if (!hasMore || isLoadingMore) return;
-    void setSize((current) => current + 1);
-  }, [hasMore, isLoadingMore, setSize]);
+    if (!query.hasNextPage || query.isFetchingNextPage) return;
+    void query.fetchNextPage();
+  }, [query.hasNextPage, query.isFetchingNextPage, query.fetchNextPage]);
 
   const refresh = useCallback(async () => {
-    await mutate();
-  }, [mutate]);
+    await query.refetch();
+  }, [query.refetch]);
 
   return {
     items,
     count,
     hasMore,
-    error,
-    isLoading,
+    error: query.error,
+    isLoading: query.isLoading,
     isLoadingMore,
     loadMore,
     refresh,

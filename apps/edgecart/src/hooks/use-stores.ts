@@ -1,4 +1,4 @@
-import useSWRMutation from "swr/mutation";
+import { useMutation } from "@tanstack/react-query";
 
 import { useStoreStore } from "@/stores/use-store-store";
 import type { Store } from "@/types/store";
@@ -9,11 +9,8 @@ interface UpdateStoreArg {
   data: UpdateStoreRequest;
 }
 
-async function updateStore(
-  url: string,
-  { arg }: { arg: UpdateStoreArg }
-): Promise<Store> {
-  const response = await fetch(`${url}/${arg.id}`, {
+async function updateStore(arg: UpdateStoreArg): Promise<Store> {
+  const response = await fetch(`/api/stores/${arg.id}`, {
     // Medusa v2 uses POST for updates; keep the same convention.
     method: "POST",
     headers: {
@@ -41,20 +38,17 @@ async function updateStore(
 export function useUpdateStore() {
   const updateStoreInState = useStoreStore((state) => state.updateStore);
 
-  const { trigger, isMutating, error } = useSWRMutation(
-    "/api/stores",
-    updateStore,
-    {
-      onSuccess: (updatedStore) => {
-        updateStoreInState(updatedStore.id, updatedStore);
-      },
-    }
-  );
+  const mutation = useMutation<Store, Error, UpdateStoreArg>({
+    mutationFn: updateStore,
+    onSuccess: (updatedStore) => {
+      updateStoreInState(updatedStore.id, updatedStore);
+    },
+  });
 
   return {
-    updateStore: trigger,
-    isUpdating: isMutating,
-    error,
+    updateStore: mutation.mutateAsync,
+    isUpdating: mutation.isPending,
+    error: mutation.error,
   };
 }
 

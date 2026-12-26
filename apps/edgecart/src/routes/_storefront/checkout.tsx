@@ -41,9 +41,9 @@ import type {
   ShippingOptionDTO,
 } from "@edgecart/contract";
 import { Link, createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Gift, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import useSWR from "swr";
 
 type Step = "details" | "shipping" | "payment";
 
@@ -145,11 +145,10 @@ function CheckoutPage() {
     setStoredSession(cartId ? Boolean(getCheckoutState(cartId)) : false);
   }, [cartId]);
 
-  const { data: providers } = useSWR<StorefrontProviders>(
-    "storefront-providers",
-    () => api.paymentProviders.get(),
-    { revalidateOnFocus: false },
-  );
+  const { data: providers } = useQuery<StorefrontProviders>({
+    queryKey: ["storefront-providers", config.store.id],
+    queryFn: () => api.paymentProviders.get(),
+  });
   const stripeKey =
     providers?.publishableKey && isStripeKey(providers.publishableKey)
       ? providers.publishableKey

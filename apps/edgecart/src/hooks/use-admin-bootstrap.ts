@@ -1,5 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 
 import { useStoreStore } from "@/stores/use-store-store";
 import type { AdminBootstrapResponse } from "@/types/store";
@@ -54,12 +54,14 @@ export function useAdminBootstrap() {
   const setCurrentRole = useStoreStore((state) => state.setCurrentRole);
   const [ready, setReady] = useState(false);
 
-  const { data, error, isLoading, mutate } = useSWR<
-    AdminBootstrapResponse,
-    Error
-  >("admin-bootstrap", fetchAdminBootstrap, {
-    revalidateOnFocus: false,
-    shouldRetryOnError: false,
+  const {
+    data,
+    error,
+    isLoading,
+    refetch: retry,
+  } = useQuery<AdminBootstrapResponse, Error>({
+    queryKey: ["admin-bootstrap"],
+    queryFn: fetchAdminBootstrap,
   });
 
   useEffect(() => {
@@ -79,6 +81,6 @@ export function useAdminBootstrap() {
     isLoading,
     ready,
     error,
-    retry: mutate,
+    retry,
   };
 }

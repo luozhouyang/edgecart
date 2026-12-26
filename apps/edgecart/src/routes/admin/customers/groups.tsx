@@ -27,9 +27,9 @@ import type {
   CustomerGroupDTO,
   CustomerGroupListResponse,
 } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, UsersRound } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 import {
   CUSTOMER_GROUP_PAGE_SIZE,
   clampListOffset,
@@ -60,24 +60,22 @@ function CustomerGroupsPage() {
   const {
     data: groupData,
     error: groupError,
-    mutate: mutateGroups,
-  } = useSWR<CustomerGroupListResponse>(
-    currentStoreId
-      ? [
-          "admin-customer-groups",
-          currentStoreId,
-          debouncedQ,
-          groupOffset,
-        ]
-      : null,
-    () =>
+    refetch: mutateGroups,
+  } = useQuery<CustomerGroupListResponse>({
+    queryKey: [
+      "admin-customer-groups",
+      currentStoreId ?? "none",
+      debouncedQ,
+      groupOffset,
+    ],
+    queryFn: () =>
       api!.customerGroups.list({
         limit: CUSTOMER_GROUP_PAGE_SIZE,
         offset: groupOffset,
         q: debouncedQ.trim() || undefined,
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(currentStoreId && api),
+  });
 
   useEffect(() => {
     setGroupOffset(0);

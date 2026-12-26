@@ -11,9 +11,9 @@ import type {
   ProductListResponse,
   ProductVariantDTO,
 } from "@edgecart/contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Loader2, Plus, Search } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
-import useSWR from "swr";
 
 function variantAmount(
   variant: ProductVariantDTO,
@@ -51,18 +51,19 @@ export function VariantPicker({
   const [error, setError] = useState<string | null>(null);
   const idPrefix = useId();
 
-  const { data, error: searchError, isLoading } = useSWR<ProductListResponse>(
-    storeId && api && debouncedQuery.trim()
-      ? ["admin-variant-search", storeId, debouncedQuery.trim()]
-      : null,
-    () =>
-      api!.products.list({
-        q: debouncedQuery.trim(),
-        limit: 10,
-        fields:
-          "id,title,variants.id,variants.title,variants.sku,variants.calculatedPrice,variants.prices",
-      }),
-    { revalidateOnFocus: false, keepPreviousData: true }
+  const { data, error: searchError, isLoading } = useQuery<ProductListResponse>(
+    {
+      queryKey: ["admin-variant-search", storeId ?? "none", debouncedQuery.trim()],
+      queryFn: () =>
+        api!.products.list({
+          q: debouncedQuery.trim(),
+          limit: 10,
+          fields:
+            "id,title,variants.id,variants.title,variants.sku,variants.calculatedPrice,variants.prices",
+        }),
+      enabled: Boolean(storeId && api && debouncedQuery.trim()),
+      placeholderData: keepPreviousData,
+    }
   );
 
   async function add(id: string): Promise<boolean> {

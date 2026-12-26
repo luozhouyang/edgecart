@@ -27,9 +27,9 @@ import type {
   CustomerSegmentMembersResult,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Filter, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 
 const SEGMENT_PAGE_SIZE = 100;
 const MEMBER_PAGE_SIZE = 10;
@@ -47,22 +47,20 @@ function CustomerSegmentsPage() {
   const {
     data: segmentData,
     error: segmentError,
-    mutate: mutateSegments,
-  } = useSWR<CustomerSegmentListResponse>(
-    currentStoreId
-      ? ["admin-customer-segments", currentStoreId, segmentOffset]
-      : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading customer segments.");
-      }
-      return api.customerSegments.list({
+    refetch: mutateSegments,
+  } = useQuery<CustomerSegmentListResponse>({
+    queryKey: [
+      "admin-customer-segments",
+      currentStoreId ?? "none",
+      segmentOffset,
+    ],
+    queryFn: () =>
+      api!.customerSegments.list({
         limit: SEGMENT_PAGE_SIZE,
         offset: segmentOffset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled: Boolean(currentStoreId && api),
+  });
 
   const [dialogState, setDialogState] = useState<{
     segment: CustomerSegmentDTO | null;
@@ -80,27 +78,21 @@ function CustomerSegmentsPage() {
   const {
     data: memberData,
     error: memberError,
-    mutate: mutateMembers,
-  } = useSWR<CustomerSegmentMembersResult>(
-    currentStoreId && selectedSegment
-      ? [
-          "admin-customer-segment-members",
-          currentStoreId,
-          selectedSegment.id,
-          memberOffset,
-        ]
-      : null,
-    () => {
-      if (!api || !selectedSegmentId) {
-        throw new Error("Select a customer segment before loading members.");
-      }
-      return api.customerSegments.members.list(selectedSegmentId, {
+    refetch: mutateMembers,
+  } = useQuery<CustomerSegmentMembersResult>({
+    queryKey: [
+      "admin-customer-segment-members",
+      currentStoreId ?? "none",
+      selectedSegment?.id ?? "none",
+      memberOffset,
+    ],
+    queryFn: () =>
+      api!.customerSegments.members.list(selectedSegmentId!, {
         limit: MEMBER_PAGE_SIZE,
         offset: memberOffset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled: Boolean(currentStoreId && api && selectedSegment),
+  });
 
   useEffect(() => {
     setSelectedSegmentId(null);
@@ -353,7 +345,9 @@ function CustomerSegmentsPage() {
           onClose={() => setDialogState(null)}
           onSaved={async () => {
             await mutateSegments();
-            await mutateMembers();
+            if (selectedSegment) {
+              await mutateMembers();
+            }
           }}
         />
       ) : null}

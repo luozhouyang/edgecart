@@ -29,9 +29,9 @@ import {
 } from "@/lib/admin/customer-helpers";
 import type { CustomerDTO, CustomerListResponse } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import useSWR from "swr";
 
 export const Route = createFileRoute("/admin/customers/")({
   head: () => ({ meta: [{ title: "Customers — EdgeCart" }] }),
@@ -49,19 +49,22 @@ function CustomersPage() {
   const {
     data: customerData,
     error: customerError,
-    mutate: mutateCustomers,
-  } = useSWR<CustomerListResponse>(
-    currentStoreId
-      ? ["admin-customers", currentStoreId, debouncedQ, customerOffset]
-      : null,
-    () =>
+    refetch: mutateCustomers,
+  } = useQuery<CustomerListResponse>({
+    queryKey: [
+      "admin-customers",
+      currentStoreId ?? "none",
+      debouncedQ,
+      customerOffset,
+    ],
+    queryFn: () =>
       api!.customers.list({
         limit: CUSTOMER_PAGE_SIZE,
         offset: customerOffset,
         q: debouncedQ.trim() || undefined,
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(currentStoreId && api),
+  });
   useEffect(() => {
     setCustomerOffset(0);
   }, [debouncedQ]);

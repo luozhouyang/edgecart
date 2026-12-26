@@ -6,8 +6,7 @@ import type {
   AdminQuery,
 } from "@edgecart/plugin-blocks";
 import type { PluginHookResultValue } from "@edgecart/plugin-sdk";
-import useSWR from "swr";
-import useSWRMutation from "swr/mutation";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 type PluginAdminQueryKey = readonly [
   "admin-plugin-page",
@@ -43,20 +42,22 @@ export function usePluginAdminPage(
   enabled = true
 ) {
   const { storeId, api } = useAdminApi();
-  const key =
-    storeId && api && installId && enabled
-      ? pageKey(storeId, installId, page, query)
-      : null;
+  const queryKey = pageKey(
+    storeId ?? "none",
+    installId ?? "none",
+    page,
+    query
+  );
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     AdminBlockResponse,
     AdminApiError
-  >(
-    key,
-    () =>
+  >({
+    queryKey,
+    queryFn: () =>
       api!.plugins.admin.page<AdminBlockResponse>(installId!, page, query),
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(storeId && api && installId && enabled),
+  });
 
   return {
     consolePage: data ?? null,
@@ -85,30 +86,33 @@ export function usePluginAdminAction(
   page: string,
   query: AdminQuery | undefined
 ) {
-  const { storeId, api } = useAdminApi();
-  const key =
-    storeId && api && installId
-      ? (["admin-plugin-action", storeId, installId, page] as const)
-      : null;
+  const { api } = useAdminApi();
 
-  const mutation = useSWRMutation<
+  const mutation = useMutation<
     AdminBlockResponse,
     AdminApiError,
-    typeof key,
     PluginAdminActionArgs
-  >(
-    key,
-    (_mutationKey, { arg }) =>
-      api!.plugins.admin.action<AdminBlockResponse>(installId!, {
+  >({
+    mutationFn: (arg) => {
+      if (!api || !installId) {
+        return Promise.reject(
+          new AdminApiError(0, {
+            type: "invalid_request",
+            message: "Select a plugin page first.",
+          })
+        );
+      }
+      return api.plugins.admin.action<AdminBlockResponse>(installId, {
         ...arg,
         page,
         query,
-      })
-  );
+      });
+    },
+  });
 
   return {
-    runAction: mutation.trigger,
-    isRunning: mutation.isMutating,
+    runAction: mutation.mutateAsync,
+    isRunning: mutation.isPending,
     error: mutation.error,
   };
 }

@@ -27,9 +27,9 @@ import type {
   Block,
   PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
+import { useQuery } from "@tanstack/react-query";
 import { MessageCircle, X } from "lucide-react";
 import { Component, useState, type ReactNode } from "react";
-import useSWR from "swr";
 
 /**
  * A single malformed block must not take down the host page. The API parses
@@ -219,14 +219,13 @@ export function PluginSlotContent({
 
 function usePluginSlot(slot: PluginStorefrontSlot) {
   const { config, request } = useStorefront();
-  return useSWR<StorefrontPluginUiResponse>(
-    ["storefront-plugin-ui", config.store.id, slot],
-    () =>
+  return useQuery<StorefrontPluginUiResponse>({
+    queryKey: ["storefront-plugin-ui", config.store.id, slot],
+    queryFn: () =>
       request<StorefrontPluginUiResponse>(
         `/store/plugins/ui?slot=${encodeURIComponent(slot)}`
       ),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
-  );
+  });
 }
 
 /**

@@ -19,9 +19,9 @@ import {
 import { useAdminApi } from "@/hooks/use-admin-api";
 import { adminErrorMessage } from "@/lib/admin/api";
 import type { UploadObjectListResponse } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import useSWR from "swr";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -46,11 +46,12 @@ function formatDate(value: string | null | undefined): string {
 
 function StorageSettingsPage() {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<UploadObjectListResponse>(
-    storeId && api ? ["uploads", storeId] : null,
-    () => api!.uploads.listObjects(),
-    { revalidateOnFocus: false }
-  );
+  const { data, error, isLoading, refetch: mutate } =
+    useQuery<UploadObjectListResponse>({
+      queryKey: ["uploads", storeId ?? "none"],
+      queryFn: () => api!.uploads.listObjects(),
+      enabled: Boolean(storeId && api),
+    });
   const [cleaning, setCleaning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

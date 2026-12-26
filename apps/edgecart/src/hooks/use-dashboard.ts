@@ -1,6 +1,6 @@
 import { useAdminApi } from "@/hooks/use-admin-api";
+import { useQuery } from "@tanstack/react-query";
 import type { DashboardResponse } from "@edgecart/contract";
-import useSWR from "swr";
 
 export type {
   DashboardCurrencyBreakdown,
@@ -11,16 +11,13 @@ export type { DashboardResponse };
 
 export function useDashboard() {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<DashboardResponse>(
-    storeId && api ? ["admin-dashboard", storeId] : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading the dashboard");
-      }
-      return api.dashboard.get();
-    },
-    { revalidateOnFocus: false }
-  );
+  const { data, error, isLoading, refetch: mutate } = useQuery<
+    DashboardResponse
+  >({
+    queryKey: ["admin-dashboard", storeId ?? "none"],
+    queryFn: () => api!.dashboard.get(),
+    enabled: Boolean(storeId && api),
+  });
 
   return { data, error, isLoading, mutate };
 }

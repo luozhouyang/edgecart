@@ -19,9 +19,9 @@ import type {
   StockLocationListResponse,
 } from "@edgecart/contract";
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { MapPin, Package, Warehouse } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 
 type InventoryTab = "locations" | "items" | "levels";
 
@@ -49,44 +49,41 @@ function InventoryPage() {
     setItemOffset(0);
   }, [currentStoreId]);
 
+  const enabled = Boolean(currentStoreId && api);
   const {
     data: locationData,
     error: locationError,
-    mutate: mutateLocations,
-  } = useSWR<StockLocationListResponse>(
-    currentStoreId
-      ? ["admin-stock-locations", currentStoreId, locationOffset]
-      : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading stock locations.");
-      }
-      return api.stockLocations.list({
+    refetch: mutateLocations,
+  } = useQuery<StockLocationListResponse>({
+    queryKey: [
+      "admin-stock-locations",
+      currentStoreId ?? "none",
+      locationOffset,
+    ],
+    queryFn: () =>
+      api!.stockLocations.list({
         limit: INVENTORY_PAGE_SIZE,
         offset: locationOffset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled,
+  });
   const {
     data: itemData,
     error: itemError,
-    mutate: mutateItems,
-  } = useSWR<InventoryItemListResponse>(
-    currentStoreId
-      ? ["admin-inventory-items", currentStoreId, itemOffset]
-      : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading inventory items.");
-      }
-      return api.inventoryItems.list({
+    refetch: mutateItems,
+  } = useQuery<InventoryItemListResponse>({
+    queryKey: [
+      "admin-inventory-items",
+      currentStoreId ?? "none",
+      itemOffset,
+    ],
+    queryFn: () =>
+      api!.inventoryItems.list({
         limit: INVENTORY_PAGE_SIZE,
         offset: itemOffset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled,
+  });
 
   useEffect(() => {
     if (

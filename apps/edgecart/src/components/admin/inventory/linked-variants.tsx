@@ -1,8 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { useAdminApi } from "@/hooks/use-admin-api";
 import type { InventoryItemVariantDTO } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import useSWR from "swr";
 
 export function LinkedVariants({ itemId }: { itemId: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -30,13 +30,11 @@ export function LinkedVariants({ itemId }: { itemId: string }) {
 
 function LinkedVariantList({ itemId }: { itemId: string }) {
   const { storeId, api } = useAdminApi();
-  const { data, error } = useSWR<InventoryItemVariantDTO[]>(
-    storeId && api
-      ? ["admin-inventory-item-variants", storeId, itemId]
-      : null,
-    () => api!.inventoryItems.listVariants(itemId),
-    { revalidateOnFocus: false }
-  );
+  const { data, error } = useQuery<InventoryItemVariantDTO[]>({
+    queryKey: ["admin-inventory-item-variants", storeId, itemId],
+    queryFn: () => api!.inventoryItems.listVariants(itemId),
+    enabled: Boolean(storeId && api),
+  });
 
   if (error) {
     return (

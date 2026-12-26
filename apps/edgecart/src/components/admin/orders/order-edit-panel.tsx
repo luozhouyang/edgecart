@@ -30,10 +30,10 @@ import type {
   PaymentCollectionDTO,
   ShippingOptionDTO,
 } from "@edgecart/contract";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Loader2, Pencil } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import useSWR from "swr";
 import { AddressForm } from "./address-form";
 import { TotalsPanel } from "./totals-panel";
 import { VariantPicker } from "./variant-picker";
@@ -87,16 +87,18 @@ export function OrderEditPanel({
 }) {
   const { api, storeId } = useAdminApi();
   const confirm = useConfirm();
+  const queryClient = useQueryClient();
   const ordersApi = api?.orders ?? null;
+  const editKey = ["admin-order-edit", storeId ?? "none", order.id] as const;
 
   const {
     data: edit,
     error: editError,
     isLoading: editLoading,
-    mutate: mutateEdit,
-  } = useSWR<OrderEditDTO | null>(
-    ordersApi && storeId ? ["admin-order-edit", storeId, order.id] : null,
-    async () => {
+    refetch: refetchEdit,
+  } = useQuery<OrderEditDTO | null>({
+    queryKey: editKey,
+    queryFn: async () => {
       if (!ordersApi) {
         return null;
       }
@@ -109,8 +111,8 @@ export function OrderEditPanel({
         throw cause;
       }
     },
-    { revalidateOnFocus: false }
-  );
+    enabled: Boolean(ordersApi && storeId),
+  });
 
   const shippingList = useLoadMoreList<ShippingOptionDTO>({
     key: storeId ? ["admin-edit-shipping-options", storeId] : null,
@@ -191,7 +193,7 @@ export function OrderEditPanel({
     setBusy("refresh");
     setActionError(null);
     try {
-      await Promise.all([mutateEdit(), onChanged()]);
+      await Promise.all([refetchEdit(), onChanged()]);
       return null;
     } catch (cause) {
       const message = adminErrorMessage(cause);
@@ -209,7 +211,7 @@ export function OrderEditPanel({
     setNotice(null);
     try {
       const created = await orders.edits.create(order.id);
-      await mutateEdit(created, { revalidate: false });
+      queryClient.setQueryData(editKey, created);
       setNotice(
         "Edit started. Changes stay staged until you confirm; the order is unchanged."
       );
@@ -241,7 +243,7 @@ export function OrderEditPanel({
     setNotice(null);
     try {
       const updated = await action();
-      await mutateEdit(updated, { revalidate: false });
+      queryClient.setQueryData(editKey, updated);
       return updated;
     } catch (cause) {
       if (cause instanceof AdminApiError && cause.status === 409) {
@@ -281,7 +283,7 @@ export function OrderEditPanel({
         { idempotencyKey: confirmKey.current }
       );
       confirmKey.current = newKey();
-      await Promise.all([mutateEdit(), onChanged()]);
+      await Promise.all([refetchEdit(), onChanged()]);
       setNotice(
         `Edit confirmed. Order #${confirmed.displayId} is now version ${
           confirmed.version
@@ -325,7 +327,7 @@ export function OrderEditPanel({
     setNotice(null);
     try {
       await orders.edits.cancel(edit.change.id);
-      await mutateEdit(null, { revalidate: false });
+      queryClient.setQueryData(editKey, null);
       setNotice("Edit canceled. The order was not changed.");
     } catch (cause) {
       if (cause instanceof AdminApiError && cause.status === 409) {
@@ -395,7 +397,7 @@ export function OrderEditPanel({
           type="button"
           variant="outline"
           size="xs"
-          onClick={() => void mutateEdit()}
+          onClick={() => void refetchEdit()}
           className="border-destructive/40"
         >
           Retry

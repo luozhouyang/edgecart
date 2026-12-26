@@ -8,8 +8,8 @@ import type {
   PluginRegistryUsageDTO,
   UpgradePluginInstallRequest,
 } from "@edgecart/contract";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import useSWR from "swr";
 
 export type PublisherWithKeys = PluginPublisherWithKeysDTO;
 export type RegistryRelease = PluginRegistryReleaseDTO;
@@ -23,13 +23,13 @@ function currentPeriod(): string {
 
 export function usePluginRegistryPublishers() {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     PluginPublisherWithKeysDTO[]
-  >(
-    storeId && api ? ["plugin-registry-publishers", storeId] : null,
-    () => api!.pluginRegistry.listPublishers(),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: ["plugin-registry-publishers", storeId ?? "none"],
+    queryFn: () => api!.pluginRegistry.listPublishers(),
+    enabled: Boolean(storeId && api),
+  });
   return {
     publishers: data ?? [],
     error,
@@ -47,13 +47,13 @@ export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
   if (query.pluginId) search.set("pluginId", query.pluginId);
   const searchString = search.toString();
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     PluginRegistryReleasePageDTO
-  >(
-    storeId && api ? ["plugin-registry-releases", storeId, searchString] : null,
-    () => api!.pluginRegistry.listReleases(query),
-    { revalidateOnFocus: false }
-  );
+  >({
+    queryKey: ["plugin-registry-releases", storeId ?? "none", searchString],
+    queryFn: () => api!.pluginRegistry.listReleases(query),
+    enabled: Boolean(storeId && api),
+  });
 
   return {
     releases: data?.releases ?? [],
@@ -66,11 +66,13 @@ export function usePluginRegistryReleases(query: ReleaseQueueQuery) {
 
 export function usePluginRegistryUsage(period: string) {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<PluginRegistryUsageDTO>(
-    storeId && api ? ["plugin-registry-usage", storeId, period] : null,
-    () => api!.pluginRegistry.getUsage(period),
-    { revalidateOnFocus: false }
-  );
+  const { data, error, isLoading, refetch: mutate } = useQuery<
+    PluginRegistryUsageDTO
+  >({
+    queryKey: ["plugin-registry-usage", storeId ?? "none", period],
+    queryFn: () => api!.pluginRegistry.getUsage(period),
+    enabled: Boolean(storeId && api),
+  });
   return { usage: data?.usage ?? [], error, isLoading, mutate };
 }
 

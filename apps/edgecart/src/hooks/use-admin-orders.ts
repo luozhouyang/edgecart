@@ -1,6 +1,12 @@
 import { useAdminApi } from "@/hooks/use-admin-api";
-import type { OrderStatus, FulfillmentDTO, OrderDTO, PaymentCollectionListResponse, OrderListResponse } from "@edgecart/contract";
-import useSWR from "swr";
+import { useQuery } from "@tanstack/react-query";
+import type {
+  FulfillmentDTO,
+  OrderStatus,
+  PaymentCollectionListResponse,
+  OrderDTO,
+  OrderListResponse,
+} from "@edgecart/contract";
 
 export interface OrderListQuery {
   status?: OrderStatus;
@@ -14,56 +20,44 @@ export function useAdminOrders(query: OrderListQuery, enabled = true) {
   const { storeId, api } = useAdminApi();
   const key = JSON.stringify(query);
 
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     OrderListResponse
-  >(
-    enabled && storeId && api ? ["admin-orders", storeId, key] : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading orders");
-      }
-      return api.orders.list({
+  >({
+    queryKey: ["admin-orders", storeId ?? "none", key],
+    queryFn: () =>
+      api!.orders.list({
         status: query.status,
         paymentStatus: query.paymentStatus,
         fulfillmentStatus: query.fulfillmentStatus,
         limit: query.limit,
         offset: query.offset,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled: Boolean(enabled && storeId && api),
+  });
 
   return { data, error, isLoading, mutate };
 }
 
 export function useAdminOrder(orderId: string) {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<OrderDTO>(
-    storeId && api ? ["admin-order", storeId, orderId] : null,
-    () => {
-      if (!api) {
-        throw new Error("Select a store before loading an order");
-      }
-      return api.orders.get(orderId);
-    },
-    { revalidateOnFocus: false }
-  );
+  const { data, error, isLoading, refetch: mutate } = useQuery<OrderDTO>({
+    queryKey: ["admin-order", storeId ?? "none", orderId],
+    queryFn: () => api!.orders.get(orderId),
+    enabled: Boolean(storeId && api),
+  });
 
   return { order: data ?? null, error, isLoading, mutate };
 }
 
 export function useOrderFulfillments(orderId: string | null) {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<FulfillmentDTO[]>(
-    storeId && api && orderId ? ["admin-order-fulfillments", storeId, orderId] : null,
-    () => {
-      if (!api || !orderId) {
-        throw new Error("Select an order before loading fulfillments");
-      }
-      return api.orders.fulfillments.list(orderId);
-    },
-    { revalidateOnFocus: false }
-  );
+  const { data, error, isLoading, refetch: mutate } = useQuery<
+    FulfillmentDTO[]
+  >({
+    queryKey: ["admin-order-fulfillments", storeId ?? "none", orderId],
+    queryFn: () => api!.orders.fulfillments.list(orderId!),
+    enabled: Boolean(storeId && api && orderId),
+  });
 
   return {
     fulfillments: data ?? [],
@@ -75,23 +69,17 @@ export function useOrderFulfillments(orderId: string | null) {
 
 export function useOrderPaymentCollection(order: OrderDTO | null) {
   const { storeId, api } = useAdminApi();
-  const { data, error, isLoading, mutate } = useSWR<
+  const { data, error, isLoading, refetch: mutate } = useQuery<
     PaymentCollectionListResponse
-  >(
-    storeId && api && order
-      ? ["admin-order-collections", storeId, order.id]
-      : null,
-    () => {
-      if (!api || !order) {
-        throw new Error("Select an order before loading its payment");
-      }
-      return api.paymentCollections.list({
-        orderId: order.id,
+  >({
+    queryKey: ["admin-order-collections", storeId ?? "none", order?.id],
+    queryFn: () =>
+      api!.paymentCollections.list({
+        orderId: order!.id,
         limit: 1,
-      });
-    },
-    { revalidateOnFocus: false }
-  );
+      }),
+    enabled: Boolean(storeId && api && order),
+  });
 
   return {
     collection: data?.paymentCollections[0] ?? null,

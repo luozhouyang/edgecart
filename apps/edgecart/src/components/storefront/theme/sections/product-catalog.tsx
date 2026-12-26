@@ -17,10 +17,10 @@ import {
 } from "@/lib/storefront/page-data-select";
 import { normalizeSectionPageSize } from "@/lib/theme/page-size";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { PackageSearch, Search } from "lucide-react";
 import { useState } from "react";
-import useSWR from "swr";
 
 export function ProductCatalog({
   settings,
@@ -34,61 +34,60 @@ export function ProductCatalog({
   const initial = selectInitialIndexData(initialPage, page, search, pageSize);
   const regionId = config.defaultRegion?.id;
 
-  const { data, error, isLoading } = useSWR(
-    ["storefront-products", regionId, page, search, locale, pageSize],
-    () =>
+  const { data, error, isLoading } = useQuery({
+    queryKey: [
+      "storefront-products",
+      config.store.id,
+      regionId,
+      page,
+      search,
+      locale,
+      pageSize,
+    ],
+    queryFn: () =>
       api.products.list({
         limit: pageSize,
         offset: page * pageSize,
         regionId: regionId,
         q: search || undefined,
       }),
-    {
-      revalidateOnFocus: false,
-      fallbackData: initial
-        ? {
-            products: initial.products,
-            count: initial.productCount,
-            offset: 0,
-            limit: pageSize,
-          }
-        : undefined,
-      revalidateOnMount: initial ? false : undefined,
-    }
-  );
+    initialData: initial
+      ? {
+          products: initial.products,
+          count: initial.productCount,
+          offset: 0,
+          limit: pageSize,
+        }
+      : undefined,
+    staleTime: initial ? 30_000 : 0,
+  });
 
-  const { data: categoryData } = useSWR(
-    ["storefront-categories", locale],
-    () => api.categories.list({ limit: 100 }),
-    {
-      revalidateOnFocus: false,
-      fallbackData: initial
-        ? {
-            categories: initial.categories,
-            count: initial.categories.length,
-            offset: 0,
-            limit: 100,
-          }
-        : undefined,
-      revalidateOnMount: initial ? false : undefined,
-    }
-  );
-  const { data: collectionData } = useSWR(
-    ["storefront-collections", locale],
-    () => api.collections.list({ limit: 100 }),
-    {
-      revalidateOnFocus: false,
-      fallbackData: initial
-        ? {
-            collections: initial.collections,
-            count: initial.collections.length,
-            offset: 0,
-            limit: 100,
-          }
-        : undefined,
-      revalidateOnMount: initial ? false : undefined,
-    }
-  );
+  const { data: categoryData } = useQuery({
+    queryKey: ["storefront-categories", config.store.id, locale],
+    queryFn: () => api.categories.list({ limit: 100 }),
+    initialData: initial
+      ? {
+          categories: initial.categories,
+          count: initial.categories.length,
+          offset: 0,
+          limit: 100,
+        }
+      : undefined,
+    staleTime: initial ? 30_000 : 0,
+  });
+  const { data: collectionData } = useQuery({
+    queryKey: ["storefront-collections", config.store.id, locale],
+    queryFn: () => api.collections.list({ limit: 100 }),
+    initialData: initial
+      ? {
+          collections: initial.collections,
+          count: initial.collections.length,
+          offset: 0,
+          limit: 100,
+        }
+      : undefined,
+    staleTime: initial ? 30_000 : 0,
+  });
 
   const taxonomyLists = selectedTaxonomyLists(
     initial,

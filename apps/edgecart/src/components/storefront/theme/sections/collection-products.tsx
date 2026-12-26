@@ -15,10 +15,10 @@ import {
 } from "@/lib/storefront/page-data-select";
 import { DEFAULT_SECTION_PAGE_SIZE } from "@/lib/theme/page-size";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, PackageSearch } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 
 export function CollectionProducts({ context }: ThemeSectionProps) {
   const handle = context.route.params.handle;
@@ -43,16 +43,16 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
     handle
   );
 
-  const { data: collectionData } = useSWR(
-    taxonomyData || isCategory ? null : ["storefront-collections", locale],
-    () => api.collections.list({ limit: 100 }),
-    { revalidateOnFocus: false }
-  );
-  const { data: categoryData } = useSWR(
-    taxonomyData || !isCategory ? null : ["storefront-categories", locale],
-    () => api.categories.list({ limit: 100 }),
-    { revalidateOnFocus: false }
-  );
+  const { data: collectionData } = useQuery({
+    queryKey: ["storefront-collections", config.store.id, locale],
+    queryFn: () => api.collections.list({ limit: 100 }),
+    enabled: !taxonomyData && !isCategory,
+  });
+  const { data: categoryData } = useQuery({
+    queryKey: ["storefront-categories", config.store.id, locale],
+    queryFn: () => api.categories.list({ limit: 100 }),
+    enabled: !taxonomyData && isCategory,
+  });
 
   const collection = isCategory
     ? null
@@ -72,21 +72,18 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
     data,
     error,
     isLoading: isLoadingProducts,
-  } = useSWR(
-    initial
-      ? null
-      : taxonomyId
-        ? [
-            isCategory
-              ? "storefront-category-products"
-              : "storefront-collection-products",
-            taxonomyId,
-            regionId,
-            locale,
-            page,
-          ]
-        : null,
-    () =>
+  } = useQuery({
+    queryKey: [
+      isCategory
+        ? "storefront-category-products"
+        : "storefront-collection-products",
+      config.store.id,
+      taxonomyId,
+      regionId,
+      locale,
+      page,
+    ],
+    queryFn: () =>
       api.products.list({
         limit: DEFAULT_SECTION_PAGE_SIZE,
         offset: page * DEFAULT_SECTION_PAGE_SIZE,
@@ -95,8 +92,8 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
           ? { categoryId: taxonomyId! }
           : { collectionId: taxonomyId! }),
       }),
-    { revalidateOnFocus: false }
-  );
+    enabled: !initial && Boolean(taxonomyId),
+  });
 
   const products = selectedProducts(initial, data);
   const count = initial?.productCount ?? data?.count ?? 0;

@@ -12,11 +12,12 @@ import {
   writeIsolatedPreviewConfig,
   writeTestDevVars,
 } from "./browser-dev-config.mjs";
+import { chooseSelect } from "./ui-helpers.mjs";
 import {
   applyMigrations,
   queryLocalD1,
   runLocalSql,
-} from "./cf-d1.mjs";
+} from "../../scripts/cf-d1.mjs";
 
 /**
  * Browser hydration smoke test for the production storefront bundle.
@@ -28,7 +29,7 @@ import {
  * Run with `pnpm test:browser`. Set `CHROME_PATH` to use a specific Chrome.
  */
 
-const repoRoot = resolve(import.meta.dirname, "..");
+const repoRoot = resolve(import.meta.dirname, "../..");
 const storeId = "str_e2e";
 const localizedLocale = "fr-FR";
 const localizedTitle = "Sweat capuche hydratant";
@@ -596,7 +597,10 @@ try {
   if ((await countryInput.count()) > 0) {
     await countryInput.fill("US");
   } else {
-    await page.locator("select[required]").selectOption("US");
+    await chooseSelect(
+      page.getByRole("combobox", { name: "Country", exact: true }),
+      /^(United States|US)$/i
+    );
   }
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL(

@@ -11,7 +11,11 @@ import {
   writeIsolatedPreviewConfig,
   writeTestDevVars,
 } from "./browser-dev-config.mjs";
-import { applyMigrations, runLocalSql } from "./cf-d1.mjs";
+import {
+  chooseSelect,
+  installAlertDialogAutoAccept,
+} from "./ui-helpers.mjs";
+import { applyMigrations, runLocalSql } from "../../scripts/cf-d1.mjs";
 
 /**
  * Browser E2E test for the production admin bundle.
@@ -22,11 +26,11 @@ import { applyMigrations, runLocalSql } from "./cf-d1.mjs";
  * creation and conversion, order edit confirm/cancel, and gift card issuance
  * and code reveal.
  *
- * Run with `node scripts/test-admin-browser.mjs`. Set `CHROME_PATH` to use a
+ * Run with `node tests/e2e/admin-browser.mjs`. Set `CHROME_PATH` to use a
  * specific Chrome installation.
  */
 
-const repoRoot = resolve(import.meta.dirname, "..");
+const repoRoot = resolve(import.meta.dirname, "../..");
 const appDir = join(repoRoot, "apps/edgecart");
 
 const storeId = "str_admin_e2e";
@@ -391,6 +395,31 @@ async function waitForInputValue(locator, expected, timeout = 15_000) {
   assert.equal(current, expected, "input value should persist");
 }
 
+const METAFIELD_OWNER_LABELS = {
+  product: "Products",
+  product_variant: "Product variants",
+  collection: "Collections",
+  category: "Categories",
+  customer: "Customers",
+  order: "Orders",
+  store: "Store",
+};
+
+const METAFIELD_TYPE_LABELS = {
+  single_line_text: "Single-line text",
+  multi_line_text: "Multi-line text",
+  integer: "Integer",
+  decimal: "Decimal",
+  boolean: "Boolean",
+  date: "Date",
+  date_time: "Date and time",
+  url: "URL",
+  json: "JSON",
+  "list.single_line_text": "List of single-line text",
+  "list.integer": "List of integers",
+  "list.decimal": "List of decimals",
+};
+
 async function createMetafieldDefinition(
   page,
   {
@@ -407,15 +436,24 @@ async function createMetafieldDefinition(
   await dialog
     .getByRole("heading", { name: "New definition" })
     .waitFor();
-  await dialog.locator("#metafield-owner-type").selectOption(ownerType);
+  await chooseSelect(
+    dialog.locator("#metafield-owner-type"),
+    METAFIELD_OWNER_LABELS[ownerType] ?? ownerType
+  );
   await dialog.locator("#metafield-namespace").fill(namespace);
   await dialog.locator("#metafield-key").fill(key);
   await dialog.locator("#metafield-name").fill(name);
-  await dialog.locator("#metafield-type").selectOption(type);
+  await chooseSelect(
+    dialog.locator("#metafield-type"),
+    METAFIELD_TYPE_LABELS[type] ?? type
+  );
   if (visibility) {
     const visibilitySelect = dialog.locator("#metafield-visibility");
     if (await visibilitySelect.isEnabled()) {
-      await visibilitySelect.selectOption(visibility);
+      await chooseSelect(
+        visibilitySelect,
+        visibility === "public" ? "Public (storefront)" : "None"
+      );
     }
   }
   await dialog
@@ -433,6 +471,8 @@ let previewConfigPath = null;
 let devServer = null;
 let serverLogs = "";
 let browser = null;
+let dialogs = [];
+let stopAlertDialogAutoAccept = null;
 
 function startDevServer(port) {
   serverLogs = "";
@@ -550,11 +590,9 @@ try {
     page,
     new URL(baseUrl).origin
   );
-  const dialogs = [];
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.accept();
-  });
+  const alertDialogAutoAccept = installAlertDialogAutoAccept(page);
+  dialogs = alertDialogAutoAccept.messages;
+  stopAlertDialogAutoAccept = alertDialogAutoAccept.stop;
 
   console.log("• checking unauthenticated /admin redirects to /login");
   await page.goto(`${baseUrl}/admin`, { waitUntil: "networkidle" });
@@ -691,15 +729,14 @@ try {
   const alternateLanguage =
     initialLanguage === "fr-FR" ? "en-US" : "fr-FR";
   await languageSelect.click();
+  const languageOptions = page.getByRole("option");
+  await languageOptions.first().waitFor();
   assert.ok(
-    (await page.getByRole("option").count()) >= 2,
+    (await languageOptions.count()) >= 2,
     "language select should expose both store locales"
   );
-  await page
-    .getByRole("option", {
-      name: alternateLanguage.toUpperCase(),
-      exact: true,
-    })
+  await languageOptions
+    .filter({ hasText: alternateLanguage.toUpperCase() })
     .click();
   await page.waitForFunction(
     (expected) => document.documentElement.lang === expected,
@@ -810,7 +847,7 @@ try {
     exact: true,
   });
   await chartCurrency.waitFor();
-  await chartCurrency.selectOption("eur");
+  await chooseSelect(chartCurrency, "EUR");
   await breakdownCard
     .getByText("Last 14 days · EUR", { exact: true })
     .waitFor();
@@ -1042,10 +1079,10 @@ try {
   await newAddressForm.getByLabel(/^Country code/).fill("US");
   await newAddressForm.getByLabel(/^Phone/).fill("+1 415 555 0100");
   await newAddressForm
-    .getByLabel("Default shipping", { exact: true })
+    .getByRole("checkbox", { name: "Default shipping", exact: true })
     .check();
   await newAddressForm
-    .getByLabel("Default billing", { exact: true })
+    .getByRole("checkbox", { name: "Default billing", exact: true })
     .check();
   await newAddressForm
     .getByRole("button", { name: "Add address" })
@@ -1247,12 +1284,14 @@ try {
   await segmentDialog
     .getByLabel("Description", { exact: true })
     .fill("Buyers at example.com");
-  await segmentDialog
-    .getByLabel("Rule field", { exact: true })
-    .selectOption("customer.email");
-  await segmentDialog
-    .getByLabel("Rule operator", { exact: true })
-    .selectOption("contains");
+  await chooseSelect(
+    segmentDialog.getByLabel("Rule field", { exact: true }),
+    "Email (customer.email)"
+  );
+  await chooseSelect(
+    segmentDialog.getByLabel("Rule operator", { exact: true }),
+    "contains (contains)"
+  );
   await segmentDialog
     .getByLabel("Rule value", { exact: true })
     .fill("@example.com");
@@ -1318,15 +1357,14 @@ try {
   await draftDialog
     .getByLabel("Customer email", { exact: true })
     .fill("draft-buyer@example.com");
-  await draftDialog
-    .locator(`select option[value="${salesChannelId}"]`)
-    .waitFor({ state: "attached" });
-  await draftDialog
-    .locator(`select option[value="${regionId}"]`)
-    .waitFor({ state: "attached" });
-  const draftSelects = draftDialog.locator("select");
-  await draftSelects.nth(0).selectOption(salesChannelId);
-  await draftSelects.nth(1).selectOption(regionId);
+  await chooseSelect(
+    draftDialog.getByLabel("Sales channel", { exact: true }),
+    "Storefront"
+  );
+  await chooseSelect(
+    draftDialog.getByLabel("Region", { exact: true }),
+    "US · USD"
+  );
   assert.equal(
     (
       await draftDialog.locator('input[maxlength="3"]').inputValue()
@@ -1485,7 +1523,10 @@ try {
     .getByRole("heading", { name: "Issue gift card" })
     .waitFor();
   await issueDialog.getByLabel("Amount").fill("25.00");
-  await issueDialog.getByLabel("Currency").selectOption("usd");
+  await chooseSelect(
+    issueDialog.getByLabel("Currency", { exact: true }),
+    "USD (default)"
+  );
   await issueDialog.getByRole("button", { name: "Issue card" }).click();
   const issuedCodeLocator = issueDialog.locator("code").first();
   await issuedCodeLocator.waitFor({ timeout: 15_000 });
@@ -1561,6 +1602,7 @@ try {
   }
   throw error;
 } finally {
+  await stopAlertDialogAutoAccept?.();
   await browser?.close().catch(() => {});
   await stopDevServer();
   removeIsolatedPreviewConfig(previewConfigPath);

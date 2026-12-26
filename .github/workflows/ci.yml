@@ -68,6 +68,7 @@ jobs:
         run: |
           pnpm test:cli
           pnpm test:boundaries
+          pnpm test:ui-primitives
           pnpm test:storefront-ssr
           pnpm test:ssr-routes
           pnpm test:browser

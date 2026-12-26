@@ -3,6 +3,7 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
 import { recordAuditLog } from "@edgecart/commerce";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import { routePath } from "hono/route";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -64,13 +65,14 @@ function pathSegments(path: string): string[] {
 function deriveAuditResource(
     c: Context<HonoRuntimeContext>
 ): AuditResource | null {
-    const routeSegments = pathSegments(c.req.routePath);
+    const routeSegments = pathSegments(routePath(c, -1));
     if (routeSegments.length === 0 || routeSegments.includes("*")) {
         return null;
     }
 
-    const segments =
-        routeSegments[0] === "api" ? routeSegments.slice(1) : routeSegments;
+    const prefixLength = routeSegments[0] === "api" ? 1 : 0;
+    const segments = routeSegments.slice(prefixLength);
+    const requestSegments = pathSegments(c.req.path).slice(prefixLength);
     const storefront = segments[0] === "store";
     const resourceIndex = storefront ? 1 : 0;
     const resourceSegment = segments[resourceIndex];
@@ -82,15 +84,25 @@ function deriveAuditResource(
     const resource = resourceSegment?.startsWith(":")
         ? resourceSegment.slice(1)
         : resourceSegment ?? "store";
-    const idSegment = segments
-        .slice(resourceIndex + 1)
-        .find((segment) => segment.startsWith(":") && segment.length > 1);
+    const idIndex = segments.findIndex(
+        (segment, index) =>
+            index > resourceIndex &&
+            segment.startsWith(":") &&
+            segment.length > 1
+    );
+    const rawId = idIndex === -1 ? undefined : requestSegments[idIndex];
+    let resourceId: string | null = rawId ?? null;
+    if (rawId !== undefined) {
+        try {
+            resourceId = decodeURIComponent(rawId);
+        } catch {
+            resourceId = rawId;
+        }
+    }
 
     return {
         resource,
-        resourceId: idSegment
-            ? c.req.param(idSegment.slice(1)) ?? null
-            : null,
+        resourceId,
     };
 }
 

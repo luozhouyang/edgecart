@@ -182,7 +182,7 @@ describe("GET /api/store/plugins/ui", () => {
     expect(response.headers.get("Cache-Control")).toBe(
       "private, max-age=30"
     );
-    expect(response.headers.get("Vary")).toBe("x-publishable-api-key");
+    expect(response.headers.get("Vary")).toBe("x-publishable-api-key, Origin");
 
     const body = (await response.json()) as UiBody;
     expect(body.plugins).toHaveLength(1);

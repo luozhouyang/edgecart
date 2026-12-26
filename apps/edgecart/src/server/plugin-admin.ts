@@ -73,7 +73,7 @@ router.post(
         const interaction = interactionFromBody(body, "page_load");
         const responseJson = await kernel(c).invokeAdminInteraction({
             storeId: c.get("storeId")!,
-            installId: c.req.param("id"),
+            installId: c.req.param("id")!,
             actorId: c.get("session")!.user.id,
             requestId: c.get("requestId") ?? crypto.randomUUID(),
             interactionJson: JSON.stringify(interaction),
@@ -95,7 +95,7 @@ router.post(
         const interaction = interactionFromBody(body, "action");
         const responseJson = await kernel(c).invokeAdminInteraction({
             storeId: c.get("storeId")!,
-            installId: c.req.param("id"),
+            installId: c.req.param("id")!,
             actorId: c.get("session")!.user.id,
             requestId: c.get("requestId") ?? crypto.randomUUID(),
             interactionJson: JSON.stringify(interaction),

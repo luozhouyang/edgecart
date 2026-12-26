@@ -22,7 +22,7 @@ const db = drizzle(sqlite, { schema });
 // Pinned to the version bundled with the installed SDK. This config is only
 // loaded by the Better Auth CLI (schema generation), not at runtime.
 const stripeClient = new Stripe('secret', {
-    apiVersion: '2026-11-18.endive',
+    apiVersion: '2026-12-16.endive',
 })
 const stripePlugin = stripe({
     stripeClient,

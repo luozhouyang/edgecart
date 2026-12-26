@@ -514,7 +514,7 @@ router.post(
         const installation = await requireInstallation(
             c.get("db"),
             storeId,
-            c.req.param("installationId")
+            c.req.param("installationId")!
         );
         const token = await createThemePreviewToken(
             themePreviewSecret(c.env),

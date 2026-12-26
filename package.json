@@ -2,7 +2,32 @@
   "name": "edgecart-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "EdgeCart — commerce admin + storefront on Cloudflare",
+  "description": "EdgeCart — a Cloudflare-native commerce platform with storefront, admin, plugins, themes, and merchant rules in one Worker.",
+  "homepage": "https://luozhouyang.com/edgecart",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luozhouyang/edgecart.git"
+  },
+  "bugs": {
+    "url": "https://github.com/luozhouyang/edgecart/issues"
+  },
+  "author": "luozhouyang",
+  "license": "MIT",
+  "keywords": [
+    "ecommerce",
+    "commerce",
+    "cloudflare",
+    "cloudflare-workers",
+    "edge",
+    "storefront",
+    "admin",
+    "tanstack-start",
+    "typescript",
+    "drizzle",
+    "hono",
+    "plugins",
+    "themes"
+  ],
   "packageManager": "pnpm@12.31.0",
   "scripts": {
     "bootstrap": "bash scripts/setup-local.sh",
@@ -35,9 +60,6 @@
     "plugin-assets:dry-run": "pnpm --filter @edgecart/plugin-assets dry-run",
     "typecheck:tests": "pnpm --filter edgecart cf-typegen && pnpm --filter @edgecart/plugin-kernel cf-typegen && tsc --noEmit -p tests/tsconfig.json"
   },
-  "keywords": [],
-  "author": "",
-  "license": "",
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",
     "@types/node": "catalog:",

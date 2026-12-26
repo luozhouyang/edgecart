@@ -1,6 +1,10 @@
 # edgecart
 
-Single Cloudflare Worker application built with **TanStack Start**, **shadcn/ui (Base UI)** and **Tailwind CSS 4**.
+Single Cloudflare Worker application built with **TanStack Start**, **TanStack Query**, **shadcn/ui (Base UI)** and **Tailwind CSS 4**.
+
+- Project overview: [README.md](../../README.md)
+- Documentation: [https://luozhouyang.com/edgecart](https://luozhouyang.com/edgecart)
+- License: [MIT](../../LICENSE)
 
 It serves these surfaces:
 
@@ -79,7 +83,9 @@ self-hosted deployment must set it.
 ### Package layout
 
 `packages/commerce` is a compatibility facade that re-exports nine private
-workspace packages. New code should import the narrowest package it needs; the
+workspace packages. `packages/commerce-rules` is a standalone tenth domain
+package for the deterministic discount/checkout rules DSL and is consumed
+directly by the app. New code should import the narrowest package it needs; the
 facade stays for existing app/worker/test imports and for the
 `@edgecart/commerce/schema` and `@edgecart/commerce/currency` subpaths.
 
@@ -93,14 +99,16 @@ commerce-storefront       storefront bootstrap and configuration
 commerce-orders           checkout, orders, fulfillment
 commerce-payments         payment collections, sessions, capture, refunds, webhooks
 commerce-order-changes    returns, claims, exchanges and order-change confirmation
+commerce-rules            deterministic discount and checkout rule DSL (standalone; not re-exported)
 ```
 
 Dependency direction is enforced by `scripts/check-commerce-boundaries.mjs`:
-core has no business dependencies; `cart` and `storefront` depend on catalog
-and sales; `orders` on cart and observability; `payments` on orders; and
-`order-changes` sits on top of payments. Cross-package imports must use the
-package entrypoint, and the facade export surface is snapshotted by
-`packages/commerce/scripts/check-exports.mjs`.
+core has no business dependencies; `catalog` and `orders` use sales for public
+metafields and customer stats; `cart` and `storefront` depend on catalog and
+sales; `payments` depends on orders; `order-changes` sits on top of payments;
+and `commerce-rules` depends only on core/contract/api-schemas. Cross-package
+imports must use the package entrypoint, and the facade export surface is
+snapshotted by `packages/commerce/scripts/check-exports.mjs`.
 
 Client packages:
 

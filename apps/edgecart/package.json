@@ -1,6 +1,15 @@
 {
   "name": "edgecart",
+  "version": "0.1.0",
   "private": true,
+  "description": "EdgeCart main application: storefront, admin console, and Commerce API on Cloudflare Workers.",
+  "license": "MIT",
+  "homepage": "https://luozhouyang.com/edgecart",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luozhouyang/edgecart.git",
+    "directory": "apps/edgecart"
+  },
   "type": "module",
   "imports": {
     "#/*": "./src/*"

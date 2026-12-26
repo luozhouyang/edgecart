@@ -53,7 +53,9 @@ INSERT INTO store_currency (id, store_id, currency_code, is_default)
 VALUES ('stcur_admin_e2e', '${storeId}', 'usd', 1);
 
 INSERT INTO store_locale (id, store_id, locale_code, is_default)
-VALUES ('stloc_admin_e2e', '${storeId}', 'en-US', 1);
+VALUES
+  ('stloc_admin_e2e', '${storeId}', 'en-US', 1),
+  ('stloc_admin_e2e_fr', '${storeId}', 'fr-FR', 0);
 
 INSERT INTO region (id, store_id, name, currency_code)
 VALUES ('${regionId}', '${storeId}', 'US', 'usd');
@@ -154,6 +156,25 @@ async function waitForServer(baseUrl) {
   throw new Error(
     `admin server did not become ready\n\n${serverLogs.slice(-4_000)}`
   );
+}
+
+async function selectLanguage(page, locale) {
+  await page
+    .getByRole("combobox", { name: "Language", exact: true })
+    .click();
+  await page
+    .getByRole("option", { name: locale.toUpperCase(), exact: true })
+    .click();
+}
+
+async function openAdminSettings(page, linkName) {
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.waitForURL(
+    (url) =>
+      url.pathname === "/admin/settings" ||
+      url.pathname === "/admin/settings/"
+  );
+  await page.getByRole("link", { name: linkName, exact: true }).click();
 }
 
 function monitor(page, baseOrigin) {
@@ -550,11 +571,210 @@ try {
     timeout: 20_000,
   });
   await page
-    .getByRole("link", { name: "Orders", exact: true })
+    .getByRole("heading", { name: "Dashboard", exact: true })
     .waitFor({ timeout: 20_000 });
+
+  console.log("• checking grouped admin navigation can collapse and expand");
+  const ordersLink = page.getByRole("link", { name: "Orders", exact: true });
+  const commerceTrigger = page.getByRole("button", {
+    name: "Commerce",
+    exact: true,
+  });
+  await commerceTrigger.waitFor();
+  const groupFontSize = await commerceTrigger.evaluate(
+    (element) => getComputedStyle(element).fontSize
+  );
+  assert.equal(groupFontSize, "14px");
+  assert.ok(
+    (await page.getByRole("separator").count()) >= 4,
+    "admin navigation groups should be separated by dividers"
+  );
+  const storefrontLink = page.getByRole("link", {
+    name: "Open storefront",
+    exact: true,
+  });
+  await storefrontLink.waitFor();
+  assert.equal(await storefrontLink.getAttribute("href"), "/");
+  assert.equal(await storefrontLink.getAttribute("target"), "_blank");
+  assert.equal(
+    await page.getByRole("button", { name: "Online Store", exact: true }).count(),
+    0
+  );
+  assert.equal(
+    await page.getByRole("link", { name: "Plugin registry", exact: true }).count(),
+    0,
+    "ordinary merchants should not see the platform plugin registry"
+  );
+  assert.equal(
+    await page.getByRole("link", { name: "Marketplace", exact: true }).count(),
+    0,
+    "marketplace should be reached from Settings, not the sidebar"
+  );
+  await page.getByRole("link", { name: "Discount rules", exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Checkout rules", exact: true }).count(),
+    0,
+    "checkout rules should be reached from Settings, not the sidebar"
+  );
+
+  console.log("• checking sidebar header/footer and main header align on one row");
+  const chromeLayout = await page.evaluate(() => {
+    const sidebarHeader = document
+      .querySelector('[data-slot="admin-sidebar-header"]')
+      ?.getBoundingClientRect();
+    const sidebarFooter = document
+      .querySelector('[data-slot="admin-sidebar-footer"]')
+      ?.getBoundingClientRect();
+    const mainHeader = document
+      .querySelector('[data-slot="admin-header"]')
+      ?.getBoundingClientRect();
+    return {
+      sidebarHeader: sidebarHeader
+        ? { height: sidebarHeader.height, bottom: sidebarHeader.bottom }
+        : null,
+      sidebarFooter: sidebarFooter
+        ? { height: sidebarFooter.height, bottom: sidebarFooter.bottom }
+        : null,
+      mainHeader: mainHeader
+        ? { height: mainHeader.height, bottom: mainHeader.bottom }
+        : null,
+    };
+  });
+  assert.ok(chromeLayout.sidebarHeader, "sidebar header should exist");
+  assert.ok(chromeLayout.sidebarFooter, "sidebar footer should exist");
+  assert.ok(chromeLayout.mainHeader, "main header should exist");
+  assert.equal(chromeLayout.sidebarHeader.height, 64);
+  assert.equal(chromeLayout.sidebarFooter.height, 64);
+  assert.equal(chromeLayout.mainHeader.height, 64);
+  assert.ok(
+    Math.abs(
+      chromeLayout.sidebarHeader.bottom - chromeLayout.mainHeader.bottom
+    ) <= 0.5,
+    "sidebar header divider should align with main header divider"
+  );
+
+  console.log("• checking admin header theme, language, and settings controls");
+  const themeToggle = page.locator('[data-slot="theme-toggle"]');
+  await themeToggle.waitFor();
+  const initiallyDark = await page
+    .locator("html")
+    .evaluate((element) => element.classList.contains("dark"));
+  await themeToggle.click();
+  await page.waitForFunction(
+    (wasDark) =>
+      document.documentElement.classList.contains("dark") !== wasDark,
+    initiallyDark
+  );
+  await themeToggle.click();
+  await page.waitForFunction(
+    (wasDark) =>
+      document.documentElement.classList.contains("dark") === wasDark,
+    initiallyDark
+  );
+  const languageSelect = page.getByRole("combobox", {
+    name: "Language",
+    exact: true,
+  });
+  await languageSelect.waitFor();
+  await page.waitForFunction(() => {
+    const text = document
+      .querySelector('[aria-label="Language"]')
+      ?.textContent?.trim();
+    return Boolean(text && text.length > 0);
+  });
+  const initialLanguage = (await languageSelect.innerText())
+    .trim()
+    .toLowerCase()
+    .startsWith("fr")
+    ? "fr-FR"
+    : "en-US";
+  const alternateLanguage =
+    initialLanguage === "fr-FR" ? "en-US" : "fr-FR";
+  await languageSelect.click();
+  assert.ok(
+    (await page.getByRole("option").count()) >= 2,
+    "language select should expose both store locales"
+  );
+  await page
+    .getByRole("option", {
+      name: alternateLanguage.toUpperCase(),
+      exact: true,
+    })
+    .click();
+  await page.waitForFunction(
+    (expected) => document.documentElement.lang === expected,
+    alternateLanguage
+  );
+  assert.match(
+    await page.evaluate(() => document.cookie),
+    new RegExp(`edgecart_locale=${alternateLanguage}`)
+  );
+  await selectLanguage(page, initialLanguage);
+  await page.waitForFunction(
+    (expected) => document.documentElement.lang === expected,
+    initialLanguage
+  );
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.waitForURL(
+    (url) =>
+      url.pathname === "/admin/settings" ||
+      url.pathname === "/admin/settings/"
+  );
+  await page
+    .getByRole("heading", { name: "Settings", exact: true })
+    .waitFor();
+  const settingsDestinations = [
+    ["Store settings", "/admin/settings/store"],
+    ["Themes", "/admin/themes"],
+    ["Shipping & tax", "/admin/fulfillment"],
+    ["Custom data", "/admin/settings/custom-data"],
+    ["Storage", "/admin/settings/storage"],
+    ["Marketplace", "/admin/marketplace"],
+    ["Checkout rules", "/admin/checkout-rules"],
+  ];
+  for (const [label, path] of settingsDestinations) {
+    await page.getByRole("link", { name: label, exact: true }).click();
+    await page.waitForURL(
+      (url) => url.pathname === path || url.pathname === `${path}/`
+    );
+    const backLink = page.getByRole("link", {
+      name: "Back to settings",
+      exact: true,
+    });
+    await backLink.waitFor();
+    await backLink.click();
+    await page.waitForURL(
+      (url) =>
+        url.pathname === "/admin/settings" ||
+        url.pathname === "/admin/settings/"
+    );
+    await page
+      .getByRole("heading", { name: "Settings", exact: true })
+      .waitFor();
+  }
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin");
   await page
     .getByRole("heading", { name: "Dashboard", exact: true })
     .waitFor();
+
+  await page.getByRole("link", { name: "Discount rules", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin/discount-rules");
+  await page
+    .getByRole("heading", { name: "Discount rules", exact: true })
+    .waitFor();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/admin");
+  await page
+    .getByRole("heading", { name: "Dashboard", exact: true })
+    .waitFor();
+
+  await ordersLink.waitFor({ state: "visible" });
+  await commerceTrigger.click();
+  await ordersLink.waitFor({ state: "hidden" });
+  await commerceTrigger.click();
+  await ordersLink.waitFor({ state: "visible" });
 
   console.log("• checking dashboard default currency and multi-currency revenue breakdown");
   await page.getByText("Revenue by currency", { exact: true }).waitFor();
@@ -596,7 +816,7 @@ try {
     .waitFor();
 
   console.log("• creating product, category and store metafield definitions in Custom data");
-  await page.getByRole("link", { name: "Custom data", exact: true }).click();
+  await openAdminSettings(page, "Custom data");
   await page.waitForURL(
     (url) => url.pathname === "/admin/settings/custom-data"
   );
@@ -722,9 +942,7 @@ try {
   await reloadedCategoryDialog.waitFor({ state: "hidden" });
 
   console.log("• saving a store metafield and reloading to confirm persistence");
-  await page
-    .getByRole("link", { name: "Store settings", exact: true })
-    .click();
+  await openAdminSettings(page, "Store settings");
   await page.waitForURL((url) => url.pathname === "/admin/settings/store");
   await page
     .getByRole("heading", { name: "Store settings", exact: true })

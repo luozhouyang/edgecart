@@ -141,6 +141,15 @@ VALUES ('gctx_e2e_issue', '${storeId}', 'gc_e2e', 'issue', 5000, 5000);
 `;
 
 
+async function selectLanguage(page, locale) {
+  await page
+    .getByRole("combobox", { name: "Language", exact: true })
+    .click();
+  await page
+    .getByRole("option", { name: locale.toUpperCase(), exact: true })
+    .click();
+}
+
 async function freePort() {
   const server = net.createServer();
   await new Promise((resolveListen) =>
@@ -374,7 +383,7 @@ try {
     }
   };
   page.on("request", trackProductRequest);
-  await page.getByLabel("Language").selectOption(localizedLocale);
+  await selectLanguage(page, localizedLocale);
   await page.waitForFunction(
     (locale) => document.documentElement.lang === locale,
     localizedLocale
@@ -517,7 +526,7 @@ try {
   }
 
   console.log("• checking gift-card apply/remove and zero-total checkout");
-  await page.getByLabel("Language").selectOption("en");
+  await selectLanguage(page, "en");
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await page
     .getByRole("heading", { level: 1, name: "Hydration Hoodie" })

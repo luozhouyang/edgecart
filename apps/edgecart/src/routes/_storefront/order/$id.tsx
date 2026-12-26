@@ -2,6 +2,10 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { giftCardLast4Label } from "@/lib/storefront/gift-card";
 import { formatMoney } from "@/lib/storefront/money";
 import {
@@ -20,7 +24,7 @@ import {
   storeOrderToken,
 } from "@/lib/storefront/session";
 import type { GiftCardDTO, OrderDTO } from "@edgecart/contract";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { Link, createFileRoute, useParams } from "@tanstack/react-router";
 import {
   CheckCircle2,
   Copy,
@@ -33,11 +37,6 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-
-export const Route = createFileRoute("/_storefront/order/$id")({
-  head: () => ({ meta: [{ title: "Order confirmation" }] }),
-  component: OrderPage,
-});
 
 function statusLabel(order: OrderDTO): string {
   if (order.canceledAt) return "Canceled";
@@ -77,7 +76,7 @@ function paymentLabel(order: OrderDTO): string {
 }
 
 function OrderPage() {
-  const { id } = Route.useParams();
+  const { id } = useParams({ strict: false }) as { id: string };
   const { api, locale } = useStorefront();
   // A token arriving from an email link is persisted before the request so
   // the page works exactly like the tab that placed the order.
@@ -95,7 +94,7 @@ function OrderPage() {
   const { data, error, isLoading } = useSWR<OrderDTO>(
     ["storefront-order", id, token],
     () => api.orders.get(id, { guestToken: token ?? undefined }),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
+    { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
   // Gift cards bought on this order. The list only carries card metadata;
@@ -104,7 +103,7 @@ function OrderPage() {
   const { data: purchasedGiftCards } = useSWR<GiftCardDTO[]>(
     data ? ["storefront-order-gift-cards", id, token] : null,
     () => listOrderGiftCards(api, id, { guestToken: token ?? undefined }),
-    { revalidateOnFocus: false, shouldRetryOnError: false }
+    { revalidateOnFocus: false, shouldRetryOnError: false },
   );
   const [giftCardReveals, setGiftCardReveals] =
     useState<OrderGiftCardRevealState>({});
@@ -116,18 +115,13 @@ function OrderPage() {
       return;
     }
     inFlightReveals.current.add(card.id);
-    setGiftCardReveals((current) =>
-      beginGiftCardReveal(current, card.id)
-    );
+    setGiftCardReveals((current) => beginGiftCardReveal(current, card.id));
     try {
-      const reveal = await revealOrderGiftCardCode(
-        api,
-        id,
-        card.id,
-        { guestToken: token ?? undefined }
-      );
+      const reveal = await revealOrderGiftCardCode(api, id, card.id, {
+        guestToken: token ?? undefined,
+      });
       setGiftCardReveals((current) =>
-        storeGiftCardReveal(current, card.id, reveal)
+        storeGiftCardReveal(current, card.id, reveal),
       );
     } finally {
       inFlightReveals.current.delete(card.id);
@@ -135,14 +129,12 @@ function OrderPage() {
   }
 
   function hideCard(cardId: string) {
-    setGiftCardReveals((current) =>
-      hideGiftCardReveal(current, cardId)
-    );
+    setGiftCardReveals((current) => hideGiftCardReveal(current, cardId));
     setCopiedCardId((current) => (current === cardId ? null : current));
   }
 
   if (isLoading) {
-    return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
+    return <Skeleton className="h-64 rounded-xl" />;
   }
 
   if (error || !data) {
@@ -173,221 +165,239 @@ function OrderPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
-      <div className="flex items-start gap-4 rounded-xl border bg-card p-6">
-        <CheckCircle2 className="mt-1 h-8 w-8 shrink-0 text-emerald-600" />
-        <div>
-          <h1 className="text-xl font-semibold">
-            Thank you — order #{order.displayId}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {paymentLabel(order)}.
-            {order.email ? ` Ordered with ${order.email}.` : ""}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full border px-2.5 py-1">
-              <Package className="mr-1 inline h-3 w-3" />
-              {statusLabel(order)}
-            </span>
-            <span className="rounded-full border px-2.5 py-1">
-              <Receipt className="mr-1 inline h-3 w-3" />
-              {paymentLabel(order)}
-            </span>
+      <Card className="py-0">
+        <CardContent className="flex items-start gap-4 p-6">
+          <CheckCircle2 className="mt-1 h-8 w-8 shrink-0 text-emerald-600" />
+          <div>
+            <h1 className="text-xl font-semibold">
+              Thank you — order #{order.displayId}
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {paymentLabel(order)}.
+              {order.email ? ` Ordered with ${order.email}.` : ""}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2 text-xs">
+              <Badge variant="outline" className="h-auto px-2.5 py-1 text-xs">
+                <Package className="mr-1 inline h-3 w-3" />
+                {statusLabel(order)}
+              </Badge>
+              <Badge variant="outline" className="h-auto px-2.5 py-1 text-xs">
+                <Receipt className="mr-1 inline h-3 w-3" />
+                {paymentLabel(order)}
+              </Badge>
+            </div>
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
-      <section className="rounded-xl border">
-        <h2 className="border-b px-5 py-3 text-sm font-semibold">Items</h2>
-        <ul className="divide-y">
-          {order.items.map((item) => (
-            <li key={item.id} className="flex justify-between gap-3 px-5 py-3 text-sm">
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{item.title}</span>
-                <span className="text-muted-foreground">
-                  {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
-                  {item.quantity}
-                </span>
-              </span>
-              <span>{money(item.total)}</span>
-            </li>
-          ))}
-        </ul>
-        <dl className="space-y-2 border-t px-5 py-4 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{money(order.itemSubtotal)}</dd>
-          </div>
-          {order.discountTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{money(order.discountTotal)}</dd>
-            </div>
-          )}
-          {order.shippingTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{money(order.shippingTotal)}</dd>
-            </div>
-          )}
-          {order.taxTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Tax</dt>
-              <dd>{money(order.taxTotal)}</dd>
-            </div>
-          )}
-          <div className="flex justify-between border-t pt-2 text-base font-semibold">
-            <dt>Total</dt>
-            <dd>{money(order.total)}</dd>
-          </div>
-        </dl>
-      </section>
-
-      {purchasedGiftCards && purchasedGiftCards.length > 0 && (
-        <section className="rounded-xl border">
-          <h2 className="flex items-center gap-2 border-b px-5 py-3 text-sm font-semibold">
-            <Gift className="h-4 w-4" />
-            Gift cards
-          </h2>
+      <Card className="gap-0 py-0">
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle>
+            <h2 className="text-sm font-semibold">Items</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
           <ul className="divide-y">
-            {purchasedGiftCards.map((card) => {
-              const reveal = giftCardRevealFor(giftCardReveals, card.id);
-              const cardLabel = giftCardLast4Label(card.codeLast4);
-              return (
-                <li key={card.id} className="space-y-1.5 px-5 py-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">{cardLabel}</span>
-                    <span className="flex items-center gap-2">
-                      {card.status !== "active" && (
-                        <span className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground">
-                          {card.status === "disabled"
-                            ? "Canceled / refunded"
-                            : card.status}
-                        </span>
-                      )}
-                      <span>{money(card.initialAmount)}</span>
-                    </span>
-                  </div>
-                  {reveal.status === "revealed" ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
-                        {reveal.code}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(reveal.code);
-                            setCopiedCardId(card.id);
-                            window.setTimeout(() => {
-                              setCopiedCardId((current) =>
-                                current === card.id ? null : current
-                              );
-                            }, 2000);
-                          } catch {
-                            // Clipboard access can be denied; the code stays
-                            // visible so the buyer can select it manually.
-                          }
-                        }}
-                        aria-label={
-                          copiedCardId === card.id
-                            ? `Copied code for ${cardLabel}`
-                            : `Copy code for ${cardLabel}`
-                        }
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                      >
-                        <Copy
-                          className="h-3 w-3"
-                          aria-hidden="true"
-                        />
-                        {copiedCardId === card.id ? "Copied" : "Copy code"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => hideCard(card.id)}
-                        aria-label={`Hide code for ${cardLabel}`}
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                      >
-                        <EyeOff
-                          className="h-3 w-3"
-                          aria-hidden="true"
-                        />
-                        Hide code
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void revealCard(card)}
-                        disabled={reveal.status === "loading"}
-                        aria-busy={reveal.status === "loading"}
-                        aria-label={
-                          reveal.status === "loading"
-                            ? `Revealing code for ${cardLabel}`
-                            : `Reveal code for ${cardLabel}`
-                        }
-                        className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
-                      >
-                        {reveal.status === "loading" ? (
-                          <>
-                            <Loader2
-                              className="h-3 w-3 animate-spin"
-                              aria-hidden="true"
-                            />
-                            Revealing…
-                          </>
-                        ) : (
-                          <>
-                            <Eye
-                              className="h-3 w-3"
-                              aria-hidden="true"
-                            />
-                            Reveal code
-                          </>
+            {order.items.map((item) => (
+              <li
+                key={item.id}
+                className="flex justify-between gap-3 px-5 py-3 text-sm"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">
+                    {item.title}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
+                    {item.quantity}
+                  </span>
+                </span>
+                <span>{money(item.total)}</span>
+              </li>
+            ))}
+          </ul>
+          <dl className="space-y-2 border-t px-5 py-4 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-muted-foreground">Subtotal</dt>
+              <dd>{money(order.itemSubtotal)}</dd>
+            </div>
+            {order.discountTotal > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Discounts</dt>
+                <dd>−{money(order.discountTotal)}</dd>
+              </div>
+            )}
+            {order.shippingTotal > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Shipping</dt>
+                <dd>{money(order.shippingTotal)}</dd>
+              </div>
+            )}
+            {order.taxTotal > 0 && (
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Tax</dt>
+                <dd>{money(order.taxTotal)}</dd>
+              </div>
+            )}
+            <div className="flex justify-between border-t pt-2 text-base font-semibold">
+              <dt>Total</dt>
+              <dd>{money(order.total)}</dd>
+            </div>
+          </dl>
+        </CardContent>
+      </Card>
+      {purchasedGiftCards && purchasedGiftCards.length > 0 && (
+        <Card className="gap-0 py-0">
+          <CardHeader className="border-b px-5 py-3">
+            <CardTitle>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Gift className="h-4 w-4" />
+                Gift cards
+              </h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <ul className="divide-y">
+              {purchasedGiftCards.map((card) => {
+                const reveal = giftCardRevealFor(giftCardReveals, card.id);
+                const cardLabel = giftCardLast4Label(card.codeLast4);
+                return (
+                  <li key={card.id} className="space-y-1.5 px-5 py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">{cardLabel}</span>
+                      <span className="flex items-center gap-2">
+                        {card.status !== "active" && (
+                          <Badge
+                            variant="outline"
+                            className="h-auto px-2 py-0.5 text-xs text-muted-foreground"
+                          >
+                            {card.status === "disabled"
+                              ? "Canceled / refunded"
+                              : card.status}
+                          </Badge>
                         )}
-                      </button>
-                      {reveal.status === "error" && (
-                        <p
-                          role="alert"
-                          className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                        <span>{money(card.initialAmount)}</span>
+                      </span>
+                    </div>
+                    {reveal.status === "revealed" ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                          {reveal.code}
+                        </code>
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(reveal.code);
+                              setCopiedCardId(card.id);
+                              window.setTimeout(() => {
+                                setCopiedCardId((current) =>
+                                  current === card.id ? null : current,
+                                );
+                              }, 2000);
+                            } catch {
+                              // Clipboard access can be denied; the code stays
+                              // visible so the buyer can select it manually.
+                            }
+                          }}
+                          aria-label={
+                            copiedCardId === card.id
+                              ? `Copied code for ${cardLabel}`
+                              : `Copy code for ${cardLabel}`
+                          }
+                          className="h-auto gap-1 p-0 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
                         >
-                          {reveal.error}
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          {copiedCardId === card.id ? "Copied" : "Copy code"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          onClick={() => hideCard(card.id)}
+                          aria-label={`Hide code for ${cardLabel}`}
+                          className="h-auto gap-1 p-0 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        >
+                          <EyeOff className="h-3 w-3" aria-hidden="true" />
+                          Hide code
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => void revealCard(card)}
+                          disabled={reveal.status === "loading"}
+                          aria-busy={reveal.status === "loading"}
+                          aria-label={
+                            reveal.status === "loading"
+                              ? `Revealing code for ${cardLabel}`
+                              : `Reveal code for ${cardLabel}`
+                          }
+                          className="h-auto gap-1 px-2 py-1 text-xs font-medium"
+                        >
+                          {reveal.status === "loading" ? (
+                            <>
+                              <Loader2
+                                className="h-3 w-3 animate-spin"
+                                aria-hidden="true"
+                              />
+                              Revealing…
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3 w-3" aria-hidden="true" />
+                              Reveal code
+                            </>
+                          )}
+                        </Button>
+                        {reveal.status === "error" && (
+                          <p
+                            role="alert"
+                            className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                          >
+                            {reveal.error}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {card.balance !== card.initialAmount &&
+                      card.status === "active" && (
+                        <p className="text-xs text-muted-foreground">
+                          Remaining balance: {money(card.balance)}
                         </p>
                       )}
-                    </div>
-                  )}
-                  {card.balance !== card.initialAmount &&
-                    card.status === "active" && (
-                      <p className="text-xs text-muted-foreground">
-                        Remaining balance: {money(card.balance)}
-                      </p>
-                    )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+                  </li>
+                );
+              })}
+            </ul>
+          </CardContent>
+        </Card>
       )}
 
       {address && (
-        <section className="rounded-xl border p-5 text-sm">
-          <h2 className="mb-2 font-semibold">Shipping to</h2>
-          <p className="text-muted-foreground">
-            {[address.firstName, address.lastName]
-              .filter(Boolean)
-              .join(" ")}
-            {address.company ? `, ${address.company}` : ""}
-            <br />
-            {address.address1}
-            {address.address2 ? `, ${address.address2}` : ""}
-            <br />
-            {[address.city, address.province, address.postalCode]
-              .filter(Boolean)
-              .join(", ")}
-            <br />
-            {address.countryCode}
-          </p>
-        </section>
+        <Card className="py-0">
+          <CardContent className="p-5 text-sm">
+            <h2 className="mb-2 font-semibold">Shipping to</h2>
+            <p className="text-muted-foreground">
+              {[address.firstName, address.lastName].filter(Boolean).join(" ")}
+              {address.company ? `, ${address.company}` : ""}
+              <br />
+              {address.address1}
+              {address.address2 ? `, ${address.address2}` : ""}
+              <br />
+              {[address.city, address.province, address.postalCode]
+                .filter(Boolean)
+                .join(", ")}
+              <br />
+              {address.countryCode}
+            </p>
+          </CardContent>
+        </Card>
       )}
 
       <div className="text-center">
@@ -401,3 +411,8 @@ function OrderPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/_storefront/order/$id")({
+  head: () => ({ meta: [{ title: "Order confirmation" }] }),
+  component: OrderPage,
+});

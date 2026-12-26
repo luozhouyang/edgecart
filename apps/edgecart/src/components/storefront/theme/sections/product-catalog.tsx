@@ -1,5 +1,14 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useThemePageData } from "@/lib/storefront/page-data";
 import {
   selectInitialIndexData,
@@ -109,21 +118,23 @@ export function ProductCatalog({
           }}
           className="flex w-full max-w-sm items-center gap-2"
         >
-          <label className="relative flex-1">
+          <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input
+            <Input
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
               placeholder="Search products"
-              className="h-9 w-full rounded-md border bg-background pl-8 pr-3 text-sm"
+              aria-label="Search products"
+              className="h-9 bg-background pl-8 pr-3"
             />
-          </label>
-          <button
+          </div>
+          <Button
             type="submit"
-            className="h-9 rounded-md border px-3 text-sm font-medium"
+            variant="outline"
+            className="h-9 px-3"
           >
             Search
-          </button>
+          </Button>
         </form>
       </section>
 
@@ -156,18 +167,18 @@ export function ProductCatalog({
       {isLoading && (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-72 animate-pulse rounded-xl bg-muted"
-            />
+            <Skeleton key={index} className="h-72 rounded-xl" />
           ))}
         </div>
       )}
 
       {error && (
-        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+        <Alert
+          variant="destructive"
+          className="rounded-xl border-destructive/30 bg-destructive/5 p-6 text-sm"
+        >
           Could not load products.
-        </div>
+        </Alert>
       )}
 
       {!isLoading && !error && products.length === 0 && (
@@ -190,31 +201,43 @@ export function ProductCatalog({
           </div>
 
           {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-3 text-sm">
-              <button
-                type="button"
-                onClick={() => setPage((current) => Math.max(0, current - 1))}
-                disabled={page === 0}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <span className="text-muted-foreground">
-                Page {page + 1} of {totalPages}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setPage((current) =>
-                    current + 1 < totalPages ? current + 1 : current
-                  )
-                }
-                disabled={page + 1 >= totalPages}
-                className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-              >
-                Next
-              </button>
-            </div>
+            <Pagination className="text-sm">
+              <PaginationContent className="gap-3">
+                <PaginationItem>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setPage((current) => Math.max(0, current - 1))
+                    }
+                    disabled={page === 0}
+                    className="h-auto px-3 py-1.5"
+                  >
+                    Previous
+                  </Button>
+                </PaginationItem>
+                <PaginationItem>
+                  <span className="text-muted-foreground">
+                    Page {page + 1} of {totalPages}
+                  </span>
+                </PaginationItem>
+                <PaginationItem>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setPage((current) =>
+                        current + 1 < totalPages ? current + 1 : current
+                      )
+                    }
+                    disabled={page + 1 >= totalPages}
+                    className="h-auto px-3 py-1.5"
+                  >
+                    Next
+                  </Button>
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
           )}
         </>
       )}

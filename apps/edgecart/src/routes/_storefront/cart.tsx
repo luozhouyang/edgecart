@@ -7,11 +7,6 @@ import {
 import { ThemeTemplate } from "@edgecart/theme-renderer";
 import { createFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/_storefront/cart")({
-  head: () => ({ meta: [{ title: "Cart" }] }),
-  component: CartPage,
-});
-
 function CartPage() {
   const { theme, registry } = useTheme();
   const storefront = useStorefront();
@@ -28,3 +23,8 @@ function CartPage() {
     />
   );
 }
+
+export const Route = createFileRoute("/_storefront/cart")({
+  head: () => ({ meta: [{ title: "Cart" }] }),
+  component: CartPage,
+});

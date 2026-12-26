@@ -6,12 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { createFileRoute, Link } from "@tanstack/react-router";
-
-export const Route = createFileRoute("/forgot-password")({
-  head: () => ({ meta: [{ title: "Forgot password — EdgeCart" }] }),
-  component: ForgotPasswordPage,
-});
+import { Link, createFileRoute } from "@tanstack/react-router";
 
 function ForgotPasswordPage() {
   return (
@@ -40,3 +35,8 @@ function ForgotPasswordPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/forgot-password")({
+  head: () => ({ meta: [{ title: "Forgot password — EdgeCart" }] }),
+  component: ForgotPasswordPage,
+});

@@ -2,6 +2,12 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { SelectField } from "@/components/common/select-field";
 import type { StorefrontPluginFormResponse } from "@/lib/storefront/plugin-ui";
 import type { FormBlock, FormField } from "@edgecart/plugin-blocks";
 import { useState, type FormEvent } from "react";
@@ -16,8 +22,6 @@ function initialValues(fields: FormField[]): Record<string, FieldValue> {
   return values;
 }
 
-const fieldClass =
-  "h-10 w-full rounded-lg border bg-transparent px-3 text-sm disabled:opacity-50";
 const labelClass = "text-sm font-medium";
 const hintClass = "text-xs text-muted-foreground";
 
@@ -125,33 +129,32 @@ export function PluginForm({
         return (
           <div key={field.name} className="space-y-1.5">
             {field.type === "checkbox" ? (
-              <label
+              <Label
                 htmlFor={id}
-                className="flex cursor-pointer items-center gap-2 text-sm"
+                className="flex cursor-pointer items-center gap-2 text-sm font-normal"
               >
-                <input
+                <Checkbox
                   id={id}
-                  type="checkbox"
                   checked={values[field.name] === true}
                   disabled={submitting}
-                  onChange={(event) =>
-                    setValue(field.name, event.target.checked)
+                  onCheckedChange={(checked) =>
+                    setValue(field.name, checked === true)
                   }
                   required={field.required}
-                  className="h-4 w-4 rounded border"
+                  aria-label={field.label}
                 />
                 {field.label}
-              </label>
+              </Label>
             ) : (
               <>
-                <label htmlFor={id} className={labelClass}>
+                <Label htmlFor={id} className={labelClass}>
                   {field.label}
                   {field.required && (
                     <span className="ml-0.5 text-destructive">*</span>
                   )}
-                </label>
+                </Label>
                 {field.type === "textarea" ? (
-                  <textarea
+                  <Textarea
                     id={id}
                     value={
                       typeof values[field.name] === "string"
@@ -165,10 +168,10 @@ export function PluginForm({
                     onChange={(event) =>
                       setValue(field.name, event.target.value)
                     }
-                    className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm disabled:opacity-50"
+                    className="min-h-24 rounded-lg px-3 py-2 text-sm"
                   />
                 ) : field.type === "select" ? (
-                  <select
+                  <SelectField
                     id={id}
                     value={
                       typeof values[field.name] === "string"
@@ -177,20 +180,16 @@ export function PluginForm({
                     }
                     required={field.required}
                     disabled={submitting}
-                    onChange={(event) =>
-                      setValue(field.name, event.target.value)
-                    }
-                    className={fieldClass}
-                  >
-                    <option value="">Select…</option>
-                    {(field.options ?? []).map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={(next) => setValue(field.name, next)}
+                    placeholder="Select…"
+                    className="h-10"
+                    options={[
+                      { value: "", label: "Select…" },
+                      ...(field.options ?? []),
+                    ]}
+                  />
                 ) : (
-                  <input
+                  <Input
                     id={id}
                     type={
                       field.type === "email"
@@ -210,7 +209,7 @@ export function PluginForm({
                     onChange={(event) =>
                       setValue(field.name, event.target.value)
                     }
-                    className={fieldClass}
+                    className="h-10 px-3"
                   />
                 )}
               </>
@@ -225,15 +224,16 @@ export function PluginForm({
         </p>
       )}
 
-      <button
+      <Button
         type="submit"
+        size="lg"
         disabled={submitting}
-        className="inline-flex h-10 items-center justify-center rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+        className="h-10 px-5"
       >
         {submitting
           ? "Sending…"
           : (block.submitLabel ?? "Submit")}
-      </button>
+      </Button>
       <p className={hintClass}>
         This form is provided by a plugin. Only the fields above are sent.
       </p>

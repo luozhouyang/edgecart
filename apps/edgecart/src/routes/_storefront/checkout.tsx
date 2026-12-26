@@ -4,6 +4,14 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { SelectField } from "@/components/common/select-field";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import type { StorefrontProviders } from "@/lib/storefront/api";
 import { findActivePaymentSession } from "@/lib/storefront/api";
@@ -27,16 +35,15 @@ import {
   storeOrderToken,
 } from "@/lib/storefront/session";
 import { getStripe, isStripeKey } from "@/lib/storefront/stripe";
-import type { CartDTO, PaymentCollectionDTO, ShippingOptionDTO } from "@edgecart/contract";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import type {
+  CartDTO,
+  PaymentCollectionDTO,
+  ShippingOptionDTO,
+} from "@edgecart/contract";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { ChevronLeft, Gift, Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-
-export const Route = createFileRoute("/_storefront/checkout")({
-  head: () => ({ meta: [{ title: "Checkout" }] }),
-  component: CheckoutPage,
-});
 
 type Step = "details" | "shipping" | "payment";
 
@@ -68,21 +75,20 @@ const EMPTY_ADDRESS: AddressForm = {
 
 function shippingOptionAmount(
   option: ShippingOptionDTO,
-  currencyCode: string
+  currencyCode: string,
 ): number {
   return (
     option.calculatedPrice?.calculatedAmount ??
     option.prices.find(
       (price) =>
-        price.currencyCode.toUpperCase() === currencyCode.toUpperCase()
+        price.currencyCode.toUpperCase() === currencyCode.toUpperCase(),
     )?.amount ??
     0
   );
 }
 
 type GiftAction =
-  | { type: "apply"; code: string }
-  | { type: "remove"; giftCardId: string };
+  { type: "apply"; code: string } | { type: "remove"; giftCardId: string };
 
 function CheckoutPage() {
   const {
@@ -102,10 +108,12 @@ function CheckoutPage() {
 
   const [step, setStep] = useState<Step>("details");
   const [address, setAddress] = useState<AddressForm>(EMPTY_ADDRESS);
-  const [shippingOptions, setShippingOptions] = useState<ShippingOptionDTO[]>([]);
+  const [shippingOptions, setShippingOptions] = useState<ShippingOptionDTO[]>(
+    [],
+  );
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [collection, setCollection] = useState<PaymentCollectionDTO | null>(
-    null
+    null,
   );
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -116,8 +124,9 @@ function CheckoutPage() {
   const [giftCode, setGiftCode] = useState("");
   const [giftPending, setGiftPending] = useState(false);
   const [giftError, setGiftError] = useState("");
-  const [pendingGiftAction, setPendingGiftAction] =
-    useState<GiftAction | null>(null);
+  const [pendingGiftAction, setPendingGiftAction] = useState<GiftAction | null>(
+    null,
+  );
   const [storedSession, setStoredSession] = useState(false);
   const resumed = useRef(false);
 
@@ -139,7 +148,7 @@ function CheckoutPage() {
   const { data: providers } = useSWR<StorefrontProviders>(
     "storefront-providers",
     () => api.paymentProviders.get(),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false },
   );
   const stripeKey =
     providers?.publishableKey && isStripeKey(providers.publishableKey)
@@ -182,7 +191,7 @@ function CheckoutPage() {
       });
       return options;
     },
-    [api]
+    [api],
   );
 
   const finalizeOrder = useCallback(
@@ -197,7 +206,7 @@ function CheckoutPage() {
       if (params.sessionIdToAuthorize) {
         try {
           current = await api.paymentCollections.sessions.authorize(
-            params.sessionIdToAuthorize
+            params.sessionIdToAuthorize,
           );
         } catch (err) {
           const status = (err as { status?: number } | null)?.status;
@@ -217,7 +226,7 @@ function CheckoutPage() {
         for (let attempt = 0; attempt < 40; attempt += 1) {
           if (!current) {
             current = await api.paymentCollections.get(
-              params.collectionIdToUse
+              params.collectionIdToUse,
             );
           }
           if (
@@ -227,10 +236,7 @@ function CheckoutPage() {
             authorized = true;
             break;
           }
-          if (
-            current.status === "canceled" ||
-            current.status === "failed"
-          ) {
+          if (current.status === "canceled" || current.status === "failed") {
             throw new Error("The payment was not completed. Please try again.");
           }
           setStatusText("Waiting for the payment to be confirmed...");
@@ -240,7 +246,7 @@ function CheckoutPage() {
 
         if (!authorized) {
           throw new Error(
-            "The payment has not been confirmed yet. If your bank is still processing it, reload this page in a moment; otherwise try again."
+            "The payment has not been confirmed yet. If your bank is still processing it, reload this page in a moment; otherwise try again.",
           );
         }
       }
@@ -258,7 +264,7 @@ function CheckoutPage() {
       clearStoredCartId(storeHandle);
       window.location.assign(`/order/${order.id}`);
     },
-    [api, cart?.total, storeHandle]
+    [api, cart?.total, storeHandle],
   );
 
   // Resume after a redirect-based payment method returns to this page.
@@ -278,11 +284,10 @@ function CheckoutPage() {
       cartIdToUse: cartId,
       sessionIdToAuthorize: state.sessionId,
       collectionIdToUse: state.collectionId,
-    })
-      .catch((err) => {
-        setError(errorMessage(err));
-        setBusy(false);
-      });
+    }).catch((err) => {
+      setError(errorMessage(err));
+      setBusy(false);
+    });
   }, [cart, cartId, finalizeOrder, storeHandle]);
 
   function clearLocalPaymentState() {
@@ -412,7 +417,7 @@ function CheckoutPage() {
       });
 
       const needsShipping = updated.items.some(
-        (item) => item.requiresShipping && !item.isGiftcard
+        (item) => item.requiresShipping && !item.isGiftcard,
       );
       if (needsShipping && updated.shippingAddress) {
         const options = await loadShippingOptions(updated.id);
@@ -443,7 +448,7 @@ function CheckoutPage() {
     try {
       const updated = await selectShippingOption(
         selectedOptionId,
-        cart.shippingMethods.map((method) => method.id)
+        cart.shippingMethods.map((method) => method.id),
       );
       await preparePayment(updated);
     } catch (err) {
@@ -507,7 +512,7 @@ function CheckoutPage() {
 
       const created = await api.paymentCollections.sessions.create(
         nextCollection.id,
-        { providerId: "stripe" }
+        { providerId: "stripe" },
       );
       nextCollection = created;
       active = findActivePaymentSession(nextCollection);
@@ -517,7 +522,7 @@ function CheckoutPage() {
       throw new Error(
         stripeKey
           ? "The payment session could not be created."
-          : "Card payments are not configured for this deployment."
+          : "Card payments are not configured for this deployment.",
       );
     }
 
@@ -547,7 +552,7 @@ function CheckoutPage() {
    */
   async function handleAlreadyAuthorized(
     cartIdToUse: string,
-    collectionToUse: PaymentCollectionDTO
+    collectionToUse: PaymentCollectionDTO,
   ) {
     setBusy(true);
     setStatusText("Finalizing your order...");
@@ -606,7 +611,7 @@ function CheckoutPage() {
   }
 
   if (isLoading) {
-    return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
+    return <Skeleton className="h-64 rounded-xl" />;
   }
 
   if (!cart || cart.items.length === 0) {
@@ -637,474 +642,516 @@ function CheckoutPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Checkout</h1>
 
         {error && (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <Alert
+            variant="destructive"
+            className="rounded-md border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+          >
             {error}
-          </p>
+          </Alert>
         )}
 
         {step !== "payment" ? (
           <>
             <form
               onSubmit={
-                step === "details"
-                  ? handleDetailsSubmit
-                  : handleShippingSubmit
+                step === "details" ? handleDetailsSubmit : handleShippingSubmit
               }
               className="space-y-5"
             >
-            {step === "details" ? (
-              <>
-                <section className="space-y-3">
-                  <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                    Contact
-                  </h2>
-                  <input
-                    type="email"
-                    required
-                    placeholder="Email"
-                    autoComplete="email"
-                    value={address.email}
-                    onChange={(event) =>
-                      setAddress({ ...address, email: event.target.value })
-                    }
-                    className="h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
-                  />
-                </section>
+              {step === "details" ? (
+                <>
+                  <section className="space-y-3">
+                    <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                      Contact
+                    </h2>
+                    <Input
+                      type="email"
+                      required
+                      placeholder="Email"
+                      autoComplete="email"
+                      value={address.email}
+                      onChange={(event) =>
+                        setAddress({ ...address, email: event.target.value })
+                      }
+                      className="h-10 px-3"
+                    />
+                  </section>
 
+                  <section className="space-y-3">
+                    <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                      Shipping address
+                    </h2>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Input
+                        placeholder="First name"
+                        autoComplete="given-name"
+                        value={address.firstName}
+                        onChange={(event) =>
+                          setAddress({
+                            ...address,
+                            firstName: event.target.value,
+                          })
+                        }
+                        className="h-10 px-3"
+                      />
+                      <Input
+                        placeholder="Last name"
+                        autoComplete="family-name"
+                        value={address.lastName}
+                        onChange={(event) =>
+                          setAddress({
+                            ...address,
+                            lastName: event.target.value,
+                          })
+                        }
+                        className="h-10 px-3"
+                      />
+                    </div>
+                    <Input
+                      required
+                      placeholder="Address"
+                      autoComplete="address-line1"
+                      value={address.address1}
+                      onChange={(event) =>
+                        setAddress({
+                          ...address,
+                          address1: event.target.value,
+                        })
+                      }
+                      className="h-10 px-3"
+                    />
+                    <Input
+                      placeholder="Apartment, suite, etc. (optional)"
+                      autoComplete="address-line2"
+                      value={address.address2}
+                      onChange={(event) =>
+                        setAddress({
+                          ...address,
+                          address2: event.target.value,
+                        })
+                      }
+                      className="h-10 px-3"
+                    />
+                    <div className="grid grid-cols-2 gap-3">
+                      <Input
+                        required
+                        placeholder="City"
+                        autoComplete="address-level2"
+                        value={address.city}
+                        onChange={(event) =>
+                          setAddress({ ...address, city: event.target.value })
+                        }
+                        className="h-10 px-3"
+                      />
+                      <Input
+                        placeholder="State / Province"
+                        autoComplete="address-level1"
+                        value={address.province}
+                        onChange={(event) =>
+                          setAddress({
+                            ...address,
+                            province: event.target.value,
+                          })
+                        }
+                        className="h-10 px-3"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Input
+                        required
+                        placeholder="Postal code"
+                        autoComplete="postal-code"
+                        value={address.postalCode}
+                        onChange={(event) =>
+                          setAddress({
+                            ...address,
+                            postalCode: event.target.value,
+                          })
+                        }
+                        className="h-10 px-3"
+                      />
+                      {regionCountries.length > 0 ? (
+                        <SelectField
+                          id="checkout-country"
+                          value={address.countryCode}
+                          onValueChange={(next) =>
+                            setAddress({
+                              ...address,
+                              countryCode: next,
+                            })
+                          }
+                          required
+                          placeholder="Country"
+                          aria-label="Country"
+                          className="h-10"
+                          options={[
+                            { value: "", label: "Country" },
+                            ...regionCountries.map((country) => ({
+                              value: country.iso2,
+                              label: country.displayName || country.name,
+                            })),
+                          ]}
+                        />
+                      ) : (
+                        <Input
+                          required
+                          placeholder="Country (ISO 2)"
+                          autoComplete="country"
+                          maxLength={2}
+                          value={address.countryCode}
+                          onChange={(event) =>
+                            setAddress({
+                              ...address,
+                              countryCode: event.target.value.toUpperCase(),
+                            })
+                          }
+                          className="h-10 px-3"
+                        />
+                      )}
+                    </div>
+                    <Input
+                      placeholder="Phone (optional)"
+                      autoComplete="tel"
+                      value={address.phone}
+                      onChange={(event) =>
+                        setAddress({ ...address, phone: event.target.value })
+                      }
+                      className="h-10 px-3"
+                    />
+                  </section>
+                </>
+              ) : (
                 <section className="space-y-3">
                   <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                    Shipping address
+                    Shipping method
                   </h2>
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      placeholder="First name"
-                      autoComplete="given-name"
-                      value={address.firstName}
-                      onChange={(event) =>
-                        setAddress({
-                          ...address,
-                          firstName: event.target.value,
-                        })
-                      }
-                      className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                    />
-                    <input
-                      placeholder="Last name"
-                      autoComplete="family-name"
-                      value={address.lastName}
-                      onChange={(event) =>
-                        setAddress({
-                          ...address,
-                          lastName: event.target.value,
-                        })
-                      }
-                      className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                    />
-                  </div>
-                  <input
-                    required
-                    placeholder="Address"
-                    autoComplete="address-line1"
-                    value={address.address1}
-                    onChange={(event) =>
-                      setAddress({
-                        ...address,
-                        address1: event.target.value,
-                      })
-                    }
-                    className="h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
-                  />
-                  <input
-                    placeholder="Apartment, suite, etc. (optional)"
-                    autoComplete="address-line2"
-                    value={address.address2}
-                    onChange={(event) =>
-                      setAddress({
-                        ...address,
-                        address2: event.target.value,
-                      })
-                    }
-                    className="h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
-                  />
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      required
-                      placeholder="City"
-                      autoComplete="address-level2"
-                      value={address.city}
-                      onChange={(event) =>
-                        setAddress({ ...address, city: event.target.value })
-                      }
-                      className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                    />
-                    <input
-                      placeholder="State / Province"
-                      autoComplete="address-level1"
-                      value={address.province}
-                      onChange={(event) =>
-                        setAddress({
-                          ...address,
-                          province: event.target.value,
-                        })
-                      }
-                      className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <input
-                      required
-                      placeholder="Postal code"
-                      autoComplete="postal-code"
-                      value={address.postalCode}
-                      onChange={(event) =>
-                        setAddress({
-                          ...address,
-                          postalCode: event.target.value,
-                        })
-                      }
-                      className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                    />
-                    {regionCountries.length > 0 ? (
-                      <select
-                        required
-                        value={address.countryCode}
-                        onChange={(event) =>
-                          setAddress({
-                            ...address,
-                            countryCode: event.target.value,
-                          })
+                  {shippingOptions.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No shipping methods are available for this address.
+                    </p>
+                  ) : (
+                    <RadioGroup
+                      name="shipping-option"
+                      aria-label="Shipping method"
+                      value={selectedOptionId ?? ""}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") {
+                          setSelectedOptionId(value);
                         }
-                        className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                      >
-                        <option value="">Country</option>
-                        {regionCountries.map((country) => (
-                          <option
-                            key={country.iso2}
-                            value={country.iso2}
+                      }}
+                      className="space-y-2"
+                    >
+                      {shippingOptions.map((option) => {
+                        const amount = shippingOptionAmount(
+                          option,
+                          currencyCode,
+                        );
+                        return (
+                          <Label
+                            key={option.id}
+                            className="flex cursor-pointer items-center justify-between gap-0 rounded-lg border p-3 text-sm font-normal has-[:checked]:border-foreground"
                           >
-                            {country.displayName || country.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        required
-                        placeholder="Country (ISO 2)"
-                        autoComplete="country"
-                        maxLength={2}
-                        value={address.countryCode}
-                        onChange={(event) =>
-                          setAddress({
-                            ...address,
-                            countryCode: event.target.value.toUpperCase(),
-                          })
-                        }
-                        className="h-10 rounded-lg border bg-transparent px-3 text-sm"
-                      />
-                    )}
-                  </div>
-                  <input
-                    placeholder="Phone (optional)"
-                    autoComplete="tel"
-                    value={address.phone}
-                    onChange={(event) =>
-                      setAddress({ ...address, phone: event.target.value })
-                    }
-                    className="h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
-                  />
-                </section>
-              </>
-            ) : (
-              <section className="space-y-3">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                  Shipping method
-                </h2>
-                {shippingOptions.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No shipping methods are available for this address.
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {shippingOptions.map((option) => {
-                      const amount = shippingOptionAmount(
-                        option,
-                        currencyCode
-                      );
-                      return (
-                        <li key={option.id}>
-                          <label className="flex cursor-pointer items-center justify-between rounded-lg border p-3 text-sm has-[:checked]:border-foreground">
                             <span className="flex items-center gap-2">
-                              <input
-                                type="radio"
-                                name="shipping-option"
-                                checked={selectedOptionId === option.id}
-                                onChange={() =>
-                                  setSelectedOptionId(option.id)
-                                }
+                              <RadioGroupItem
+                                value={option.id}
+                                aria-label={option.name}
                               />
                               {option.name}
                             </span>
                             <span className="font-medium">
-                              {amount === 0
-                                ? "Free"
-                                : money(amount)}
+                              {amount === 0 ? "Free" : money(amount)}
                             </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            )}
-
-            <button
-              type="submit"
-              disabled={
-                busy || (step === "shipping" && !selectedOptionId)
-              }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Please wait...
-                </>
-              ) : step === "details" ? (
-                "Continue"
-              ) : (
-                "Continue to payment"
+                          </Label>
+                        );
+                      })}
+                    </RadioGroup>
+                  )}
+                </section>
               )}
-            </button>
+
+              <Button
+                type="submit"
+                size="lg"
+                disabled={busy || (step === "shipping" && !selectedOptionId)}
+                className="h-10 w-full gap-2"
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Please wait...
+                  </>
+                ) : step === "details" ? (
+                  "Continue"
+                ) : (
+                  "Continue to payment"
+                )}
+              </Button>
             </form>
             {/* Outside the checkout form: a plugin's own form must never
                 submit the host form or bypass its native validation. */}
             <PluginSlot slot="checkout.beforeSubmit" />
           </>
         ) : busy && statusText ? (
-          <div className="flex flex-col items-center gap-3 rounded-xl border py-16 text-center">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">{statusText}</p>
-          </div>
+          <Card className="py-16">
+            <CardContent className="flex flex-col items-center gap-3 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">{statusText}</p>
+            </CardContent>
+          </Card>
         ) : amountDue <= 0 ? (
-          <div className="space-y-4 rounded-xl border p-6">
-            <p className="text-sm text-muted-foreground">
-              {cart.giftCardTotal > 0 && cart.total > 0
-                ? "Your gift cards cover this order, so no payment is required."
-                : "This order has no amount due, so no payment is required."}
-            </p>
-            <PluginSlot slot="checkout.beforeSubmit" />
-            <button
-              type="button"
-              onClick={handleZeroTotalCheckout}
-              disabled={busy}
-              className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground disabled:opacity-50"
-            >
-              Place order
-            </button>
-          </div>
+          <Card className="py-0">
+            <CardContent className="space-y-4 p-6">
+              <p className="text-sm text-muted-foreground">
+                {cart.giftCardTotal > 0 && cart.total > 0
+                  ? "Your gift cards cover this order, so no payment is required."
+                  : "This order has no amount due, so no payment is required."}
+              </p>
+              <PluginSlot slot="checkout.beforeSubmit" />
+              <Button
+                type="button"
+                size="lg"
+                onClick={handleZeroTotalCheckout}
+                disabled={busy}
+                className="h-10 w-full"
+              >
+                Place order
+              </Button>
+            </CardContent>
+          </Card>
         ) : clientSecret && stripeKey ? (
-          <div className="space-y-4 rounded-xl border p-6">
-            <PluginSlot slot="checkout.beforeSubmit" />
-            <StripePaymentForm
-              stripePromise={getStripe(stripeKey)}
-              clientSecret={clientSecret}
-              amount={amountDue}
-              currencyCode={currencyCode}
-              locale={locale ?? undefined}
-              returnUrl={returnUrl}
-              onConfirmed={handlePaymentConfirmed}
-            />
-            <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Secured by Stripe
-            </p>
-          </div>
+          <Card className="py-0">
+            <CardContent className="space-y-4 p-6">
+              <PluginSlot slot="checkout.beforeSubmit" />
+              <StripePaymentForm
+                stripePromise={getStripe(stripeKey)}
+                clientSecret={clientSecret}
+                amount={amountDue}
+                currencyCode={currencyCode}
+                locale={locale ?? undefined}
+                returnUrl={returnUrl}
+                onConfirmed={handlePaymentConfirmed}
+              />
+              <p className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Secured by Stripe
+              </p>
+            </CardContent>
+          </Card>
         ) : (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-            Card payments are not available for this store. Contact the
-            merchant to complete your order.
-          </p>
+          <Alert
+            variant="destructive"
+            className="rounded-md border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+          >
+            Card payments are not available for this store. Contact the merchant
+            to complete your order.
+          </Alert>
         )}
       </div>
 
-      <aside className="h-fit space-y-4 rounded-xl border p-5">
-        <h2 className="font-semibold">Order summary</h2>
-        <ul className="space-y-3">
-          {cart.items.map((item) => (
-            <li key={item.id} className="flex justify-between gap-3 text-sm">
-              <span className="min-w-0">
-                <span className="block truncate">{item.title}</span>
-                <span className="text-muted-foreground">
-                  {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
-                  {item.quantity}
-                </span>
-              </span>
-              <span>{money(item.total)}</span>
-            </li>
-          ))}
-        </ul>
-        <dl className="space-y-2 border-t pt-3 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-muted-foreground">Subtotal</dt>
-            <dd>{money(cart.itemSubtotal)}</dd>
-          </div>
-          {cart.discountTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Discounts</dt>
-              <dd>−{money(cart.discountTotal)}</dd>
-            </div>
-          )}
-          {cart.shippingTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Shipping</dt>
-              <dd>{money(cart.shippingTotal)}</dd>
-            </div>
-          )}
-          {cart.taxTotal > 0 && (
-            <div className="flex justify-between">
-              <dt className="text-muted-foreground">Tax</dt>
-              <dd>{money(cart.taxTotal)}</dd>
-            </div>
-          )}
-          <div className="flex justify-between border-t pt-2">
-            <dt className="text-muted-foreground">Total</dt>
-            <dd>{money(cart.total)}</dd>
-          </div>
-          {cart.giftCardTotal > 0 && (
-            <>
-              <div className="flex justify-between text-emerald-700">
-                <dt>Gift cards</dt>
-                <dd>−{money(cart.giftCardTotal)}</dd>
-              </div>
-              <div className="flex justify-between border-t pt-2 text-base font-semibold">
-                <dt>Amount due</dt>
-                <dd>{money(amountDue)}</dd>
-              </div>
-            </>
-          )}
-        </dl>
-        {cart.shippingMethods.length > 0 && (
-          <div className="border-t pt-3 text-sm text-muted-foreground">
-            {cart.shippingMethods.map((method) => (
-              <div key={method.id} className="flex justify-between">
-                <span>{method.name}</span>
-                <span>{money(method.total)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="space-y-2 border-t pt-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Gift className="h-4 w-4" />
-            Gift card
-          </h2>
-
-          {!giftCardsLocked && (
-            <form onSubmit={handleGiftCardApply} className="flex gap-2">
-              <input
-                value={giftCode}
-                onChange={(event) => setGiftCode(event.target.value)}
-                placeholder="Gift card code"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
-              />
-              <button
-                type="submit"
-                disabled={giftPending || !giftCode.trim() || busy}
-                className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
-              >
-                {giftPending ? "Applying..." : "Apply"}
-              </button>
-            </form>
-          )}
-
-          {giftCardsLocked && (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                Gift cards cannot be changed once card payment has started.
-              </p>
-              <button
-                type="button"
-                disabled={giftPending || busy}
-                onClick={
-                  pendingGiftAction
-                    ? handleGiftCardRecovery
-                    : handleResetPaymentSession
-                }
-                className="text-xs font-medium underline underline-offset-4 disabled:opacity-50"
-              >
-                {giftPending
-                  ? "Resetting payment…"
-                  : pendingGiftAction
-                    ? "Cancel card payment and retry"
-                    : "Reset payment session"}
-              </button>
-            </div>
-          )}
-
-          {giftError && (
-            <div className="space-y-2">
-              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                {giftError}
-              </p>
-              {pendingGiftAction && !giftCardsLocked && (
-                <button
-                  type="button"
-                  disabled={giftPending || busy}
-                  onClick={handleGiftCardRecovery}
-                  className="text-xs font-medium underline underline-offset-4 disabled:opacity-50"
-                >
-                  Cancel card payment and retry
-                </button>
-              )}
-            </div>
-          )}
-
-          {cart.giftCards.length > 0 && (
-            <ul className="space-y-1.5">
-              {cart.giftCards.map((card) => (
+      <aside className="h-fit">
+        <Card className="gap-0 py-0">
+          <CardHeader className="px-5 pt-5 pb-0">
+            <CardTitle>
+              <h2 className="font-semibold">Order summary</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 px-5 pb-5">
+            <ul className="space-y-3">
+              {cart.items.map((item) => (
                 <li
-                  key={card.giftCardId}
-                  className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-1.5 text-xs"
+                  key={item.id}
+                  className="flex justify-between gap-3 text-sm"
                 >
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <Gift className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      {giftCardLast4Label(card.last4)}
-                    </span>
-                  </span>
-                  <span className="flex items-center gap-2">
+                  <span className="min-w-0">
+                    <span className="block truncate">{item.title}</span>
                     <span className="text-muted-foreground">
-                      −{money(card.amount)}
+                      {item.variantTitle ? `${item.variantTitle} · ` : ""}×{" "}
+                      {item.quantity}
                     </span>
-                    {!giftCardsLocked && (
-                      <button
-                        type="button"
-                        disabled={giftPending || busy}
-                        onClick={() => handleGiftCardRemove(card.giftCardId)}
-                        className="text-muted-foreground hover:text-destructive disabled:opacity-40"
-                        aria-label="Remove gift card"
-                      >
-                        ×
-                      </button>
-                    )}
                   </span>
+                  <span>{money(item.total)}</span>
                 </li>
               ))}
             </ul>
-          )}
-        </div>
+            <dl className="space-y-2 border-t pt-3 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-muted-foreground">Subtotal</dt>
+                <dd>{money(cart.itemSubtotal)}</dd>
+              </div>
+              {cart.discountTotal > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Discounts</dt>
+                  <dd>−{money(cart.discountTotal)}</dd>
+                </div>
+              )}
+              {cart.shippingTotal > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Shipping</dt>
+                  <dd>{money(cart.shippingTotal)}</dd>
+                </div>
+              )}
+              {cart.taxTotal > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-muted-foreground">Tax</dt>
+                  <dd>{money(cart.taxTotal)}</dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t pt-2">
+                <dt className="text-muted-foreground">Total</dt>
+                <dd>{money(cart.total)}</dd>
+              </div>
+              {cart.giftCardTotal > 0 && (
+                <>
+                  <div className="flex justify-between text-emerald-700">
+                    <dt>Gift cards</dt>
+                    <dd>−{money(cart.giftCardTotal)}</dd>
+                  </div>
+                  <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                    <dt>Amount due</dt>
+                    <dd>{money(amountDue)}</dd>
+                  </div>
+                </>
+              )}
+            </dl>
+            {cart.shippingMethods.length > 0 && (
+              <div className="border-t pt-3 text-sm text-muted-foreground">
+                {cart.shippingMethods.map((method) => (
+                  <div key={method.id} className="flex justify-between">
+                    <span>{method.name}</span>
+                    <span>{money(method.total)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="space-y-2 border-t pt-4">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Gift className="h-4 w-4" />
+                Gift card
+              </h2>
 
-        <button
-          type="button"
-          onClick={() => refresh()}
-          className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-        >
-          Refresh totals
-        </button>
+              {!giftCardsLocked && (
+                <form onSubmit={handleGiftCardApply} className="flex gap-2">
+                  <Input
+                    value={giftCode}
+                    onChange={(event) => setGiftCode(event.target.value)}
+                    placeholder="Gift card code"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-9 flex-1 px-3 font-mono"
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={giftPending || !giftCode.trim() || busy}
+                    className="h-9 px-4"
+                  >
+                    {giftPending ? "Applying..." : "Apply"}
+                  </Button>
+                </form>
+              )}
+
+              {giftCardsLocked && (
+                <div className="space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    Gift cards cannot be changed once card payment has started.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="link"
+                    disabled={giftPending || busy}
+                    onClick={
+                      pendingGiftAction
+                        ? handleGiftCardRecovery
+                        : handleResetPaymentSession
+                    }
+                    className="h-auto p-0 text-xs font-medium underline underline-offset-4"
+                  >
+                    {giftPending
+                      ? "Resetting payment…"
+                      : pendingGiftAction
+                        ? "Cancel card payment and retry"
+                        : "Reset payment session"}
+                  </Button>
+                </div>
+              )}
+
+              {giftError && (
+                <div className="space-y-2">
+                  <Alert
+                    variant="destructive"
+                    className="rounded-md border-destructive/30 bg-destructive/5 px-3 py-2 text-xs"
+                  >
+                    {giftError}
+                  </Alert>
+                  {pendingGiftAction && !giftCardsLocked && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      disabled={giftPending || busy}
+                      onClick={handleGiftCardRecovery}
+                      className="h-auto p-0 text-xs font-medium underline underline-offset-4"
+                    >
+                      Cancel card payment and retry
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {cart.giftCards.length > 0 && (
+                <ul className="space-y-1.5">
+                  {cart.giftCards.map((card) => (
+                    <li
+                      key={card.giftCardId}
+                      className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-1.5 text-xs"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <Gift className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          {giftCardLast4Label(card.last4)}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span className="text-muted-foreground">
+                          −{money(card.amount)}
+                        </span>
+                        {!giftCardsLocked && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            disabled={giftPending || busy}
+                            onClick={() =>
+                              handleGiftCardRemove(card.giftCardId)
+                            }
+                            className="text-muted-foreground hover:text-destructive"
+                            aria-label="Remove gift card"
+                          >
+                            ×
+                          </Button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant="link"
+              onClick={() => refresh()}
+              className="h-auto p-0 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Refresh totals
+            </Button>
+          </CardContent>
+        </Card>
       </aside>
     </div>
   );
 }
+
+export const Route = createFileRoute("/_storefront/checkout")({
+  head: () => ({ meta: [{ title: "Checkout" }] }),
+  component: CheckoutPage,
+});

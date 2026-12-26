@@ -3,6 +3,10 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { Alert } from "@/components/ui/alert";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import {
   giftCardAmountDue,
@@ -117,7 +121,7 @@ export function CartPage(_props: ThemeSectionProps) {
   }
 
   if (isLoading) {
-    return <div className="h-64 animate-pulse rounded-xl bg-muted" />;
+    return <Skeleton className="h-64 rounded-xl" />;
   }
 
   if (!cart || (cart.items.length === 0 && cart.giftCards.length === 0)) {
@@ -147,20 +151,24 @@ export function CartPage(_props: ThemeSectionProps) {
 
           {error && (
             <div className="space-y-2">
-              <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              <Alert
+                variant="destructive"
+                className="rounded-md border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+              >
                 {error}
-              </p>
+              </Alert>
               {pendingGiftAction && (
-                <button
+                <Button
                   type="button"
+                  variant="link"
                   disabled={giftPending}
                   onClick={() =>
                     executeGiftAction(pendingGiftAction, true)
                   }
-                  className="text-sm font-medium underline underline-offset-4 disabled:opacity-50"
+                  className="h-auto p-0 text-sm font-medium underline underline-offset-4"
                 >
                   Cancel card payment and retry
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -214,8 +222,10 @@ export function CartPage(_props: ThemeSectionProps) {
 
                     <div className="mt-auto flex items-center justify-between gap-3">
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="icon"
                           aria-label="Decrease quantity"
                           disabled={busy || item.quantity <= 1}
                           onClick={() =>
@@ -224,15 +234,17 @@ export function CartPage(_props: ThemeSectionProps) {
                               item.id
                             )
                           }
-                          className="h-8 w-8 rounded-md border text-sm disabled:opacity-40"
+                          className="text-sm"
                         >
                           −
-                        </button>
+                        </Button>
                         <span className="w-8 text-center text-sm">
                           {item.quantity}
                         </span>
-                        <button
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="icon"
                           aria-label="Increase quantity"
                           disabled={busy}
                           onClick={() =>
@@ -241,21 +253,22 @@ export function CartPage(_props: ThemeSectionProps) {
                               item.id
                             )
                           }
-                          className="h-8 w-8 rounded-md border text-sm disabled:opacity-40"
+                          className="text-sm"
                         >
                           +
-                        </button>
+                        </Button>
                       </div>
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
                         disabled={busy}
                         onClick={() => run(() => removeItem(item.id), item.id)}
-                        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        className="h-auto gap-1 px-0 text-sm text-muted-foreground hover:bg-transparent hover:text-destructive"
                       >
                         <Trash2 className="h-4 w-4" />
                         Remove
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 </li>
@@ -264,19 +277,20 @@ export function CartPage(_props: ThemeSectionProps) {
           </ul>
 
           <form onSubmit={handlePromotion} className="flex gap-2">
-            <input
+            <Input
               value={promoCode}
               onChange={(event) => setPromoCode(event.target.value)}
               placeholder="Promo code"
-              className="h-9 flex-1 rounded-lg border bg-transparent px-3 text-sm"
+              className="h-9 flex-1 px-3"
             />
-            <button
+            <Button
               type="submit"
+              variant="outline"
               disabled={promoPending || !promoCode.trim()}
-              className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
+              className="h-9 px-4"
             >
               {promoPending ? "Applying..." : "Apply"}
-            </button>
+            </Button>
           </form>
 
           {cart.promotions.length > 0 && (
@@ -290,8 +304,10 @@ export function CartPage(_props: ThemeSectionProps) {
                   <span className="text-muted-foreground">
                     −{money(promotion.amount)}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     onClick={() =>
                       run(() => removePromotion(promotion.id), "cart")
                     }
@@ -299,7 +315,7 @@ export function CartPage(_props: ThemeSectionProps) {
                     aria-label="Remove promotion"
                   >
                     ×
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -312,21 +328,22 @@ export function CartPage(_props: ThemeSectionProps) {
             </h2>
             {cart.items.length > 0 && (
               <form onSubmit={handleGiftCard} className="flex gap-2">
-                <input
+                <Input
                   value={giftCode}
                   onChange={(event) => setGiftCode(event.target.value)}
                   placeholder="Gift card code"
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-9 flex-1 rounded-lg border bg-transparent px-3 font-mono text-sm"
+                  className="h-9 flex-1 px-3 font-mono"
                 />
-                <button
+                <Button
                   type="submit"
+                  variant="outline"
                   disabled={giftPending || !giftCode.trim()}
-                  className="h-9 rounded-lg border px-4 text-sm font-medium disabled:opacity-50"
+                  className="h-9 px-4"
                 >
                   {giftPending ? "Applying..." : "Apply"}
-                </button>
+                </Button>
               </form>
             )}
             {cart.giftCards.length > 0 && (
@@ -346,17 +363,19 @@ export function CartPage(_props: ThemeSectionProps) {
                       <span className="text-muted-foreground">
                         −{money(card.amount)}
                       </span>
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-xs"
                         disabled={giftPending || pendingLine !== null}
                         onClick={() =>
                           handleRemoveGiftCard(card.giftCardId)
                         }
-                        className="text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        className="text-muted-foreground hover:text-destructive"
                         aria-label="Remove gift card"
                       >
                         ×
-                      </button>
+                      </Button>
                     </span>
                   </li>
                 ))}
@@ -415,7 +434,7 @@ export function CartPage(_props: ThemeSectionProps) {
           {cart.items.length > 0 && (
             <Link
               to="/checkout"
-              className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              className={buttonVariants({ size: "lg", className: "h-10 w-full" })}
             >
               Checkout
             </Link>

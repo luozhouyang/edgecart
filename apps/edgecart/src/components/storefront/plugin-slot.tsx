@@ -1,6 +1,24 @@
 import { PluginForm } from "@/components/storefront/plugin-form";
 import { PluginIframe } from "@/components/storefront/plugin-iframe";
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Separator } from "@/components/ui/separator";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import type {
   StorefrontPluginUi,
   StorefrontPluginUiResponse,
@@ -10,12 +28,7 @@ import type {
   PluginStorefrontSlot,
 } from "@edgecart/plugin-blocks";
 import { MessageCircle, X } from "lucide-react";
-import {
-  Component,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { Component, useState, type ReactNode } from "react";
 import useSWR from "swr";
 
 /**
@@ -105,43 +118,43 @@ function BlockView({
         </div>
       );
     case "divider":
-      return <hr className="border-border" />;
+      return <Separator />;
     case "table":
       return (
         <div className="overflow-x-auto rounded-xl border">
-          <table className="w-full text-left text-sm">
+          <Table className="text-left">
             {block.caption && (
-              <caption className="px-4 pt-3 text-left text-xs text-muted-foreground">
+              <TableCaption className="px-4 pt-3 text-left text-xs text-muted-foreground">
                 {block.caption}
-              </caption>
+              </TableCaption>
             )}
-            <thead className="bg-muted/50">
-              <tr>
+            <TableHeader className="bg-muted/50">
+              <TableRow>
                 {block.columns.map((column) => (
-                  <th
+                  <TableHead
                     key={column.key}
                     scope="col"
                     className="whitespace-nowrap px-4 py-2 font-medium"
                   >
                     {column.label}
-                  </th>
+                  </TableHead>
                 ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y">
+              </TableRow>
+            </TableHeader>
+            <TableBody className="divide-y">
               {block.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
+                <TableRow key={rowIndex}>
                   {block.columns.map((column) => (
-                    <td key={column.key} className="px-4 py-2">
+                    <TableCell key={column.key} className="px-4 py-2">
                       {row[column.key] === undefined
                         ? ""
                         : String(row[column.key])}
-                    </td>
+                    </TableCell>
                   ))}
-                </tr>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       );
     case "link": {
@@ -151,11 +164,11 @@ function BlockView({
           href={block.href}
           {...(external ? { target: "_blank" } : {})}
           rel="noopener noreferrer"
-          className={
-            block.variant === "secondary"
-              ? "inline-flex h-10 items-center rounded-lg border px-5 text-sm font-medium hover:bg-muted"
-              : "inline-flex h-10 items-center rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-          }
+          className={buttonVariants({
+            variant: block.variant === "secondary" ? "outline" : "default",
+            size: "lg",
+            className: "h-10 px-5",
+          })}
         >
           {block.label}
         </a>
@@ -247,67 +260,49 @@ export function PluginChat() {
   const [open, setOpen] = useState(false);
   const plugins = data?.plugins ?? [];
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
   if (plugins.length === 0) return null;
 
   return (
     <>
-      <button
+      <Button
         type="button"
+        size="icon-lg"
         onClick={() => setOpen(true)}
         aria-label="Open plugin chat"
-        className="fixed bottom-5 right-5 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-opacity hover:opacity-90"
+        className="fixed bottom-5 right-5 z-40 h-12 w-12 rounded-full shadow-lg"
       >
         <MessageCircle className="h-5 w-5" />
-      </button>
+      </Button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          showCloseButton={false}
           aria-label="Plugin chat"
-          className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center"
+          className="flex max-h-[85vh] w-full max-w-md flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-md"
         >
-          <button
-            type="button"
-            aria-label="Close plugin chat"
-            onClick={() => setOpen(false)}
-            className="absolute inset-0 cursor-default bg-black/40"
-          />
-          <div className="relative z-10 flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border bg-background shadow-xl">
-            <div className="flex items-center justify-between border-b px-4 py-3">
-              <h2 className="text-sm font-semibold">Chat</h2>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close plugin chat"
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="overflow-y-auto p-4">
-              <PluginSlotContent
-                plugins={plugins}
-                slot="storefront.chat"
-              />
-            </div>
+          <DialogHeader className="flex-row items-center justify-between border-b px-4 py-3">
+            <DialogTitle className="text-sm font-semibold">Chat</DialogTitle>
+            <DialogClose
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Close plugin chat"
+                />
+              }
+            >
+              <X className="h-4 w-4" />
+            </DialogClose>
+          </DialogHeader>
+          <div className="overflow-y-auto p-4">
+            <PluginSlotContent
+              plugins={plugins}
+              slot="storefront.chat"
+            />
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

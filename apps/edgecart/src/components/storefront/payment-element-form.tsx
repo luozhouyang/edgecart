@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/storefront/money";
 import {
   Elements,
@@ -112,15 +113,16 @@ function PaymentFormInner({
         </p>
       )}
 
-      <button
+      <Button
         type="submit"
+        size="lg"
         disabled={!stripe || !elements || submitting}
-        className="flex h-10 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+        className="h-10 w-full"
       >
         {submitting
           ? "Confirming payment..."
           : `Pay ${formatMoney(amount, currencyCode, locale)}`}
-      </button>
+      </Button>
 
       <p className="text-center text-xs text-muted-foreground">
         Payments are processed securely by Stripe. Your card is authorized now

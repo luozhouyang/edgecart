@@ -6,12 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { createFileRoute, Link } from "@tanstack/react-router";
-
-export const Route = createFileRoute("/login")({
-  head: () => ({ meta: [{ title: "Sign in — EdgeCart" }] }),
-  component: LoginPage,
-});
+import { Link, createFileRoute } from "@tanstack/react-router";
 
 function LoginPage() {
   return (
@@ -48,3 +43,8 @@ function LoginPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/login")({
+  head: () => ({ meta: [{ title: "Sign in — EdgeCart" }] }),
+  component: LoginPage,
+});

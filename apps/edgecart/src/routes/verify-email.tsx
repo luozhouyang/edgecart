@@ -8,11 +8,6 @@ import {
 } from "@/components/ui/card";
 import { createFileRoute } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/verify-email")({
-  head: () => ({ meta: [{ title: "Verify email — EdgeCart" }] }),
-  component: VerifyEmailPage,
-});
-
 function VerifyEmailPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-12">
@@ -34,3 +29,8 @@ function VerifyEmailPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/verify-email")({
+  head: () => ({ meta: [{ title: "Verify email — EdgeCart" }] }),
+  component: VerifyEmailPage,
+});

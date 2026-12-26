@@ -1,5 +1,13 @@
 import { ProductCard } from "@/components/storefront/product-card";
 import { useStorefront } from "@/components/storefront/storefront-provider";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+} from "@/components/ui/pagination";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useThemePageData } from "@/lib/storefront/page-data";
 import {
   selectInitialTaxonomyPage,
@@ -112,15 +120,18 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+        <Alert
+          variant="destructive"
+          className="rounded-xl border-destructive/30 bg-destructive/5 p-4 text-sm"
+        >
           Could not load this {taxonomyLabel}.
-        </div>
+        </Alert>
       )}
 
       {isLoading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, index) => (
-            <div key={index} className="h-72 animate-pulse rounded-xl bg-muted" />
+            <Skeleton key={index} className="h-72 rounded-xl" />
           ))}
         </div>
       ) : products.length === 0 ? (
@@ -137,31 +148,41 @@ export function CollectionProducts({ context }: ThemeSectionProps) {
       )}
 
       {!isLoading && !error && totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3 text-sm">
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.max(0, current - 1))}
-            disabled={page === 0}
-            className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-          >
-            Previous
-          </button>
-          <span className="text-muted-foreground">
-            Page {page + 1} of {totalPages}
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              setPage((current) =>
-                current + 1 < totalPages ? current + 1 : current
-              )
-            }
-            disabled={page + 1 >= totalPages}
-            className="rounded-md border px-3 py-1.5 disabled:opacity-40"
-          >
-            Next
-          </button>
-        </div>
+        <Pagination className="text-sm">
+          <PaginationContent className="gap-3">
+            <PaginationItem>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPage((current) => Math.max(0, current - 1))}
+                disabled={page === 0}
+                className="h-auto px-3 py-1.5"
+              >
+                Previous
+              </Button>
+            </PaginationItem>
+            <PaginationItem>
+              <span className="text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+            </PaginationItem>
+            <PaginationItem>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setPage((current) =>
+                    current + 1 < totalPages ? current + 1 : current
+                  )
+                }
+                disabled={page + 1 >= totalPages}
+                className="h-auto px-3 py-1.5"
+              >
+                Next
+              </Button>
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
       )}
     </div>
   );

@@ -1,3 +1,6 @@
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+
 export function StorefrontPageError({
   reset,
 }: {
@@ -5,20 +8,21 @@ export function StorefrontPageError({
   reset?: () => void;
 }) {
   return (
-    <div
-      role="alert"
-      className="rounded-xl border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive"
+    <Alert
+      variant="destructive"
+      className="rounded-xl border-destructive/30 bg-destructive/5 p-6"
     >
       <p>This page could not be loaded. Please try again.</p>
       {reset && (
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={reset}
-          className="mt-3 rounded-md border border-destructive/40 px-3 py-1.5 font-medium"
+          className="mt-3 w-fit border-destructive/40 font-medium"
         >
           Try again
-        </button>
+        </Button>
       )}
-    </div>
+    </Alert>
   );
 }

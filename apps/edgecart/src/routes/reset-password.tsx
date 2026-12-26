@@ -6,12 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { createFileRoute, Link } from "@tanstack/react-router";
-
-export const Route = createFileRoute("/reset-password")({
-  head: () => ({ meta: [{ title: "Reset password — EdgeCart" }] }),
-  component: ResetPasswordPage,
-});
+import { Link, createFileRoute } from "@tanstack/react-router";
 
 function ResetPasswordPage() {
   return (
@@ -42,3 +37,8 @@ function ResetPasswordPage() {
     </div>
   );
 }
+
+export const Route = createFileRoute("/reset-password")({
+  head: () => ({ meta: [{ title: "Reset password — EdgeCart" }] }),
+  component: ResetPasswordPage,
+});

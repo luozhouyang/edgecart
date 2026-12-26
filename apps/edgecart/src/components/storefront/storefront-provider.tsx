@@ -1,4 +1,11 @@
 import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
   createStorefrontApi,
   createStorefrontRequest,
   StorefrontApiError,
@@ -123,18 +130,22 @@ export function StorefrontNotice({
 }) {
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
-      <div className="max-w-md rounded-xl border bg-card p-8 text-center">
-        <h1 className="text-lg font-semibold">{title}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{body}</p>
+      <Card className="w-full max-w-md">
+        <CardHeader className="text-center">
+          <CardTitle>{title}</CardTitle>
+          <CardDescription>{body}</CardDescription>
+        </CardHeader>
         {adminLink && (
-          <a
-            href="/admin"
-            className="mt-4 inline-block text-sm font-medium underline underline-offset-4"
-          >
-            Open admin
-          </a>
+          <CardContent className="text-center">
+            <a
+              href="/admin"
+              className="text-sm font-medium underline underline-offset-4"
+            >
+              Open admin
+            </a>
+          </CardContent>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

@@ -3,6 +3,10 @@ import {
   errorMessage,
   useStorefront,
 } from "@/components/storefront/storefront-provider";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import { formatMoney } from "@/lib/storefront/money";
 import { useThemePageData } from "@/lib/storefront/page-data";
@@ -101,11 +105,11 @@ export function ProductDetail({ context }: ThemeSectionProps) {
   if (isLoading) {
     return (
       <div className="grid gap-8 lg:grid-cols-2">
-        <div className="aspect-square animate-pulse rounded-xl bg-muted" />
+        <Skeleton className="aspect-square rounded-xl" />
         <div className="space-y-4">
-          <div className="h-8 w-2/3 animate-pulse rounded bg-muted" />
-          <div className="h-5 w-1/3 animate-pulse rounded bg-muted" />
-          <div className="h-24 animate-pulse rounded bg-muted" />
+          <Skeleton className="h-8 w-2/3 rounded" />
+          <Skeleton className="h-5 w-1/3 rounded" />
+          <Skeleton className="h-24 rounded" />
         </div>
       </div>
     );
@@ -177,18 +181,19 @@ export function ProductDetail({ context }: ThemeSectionProps) {
                 {variants.map((variant) => {
                   const active = variant.id === selectedVariant?.id;
                   return (
-                    <button
+                    <Button
                       key={variant.id}
                       type="button"
+                      variant={active ? "default" : "outline"}
                       onClick={() => setSelectedVariantId(variant.id)}
                       className={
                         active
-                          ? "rounded-md border border-foreground bg-foreground px-3 py-1.5 text-sm text-background"
-                          : "rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+                          ? "border-foreground bg-foreground px-3 py-1.5 text-background hover:bg-foreground/90"
+                          : "px-3 py-1.5 hover:bg-muted"
                       }
                     >
                       {variant.title || variant.sku || "Default"}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -196,10 +201,10 @@ export function ProductDetail({ context }: ThemeSectionProps) {
           )}
 
           <div className="flex items-center gap-3">
-            <label htmlFor="quantity" className="text-sm font-medium">
+            <Label htmlFor="quantity" className="text-sm font-medium">
               Quantity
-            </label>
-            <input
+            </Label>
+            <Input
               id="quantity"
               type="number"
               min={1}
@@ -210,7 +215,7 @@ export function ProductDetail({ context }: ThemeSectionProps) {
                   Math.max(1, Math.min(99, Number(event.target.value) || 1))
                 )
               }
-              className="h-9 w-20 rounded-lg border bg-transparent px-2 text-sm"
+              className="h-9 w-20 px-2"
             />
           </div>
 
@@ -221,11 +226,12 @@ export function ProductDetail({ context }: ThemeSectionProps) {
           )}
 
           <div className="flex items-center gap-3">
-            <button
+            <Button
               type="button"
+              size="lg"
               onClick={handleAddToCart}
               disabled={!selectedVariant || pending || price === null}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="h-10 gap-2 px-5"
             >
               {added ? (
                 <>
@@ -238,7 +244,7 @@ export function ProductDetail({ context }: ThemeSectionProps) {
                   {pending ? "Adding..." : "Add to cart"}
                 </>
               )}
-            </button>
+            </Button>
             <Link
               to="/cart"
               className="text-sm font-medium underline underline-offset-4"

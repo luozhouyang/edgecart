@@ -1,4 +1,6 @@
-export interface MerchantRuleConditions {
+export type CommerceRuleKind = "discount" | "checkout";
+
+export interface CommerceRuleConditions {
   currencyCode?: string;
   subtotalMin?: number;
   subtotalMax?: number;
@@ -28,31 +30,47 @@ export interface LineDiscountPercentAction {
   code?: string;
 }
 
+export type DiscountRuleAction =
+  | OrderDiscountPercentAction
+  | OrderDiscountAmountAction
+  | LineDiscountPercentAction;
+
 export interface BlockCheckoutAction {
   type: "block_checkout";
   reason: string;
 }
 
-export type MerchantRuleAction =
-  | OrderDiscountPercentAction
-  | OrderDiscountAmountAction
-  | LineDiscountPercentAction
-  | BlockCheckoutAction;
+export type CheckoutRuleAction = BlockCheckoutAction;
 
-export interface MerchantRule {
+export interface DiscountRule {
   id: string;
   name?: string;
   /** Normalized at parse time; defaults to true. */
   enabled: boolean;
-  when: MerchantRuleConditions;
-  then: MerchantRuleAction;
+  when: CommerceRuleConditions;
+  then: DiscountRuleAction;
 }
 
-export interface MerchantRuleDocument {
-  rules: MerchantRule[];
+export interface CheckoutRule {
+  id: string;
+  name?: string;
+  /** Normalized at parse time; defaults to true. */
+  enabled: boolean;
+  when: CommerceRuleConditions;
+  then: CheckoutRuleAction;
 }
 
-export interface MerchantRuleConditionsInput {
+export type CommerceRule = DiscountRule | CheckoutRule;
+
+export interface DiscountRuleDocument {
+  rules: DiscountRule[];
+}
+
+export interface CheckoutRuleDocument {
+  rules: CheckoutRule[];
+}
+
+export interface CommerceRuleConditionsInput {
   currencyCode?: string;
   subtotalMin?: number;
   subtotalMax?: number;
@@ -63,7 +81,7 @@ export interface MerchantRuleConditionsInput {
 }
 
 /** Untrusted `then` input; every field is optional. */
-export interface MerchantRuleActionInput {
+export interface CommerceRuleActionInput {
   type?: string;
   percent?: number;
   amountMinor?: number;
@@ -73,27 +91,26 @@ export interface MerchantRuleActionInput {
   reason?: string;
 }
 
-/** Untrusted merchant rule input; every field is optional. */
-export interface MerchantRuleInput {
+export interface CommerceRuleInput {
   id?: string;
   name?: string;
   enabled?: boolean;
-  when?: MerchantRuleConditionsInput;
-  then?: MerchantRuleActionInput;
+  when?: CommerceRuleConditionsInput;
+  then?: CommerceRuleActionInput;
 }
 
-export interface MerchantRuleDocumentInput {
-  rules?: MerchantRuleInput[];
+export interface CommerceRuleDocumentInput {
+  rules?: CommerceRuleInput[];
 }
 
-export type CreateMerchantRuleSetRequest =
-  | MerchantRuleDocumentInput
-  | MerchantRuleInput[];
+export type CreateCommerceRuleSetRequest =
+  | CommerceRuleDocumentInput
+  | CommerceRuleInput[];
 
-export interface SimulateMerchantRulesRequest {
-  rules?: MerchantRuleInput[];
+export interface SimulateCommerceRulesRequest {
+  rules?: CommerceRuleInput[];
   ruleSetId?: string;
-  cartId?: string;
+  cartId: string;
 }
 
 export type HostCartAdjustmentKind =

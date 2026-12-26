@@ -351,6 +351,13 @@
       "when": 1797332093970,
       "tag": "0049_product_search_store_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1798295020143,
+      "tag": "0050_melted_ultimates",
+      "breakpoints": true
     }
   ]
 }

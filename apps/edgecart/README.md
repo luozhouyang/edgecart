@@ -1279,8 +1279,10 @@ Admin pages:
   browse/preflight/install, review updates, and disconnect.
 - `/admin/plugin-registry` — publishers and one-time API keys, release review
   (approve/reject), usage counters.
-- `/admin/merchant-rules` — versioned merchant rule DSL editor, activation,
+- `/admin/discount-rules` — versioned discount rule DSL editor, activation,
   history and a cart simulator.
+- `/admin/checkout-rules` — versioned checkout block rule DSL editor,
+  activation, history and a cart simulator.
 - `/admin/settings/store` — store identity, storefront details, locales
   (add/remove, switch the default) and the store metafields editor.
 - `/admin/settings/storage` — uploaded objects and manual orphan cleanup.
@@ -1307,9 +1309,12 @@ requires `PLATFORM_ADMIN_EMAILS`):
 | `GET` | `/api/plugin-registry/releases` | Review queue and release listing |
 | `POST` | `/api/plugin-registry/releases/:id/approve` / `reject` | Review decision |
 | `POST` | `/api/plugin-registry/installs/:installId/upgrade` | Consented upgrade or rollback |
-| `GET`/`POST` | `/api/merchant-rules` | List rule-set versions / create a draft |
-| `POST` | `/api/merchant-rules/:id/activate` | Activate one rule set |
-| `POST` | `/api/merchant-rules/simulate` | Evaluate rules against a cart |
+| `GET`/`POST` | `/api/discount-rules` | List discount rule-set versions / create a draft |
+| `POST` | `/api/discount-rules/:id/activate` | Activate one discount rule set |
+| `POST` | `/api/discount-rules/simulate` | Evaluate discount rules against a cart |
+| `GET`/`POST` | `/api/checkout-rules` | List checkout rule-set versions / create a draft |
+| `POST` | `/api/checkout-rules/:id/activate` | Activate one checkout rule set |
+| `POST` | `/api/checkout-rules/simulate` | Evaluate checkout rules against a cart |
 
 Marketplace:
 
@@ -1480,11 +1485,12 @@ Hooks wired today:
 
 - `cart:calculate` runs on every cart response and again inside checkout, then
   the host validates targets, currency, discountable lines and amount bounds
-  and recomputes all totals from line values. Merchant rule discounts apply
+  and recomputes all totals from line values. Discount rule adjustments apply
   before plugin adjustments; plugins never supply a total.
-- `checkout:validate` and merchant `block_checkout` rules are fail-closed and
+- `checkout:validate` and checkout `block_checkout` rules are fail-closed and
   run after pricing but before payment readiness, reservations or order
-  writes, so a blocked checkout leaves no side effects.
+  writes, so a blocked checkout leaves no side effects. Checkout validation
+  still validates the active discount rule set so totals cannot drift.
 - `storefront:action` handles declarative form submissions.
 - `admin:interaction` runs one installation's console page/action inside the
   sandbox with an admin actor context. Responses are capped at 256 KiB, 20
@@ -1560,15 +1566,20 @@ Registry publishing:
   per-publisher fixed-window rate-limit bucket, so anonymous traffic from a
   shared NAT cannot consume a publisher's quota.
 
-Merchant customization:
+Commerce rule customization:
 
-- `packages/merchant-rules` validates and evaluates a strict, deterministic
-  DSL (conditions on currency/subtotal/item count/product/variant; actions
-  `order_discount_percent`, `order_discount_amount`,
-  `line_discount_percent`, `block_checkout`). Rule sets are versioned, one is
-  active per store, and the host applies the same cumulative discount
-  validation as plugins. Malformed storage fails checkout closed and is
-  skipped on cart reads.
+- `packages/commerce-rules` validates and evaluates a strict, deterministic
+  DSL split into two kinds:
+  - `discount`: conditions on currency/subtotal/item count/product/variant;
+    actions `order_discount_percent`, `order_discount_amount`,
+    `line_discount_percent`.
+  - `checkout`: `block_checkout` actions that stop checkout when conditions
+    match.
+- Both kinds share the `commerce_rule_set` table via `kind`; versions are
+  independent and one version per store and kind is active. The host applies
+  the same cumulative discount validation as plugins. Malformed discount
+  storage fails checkout closed and is skipped on cart reads; checkout blocks
+  reject checkout before any side effect.
 
 Local development: `pnpm dev` starts the main app together with the
 `edgecart-plugins` kernel as an auxiliary dev Worker sharing the app's local
@@ -1790,10 +1801,10 @@ are maintained as local operator notes.
 - The kernel `/v1` publisher API has no rate-limit binding of its own; expose
   it behind a WAF/rate-limit rule in public deployments. Request bodies and
   plugin responses are streamed with hard byte caps.
-- Merchant customization is the deterministic rule DSL. Arbitrary merchant
-  JavaScript, Durable Object facets, and hard monthly invocation quotas are
-  not implemented; `plugin_usage` records monthly counters for future
-  metering.
+- Commerce rule customization is the deterministic discount + checkout rule
+  DSL. Arbitrary merchant JavaScript, Durable Object facets, and hard monthly
+  invocation quotas are not implemented; `plugin_usage` records monthly
+  counters for future metering.
 - Plugin action delivery is at-least-once; plugins must deduplicate by event
   id. Remote load/pen tests and a public-launch security review are still
   required.

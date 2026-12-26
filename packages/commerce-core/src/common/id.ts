@@ -117,7 +117,7 @@ export const ID_PREFIX = {
   pluginPublisher: "plpub",
   pluginPublisherKey: "plpubkey",
   pluginReview: "plrev",
-  merchantRuleSet: "merrule",
+  commerceRuleSet: "comrule",
   themeRelease: "threl",
   themeAsset: "thasset",
   themeInstallation: "thinst",

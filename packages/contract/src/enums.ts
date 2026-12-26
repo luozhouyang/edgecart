@@ -1,5 +1,5 @@
 import type { ApiKeyType } from "./dto/api-key";
-import type { HostCartAdjustmentKind } from "./common/merchant-rules";
+import type { HostCartAdjustmentKind } from "./common/commerce-rules";
 import type {
   CustomerSegmentRuleField,
   CustomerSegmentRuleMatch,
@@ -205,12 +205,12 @@ export const PLUGIN_REVIEW_STATUSES = [
 ] as const;
 export type PluginReviewStatus = (typeof PLUGIN_REVIEW_STATUSES)[number];
 
-export const MERCHANT_RULE_STATUSES = [
+export const COMMERCE_RULE_STATUSES = [
   "draft",
   "active",
   "archived",
 ] as const;
-export type MerchantRuleStatus = (typeof MERCHANT_RULE_STATUSES)[number];
+export type CommerceRuleStatus = (typeof COMMERCE_RULE_STATUSES)[number];
 
 export const PRICE_LIST_STATUSES = [
   "active",

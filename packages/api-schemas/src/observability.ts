@@ -69,12 +69,12 @@ export type UpdateWebhookEndpointInput = z.output<
 >;
 
 // ---------------------------------------------------------------------------
-// merchant rules
+// commerce rules (discount + checkout)
 // ---------------------------------------------------------------------------
 
-export const MERCHANT_RULES_MAX_RULES = 50;
-export const MERCHANT_RULES_MAX_BYTES = 32 * 1024;
-export const MERCHANT_RULE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
+export const COMMERCE_RULES_MAX_RULES = 50;
+export const COMMERCE_RULES_MAX_BYTES = 32 * 1024;
+export const COMMERCE_RULE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 
 const nonNegativeIntegerSchema = z
   .number()
@@ -89,7 +89,7 @@ const positiveIntegerSchema = z
   .refine(Number.isSafeInteger, { message: "must be a safe integer" });
 const stringArraySchema = z.array(z.string().min(1)).max(50);
 
-const merchantRuleConditionsSchema = z
+const commerceRuleConditionsSchema = z
   .object({
     currencyCode: z.string().regex(/^[a-z]{3}$/).optional(),
     subtotalMin: nonNegativeIntegerSchema.optional(),
@@ -121,7 +121,7 @@ const merchantRuleConditionsSchema = z
     }
   );
 
-const merchantRuleActionSchema = z.discriminatedUnion("type", [
+const discountRuleActionSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("order_discount_percent"),
@@ -145,28 +145,40 @@ const merchantRuleActionSchema = z.discriminatedUnion("type", [
       code: z.string().max(100).optional(),
     })
     .strict(),
-  z
-    .object({
-      type: z.literal("block_checkout"),
-      reason: z.string().min(1).max(500),
-    })
-    .strict(),
 ]);
 
-const merchantRuleSchema = z
+const checkoutRuleActionSchema = z
   .object({
-    id: z
-      .string()
-      .min(1)
-      .max(64)
-      .regex(
-        MERCHANT_RULE_ID_PATTERN,
-        "must start with a lowercase letter and contain only lowercase letters, digits, underscores or dashes (max 64)"
-      ),
-    name: z.string().max(100).optional(),
-    enabled: z.boolean().default(true),
-    when: merchantRuleConditionsSchema,
-    then: merchantRuleActionSchema,
+    type: z.literal("block_checkout"),
+    reason: z.string().min(1).max(500),
+  })
+  .strict();
+
+const ruleBase = {
+  id: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(
+      COMMERCE_RULE_ID_PATTERN,
+      "must start with a lowercase letter and contain only lowercase letters, digits, underscores or dashes (max 64)"
+    ),
+  name: z.string().max(100).optional(),
+  enabled: z.boolean().default(true),
+  when: commerceRuleConditionsSchema,
+};
+
+const discountRuleSchema = z
+  .object({
+    ...ruleBase,
+    then: discountRuleActionSchema,
+  })
+  .strict();
+
+const checkoutRuleSchema = z
+  .object({
+    ...ruleBase,
+    then: checkoutRuleActionSchema,
   })
   .strict();
 
@@ -174,50 +186,67 @@ function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
-const merchantRuleListSchema = z
-  .array(merchantRuleSchema)
-  .max(MERCHANT_RULES_MAX_RULES)
-  .superRefine((rules, ctx) => {
-    const ids = new Set<string>();
-    rules.forEach((rule, index) => {
-      if (ids.has(rule.id)) {
+function ruleListSchema<T extends z.ZodType<{ id: string }>>(ruleSchema: T) {
+  return z
+    .array(ruleSchema)
+    .max(COMMERCE_RULES_MAX_RULES)
+    .superRefine((rules, ctx) => {
+      const ids = new Set<string>();
+      rules.forEach((rule, index) => {
+        if (ids.has(rule.id)) {
+          ctx.addIssue({
+            code: "custom",
+            message: `duplicates rule id "${rule.id}"`,
+            path: [index, "id"],
+          });
+        }
+        ids.add(rule.id);
+      });
+
+      if (
+        utf8ByteLength(JSON.stringify({ rules })) > COMMERCE_RULES_MAX_BYTES
+      ) {
         ctx.addIssue({
           code: "custom",
-          message: `duplicates rule id "${rule.id}"`,
-          path: [index, "id"],
+          message: `serialized rule set must not exceed ${COMMERCE_RULES_MAX_BYTES} bytes`,
+          path: [],
         });
       }
-      ids.add(rule.id);
     });
+}
 
-    if (
-      utf8ByteLength(JSON.stringify({ rules })) > MERCHANT_RULES_MAX_BYTES
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: `serialized rule set must not exceed ${MERCHANT_RULES_MAX_BYTES} bytes`,
-        path: [],
-      });
-    }
-  });
+const discountRuleListSchema = ruleListSchema(discountRuleSchema);
+const checkoutRuleListSchema = ruleListSchema(checkoutRuleSchema);
 
-const merchantRuleDocumentSchema = z.strictObject({
-  rules: merchantRuleListSchema,
+const discountRuleDocumentSchema = z.strictObject({
+  rules: discountRuleListSchema,
+});
+
+const checkoutRuleDocumentSchema = z.strictObject({
+  rules: checkoutRuleListSchema,
 });
 
 /**
  * Accepts either the full document or a bare rule array and normalizes both
  * to the document shape the services store and evaluate.
  */
-export const createMerchantRuleSetSchema = z
-  .union([merchantRuleDocumentSchema, merchantRuleListSchema])
+export const createDiscountRuleSetSchema = z
+  .union([discountRuleDocumentSchema, discountRuleListSchema])
   .transform((input) => (Array.isArray(input) ? { rules: input } : input));
 
-export const simulateMerchantRulesSchema = z
+export const createCheckoutRuleSetSchema = z
+  .union([checkoutRuleDocumentSchema, checkoutRuleListSchema])
+  .transform((input) => (Array.isArray(input) ? { rules: input } : input));
+
+const simulationFields = {
+  ruleSetId: optionalIdSchema,
+  cartId: requiredString(64),
+};
+
+export const simulateDiscountRulesSchema = z
   .strictObject({
-    rules: merchantRuleListSchema.optional(),
-    ruleSetId: optionalIdSchema,
-    cartId: requiredString(64),
+    rules: discountRuleListSchema.optional(),
+    ...simulationFields,
   })
   .refine(
     (body) =>
@@ -228,9 +257,29 @@ export const simulateMerchantRulesSchema = z
     }
   );
 
-export type CreateMerchantRuleSetInput = z.output<
-  typeof createMerchantRuleSetSchema
+export const simulateCheckoutRulesSchema = z
+  .strictObject({
+    rules: checkoutRuleListSchema.optional(),
+    ...simulationFields,
+  })
+  .refine(
+    (body) =>
+      (body.rules !== undefined) !== (body.ruleSetId !== undefined),
+    {
+      message: "Provide exactly one of rules or ruleSetId",
+      path: ["rules"],
+    }
+  );
+
+export type CreateDiscountRuleSetInput = z.output<
+  typeof createDiscountRuleSetSchema
 >;
-export type SimulateMerchantRulesInput = z.output<
-  typeof simulateMerchantRulesSchema
+export type CreateCheckoutRuleSetInput = z.output<
+  typeof createCheckoutRuleSetSchema
+>;
+export type SimulateDiscountRulesInput = z.output<
+  typeof simulateDiscountRulesSchema
+>;
+export type SimulateCheckoutRulesInput = z.output<
+  typeof simulateCheckoutRulesSchema
 >;

@@ -24,7 +24,7 @@ import type { OrderDTO, OrderEditDTO } from "./dto/order";
 import type { PaymentCollectionDTO, PaymentDTO } from "./dto/payment";
 import type { PriceDTO, PriceListDTO } from "./dto/pricing";
 import type { CampaignDTO, PromotionDTO, PromotionRuleDTO } from "./dto/promotion";
-import type { MerchantRuleSetDTO } from "./dto/plugin";
+import type { CommerceRuleSetDTO } from "./dto/plugin";
 import type { RegionDTO } from "./dto/region";
 import type { SalesChannelDTO } from "./dto/sales-channel";
 import type { StoreDTO, StoreLocaleDTO } from "./dto/store";
@@ -152,9 +152,9 @@ export type PromotionRuleEntityResponse = EntityResponse<
   "promotionRule",
   PromotionRuleDTO
 >;
-export type MerchantRuleSetEntityResponse = EntityResponse<
-  "merchantRuleSet",
-  MerchantRuleSetDTO
+export type CommerceRuleSetEntityResponse = EntityResponse<
+  "commerceRuleSet",
+  CommerceRuleSetDTO
 >;
 export type WebhookEndpointEntityResponse = EntityResponse<
   "webhookEndpoint",

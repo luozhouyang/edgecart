@@ -1,6 +1,6 @@
 import type { InferSelectModel } from "drizzle-orm";
 import type {
-  MerchantRuleSetDTO,
+  CommerceRuleSetDTO,
   PluginDeliveryDTO,
   PluginInstallationDTO,
   PluginInvocationDTO,
@@ -11,7 +11,7 @@ import type {
   PluginUsageDTO,
 } from "@edgecart/contract";
 import type {
-  merchantRuleSet,
+  commerceRuleSet,
   pluginDelivery,
   pluginInstallation,
   pluginInvocation,
@@ -33,7 +33,7 @@ export type PluginPublisherKeyRow = InferSelectModel<
   typeof pluginPublisherKey
 >;
 export type PluginReviewRow = InferSelectModel<typeof pluginReview>;
-export type MerchantRuleSetRow = InferSelectModel<typeof merchantRuleSet>;
+export type CommerceRuleSetRow = InferSelectModel<typeof commerceRuleSet>;
 export type PluginUsageRow = InferSelectModel<typeof pluginUsage>;
 
 export function toPluginReleaseDTO(
@@ -184,12 +184,13 @@ export function toPluginReviewDTO(row: PluginReviewRow): PluginReviewDTO {
   };
 }
 
-export function toMerchantRuleSetDTO(
-  row: MerchantRuleSetRow
-): MerchantRuleSetDTO {
+export function toCommerceRuleSetDTO(
+  row: CommerceRuleSetRow
+): CommerceRuleSetDTO {
   return {
     id: row.id,
     storeId: row.storeId,
+    kind: row.kind,
     version: row.version,
     status: row.status,
     rules: row.rules,

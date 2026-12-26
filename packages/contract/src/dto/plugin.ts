@@ -1,4 +1,4 @@
-import type { MerchantRule } from "../common/merchant-rules";
+import type { CommerceRule, CommerceRuleKind } from "../common/commerce-rules";
 import type {
   PluginManifestDocument,
   PluginSettings,
@@ -116,12 +116,13 @@ export interface PluginReviewDTO {
   createdAt: string;
 }
 
-export interface MerchantRuleSetDTO {
+export interface CommerceRuleSetDTO {
   id: string;
   storeId: string;
+  kind: CommerceRuleKind;
   version: number;
   status: string;
-  rules: MerchantRule[];
+  rules: CommerceRule[];
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

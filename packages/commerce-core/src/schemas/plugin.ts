@@ -8,7 +8,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { store } from "./store";
-import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, MerchantRule, Metadata, MetadataValue } from "@edgecart/contract";
+import type { AuditData, PluginEventData, PluginManifestDocument, PluginSettings, PluginStorageData, CommerceRule, CommerceRuleKind, Metadata, MetadataValue } from "@edgecart/contract";
 
 // Storage shape for the marketplace attestation. The marketplace kernel parses
 // and verifies it before use; keeping the structural type here avoids a
@@ -21,7 +21,7 @@ export interface MarketplaceAttestationEnvelope {
   };
   signature: string;
 }
-import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, MERCHANT_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type MerchantRuleStatus } from "@edgecart/contract";
+import { PLUGIN_INSTALLATION_STATUSES, PLUGIN_DELIVERY_STATUSES, PLUGIN_INVOCATION_STATUSES, PLUGIN_PUBLISHER_STATUSES, PLUGIN_REVIEW_STATUSES, COMMERCE_RULE_STATUSES, type PluginInstallationStatus, type PluginDeliveryStatus, type PluginInvocationStatus, type PluginPublisherStatus, type PluginReviewStatus, type CommerceRuleStatus } from "@edgecart/contract";
 
 /**
  * Plugin control plane.
@@ -468,23 +468,25 @@ export const pluginAuditLog = sqliteTable(
 );
 
 /**
- * Versioned merchant rule sets (P5). Only one row per store may be active;
- * activation is a transaction that archives the previous active row.
+ * Versioned commerce rule sets (P5). Discount and checkout rules share this
+ * table via `kind`; each store may have at most one active version per kind.
+ * Activation is a transaction that archives the previous active row.
  */
-export const merchantRuleSet = sqliteTable(
-  "merchant_rule_set",
+export const commerceRuleSet = sqliteTable(
+  "commerce_rule_set",
   {
     id: text("id").primaryKey().notNull(),
     storeId: text("store_id")
       .notNull()
       .references(() => store.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CommerceRuleKind>().notNull(),
     version: integer("version").notNull(),
     status: text("status")
-      .$type<MerchantRuleStatus>()
+      .$type<CommerceRuleStatus>()
       .default("draft")
       .notNull(),
     rules: text("rules", { mode: "json" })
-      .$type<MerchantRule[]>()
+      .$type<CommerceRule[]>()
       .notNull(),
     createdBy: text("created_by"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -496,12 +498,14 @@ export const merchantRuleSet = sqliteTable(
       .notNull(),
   },
   (table) => [
-    uniqueIndex("uq_merchant_rule_set_store_version").on(
+    uniqueIndex("uq_commerce_rule_set_store_kind_version").on(
       table.storeId,
+      table.kind,
       table.version
     ),
-    index("ix_merchant_rule_set_store_status").on(
+    index("ix_commerce_rule_set_store_kind_status").on(
       table.storeId,
+      table.kind,
       table.status
     ),
   ]

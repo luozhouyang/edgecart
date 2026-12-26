@@ -30,7 +30,7 @@
     "@edgecart/contract": "workspace:*",
     "@edgecart/marketplace-api": "workspace:*",
     "@edgecart/marketplace-contract": "workspace:*",
-    "@edgecart/merchant-rules": "workspace:*",
+    "@edgecart/commerce-rules": "workspace:*",
     "@edgecart/plugin-blocks": "workspace:*",
     "@edgecart/plugin-registry": "workspace:*",
     "@edgecart/plugin-runtime": "workspace:*",

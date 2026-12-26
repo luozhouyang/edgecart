@@ -10,7 +10,7 @@ import { createFulfillmentsResource } from "./resources/fulfillments";
 import { createGiftCardsResource } from "./resources/gift-cards";
 import { createFulfillmentSetsResource, createServiceZonesResource, createShippingOptionsResource, createShippingOptionTypesResource, createShippingProfilesResource } from "./resources/fulfillment-setup";
 import { createInventoryItemsResource, createReservationsResource, createStockLocationsResource } from "./resources/inventory";
-import { createMerchantRuleSetsResource } from "./resources/merchant-rules";
+import { createCommerceRuleSetsResource } from "./resources/commerce-rules";
 import { createMetafieldsResource } from "./resources/metafields";
 import { createObservabilityResource } from "./resources/observability";
 import { createOrderChangesResource, createOrderClaimsResource, createOrderExchangesResource, createOrderReturnsResource } from "./resources/order-changes";
@@ -77,7 +77,7 @@ export function createAdminApi(options: AdminApiClientOptions): AdminApi {
 
     dashboard: createDashboardResource(request),
     metafields: createMetafieldsResource(request),
-    merchantRules: createMerchantRuleSetsResource(request),
+    commerceRules: createCommerceRuleSetsResource(request),
     webhookEndpoints: createWebhookEndpointsResource(request),
     webhookDeliveries: createWebhookDeliveriesResource(request),
     observability: createObservabilityResource(request),

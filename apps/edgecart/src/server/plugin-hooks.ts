@@ -1,10 +1,10 @@
 import { CommerceError, applyCartAdjustments, isCommerceError, type CommerceDatabase } from "@edgecart/commerce";
-import type { CartDTO, MerchantRuleSetDTO } from "@edgecart/contract";
+import type { CartDTO, CheckoutRule, DiscountRule } from "@edgecart/contract";
 import {
-    evaluateMerchantRules,
-    getActiveMerchantRuleSet,
-    type MerchantRuleEvaluation,
-} from "@edgecart/merchant-rules";
+    evaluateCheckoutRules,
+    evaluateDiscountRules,
+    getActiveCommerceRuleSet,
+} from "@edgecart/commerce-rules";
 import type {
     CartHookPayload,
     PluginHookContextInput,
@@ -42,32 +42,38 @@ function cartHookPayload(cart: CartDTO): CartHookPayload {
 }
 
 /**
- * Applies the active merchant rule set to a cart for display.
+ * Applies the active discount rule set to a cart for display.
  *
- * Merchant rules run before plugin hooks so plugins see the merchant-adjusted
- * cart and their own cumulative bound includes merchant discounts. A checkout
- * block is intentionally ignored here: cart display still shows discounts and
- * only `validateMerchantCheckout` enforces the block.
+ * Discount rules run before plugin hooks so plugins see the discounted cart
+ * and their own cumulative bound includes discount-rule adjustments. Checkout
+ * block rules are intentionally ignored here: cart display still shows
+ * discounts and only `validateCommerceCheckout` enforces checkout blocks.
  *
- * A missing rule set is a no-op. Corrupted storage is logged and skipped so a
- * cart read never fails because of merchant configuration; checkout fails
- * closed separately in `validateMerchantCheckout`.
+ * A missing discount rule set is a no-op. Corrupted storage is logged and
+ * skipped so a cart read never fails because of rules; checkout fails closed
+ * separately in `validateCommerceCheckout`.
  */
-export async function applyMerchantCartHooks(
+export async function applyDiscountCartHooks(
     db: CommerceDatabase,
     input: { storeId: string; cart: CartDTO }
 ): Promise<CartDTO> {
     try {
-        const active = await getActiveMerchantRuleSet(db, input.storeId);
+        const active = await getActiveCommerceRuleSet(
+            db,
+            input.storeId,
+            "discount"
+        );
         if (!active) {
             return input.cart;
         }
-        const rules = active.rules;
-        const evaluation = evaluateMerchantRules(rules, input.cart);
+        const evaluation = evaluateDiscountRules(
+            active.rules as DiscountRule[],
+            input.cart
+        );
         return applyCartAdjustments(input.cart, evaluation.adjustments);
     } catch (error) {
         console.error(
-            "Skipping merchant rules on cart read",
+            "Skipping discount rules on cart read",
             input.storeId,
             error
         );
@@ -76,51 +82,97 @@ export async function applyMerchantCartHooks(
 }
 
 /**
- * Fail-closed merchant policy for checkout. Missing rules allow checkout.
- * Corrupted rules, an evaluation that cannot be applied, or a matching
- * `block_checkout` rule all reject the checkout with a conflict before any
- * order, reservation or payment side effect is written.
+ * Fail-closed commerce policy for checkout. Missing rules allow checkout.
+ * Corrupted discount or checkout rules, a discount evaluation that cannot be
+ * applied, or a matching `block_checkout` rule all reject the checkout with a
+ * conflict before any order, reservation or payment side effect is written.
  */
-export async function validateMerchantCheckout(
+export async function validateCommerceCheckout(
     db: CommerceDatabase,
     input: { storeId: string; cart: CartDTO }
 ): Promise<void> {
-    let active: MerchantRuleSetDTO | null;
+    let activeDiscount;
     try {
-        active = await getActiveMerchantRuleSet(db, input.storeId);
+        activeDiscount = await getActiveCommerceRuleSet(
+            db,
+            input.storeId,
+            "discount"
+        );
     } catch (error) {
         console.error(
-            "Could not load merchant rules for checkout",
+            "Could not load discount rules for checkout",
             input.storeId,
             error
         );
         throw new CommerceError(
             "conflict",
-            "Merchant rules could not be loaded",
-            "merchant_rules_invalid"
+            "Discount rules could not be loaded",
+            "commerce_rules_invalid"
         );
     }
-    if (!active) {
+    if (activeDiscount) {
+        try {
+            const evaluation = evaluateDiscountRules(
+                activeDiscount.rules as DiscountRule[],
+                input.cart
+            );
+            // Run the same cumulative validator the cart overlay uses, so a
+            // discount rule set that cannot be applied never reaches order
+            // creation.
+            applyCartAdjustments(input.cart, evaluation.adjustments);
+        } catch (error) {
+            console.error(
+                "Could not evaluate discount rules for checkout",
+                input.storeId,
+                error
+            );
+            throw new CommerceError(
+                "conflict",
+                "Discount rules could not be evaluated",
+                "commerce_rules_invalid"
+            );
+        }
+    }
+
+    let activeCheckout;
+    try {
+        activeCheckout = await getActiveCommerceRuleSet(
+            db,
+            input.storeId,
+            "checkout"
+        );
+    } catch (error) {
+        console.error(
+            "Could not load checkout rules for checkout",
+            input.storeId,
+            error
+        );
+        throw new CommerceError(
+            "conflict",
+            "Checkout rules could not be loaded",
+            "commerce_rules_invalid"
+        );
+    }
+    if (!activeCheckout) {
         return;
     }
 
-    let evaluation: MerchantRuleEvaluation;
+    let evaluation;
     try {
-        const rules = active.rules;
-        evaluation = evaluateMerchantRules(rules, input.cart);
-        // Run the same cumulative validator the cart overlay uses, so a rule
-        // set that cannot be applied never reaches order creation.
-        applyCartAdjustments(input.cart, evaluation.adjustments);
+        evaluation = evaluateCheckoutRules(
+            activeCheckout.rules as CheckoutRule[],
+            input.cart
+        );
     } catch (error) {
         console.error(
-            "Could not evaluate merchant rules for checkout",
+            "Could not evaluate checkout rules for checkout",
             input.storeId,
             error
         );
         throw new CommerceError(
             "conflict",
-            "Merchant rules could not be evaluated",
-            "merchant_rules_invalid"
+            "Checkout rules could not be evaluated",
+            "commerce_rules_invalid"
         );
     }
 
@@ -128,15 +180,15 @@ export async function validateMerchantCheckout(
         throw new CommerceError(
             "conflict",
             evaluation.block.reason,
-            "merchant_checkout_blocked"
+            "checkout_rules_blocked"
         );
     }
 }
 
 /**
  * Runs `cart:calculate` and applies the returned adjustments through the
- * host's final validator. Merchant rules apply first, then plugin
- * adjustments see the resulting cart. With no kernel bound the merchant
+ * host's final validator. Discount rules apply first, then plugin
+ * adjustments see the resulting cart. With no kernel bound the discount
  * overlay is still returned, so local and test environments work without the
  * plugin Worker.
  */
@@ -150,7 +202,7 @@ export async function applyPluginCartHooks(
         cart: CartDTO;
     }
 ): Promise<CartDTO> {
-    const cart = await applyMerchantCartHooks(input.db, {
+    const cart = await applyDiscountCartHooks(input.db, {
         storeId: input.storeId,
         cart: input.cart,
     });

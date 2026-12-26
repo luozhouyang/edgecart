@@ -2,10 +2,24 @@ import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 
 import { CommerceError } from "../../packages/commerce-core/src/index.ts";
-import type { CartDTO, CartLineItemDTO, MerchantRule, MetadataValue } from "@edgecart/contract";
+import type {
+  CartDTO,
+  CartLineItemDTO,
+  CheckoutRule,
+  DiscountRule,
+  MetadataValue,
+} from "@edgecart/contract";
 import { applyCartAdjustments } from "../../packages/commerce-cart/src/plugin-adjustments.ts";
-import { MERCHANT_RULES_MAX_ADJUSTMENTS, evaluateMerchantRules } from "../../packages/merchant-rules/src/index.ts";
-import { MERCHANT_RULES_MAX_BYTES, createMerchantRuleSetSchema } from "../../packages/api-schemas/src/index.ts";
+import {
+  DISCOUNT_RULES_MAX_ADJUSTMENTS,
+  evaluateCheckoutRules,
+  evaluateDiscountRules,
+} from "../../packages/commerce-rules/src/index.ts";
+import {
+  COMMERCE_RULES_MAX_BYTES,
+  createCheckoutRuleSetSchema,
+  createDiscountRuleSetSchema,
+} from "../../packages/api-schemas/src/index.ts";
 
 const CURRENCY = "usd";
 const NOW = "2026-01-01T00:00:00.000Z";
@@ -110,7 +124,7 @@ function cartWith(
   };
 }
 
-function rule(overrides: Partial<MerchantRule> = {}): MerchantRule {
+function rule(overrides: Partial<DiscountRule> = {}): DiscountRule {
   return {
     id: "base_rule",
     enabled: true,
@@ -120,14 +134,30 @@ function rule(overrides: Partial<MerchantRule> = {}): MerchantRule {
   };
 }
 
+function checkoutRule(
+  overrides: Partial<CheckoutRule> = {}
+): CheckoutRule {
+  return {
+    id: "base_checkout_rule",
+    enabled: true,
+    when: {},
+    then: { type: "block_checkout", reason: "Blocked by test" },
+    ...overrides,
+  };
+}
+
 /**
  * Rule documents are untrusted JSON at the HTTP boundary, so tests feed the
- * schema arbitrary `MetadataValue` shapes. The schema is the same one the
+ * schema arbitrary `MetadataValue` shapes. The schemas are the same ones the
  * routes use, which is why these parsing tests now live here rather than in
- * the merchant-rules service.
+ * the commerce-rules service.
  */
-function parse(rules: MetadataValue): MerchantRule[] {
-  return createMerchantRuleSetSchema.parse(rules).rules;
+function parse(rules: MetadataValue): DiscountRule[] {
+  return createDiscountRuleSetSchema.parse(rules).rules;
+}
+
+function parseCheckout(rules: MetadataValue): CheckoutRule[] {
+  return createCheckoutRuleSetSchema.parse(rules).rules;
 }
 
 function isInvalidDataError(error: Error): boolean {
@@ -138,7 +168,7 @@ function assertInvalid(
   input: MetadataValue,
   expectation: { message?: string; path?: (string | number)[] } = {}
 ): void {
-  const result = createMerchantRuleSetSchema.safeParse(input);
+  const result = createDiscountRuleSetSchema.safeParse(input);
   if (result.success) {
     assert.fail("expected the rule document to be rejected");
   }
@@ -159,13 +189,13 @@ function assertInvalid(
   }
 }
 
-describe("merchant rule parsing", () => {
-  test("accepts an empty document and the bare rule array form", () => {
+describe("commerce rule parsing", () => {
+  test("accepts an empty discount document and the bare rule array form", () => {
     assert.deepEqual(
-      createMerchantRuleSetSchema.parse({ rules: [] }).rules,
+      createDiscountRuleSetSchema.parse({ rules: [] }).rules,
       []
     );
-    const parsed = createMerchantRuleSetSchema.parse([
+    const parsed = createDiscountRuleSetSchema.parse([
       {
         id: "ten_off",
         name: "Ten percent off",
@@ -178,7 +208,7 @@ describe("merchant rule parsing", () => {
     assert.equal(parsed[0].name, "Ten percent off");
   });
 
-  test("accepts every action type and targeting shape", () => {
+  test("accepts every discount action type and targeting shape", () => {
     const parsed = parse([
       {
         id: "percent",
@@ -201,11 +231,6 @@ describe("merchant rule parsing", () => {
           variantIds: ["var_1"],
         },
       },
-      {
-        id: "block",
-        when: { itemCountMin: 1 },
-        then: { type: "block_checkout", reason: "Not today" },
-      },
     ]);
     assert.equal(parsed[0].enabled, false);
     assert.deepEqual(parsed[2].then, {
@@ -214,6 +239,40 @@ describe("merchant rule parsing", () => {
       productIds: ["prod_1"],
       variantIds: ["var_1"],
     });
+    assertInvalid([
+      {
+        id: "block",
+        when: {},
+        then: { type: "block_checkout", reason: "Wrong schema" },
+      },
+    ]);
+  });
+
+  test("accepts checkout documents and rejects discount actions in them", () => {
+    assert.deepEqual(
+      createCheckoutRuleSetSchema.parse({ rules: [] }).rules,
+      []
+    );
+    const parsed = parseCheckout([
+      {
+        id: "block_bulk",
+        name: "Wholesale only",
+        when: { itemCountMin: 10, currencyCode: "usd" },
+        then: { type: "block_checkout", reason: "Wholesale only" },
+      },
+    ]);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].enabled, true);
+    assert.equal(parsed[0].then.type, "block_checkout");
+
+    const invalid = createCheckoutRuleSetSchema.safeParse([
+      {
+        id: "discount",
+        when: {},
+        then: { type: "order_discount_percent", percent: 10 },
+      },
+    ]);
+    assert.equal(invalid.success, false);
   });
 
   test("rejects unknown and malformed fields at every level", () => {
@@ -221,11 +280,11 @@ describe("merchant rule parsing", () => {
     assertInvalid({});
     assertInvalid({ rules: {} });
     assertInvalid(
-      [{ id: "r1", when: {}, then: { type: "block_checkout", reason: "x" }, nope: 1 }],
+      [{ id: "r1", when: {}, then: { type: "order_discount_percent", percent: 5 }, nope: 1 }],
       { message: "Unrecognized key" }
     );
     assertInvalid(
-      [{ id: "r1", when: { bogus: 1 }, then: { type: "block_checkout", reason: "x" } }],
+      [{ id: "r1", when: { bogus: 1 }, then: { type: "order_discount_percent", percent: 5 } }],
       { message: "Unrecognized key" }
     );
     assertInvalid(
@@ -241,24 +300,36 @@ describe("merchant rule parsing", () => {
     assertInvalid([{ id: "r1", when: {}, then: { type: "unknown_action" } }]);
     assertInvalid([{ id: "r1", when: {}, then: { type: "toString" } }]);
     assertInvalid([{ id: "r1", when: {} }]);
-    assertInvalid([{ id: "r1", then: { type: "block_checkout", reason: "x" } }]);
+    assertInvalid([{ id: "r1", then: { type: "order_discount_percent", percent: 5 } }]);
+
+    const checkoutUnknown = createCheckoutRuleSetSchema.safeParse({
+      rules: [],
+      extra: true,
+    });
+    assert.equal(checkoutUnknown.success, false);
   });
 
   test("rejects invalid and duplicate ids", () => {
     for (const id of ["", "Upper", "1leading", "with space", "a".repeat(65)]) {
       assertInvalid(
-        [{ id, when: {}, then: { type: "block_checkout", reason: "x" } }],
+        [{ id, when: {}, then: { type: "order_discount_percent", percent: 5 } }],
         { path: [0, "id"] }
       );
     }
     assertInvalid(
       [
-        { id: "same", when: {}, then: { type: "block_checkout", reason: "x" } },
-        { id: "same", when: {}, then: { type: "block_checkout", reason: "x" } },
+        { id: "same", when: {}, then: { type: "order_discount_percent", percent: 5 } },
+        { id: "same", when: {}, then: { type: "order_discount_percent", percent: 5 } },
       ],
       { message: 'duplicates rule id "same"' }
     );
-    assertInvalid([{ when: {}, then: { type: "block_checkout", reason: "x" } }]);
+    assertInvalid([{ when: {}, then: { type: "order_discount_percent", percent: 5 } }]);
+    for (const id of ["", "Upper", "1leading", "with space", "a".repeat(65)]) {
+      const result = createCheckoutRuleSetSchema.safeParse([
+        { id, when: {}, then: { type: "block_checkout", reason: "x" } },
+      ]);
+      assert.equal(result.success, false);
+    }
   });
 
   test("rejects invalid percents, amounts and bounds", () => {
@@ -274,16 +345,11 @@ describe("merchant rule parsing", () => {
       ]);
     }
     assertInvalid(
-      [{ id: "r", when: { subtotalMin: -1 }, then: { type: "block_checkout", reason: "x" } }],
-      { path: [0, "when", "subtotalMin"] }
-    );
-    assertInvalid([{ id: "r", when: { subtotalMin: 1.5 }, then: { type: "block_checkout", reason: "x" } }]);
-    assertInvalid(
       [
         {
           id: "r",
           when: { subtotalMin: 10, subtotalMax: 5 },
-          then: { type: "block_checkout", reason: "x" },
+          then: { type: "order_discount_percent", percent: 5 },
         },
       ],
       { path: [0, "when", "subtotalMin"], message: "must not be greater" }
@@ -293,39 +359,50 @@ describe("merchant rule parsing", () => {
         {
           id: "r",
           when: { itemCountMin: 10, itemCountMax: 5 },
-          then: { type: "block_checkout", reason: "x" },
+          then: { type: "order_discount_percent", percent: 5 },
         },
       ],
       { path: [0, "when", "itemCountMin"], message: "must not be greater" }
     );
     assertInvalid(
-      [{ id: "r", when: { currencyCode: "USD" }, then: { type: "block_checkout", reason: "x" } }],
+      [{ id: "r", when: { subtotalMin: -1 }, then: { type: "order_discount_percent", percent: 5 } }],
+      { path: [0, "when", "subtotalMin"] }
+    );
+    assertInvalid([
+      { id: "r", when: { subtotalMin: 1.5 }, then: { type: "order_discount_percent", percent: 5 } },
+    ]);
+    assertInvalid(
+      [{ id: "r", when: { currencyCode: "USD" }, then: { type: "order_discount_percent", percent: 5 } }],
       { path: [0, "when", "currencyCode"] }
     );
     assertInvalid(
-      [{ id: "r", when: { currencyCode: "us" }, then: { type: "block_checkout", reason: "x" } }],
+      [{ id: "r", when: { currencyCode: "us" }, then: { type: "order_discount_percent", percent: 5 } }],
       { path: [0, "when", "currencyCode"] }
     );
+    assertInvalid([
+      { id: "r", when: { subtotalMin: -1 }, then: { type: "block_checkout", reason: "x" } },
+    ]);
   });
 
-  test("rejects invalid names, codes and block reasons", () => {
+  test("rejects invalid names, codes and checkout reasons", () => {
     assertInvalid(
-      [{ id: "r", name: "n".repeat(101), when: {}, then: { type: "block_checkout", reason: "x" } }],
+      [{ id: "r", name: "n".repeat(101), when: {}, then: { type: "order_discount_percent", percent: 5 } }],
       { path: [0, "name"] }
     );
     assertInvalid(
       [{ id: "r", when: {}, then: { type: "order_discount_percent", percent: 5, code: "c".repeat(101) } }],
       { path: [0, "then", "code"] }
     );
-    assertInvalid(
-      [{ id: "r", when: {}, then: { type: "block_checkout", reason: "" } }],
-      { path: [0, "then", "reason"] }
-    );
-    assertInvalid(
-      [{ id: "r", when: {}, then: { type: "block_checkout", reason: "r".repeat(501) } }],
-      { path: [0, "then", "reason"] }
-    );
-    assertInvalid([{ id: "r", when: {}, then: { type: "block_checkout" } }]);
+    for (const reason of ["", "r".repeat(501)]) {
+      const result = createCheckoutRuleSetSchema.safeParse([
+        { id: "r", when: {}, then: { type: "block_checkout", reason } },
+      ]);
+      assert.equal(result.success, false);
+    }
+    const missingReason = createCheckoutRuleSetSchema.safeParse([
+      { id: "r", when: {}, then: { type: "block_checkout" } },
+    ]);
+    assert.equal(missingReason.success, false);
   });
 
   test("rejects oversized targeting arrays and rule sets", () => {
@@ -334,7 +411,7 @@ describe("merchant rule parsing", () => {
       {
         id: "r",
         when: { productIds: manyIds },
-        then: { type: "block_checkout", reason: "x" },
+        then: { type: "order_discount_percent", percent: 5 },
       },
     ]);
     assertInvalid([
@@ -358,7 +435,7 @@ describe("merchant rule parsing", () => {
     const tooManyRules = Array.from({ length: 51 }, (_, index) => ({
       id: `rule_${index}`,
       when: {},
-      then: { type: "block_checkout", reason: "x" },
+      then: { type: "order_discount_percent", percent: 5 },
     }));
     assertInvalid(tooManyRules);
 
@@ -378,29 +455,45 @@ describe("merchant rule parsing", () => {
     }));
     assert.ok(
       new TextEncoder().encode(JSON.stringify({ rules: wide })).length >
-        MERCHANT_RULES_MAX_BYTES
+        COMMERCE_RULES_MAX_BYTES
     );
     assertInvalid(wide, { message: "32768" });
-  });
 
-  test("parses fifty small rules", () => {
-    const rules = Array.from({ length: 50 }, (_, index) => ({
+    const tooManyCheckoutRules = Array.from({ length: 51 }, (_, index) => ({
       id: `rule_${index}`,
       when: {},
       then: { type: "block_checkout", reason: "x" },
     }));
-    assert.equal(parse(rules).length, 50);
+    assert.equal(
+      createCheckoutRuleSetSchema.safeParse(tooManyCheckoutRules).success,
+      false
+    );
+  });
+
+  test("parses fifty small rules for each kind", () => {
+    const discountRules = Array.from({ length: 50 }, (_, index) => ({
+      id: `discount_${index}`,
+      when: {},
+      then: { type: "order_discount_percent", percent: 5 },
+    }));
+    assert.equal(parse(discountRules).length, 50);
+
+    const checkoutRules = Array.from({ length: 50 }, (_, index) => ({
+      id: `checkout_${index}`,
+      when: {},
+      then: { type: "block_checkout", reason: "x" },
+    }));
+    assert.equal(parseCheckout(checkoutRules).length, 50);
   });
 });
 
-describe("merchant rule evaluation", () => {
+describe("commerce rule evaluation", () => {
   test("an empty when matches and a percent discount rounds down", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 12_345, quantity: 1 })]);
-    const evaluation = evaluateMerchantRules([rule()], cart);
+    const evaluation = evaluateDiscountRules([rule()], cart);
 
     assert.deepEqual(evaluation.matched, ["base_rule"]);
     assert.deepEqual(evaluation.dropped, []);
-    assert.equal(evaluation.block, undefined);
     assert.deepEqual(evaluation.adjustments, [
       {
         kind: "order_discount",
@@ -421,7 +514,7 @@ describe("merchant rule evaluation", () => {
       ]
     );
 
-    const matched = evaluateMerchantRules(
+    const matched = evaluateDiscountRules(
       [
         rule({
           id: "all_match",
@@ -441,7 +534,7 @@ describe("merchant rule evaluation", () => {
     assert.deepEqual(matched.matched, ["all_match"]);
     assert.equal(matched.adjustments[0].amount.minorUnits, 1_000);
 
-    const noMatch = evaluateMerchantRules(
+    const noMatch = evaluateDiscountRules(
       [
         rule({ id: "wrong_currency", when: { currencyCode: "eur" } }),
         rule({ id: "too_high", when: { subtotalMin: 10_001 } }),
@@ -469,10 +562,10 @@ describe("merchant rule evaluation", () => {
       }),
     ]);
 
-    const order = evaluateMerchantRules([rule()], cart);
+    const order = evaluateDiscountRules([rule()], cart);
     assert.equal(order.adjustments[0].amount.minorUnits, 500);
 
-    const byProduct = evaluateMerchantRules(
+    const byProduct = evaluateDiscountRules(
       [
         rule({
           id: "line_rule",
@@ -494,7 +587,7 @@ describe("merchant rule evaluation", () => {
     ]);
     assert.deepEqual(byProduct.matched, ["line_rule"]);
 
-    const byVariant = evaluateMerchantRules(
+    const byVariant = evaluateDiscountRules(
       [
         rule({
           id: "variant_rule",
@@ -510,7 +603,7 @@ describe("merchant rule evaluation", () => {
     assert.deepEqual(byVariant.dropped, [{ ruleId: "variant_rule", reason: "no_matching_lines" }]);
     assert.deepEqual(byVariant.adjustments, []);
 
-    const missingProduct = evaluateMerchantRules(
+    const missingProduct = evaluateDiscountRules(
       [
         rule({
           id: "missing",
@@ -528,7 +621,7 @@ describe("merchant rule evaluation", () => {
 
   test("a floor of one minor unit applies to tiny percentage bases", () => {
     const cart = cartWith([line({ id: "cent", unitPrice: 1, quantity: 1 })]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateDiscountRules(
       [rule({ then: { type: "order_discount_percent", percent: 1 } })],
       cart
     );
@@ -557,7 +650,7 @@ describe("merchant rule evaluation", () => {
         ],
       }),
     ]);
-    const evaluation = evaluateMerchantRules([rule()], cart);
+    const evaluation = evaluateDiscountRules([rule()], cart);
     assert.equal(evaluation.adjustments[0].amount.minorUnits, 800);
     const adjusted = applyCartAdjustments(cart, evaluation.adjustments);
     assert.equal(adjusted.discountTotal, 2_800);
@@ -567,7 +660,7 @@ describe("merchant rule evaluation", () => {
   test("order amount applies exactly and is dropped when the base is too small", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 5_000, quantity: 2 })]);
 
-    const exact = evaluateMerchantRules(
+    const exact = evaluateDiscountRules(
       [rule({ id: "exact", then: { type: "order_discount_amount", amountMinor: 10_000 } })],
       cart
     );
@@ -575,7 +668,7 @@ describe("merchant rule evaluation", () => {
     assert.equal(exact.adjustments[0].amount.minorUnits, 10_000);
     assert.equal(applyCartAdjustments(cart, exact.adjustments).total, 0);
 
-    const tooLarge = evaluateMerchantRules(
+    const tooLarge = evaluateDiscountRules(
       [rule({ id: "too_large", then: { type: "order_discount_amount", amountMinor: 10_001 } })],
       cart
     );
@@ -585,34 +678,60 @@ describe("merchant rule evaluation", () => {
     ]);
   });
 
-  test("block_checkout always blocks, keeps discounts, and the first block wins", () => {
+  test("checkout rules block on matching rules and the first block wins", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 5_000, quantity: 2 })]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateCheckoutRules(
       [
-        rule({ id: "discount" }),
-        rule({
+        checkoutRule({
           id: "block_1",
           then: { type: "block_checkout", reason: "First reason" },
         }),
-        rule({
+        checkoutRule({
           id: "block_2",
           then: { type: "block_checkout", reason: "Second reason" },
+        }),
+        checkoutRule({
+          id: "too_small",
+          when: { subtotalMin: 999_999 },
+          then: { type: "block_checkout", reason: "Never matches" },
         }),
       ],
       cart
     );
 
-    assert.deepEqual(evaluation.matched, ["discount", "block_1", "block_2"]);
-    assert.equal(evaluation.adjustments[0].amount.minorUnits, 1_000);
+    assert.deepEqual(evaluation.matched, ["block_1", "block_2"]);
+    assert.deepEqual(evaluation.dropped, []);
     assert.deepEqual(evaluation.block, {
       ruleId: "block_1",
       reason: "First reason",
     });
   });
 
+  test("checkout rules skip disabled and non-matching rules", () => {
+    const cart = cartWith([
+      line({
+        id: "line_1",
+        unitPrice: 1_000,
+        quantity: 1,
+        productId: "prod_a",
+        variantId: "var_a",
+      }),
+    ]);
+    const evaluation = evaluateCheckoutRules(
+      [
+        checkoutRule({ id: "off", enabled: false }),
+        checkoutRule({ id: "wrong_currency", when: { currencyCode: "eur" } }),
+        checkoutRule({ id: "matching", when: { productIds: ["prod_a"] } }),
+      ],
+      cart
+    );
+    assert.deepEqual(evaluation.matched, ["matching"]);
+    assert.equal(evaluation.block?.ruleId, "matching");
+  });
+
   test("multiple discounts stack against the remaining base", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 10_000, quantity: 1 })]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateDiscountRules(
       [
         rule({ id: "first", name: "First", then: { type: "order_discount_percent", percent: 10, code: "FIRST" } }),
         rule({ id: "second", then: { type: "order_discount_percent", percent: 10 } }),
@@ -637,7 +756,7 @@ describe("merchant rule evaluation", () => {
 
   test("stacking two one-hundred-percent rules drops the second and stays valid", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 2_500, quantity: 1 })]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateDiscountRules(
       [
         rule({ id: "all", then: { type: "order_discount_percent", percent: 100 } }),
         rule({ id: "again", then: { type: "order_discount_percent", percent: 100 } }),
@@ -679,7 +798,7 @@ describe("merchant rule evaluation", () => {
 
   test("disabled rules are skipped without appearing in matched or dropped", () => {
     const cart = cartWith([line({ id: "line_1", unitPrice: 1_000, quantity: 1 })]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateDiscountRules(
       [rule({ id: "off", enabled: false })],
       cart
     );
@@ -701,10 +820,10 @@ describe("merchant rule evaluation", () => {
       })
     );
 
-    const evaluation = evaluateMerchantRules(rules, cart);
+    const evaluation = evaluateDiscountRules(rules, cart);
     assert.equal(
       evaluation.adjustments.length,
-      MERCHANT_RULES_MAX_ADJUSTMENTS - 1
+      DISCOUNT_RULES_MAX_ADJUSTMENTS - 1
     );
     assert.ok(
       evaluation.dropped.some((entry) => entry.reason === "adjustment_limit")
@@ -719,7 +838,7 @@ describe("merchant rule evaluation", () => {
       line({ id: "b", unitPrice: 2_001, quantity: 1, productId: "prod_1" }),
       line({ id: "c", unitPrice: 999, quantity: 1, productId: "prod_2" }),
     ]);
-    const evaluation = evaluateMerchantRules(
+    const evaluation = evaluateDiscountRules(
       [
         rule({
           id: "targeted",

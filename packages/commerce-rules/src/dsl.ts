@@ -1,46 +1,57 @@
 import type {
   CartDTO,
   CartLineItemDTO,
+  CheckoutRule,
+  CommerceRuleConditions,
+  DiscountRule,
   HostCartAdjustment,
   LineDiscountPercentAction,
-  MerchantRule,
-  MerchantRuleConditions,
 } from "@edgecart/contract";
 
 /**
- * Merchant rule DSL (P5).
+ * Commerce rule DSL (discount + checkout).
  *
  * The DSL is intentionally declarative: merchants configure conditions and a
  * single action per rule, and the host evaluates them against a cart. There is
  * no merchant-authored JavaScript. Request shape, enum, range and cross-field
  * validation live in `@edgecart/api-schemas`; evaluation is deterministic:
- * rules run in document order, each discount sees the remaining
+ * discount rules run in document order, each discount sees the remaining
  * (post-previous-adjustment) base, and everything that cannot apply is
  * reported in `dropped` instead of throwing during a cart read.
  */
 
-export const MERCHANT_RULES_VERSION = 1;
-export const MERCHANT_RULES_MAX_ADJUSTMENTS = 100;
+export const COMMERCE_RULES_VERSION = 1;
+export const DISCOUNT_RULES_MAX_ADJUSTMENTS = 100;
 
-export interface MerchantRuleDrop {
+export interface CommerceRuleDrop {
   ruleId: string;
   reason: string;
 }
 
-export interface MerchantRuleBlock {
+export interface CheckoutRuleBlock {
   ruleId: string;
   reason: string;
 }
 
-export interface MerchantRuleEvaluation {
+export interface DiscountRuleEvaluation {
   adjustments: HostCartAdjustment[];
-  block?: MerchantRuleBlock;
   /**
-   * Rules whose conditions matched and that contributed a discount or a
-   * checkout block. Rules that matched but produced nothing are in `dropped`.
+   * Rules whose conditions matched and that contributed an adjustment. Rules
+   * that matched but produced nothing are in `dropped`.
    */
   matched: string[];
-  dropped: MerchantRuleDrop[];
+  dropped: CommerceRuleDrop[];
+}
+
+export interface CheckoutRuleEvaluation {
+  block?: CheckoutRuleBlock;
+  /**
+   * Rules whose conditions matched and produced a block decision. The first
+   * matching enabled block rule supplies `block`; later matches are still
+   * reported so the simulator can explain the whole rule set.
+   */
+  matched: string[];
+  dropped: CommerceRuleDrop[];
 }
 
 function cartItemCount(cart: CartDTO): number {
@@ -48,7 +59,7 @@ function cartItemCount(cart: CartDTO): number {
 }
 
 function matchesConditions(
-  conditions: MerchantRuleConditions,
+  conditions: CommerceRuleConditions,
   cart: CartDTO
 ): boolean {
   if (
@@ -112,7 +123,7 @@ function matchesConditions(
 
 /**
  * Remaining discountable base per line: subtotal minus every adjustment
- * already on the cart (promotions, plugin or earlier merchant rules). Lines
+ * already on the cart (promotions, plugin or earlier discount rules). Lines
  * flagged non-discountable keep a zero base.
  */
 function initialRemainingBase(cart: CartDTO): Map<string, number> {
@@ -255,36 +266,32 @@ function adjustmentAmount(
 }
 
 /**
- * Evaluates rules in document order against a cart.
+ * Evaluates discount rules in document order against a cart.
  *
  * - Conditions in `when` are ANDed; an empty `when` matches every cart.
- *   `subtotal_min`/`subtotal_max` compare against `CartDTO.subtotal` (line
- *   subtotals plus shipping, before discounts) and `item_count_*` against the
+ *   `subtotalMin`/`subtotalMax` compare against `CartDTO.subtotal` (line
+ *   subtotals plus shipping, before discounts) and `itemCount*` against the
  *   sum of line quantities.
  * - Percent and amount discounts use the base remaining after promotions and
- *   previously applied merchant rules, so stacked rules cannot oversell.
+ *   previously applied discount rules, so stacked rules cannot oversell.
  * - An `order_discount_amount` larger than the remaining discountable base is
  *   dropped (`amount_exceeds_remaining_base`) rather than silently capped:
  *   either the configured amount applies exactly or the rule has no effect.
  * - Discounts that cannot apply are reported in `dropped`; they never throw,
  *   so a cart read cannot fail because of a rule that no longer fits.
- * - `block_checkout` always blocks; the first matching block rule wins. The
- *   block does not suppress discounts, because cart display still shows them
- *   and only checkout enforces the block.
- * - `matched` contains condition-matching rules that produced an adjustment
- *   or a block; discount rules that could not apply appear only in `dropped`.
- * - At most {@link MERCHANT_RULES_MAX_ADJUSTMENTS} adjustments are emitted; a
+ * - `matched` contains condition-matching rules that produced an adjustment;
+ *   discount rules that could not apply appear only in `dropped`.
+ * - At most {@link DISCOUNT_RULES_MAX_ADJUSTMENTS} adjustments are emitted; a
  *   rule that would overflow the cap is dropped (`adjustment_limit`).
  */
-export function evaluateMerchantRules(
-  rules: MerchantRule[],
+export function evaluateDiscountRules(
+  rules: DiscountRule[],
   cart: CartDTO
-): MerchantRuleEvaluation {
+): DiscountRuleEvaluation {
   const adjustments: HostCartAdjustment[] = [];
   const matched: string[] = [];
-  const dropped: MerchantRuleDrop[] = [];
+  const dropped: CommerceRuleDrop[] = [];
   const remaining = initialRemainingBase(cart);
-  let block: MerchantRuleBlock | undefined;
 
   for (const rule of rules) {
     if (!rule.enabled) {
@@ -296,19 +303,9 @@ export function evaluateMerchantRules(
 
     const action = rule.then;
     const base = {
-      ...(action.type !== "block_checkout" && action.code !== undefined
-        ? { code: action.code }
-        : {}),
+      ...(action.code !== undefined ? { code: action.code } : {}),
       ...(rule.name !== undefined ? { message: rule.name } : {}),
     };
-
-    if (action.type === "block_checkout") {
-      if (!block) {
-        block = { ruleId: rule.id, reason: action.reason };
-      }
-      matched.push(rule.id);
-      continue;
-    }
 
     if (action.type === "line_discount_percent") {
       const { matched: targets, hasTarget } = lineTargets(
@@ -326,7 +323,7 @@ export function evaluateMerchantRules(
       }
       if (
         adjustments.length + targets.length >
-        MERCHANT_RULES_MAX_ADJUSTMENTS
+        DISCOUNT_RULES_MAX_ADJUSTMENTS
       ) {
         dropped.push({ ruleId: rule.id, reason: "adjustment_limit" });
         continue;
@@ -355,7 +352,7 @@ export function evaluateMerchantRules(
       dropped.push({ ruleId: rule.id, reason: "no_discountable_base" });
       continue;
     }
-    if (adjustments.length >= MERCHANT_RULES_MAX_ADJUSTMENTS) {
+    if (adjustments.length >= DISCOUNT_RULES_MAX_ADJUSTMENTS) {
       dropped.push({ ruleId: rule.id, reason: "adjustment_limit" });
       continue;
     }
@@ -412,6 +409,38 @@ export function evaluateMerchantRules(
 
   return {
     adjustments,
+    matched,
+    dropped,
+  };
+}
+
+/**
+ * Evaluates checkout rules against a cart. Disabled or non-matching rules are
+ * skipped; the first matching enabled rule supplies the checkout block, while
+ * `matched` still lists every matching block rule for simulation output.
+ */
+export function evaluateCheckoutRules(
+  rules: CheckoutRule[],
+  cart: CartDTO
+): CheckoutRuleEvaluation {
+  const matched: string[] = [];
+  const dropped: CommerceRuleDrop[] = [];
+  let block: CheckoutRuleBlock | undefined;
+
+  for (const rule of rules) {
+    if (!rule.enabled) {
+      continue;
+    }
+    if (!matchesConditions(rule.when, cart)) {
+      continue;
+    }
+    if (!block) {
+      block = { ruleId: rule.id, reason: rule.then.reason };
+    }
+    matched.push(rule.id);
+  }
+
+  return {
     ...(block ? { block } : {}),
     matched,
     dropped,

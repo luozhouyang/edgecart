@@ -9,7 +9,7 @@ import { enforceGiftCardAttemptLimit, releaseGiftCardAttempt } from "@/server/mi
 import { resolvePaymentProvider } from "@/server/payment-providers";
 import {
     applyPluginCartHooks,
-    validateMerchantCheckout,
+    validateCommerceCheckout,
     validatePluginCheckout,
 } from "@/server/plugin-hooks";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
@@ -22,7 +22,7 @@ import { Hono } from "hono";
 
 const router = new Hono<HonoRuntimeContext>();
 
-/** Applies the merchant + plugin pricing overlay to every cart response. */
+/** Applies the discount + plugin pricing overlay to every cart response. */
 async function cartResponse(
     c: Context<HonoRuntimeContext>,
     cart: CartDTO,
@@ -381,9 +381,9 @@ router.post("/store/carts/:id/complete", resolveOrCreateCustomer, async (c) => {
                 });
             },
             validateCheckout: async ({ cart }) => {
-                // Merchant policy runs before plugin policy and both are
+                // Commerce rules run before plugin policy and both are
                 // fail-closed; a block stops the checkout before any write.
-                await validateMerchantCheckout(c.get("db"), {
+                await validateCommerceCheckout(c.get("db"), {
                     storeId,
                     cart,
                 });

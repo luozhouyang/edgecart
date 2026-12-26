@@ -6,7 +6,7 @@ export type * from "./common/metadata";
 export type * from "./common/pagination";
 export type * from "./common/totals";
 export type * from "./common/data";
-export type * from "./common/merchant-rules";
+export type * from "./common/commerce-rules";
 
 // Domain DTOs
 export type * from "./dto/api-key";
@@ -66,7 +66,7 @@ export type * from "./resources/fulfillment";
 export type * from "./resources/fulfillments";
 export type * from "./resources/gift-cards";
 export type * from "./resources/inventory";
-export type * from "./resources/merchant-rules";
+export type * from "./resources/commerce-rules";
 export type * from "./resources/metafields";
 export type * from "./resources/observability";
 export type * from "./resources/order-changes";

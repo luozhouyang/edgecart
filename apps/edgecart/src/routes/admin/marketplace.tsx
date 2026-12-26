@@ -1,3 +1,4 @@
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -88,6 +89,7 @@ function MarketplacePage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-8">
+      <SettingsBackLink />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold">

@@ -1,4 +1,5 @@
 import { ListPagination } from "@/components/admin/list-pagination";
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { useAdminRequest } from "@/hooks/use-admin-request";
 import { useCurrentStore } from "@/hooks/use-stores";
 import { adminErrorMessage } from "@/lib/admin/api";
@@ -267,6 +268,7 @@ function FulfillmentPage() {
 
   return (
     <div className="space-y-6 p-8">
+      <SettingsBackLink />
       <div>
         <h1 className="text-2xl font-bold">Shipping &amp; tax</h1>
         <p className="text-sm text-muted-foreground">

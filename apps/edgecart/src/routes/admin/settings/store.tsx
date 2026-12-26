@@ -1,4 +1,5 @@
 import { MetafieldsEditor } from "@/components/admin/metafields-editor";
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -231,6 +232,7 @@ function StoreSettingsPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-8">
+      <SettingsBackLink />
       <div>
         <h1 className="text-2xl font-bold">Store settings</h1>
         <p className="mt-1 text-sm text-muted-foreground">

@@ -8,6 +8,16 @@ export function resolveStorefrontLocale(
   return supported[0] ?? null;
 }
 
+export function readStorefrontLocaleCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${STOREFRONT_LOCALE_COOKIE}=`;
+  const entry = document.cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
+}
+
 export function writeStorefrontLocaleCookie(locale: string | null): void {
   if (typeof document === "undefined") return;
   if (locale) {

@@ -1,5 +1,11 @@
+import { AdminHeader } from "@/components/admin/admin-header";
 import { StoreIdentity } from "@/components/store/store-identity";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Card,
   CardContent,
@@ -21,25 +27,21 @@ import {
 } from "@tanstack/react-router";
 import {
   BadgePercent,
-  Database,
+  ChevronDown,
   Filter,
   FolderTree,
   Gift,
-  HardDrive,
   KeyRound,
   LayoutDashboard,
   Package,
-  Palette,
-  Plug,
+  Percent,
   Puzzle,
   ReceiptText,
-  Settings,
-  ShoppingBag,
-  SlidersHorizontal,
-  Truck,
   Users,
   Warehouse,
+  type LucideIcon,
 } from "lucide-react";
+import { Fragment } from "react";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [{ title: "Admin — EdgeCart" }] }),
@@ -56,8 +58,127 @@ export const Route = createFileRoute("/admin")({
 const navClass =
   "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground";
 
+type AdminNavTo =
+  | "/admin"
+  | "/admin/orders"
+  | "/admin/products"
+  | "/admin/categories"
+  | "/admin/inventory"
+  | "/admin/customers"
+  | "/admin/customers/segments"
+  | "/admin/promotions"
+  | "/admin/discount-rules"
+  | "/admin/gift-cards"
+  | "/admin/themes"
+  | "/admin/plugins"
+  | "/admin/plugin-registry";
+
+interface AdminNavItem {
+  to: AdminNavTo;
+  label: string;
+  icon: LucideIcon;
+  exact?: boolean;
+}
+
+interface AdminNavSection {
+  id: string;
+  label: string;
+  items: AdminNavItem[];
+}
+
+function getMainNavSections(isPlatformAdmin: boolean): AdminNavSection[] {
+  return [
+  {
+    id: "commerce",
+    label: "Commerce",
+    items: [
+      { to: "/admin/orders", label: "Orders", icon: ReceiptText },
+      { to: "/admin/products", label: "Products", icon: Package },
+      { to: "/admin/categories", label: "Catalog", icon: FolderTree },
+      { to: "/admin/inventory", label: "Inventory", icon: Warehouse },
+    ],
+  },
+  {
+    id: "customers",
+    label: "Customers",
+    items: [
+      { to: "/admin/customers", label: "Customers", icon: Users, exact: true },
+      {
+        to: "/admin/customers/segments",
+        label: "Segments",
+        icon: Filter,
+      },
+    ],
+  },
+  {
+    id: "growth",
+    label: "Growth",
+    items: [
+      { to: "/admin/promotions", label: "Promotions", icon: BadgePercent },
+      {
+        to: "/admin/discount-rules",
+        label: "Discount rules",
+        icon: Percent,
+      },
+      { to: "/admin/gift-cards", label: "Gift cards", icon: Gift },
+    ],
+  },
+  {
+    id: "extensions",
+    label: "Extensions",
+    items: [
+      { to: "/admin/plugins", label: "Plugins", icon: Puzzle },
+      ...(isPlatformAdmin
+        ? [
+            {
+              to: "/admin/plugin-registry" as const,
+              label: "Plugin registry",
+              icon: KeyRound,
+            },
+          ]
+        : []),
+    ],
+  },
+    ];
+}
+
+function AdminNavGroup({ section }: { section: AdminNavSection }) {
+  return (
+    <Collapsible
+      defaultOpen
+      className="group/collapsible flex flex-col gap-1"
+    >
+      <div role="group" aria-label={section.label} className="contents">
+        <CollapsibleTrigger className="flex h-8 w-full items-center justify-between rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+          <span>{section.label}</span>
+          <ChevronDown className="h-4 w-4 transition-transform group-data-open/collapsible:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="flex flex-col gap-0.5">
+          {section.items.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                activeOptions={item.exact ? { exact: true } : undefined}
+                activeProps={{
+                  className: "bg-accent text-accent-foreground",
+                }}
+              className={navClass}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+            </Link>
+            );
+          })}
+        </CollapsibleContent>
+      </div>
+    </Collapsible>
+  );
+}
+
 function AdminLayout() {
-  const { ready, error, retry } = useAdminBootstrap();
+  const { ready, error, retry, isPlatformAdmin } = useAdminBootstrap();
 
   if (error) {
     return (
@@ -77,11 +198,14 @@ function AdminLayout() {
   return (
     <div className="min-h-screen bg-muted/20">
       <aside className="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r bg-background">
-        <div className="border-b p-4">
+        <div
+          data-slot="admin-sidebar-header"
+          className="flex h-(--admin-header-height) shrink-0 items-center border-b p-2"
+        >
           <StoreIdentity />
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
+        <nav className="flex-1 space-y-2 overflow-y-auto p-4">
           <Link
             to="/admin"
             activeOptions={{ exact: true }}
@@ -91,157 +215,31 @@ function AdminLayout() {
             <LayoutDashboard className="h-4 w-4" />
             Dashboard
           </Link>
-          <Link
-            to="/admin/orders"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <ReceiptText className="h-4 w-4" />
-            Orders
-          </Link>
-          <Link
-            to="/admin/products"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Package className="h-4 w-4" />
-            Products
-          </Link>
-          <Link
-            to="/admin/categories"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <FolderTree className="h-4 w-4" />
-            Catalog
-          </Link>
-          <Link
-            to="/admin/inventory"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Warehouse className="h-4 w-4" />
-            Inventory
-          </Link>
-          <Link
-            to="/admin/customers"
-            activeOptions={{ exact: true }}
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Users className="h-4 w-4" />
-            Customers
-          </Link>
-          <Link
-            to="/admin/customers/segments"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={`${navClass} ml-4`}
-          >
-            <Filter className="h-4 w-4" />
-            Segments
-          </Link>
-          <Link
-            to="/admin/promotions"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <BadgePercent className="h-4 w-4" />
-            Promotions
-          </Link>
-          <Link
-            to="/admin/gift-cards"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Gift className="h-4 w-4" />
-            Gift cards
-          </Link>
-          <Link
-            to="/admin/fulfillment"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Truck className="h-4 w-4" />
-            Shipping &amp; tax
-          </Link>
-          <Link
-            to="/admin/plugins"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Puzzle className="h-4 w-4" />
-            Plugins
-          </Link>
-          <Link
-            to="/admin/marketplace"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Plug className="h-4 w-4" />
-            Marketplace
-          </Link>
-          <Link
-            to="/admin/plugin-registry"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <KeyRound className="h-4 w-4" />
-            Plugin registry
-          </Link>
-          <Link
-            to="/admin/themes"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Palette className="h-4 w-4" />
-            Themes
-          </Link>
-          <Link
-            to="/admin/merchant-rules"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            Merchant rules
-          </Link>
-          <Link
-            to="/admin/settings/store"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Settings className="h-4 w-4" />
-            Store settings
-          </Link>
-          <Link
-            to="/admin/settings/storage"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <HardDrive className="h-4 w-4" />
-            Storage
-          </Link>
-          <Link
-            to="/admin/settings/custom-data"
-            activeProps={{ className: "bg-accent text-accent-foreground" }}
-            className={navClass}
-          >
-            <Database className="h-4 w-4" />
-            Custom data
-          </Link>
-          <Link to="/" className={navClass}>
-            <ShoppingBag className="h-4 w-4" />
-            Storefront
-          </Link>
+          {getMainNavSections(isPlatformAdmin).map((section) => (
+            <Fragment key={section.id}>
+              <div
+                role="separator"
+                className="mx-2 my-1 h-px bg-border"
+              />
+              <AdminNavGroup section={section} />
+            </Fragment>
+          ))}
         </nav>
 
-        <div className="border-t p-4">
+        <div
+          data-slot="admin-sidebar-footer"
+          className="flex h-(--admin-header-height) shrink-0 items-center border-t p-2"
+        >
           <UserAvatar />
         </div>
       </aside>
 
-      <main className="ml-64">
-        <Outlet />
-      </main>
+      <div className="ml-64 flex min-h-screen flex-col">
+        <AdminHeader />
+        <main className="flex-1">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

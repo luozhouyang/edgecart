@@ -1,3 +1,4 @@
+import { LanguageSelect } from "@/components/language-select";
 import { useStorefront } from "@/components/storefront/storefront-provider";
 import { useStorefrontCart } from "@/hooks/use-storefront-cart";
 import type { ThemeSectionProps } from "@edgecart/theme-renderer";
@@ -37,18 +38,11 @@ export function SiteHeader({
 
         <nav className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2 text-sm">
           {locales.length > 1 && (
-            <select
+            <LanguageSelect
+              locales={locales}
               value={locale ?? locales[0]}
-              onChange={(event) => setLocale(event.target.value)}
-              aria-label="Language"
-              className="h-8 rounded-md border bg-transparent px-2 text-xs text-muted-foreground"
-            >
-              {locales.map((code) => (
-                <option key={code} value={code}>
-                  {code.toUpperCase()}
-                </option>
-              ))}
-            </select>
+              onValueChange={(next) => setLocale(next)}
+            />
           )}
           <Link
             to="/"

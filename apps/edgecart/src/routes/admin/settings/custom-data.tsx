@@ -1,4 +1,5 @@
 import { ListPagination } from "@/components/admin/list-pagination";
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -210,6 +211,7 @@ function CustomDataSettingsPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-8">
+      <SettingsBackLink />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Custom data</h1>

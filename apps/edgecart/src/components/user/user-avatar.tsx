@@ -2,7 +2,7 @@
 
 import { signOut } from "@/lib/auth-client"
 import { useSession } from "@/lib/auth-client"
-import { LogOut, Settings, User, ChevronUp } from "lucide-react"
+import { LogOut, User, ChevronUp } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   DropdownMenu,
@@ -41,7 +41,7 @@ export function UserAvatar() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex w-full items-center justify-between rounded-lg p-2 text-left transition-colors hover:bg-muted">
+      <DropdownMenuTrigger className="flex h-12 w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted">
           <div className="flex items-center space-x-3">
             <Avatar className="h-8 w-8">
               <AvatarImage src={session?.user?.image || ""} alt={userName} />
@@ -70,10 +70,6 @@ export function UserAvatar() {
           <DropdownMenuItem>
             <User className="mr-2 h-4 w-4" />
             <span>Profile</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem>
-            <Settings className="mr-2 h-4 w-4" />
-            <span>Settings</span>
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />

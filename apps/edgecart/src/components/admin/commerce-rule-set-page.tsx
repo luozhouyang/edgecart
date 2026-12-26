@@ -1,3 +1,4 @@
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -8,25 +9,28 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useMerchantRules, type MerchantRuleDocumentRequest } from "@/hooks/use-merchant-rules";
-import type { MerchantSimulationResponse, MerchantSimulationTotals } from "@edgecart/contract";
+import {
+  useCommerceRules,
+  type CommerceRuleDocumentRequest,
+} from "@/hooks/use-commerce-rules";
 import { adminErrorMessage } from "@/lib/admin/api";
-import type { MerchantRuleSetDTO } from "@edgecart/contract";
-import { createFileRoute } from "@tanstack/react-router";
+import type {
+  CommerceRuleKind,
+  CommerceRuleSetDTO,
+  CommerceSimulationResponse,
+  CommerceSimulationTotals,
+} from "@edgecart/contract";
 import { useEffect, useState } from "react";
 
-export const Route = createFileRoute("/admin/merchant-rules")({
-  head: () => ({ meta: [{ title: "Merchant rules — EdgeCart" }] }),
-  component: MerchantRulesPage,
-});
-
-function formatDocument(rules: MerchantRuleSetDTO["rules"]): string {
+function formatDocument(
+  rules: CommerceRuleSetDTO["rules"]
+): string {
   return JSON.stringify({ rules }, null, 2);
 }
 
-function parseEditor(text: string): MerchantRuleDocumentRequest {
+function parseEditor(text: string): CommerceRuleDocumentRequest {
   try {
-    return JSON.parse(text) as MerchantRuleDocumentRequest;
+    return JSON.parse(text) as CommerceRuleDocumentRequest;
   } catch (error) {
     throw new Error(
       `Invalid JSON: ${error instanceof Error ? error.message : "parse failed"}`
@@ -71,7 +75,7 @@ function Totals({
   currency,
   label,
 }: {
-  totals: MerchantSimulationTotals;
+  totals: CommerceSimulationTotals;
   currency: string;
   label: string;
 }) {
@@ -100,8 +104,10 @@ function Totals({
 
 function SimulationResult({
   simulation,
+  kind,
 }: {
-  simulation: MerchantSimulationResponse;
+  simulation: CommerceSimulationResponse;
+  kind: CommerceRuleKind;
 }) {
   return (
     <div className="space-y-4" aria-live="polite">
@@ -116,24 +122,26 @@ function SimulationResult({
             {simulation.block.reason}
           </p>
         </div>
-      ) : (
+      ) : kind === "checkout" ? (
         <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-700">
           Checkout is allowed by this rule set.
         </p>
-      )}
+      ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Totals
-          totals={simulation.originalTotals}
-          currency={simulation.currencyCode}
-          label="Before rules"
-        />
-        <Totals
-          totals={simulation.totals}
-          currency={simulation.currencyCode}
-          label="After rules"
-        />
-      </div>
+      {kind === "discount" && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Totals
+            totals={simulation.originalTotals}
+            currency={simulation.currencyCode}
+            label="Before rules"
+          />
+          <Totals
+            totals={simulation.totals}
+            currency={simulation.currencyCode}
+            label="After rules"
+          />
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -155,40 +163,46 @@ function SimulationResult({
         )}
       </div>
 
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Adjustments
-        </p>
-        {simulation.adjustments.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None</p>
-        ) : (
-          <ul className="mt-1 space-y-1 text-sm">
-            {simulation.adjustments.map((adjustment, index) => (
-              <li
-                key={`${adjustment.kind}-${index}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"
-              >
-                <span>
-                  <span className="font-medium">{adjustment.kind}</span>
-                  {adjustment.code ? (
-                    <span className="ml-2 font-mono text-xs text-muted-foreground">
-                      {adjustment.code}
-                    </span>
-                  ) : null}
-                  {adjustment.targetId ? (
-                    <span className="ml-2 font-mono text-xs text-muted-foreground">
-                      {adjustment.targetId}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="font-mono">
-                  -{money(adjustment.amount.minorUnits, adjustment.amount.currency)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {kind === "discount" && (
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Adjustments
+          </p>
+          {simulation.adjustments.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None</p>
+          ) : (
+            <ul className="mt-1 space-y-1 text-sm">
+              {simulation.adjustments.map((adjustment, index) => (
+                <li
+                  key={`${adjustment.kind}-${index}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"
+                >
+                  <span>
+                    <span className="font-medium">{adjustment.kind}</span>
+                    {adjustment.code ? (
+                      <span className="ml-2 font-mono text-xs text-muted-foreground">
+                        {adjustment.code}
+                      </span>
+                    ) : null}
+                    {adjustment.targetId ? (
+                      <span className="ml-2 font-mono text-xs text-muted-foreground">
+                        {adjustment.targetId}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="font-mono">
+                    -
+                    {money(
+                      adjustment.amount.minorUnits,
+                      adjustment.amount.currency
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -212,14 +226,16 @@ function SimulationResult({
 
 function VersionRow({
   ruleSet,
+  kind,
   busy,
   onActivate,
   onArchive,
 }: {
-  ruleSet: MerchantRuleSetDTO;
+  ruleSet: CommerceRuleSetDTO;
+  kind: CommerceRuleKind;
   busy: boolean;
-  onActivate: (ruleSet: MerchantRuleSetDTO) => void;
-  onArchive: (ruleSet: MerchantRuleSetDTO) => void;
+  onActivate: (ruleSet: CommerceRuleSetDTO) => void;
+  onArchive: (ruleSet: CommerceRuleSetDTO) => void;
 }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -242,7 +258,7 @@ function VersionRow({
             size="sm"
             onClick={() => onActivate(ruleSet)}
             disabled={busy}
-            aria-label={`Activate merchant rule version ${ruleSet.version}`}
+            aria-label={`Activate ${kind} rule version ${ruleSet.version}`}
           >
             Activate
           </Button>
@@ -253,7 +269,7 @@ function VersionRow({
             variant="outline"
             onClick={() => onArchive(ruleSet)}
             disabled={busy}
-            aria-label={`Archive merchant rule version ${ruleSet.version}`}
+            aria-label={`Archive ${kind} rule version ${ruleSet.version}`}
           >
             Archive
           </Button>
@@ -263,7 +279,13 @@ function VersionRow({
   );
 }
 
-function MerchantRulesPage() {
+export function CommerceRuleSetPage({
+  kind,
+  showSettingsBackLink = false,
+}: {
+  kind: CommerceRuleKind;
+  showSettingsBackLink?: boolean;
+}) {
   const {
     storeId,
     ruleSets,
@@ -275,9 +297,11 @@ function MerchantRulesPage() {
     activate,
     archive,
     simulate,
-  } = useMerchantRules();
-
-  const [text, setText] = useState(() => formatDocument([]));
+  } = useCommerceRules(kind);
+  const label = kind === "discount" ? "Discount rules" : "Checkout rules";
+  const [text, setText] = useState(() =>
+    formatDocument([])
+  );
   const [seededStore, setSeededStore] = useState<string | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -285,7 +309,7 @@ function MerchantRulesPage() {
   const [cartId, setCartId] = useState("");
   const [simulationError, setSimulationError] = useState<string | null>(null);
   const [simulation, setSimulation] =
-    useState<MerchantSimulationResponse | null>(null);
+    useState<CommerceSimulationResponse | null>(null);
 
   useEffect(() => {
     if (!storeId || isLoading || seededStore === storeId) {
@@ -302,14 +326,14 @@ function MerchantRulesPage() {
   if (!storeId) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
-        Select a store to manage its merchant rules.
+        Select a store to manage its {kind} rules.
       </div>
     );
   }
 
   const busy = pendingAction !== null;
 
-  function readEditor(): MerchantRuleDocumentRequest | undefined {
+  function readEditor(): CommerceRuleDocumentRequest | undefined {
     setParseError(null);
     try {
       return parseEditor(text);
@@ -339,10 +363,10 @@ function MerchantRulesPage() {
     }
   }
 
-  async function onActivate(ruleSet: MerchantRuleSetDTO) {
+  async function onActivate(ruleSet: CommerceRuleSetDTO) {
     if (
       !window.confirm(
-        `Activate version ${ruleSet.version}? The currently active rule set is archived and new carts use this version immediately.`
+        `Activate version ${ruleSet.version}? The currently active ${kind} rule set is archived and new carts use this version immediately.`
       )
     ) {
       return;
@@ -357,12 +381,12 @@ function MerchantRulesPage() {
     }
   }
 
-  async function onArchive(ruleSet: MerchantRuleSetDTO) {
+  async function onArchive(ruleSet: CommerceRuleSetDTO) {
     if (
       !window.confirm(
         `Archive version ${ruleSet.version}?${
           ruleSet.status === "active"
-            ? " The store will have no active merchant rules."
+            ? ` The store will have no active ${kind} rules.`
             : ""
         }`
       )
@@ -401,14 +425,18 @@ function MerchantRulesPage() {
     }
   }
 
+  const description =
+    kind === "discount"
+      ? "Versioned cart discounts. Active rules apply before plugin hooks and update cart and checkout totals; they never block checkout."
+      : "Versioned checkout policies. A matching block rule stops checkout before any write; cart discounts remain visible. Discount rules are validated separately.";
+
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-8">
+      {showSettingsBackLink ? <SettingsBackLink /> : null}
       <div>
-        <h1 className="text-2xl font-bold">Merchant rules</h1>
+        <h1 className="text-2xl font-bold">{label}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Versioned, host-evaluated cart rules. Merchant discounts apply before
-          plugin hooks; a matching block rule stops checkout but keeps discounts
-          visible in the cart. The active rule set is{" "}
+          {description} The active rule set is{" "}
           {active ? (
             <span className="font-medium text-foreground">
               version {active.version}
@@ -426,7 +454,7 @@ function MerchantRulesPage() {
       {error ? (
         <Card>
           <CardContent className="p-4 text-sm text-destructive">
-            Failed to load merchant rules: {adminErrorMessage(error)}
+            Failed to load {label.toLowerCase()}: {adminErrorMessage(error)}
           </CardContent>
         </Card>
       ) : null}
@@ -436,28 +464,31 @@ function MerchantRulesPage() {
           <CardHeader>
             <CardTitle>Rule editor</CardTitle>
             <CardDescription>
-              Edit the <code>{`{ "rules": [...] }`}</code> document. The server
-              rejects unknown fields, duplicate ids, invalid percents and rule
-              sets larger than 32KB.
+              Edit the <code>{`{ "rules": [...] }`}</code> document.{" "}
+              {kind === "discount"
+                ? "Allowed actions: order_discount_percent, order_discount_amount, line_discount_percent."
+                : "Allowed action: block_checkout. Discount actions belong to Discount rules."}{" "}
+              The server rejects unknown fields, duplicate ids, invalid values,
+              and rule sets larger than 32KB.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="merchant-rules-json">Rules JSON</Label>
+              <Label htmlFor="commerce-rules-json">Rules JSON</Label>
               <textarea
-                id="merchant-rules-json"
+                id="commerce-rules-json"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 spellCheck={false}
                 aria-invalid={parseError !== null}
                 aria-describedby={
-                  parseError ? "merchant-rules-json-error" : undefined
+                  parseError ? "commerce-rules-json-error" : undefined
                 }
                 className="min-h-[420px] w-full rounded-lg border border-input bg-transparent p-3 font-mono text-xs leading-5 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
               {parseError ? (
                 <p
-                  id="merchant-rules-json-error"
+                  id="commerce-rules-json-error"
                   className="text-sm text-destructive"
                 >
                   {parseError}
@@ -514,15 +545,15 @@ function MerchantRulesPage() {
             <CardTitle>Simulator</CardTitle>
             <CardDescription>
               Evaluate the editor rules against an existing cart. Nothing is
-              persisted, and totals use the same adjustment validator as live
-              cart reads.
+              persisted, and discount totals use the same adjustment validator
+              as live cart reads.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="merchant-rules-cart-id">Cart id</Label>
+              <Label htmlFor="commerce-rules-cart-id">Cart id</Label>
               <Input
-                id="merchant-rules-cart-id"
+                id="commerce-rules-cart-id"
                 value={cartId}
                 onChange={(event) => setCartId(event.target.value)}
                 placeholder="cart_..."
@@ -543,11 +574,13 @@ function MerchantRulesPage() {
               </p>
             ) : null}
             {simulation ? (
-              <SimulationResult simulation={simulation} />
+              <SimulationResult simulation={simulation} kind={kind} />
             ) : (
               <p className="text-sm text-muted-foreground">
-                Enter a cart id to see matched rules, drops, blocks, adjustments
-                and adjusted totals.
+                Enter a cart id to see matched rules, drops, blocks
+                {kind === "discount"
+                  ? ", adjustments and adjusted totals."
+                  : " and the checkout decision."}
               </p>
             )}
           </CardContent>
@@ -558,8 +591,8 @@ function MerchantRulesPage() {
         <CardHeader>
           <CardTitle>Version history</CardTitle>
           <CardDescription>
-            Newest first. Only one version can be active; activating another
-            archives the previous active version.
+            Newest first. Only one version per rule kind can be active;
+            activating another archives the previous active version.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -573,6 +606,7 @@ function MerchantRulesPage() {
                 <VersionRow
                   key={ruleSet.id}
                   ruleSet={ruleSet}
+                  kind={kind}
                   busy={busy}
                   onActivate={onActivate}
                   onArchive={onArchive}

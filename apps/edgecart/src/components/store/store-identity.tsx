@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { Settings, Store as StoreIcon } from "lucide-react";
+import { ShoppingBag, Store as StoreIcon } from "lucide-react";
 
 import { useCurrentStore } from "@/hooks/use-stores";
 import { cn } from "@/lib/utils";
 
 /**
- * The deployment has one store. This replaces the old store picker with an
- * identity block that links to the store's settings.
+ * The deployment has one store. The header shows its identity and a shortcut
+ * to the storefront; store settings live behind the header Settings button.
  */
 export function StoreIdentity({ className }: { className?: string }) {
   const { currentStore } = useCurrentStore();
@@ -16,10 +16,9 @@ export function StoreIdentity({ className }: { className?: string }) {
   }
 
   return (
-    <Link
-      to="/admin/settings/store"
+    <div
       className={cn(
-        "flex w-full items-center gap-3 rounded-md p-2 text-sm transition-colors hover:bg-accent",
+        "flex h-12 w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm",
         className
       )}
     >
@@ -40,7 +39,16 @@ export function StoreIdentity({ className }: { className?: string }) {
           {currentStore.domain ?? `/${currentStore.handle}`}
         </span>
       </span>
-      <Settings className="h-4 w-4 shrink-0 text-muted-foreground" />
-    </Link>
+      <Link
+        to="/"
+        target="_blank"
+        rel="noreferrer"
+        aria-label="Open storefront"
+        title="Open storefront"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <ShoppingBag className="h-4 w-4" />
+      </Link>
+    </div>
   );
 }

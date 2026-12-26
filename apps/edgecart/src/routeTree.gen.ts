@@ -21,8 +21,9 @@ import { Route as StorefrontAccountRouteImport } from './routes/_storefront/acco
 import { Route as StorefrontCartRouteImport } from './routes/_storefront/cart'
 import { Route as StorefrontCheckoutRouteImport } from './routes/_storefront/checkout'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
+import { Route as AdminCheckoutRulesRouteImport } from './routes/admin/checkout-rules'
+import { Route as AdminDiscountRulesRouteImport } from './routes/admin/discount-rules'
 import { Route as AdminMarketplaceRouteImport } from './routes/admin/marketplace'
-import { Route as AdminMerchantRulesRouteImport } from './routes/admin/merchant-rules'
 import { Route as AdminPluginRegistryRouteImport } from './routes/admin/plugin-registry'
 import { Route as AdminPluginsRouteImport } from './routes/admin/plugins'
 import { Route as AdminStoresRouteImport } from './routes/admin/stores'
@@ -43,6 +44,7 @@ import { Route as AdminOrdersIdRouteImport } from './routes/admin/orders/$id'
 import { Route as AdminProductsIndexRouteImport } from './routes/admin/products/index'
 import { Route as AdminProductsIdRouteImport } from './routes/admin/products/$id'
 import { Route as AdminPromotionsIndexRouteImport } from './routes/admin/promotions/index'
+import { Route as AdminSettingsIndexRouteImport } from './routes/admin/settings/index'
 import { Route as AdminSettingsCustomDataRouteImport } from './routes/admin/settings/custom-data'
 import { Route as AdminSettingsStorageRouteImport } from './routes/admin/settings/storage'
 import { Route as AdminSettingsStoreRouteImport } from './routes/admin/settings/store'
@@ -109,14 +111,19 @@ const AdminIndexRoute = AdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminCheckoutRulesRoute = AdminCheckoutRulesRouteImport.update({
+  id: '/checkout-rules',
+  path: '/checkout-rules',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminDiscountRulesRoute = AdminDiscountRulesRouteImport.update({
+  id: '/discount-rules',
+  path: '/discount-rules',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminMarketplaceRoute = AdminMarketplaceRouteImport.update({
   id: '/marketplace',
   path: '/marketplace',
-  getParentRoute: () => AdminRoute,
-} as any)
-const AdminMerchantRulesRoute = AdminMerchantRulesRouteImport.update({
-  id: '/merchant-rules',
-  path: '/merchant-rules',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminPluginRegistryRoute = AdminPluginRegistryRouteImport.update({
@@ -222,6 +229,11 @@ const AdminPromotionsIndexRoute = AdminPromotionsIndexRouteImport.update({
   path: '/promotions/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminSettingsIndexRoute = AdminSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminSettingsCustomDataRoute = AdminSettingsCustomDataRouteImport.update({
   id: '/settings/custom-data',
   path: '/settings/custom-data',
@@ -265,8 +277,9 @@ export interface FileRoutesByFullPath {
   '/account': typeof StorefrontAccountRoute
   '/cart': typeof StorefrontCartRoute
   '/checkout': typeof StorefrontCheckoutRoute
+  '/admin/checkout-rules': typeof AdminCheckoutRulesRoute
+  '/admin/discount-rules': typeof AdminDiscountRulesRoute
   '/admin/marketplace': typeof AdminMarketplaceRoute
-  '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
   '/admin/stores': typeof AdminStoresRoute
@@ -292,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
   '/admin/promotions/': typeof AdminPromotionsIndexRoute
+  '/admin/settings/': typeof AdminSettingsIndexRoute
   '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
@@ -304,8 +318,9 @@ export interface FileRoutesByTo {
   '/account': typeof StorefrontAccountRoute
   '/cart': typeof StorefrontCartRoute
   '/checkout': typeof StorefrontCheckoutRoute
+  '/admin/checkout-rules': typeof AdminCheckoutRulesRoute
+  '/admin/discount-rules': typeof AdminDiscountRulesRoute
   '/admin/marketplace': typeof AdminMarketplaceRoute
-  '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
   '/admin/stores': typeof AdminStoresRoute
@@ -332,6 +347,7 @@ export interface FileRoutesByTo {
   '/admin/orders': typeof AdminOrdersIndexRoute
   '/admin/products': typeof AdminProductsIndexRoute
   '/admin/promotions': typeof AdminPromotionsIndexRoute
+  '/admin/settings': typeof AdminSettingsIndexRoute
   '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
@@ -347,8 +363,9 @@ export interface FileRoutesById {
   '/_storefront/account': typeof StorefrontAccountRoute
   '/_storefront/cart': typeof StorefrontCartRoute
   '/_storefront/checkout': typeof StorefrontCheckoutRoute
+  '/admin/checkout-rules': typeof AdminCheckoutRulesRoute
+  '/admin/discount-rules': typeof AdminDiscountRulesRoute
   '/admin/marketplace': typeof AdminMarketplaceRoute
-  '/admin/merchant-rules': typeof AdminMerchantRulesRoute
   '/admin/plugin-registry': typeof AdminPluginRegistryRoute
   '/admin/plugins': typeof AdminPluginsRoute
   '/admin/stores': typeof AdminStoresRoute
@@ -375,6 +392,7 @@ export interface FileRoutesById {
   '/admin/orders/': typeof AdminOrdersIndexRoute
   '/admin/products/': typeof AdminProductsIndexRoute
   '/admin/promotions/': typeof AdminPromotionsIndexRoute
+  '/admin/settings/': typeof AdminSettingsIndexRoute
   '/admin/orders/drafts/$id': typeof AdminOrdersDraftsIdRoute
   '/admin/plugins_/$installId/$page': typeof AdminPluginsInstallIdPageRoute
 }
@@ -391,8 +409,9 @@ export interface FileRouteTypes {
     | '/account'
     | '/cart'
     | '/checkout'
+    | '/admin/checkout-rules'
+    | '/admin/discount-rules'
     | '/admin/marketplace'
-    | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
     | '/admin/stores'
@@ -418,6 +437,7 @@ export interface FileRouteTypes {
     | '/admin/orders/'
     | '/admin/products/'
     | '/admin/promotions/'
+    | '/admin/settings/'
     | '/admin/orders/drafts/$id'
     | '/admin/plugins/$installId/$page'
   fileRoutesByTo: FileRoutesByTo
@@ -430,8 +450,9 @@ export interface FileRouteTypes {
     | '/account'
     | '/cart'
     | '/checkout'
+    | '/admin/checkout-rules'
+    | '/admin/discount-rules'
     | '/admin/marketplace'
-    | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
     | '/admin/stores'
@@ -458,6 +479,7 @@ export interface FileRouteTypes {
     | '/admin/orders'
     | '/admin/products'
     | '/admin/promotions'
+    | '/admin/settings'
     | '/admin/orders/drafts/$id'
     | '/admin/plugins/$installId/$page'
   id:
@@ -472,8 +494,9 @@ export interface FileRouteTypes {
     | '/_storefront/account'
     | '/_storefront/cart'
     | '/_storefront/checkout'
+    | '/admin/checkout-rules'
+    | '/admin/discount-rules'
     | '/admin/marketplace'
-    | '/admin/merchant-rules'
     | '/admin/plugin-registry'
     | '/admin/plugins'
     | '/admin/stores'
@@ -500,6 +523,7 @@ export interface FileRouteTypes {
     | '/admin/orders/'
     | '/admin/products/'
     | '/admin/promotions/'
+    | '/admin/settings/'
     | '/admin/orders/drafts/$id'
     | '/admin/plugins_/$installId/$page'
   fileRoutesById: FileRoutesById
@@ -601,18 +625,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/checkout-rules': {
+      id: '/admin/checkout-rules'
+      path: '/checkout-rules'
+      fullPath: '/admin/checkout-rules'
+      preLoaderRoute: typeof AdminCheckoutRulesRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/discount-rules': {
+      id: '/admin/discount-rules'
+      path: '/discount-rules'
+      fullPath: '/admin/discount-rules'
+      preLoaderRoute: typeof AdminDiscountRulesRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/marketplace': {
       id: '/admin/marketplace'
       path: '/marketplace'
       fullPath: '/admin/marketplace'
       preLoaderRoute: typeof AdminMarketplaceRouteImport
-      parentRoute: typeof AdminRoute
-    }
-    '/admin/merchant-rules': {
-      id: '/admin/merchant-rules'
-      path: '/merchant-rules'
-      fullPath: '/admin/merchant-rules'
-      preLoaderRoute: typeof AdminMerchantRulesRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/plugin-registry': {
@@ -755,6 +786,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminPromotionsIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/settings/': {
+      id: '/admin/settings/'
+      path: '/settings'
+      fullPath: '/admin/settings/'
+      preLoaderRoute: typeof AdminSettingsIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/settings/custom-data': {
       id: '/admin/settings/custom-data'
       path: '/settings/custom-data'
@@ -827,8 +865,9 @@ const StorefrontRouteWithChildren = StorefrontRoute._addFileChildren(
 )
 
 interface AdminRouteChildren {
+  AdminCheckoutRulesRoute: typeof AdminCheckoutRulesRoute
+  AdminDiscountRulesRoute: typeof AdminDiscountRulesRoute
   AdminMarketplaceRoute: typeof AdminMarketplaceRoute
-  AdminMerchantRulesRoute: typeof AdminMerchantRulesRoute
   AdminPluginRegistryRoute: typeof AdminPluginRegistryRoute
   AdminPluginsRoute: typeof AdminPluginsRoute
   AdminStoresRoute: typeof AdminStoresRoute
@@ -849,13 +888,15 @@ interface AdminRouteChildren {
   AdminOrdersIndexRoute: typeof AdminOrdersIndexRoute
   AdminProductsIndexRoute: typeof AdminProductsIndexRoute
   AdminPromotionsIndexRoute: typeof AdminPromotionsIndexRoute
+  AdminSettingsIndexRoute: typeof AdminSettingsIndexRoute
   AdminOrdersDraftsIdRoute: typeof AdminOrdersDraftsIdRoute
   AdminPluginsInstallIdPageRoute: typeof AdminPluginsInstallIdPageRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
+  AdminCheckoutRulesRoute: AdminCheckoutRulesRoute,
+  AdminDiscountRulesRoute: AdminDiscountRulesRoute,
   AdminMarketplaceRoute: AdminMarketplaceRoute,
-  AdminMerchantRulesRoute: AdminMerchantRulesRoute,
   AdminPluginRegistryRoute: AdminPluginRegistryRoute,
   AdminPluginsRoute: AdminPluginsRoute,
   AdminStoresRoute: AdminStoresRoute,
@@ -876,6 +917,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminOrdersIndexRoute: AdminOrdersIndexRoute,
   AdminProductsIndexRoute: AdminProductsIndexRoute,
   AdminPromotionsIndexRoute: AdminPromotionsIndexRoute,
+  AdminSettingsIndexRoute: AdminSettingsIndexRoute,
   AdminOrdersDraftsIdRoute: AdminOrdersDraftsIdRoute,
   AdminPluginsInstallIdPageRoute: AdminPluginsInstallIdPageRoute,
 }

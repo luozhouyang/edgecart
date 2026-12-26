@@ -1,3 +1,4 @@
+import { SettingsBackLink } from "@/components/admin/settings-back-link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -60,9 +61,12 @@ function ThemesPage() {
 
   if (!currentStore) {
     return (
-      <div className="flex flex-col items-center gap-2 p-16 text-muted-foreground">
-        <Store className="h-8 w-8" aria-hidden="true" />
-        <p className="text-sm">Select a store to manage its theme.</p>
+      <div className="mx-auto max-w-5xl space-y-4 p-8">
+        <SettingsBackLink />
+        <div className="flex flex-col items-center gap-2 p-16 text-muted-foreground">
+          <Store className="h-8 w-8" aria-hidden="true" />
+          <p className="text-sm">Select a store to manage its theme.</p>
+        </div>
       </div>
     );
   }
@@ -73,17 +77,20 @@ function ThemesPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-10 p-8">
-      <header className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <Palette className="h-6 w-6" aria-hidden="true" />
-            Themes
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Install, preview and customize themes for {currentStore.name}.
-          </p>
-        </div>
-      </header>
+      <div className="space-y-3">
+        <SettingsBackLink />
+        <header className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="flex items-center gap-2 text-2xl font-bold">
+              <Palette className="h-6 w-6" aria-hidden="true" />
+              Themes
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Install, preview and customize themes for {currentStore.name}.
+            </p>
+          </div>
+        </header>
+      </div>
 
       {error && (
         <div

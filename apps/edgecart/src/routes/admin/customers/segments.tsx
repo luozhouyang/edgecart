@@ -569,7 +569,7 @@ function CustomerSegmentsPage() {
         <div>
           <h1 className="text-2xl font-bold">Customer segments</h1>
           <p className="text-sm text-muted-foreground">
-            Dynamic customer groups built from rule trees. Segments can target
+            Dynamic customer segments built from rule trees. Segments can target
             promotions via the <code>customer.segment_id</code> rule.
           </p>
         </div>

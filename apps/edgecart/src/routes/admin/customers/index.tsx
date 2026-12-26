@@ -9,11 +9,11 @@ import { isFormDirty } from "@/lib/admin/form-dirty";
 import { formatMoney } from "@/lib/storefront/money";
 import type { AdminApi } from "@edgecart/admin-api";
 import type {
+  CreateCustomerRequest,
   CustomerAddressDTO,
   CustomerAddressRequest,
   CustomerDTO,
   CustomerGroupDTO,
-  CustomerGroupListResponse,
   CustomerListResponse,
   CustomerSegmentDTO,
   GiftCardDTO,
@@ -22,7 +22,15 @@ import type {
 } from "@edgecart/contract";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Loader2, Pencil, Plus, Trash2, Users } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+  type SyntheticEvent,
+} from "react";
 import useSWR from "swr";
 import {
   buildCustomerSavePlan,
@@ -30,7 +38,6 @@ import {
 } from "../-editor-payloads";
 import {
   CUSTOMER_ADDRESS_FIELD_CONFIG,
-  CUSTOMER_GROUP_PAGE_SIZE,
   CUSTOMER_PAGE_SIZE,
   buildCustomerAddressPayload,
   clampListOffset,
@@ -43,7 +50,6 @@ import {
   type CustomerAddressErrors,
   type CustomerAddressField,
 } from "./-customer-helpers";
-import { CustomerGroupMembersDialog } from "./-customer-group-members-dialog";
 import { ListPagination } from "./-list-pagination";
 
 export const Route = createFileRoute("/admin/customers/")({
@@ -57,7 +63,6 @@ function CustomersPage() {
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q);
   const [customerOffset, setCustomerOffset] = useState(0);
-  const [groupOffset, setGroupOffset] = useState(0);
   const {
     data: customerData,
     error: customerError,
@@ -74,29 +79,12 @@ function CustomersPage() {
       }),
     { revalidateOnFocus: false }
   );
-  const {
-    data: groupData,
-    error: groupError,
-    mutate: mutateGroups,
-  } = useSWR<CustomerGroupListResponse>(
-    currentStoreId
-      ? ["admin-customer-groups", currentStoreId, groupOffset]
-      : null,
-    () =>
-      api!.customerGroups.list({
-        limit: CUSTOMER_GROUP_PAGE_SIZE,
-        offset: groupOffset,
-      }),
-    { revalidateOnFocus: false }
-  );
-
   useEffect(() => {
     setCustomerOffset(0);
   }, [debouncedQ]);
 
   useEffect(() => {
     setCustomerOffset(0);
-    setGroupOffset(0);
   }, [currentStoreId]);
 
   useEffect(() => {
@@ -111,26 +99,8 @@ function CustomersPage() {
     }
   }, [customerData, customerOffset]);
 
-  useEffect(() => {
-    if (!groupData) return;
-    const clamped = clampListOffset(
-      groupOffset,
-      CUSTOMER_GROUP_PAGE_SIZE,
-      groupData.count
-    );
-    if (clamped !== groupOffset) {
-      setGroupOffset(clamped);
-    }
-  }, [groupData, groupOffset]);
-
-  const [email, setEmail] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [groupName, setGroupName] = useState("");
+  const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<CustomerDTO | null>(null);
-  const [managingGroup, setManagingGroup] = useState<CustomerGroupDTO | null>(
-    null
-  );
   const [error, setError] = useState<string | null>(null);
 
   if (!currentStoreId) {
@@ -139,26 +109,6 @@ function CustomersPage() {
         Select a store to manage its customers.
       </div>
     );
-  }
-
-  async function addCustomer(event: FormEvent) {
-    event.preventDefault();
-    if (!email.trim()) return;
-    setError(null);
-    try {
-      await api!.customers.create({
-        email: email.trim(),
-        ...(firstName.trim() ? { firstName: firstName.trim() } : {}),
-        ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
-      });
-      setEmail("");
-      setFirstName("");
-      setLastName("");
-      setCustomerOffset(0);
-      await mutateCustomers();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    }
   }
 
   async function removeCustomer(id: string) {
@@ -172,237 +122,120 @@ function CustomersPage() {
     }
   }
 
-  async function addGroup(event: FormEvent) {
-    event.preventDefault();
-    if (!groupName.trim()) return;
-    setError(null);
-    try {
-      await api!.customerGroups.create({ name: groupName.trim() });
-      setGroupName("");
-      setGroupOffset(0);
-      await mutateGroups();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    }
-  }
-
-  async function removeGroup(id: string) {
-    if (!window.confirm("Delete this customer group?")) return;
-    setError(null);
-    try {
-      await api!.customerGroups.delete(id);
-      await mutateGroups();
-    } catch (cause) {
-      setError(adminErrorMessage(cause));
-    }
-  }
-
   return (
     <div className="space-y-6 p-8">
-      <div>
-        <h1 className="text-2xl font-bold">Customers</h1>
-        <p className="text-sm text-muted-foreground">
-          Buyer records and customer groups for pricing rules.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Customers</h1>
+          <p className="text-sm text-muted-foreground">
+            Buyer records and customer insights.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
+        >
+          <Plus className="h-4 w-4" /> New customer
+        </button>
       </div>
 
-      {(error || customerError || groupError) && (
+      {(error || customerError) && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          {error ?? adminErrorMessage(customerError ?? groupError)}
+          {error ?? adminErrorMessage(customerError)}
         </div>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <section className="space-y-4 rounded-lg border bg-card p-5 xl:col-span-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4" />
-              <h2 className="text-base font-semibold">Customers</h2>
-            </div>
-            <input
-              value={q}
-              onChange={(event) => setQ(event.target.value)}
-              placeholder="Search email or name"
-              className="h-8 w-56 rounded-md border bg-transparent px-2 text-sm"
-            />
+      <section className="space-y-4 rounded-lg border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4" />
+            <h2 className="text-base font-semibold">Customers</h2>
           </div>
+          <input
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+            placeholder="Search email or name"
+            className="h-8 w-56 rounded-md border bg-transparent px-2 text-sm"
+          />
+        </div>
 
-          <form
-            onSubmit={addCustomer}
-            className="flex flex-wrap items-end gap-2 border-b pb-4"
-          >
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Email</span>
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                className="h-8 w-52 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">First name</span>
-              <input
-                value={firstName}
-                onChange={(event) => setFirstName(event.target.value)}
-                className="h-8 w-32 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Last name</span>
-              <input
-                value={lastName}
-                onChange={(event) => setLastName(event.target.value)}
-                className="h-8 w-32 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
-              <Plus className="h-4 w-4" /> Add
-            </button>
-          </form>
-
-          {!customerData ? (
-            <div className="h-32 animate-pulse rounded-md bg-muted" />
-          ) : customerData.customers.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No customers yet.</p>
-          ) : (
-            <div className="overflow-hidden rounded-md border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2">Customer</th>
-                    <th className="px-3 py-2">Email</th>
-                    <th className="px-3 py-2">Account</th>
-                    <th className="px-3 py-2" />
+        {!customerData ? (
+          <div className="h-32 animate-pulse rounded-md bg-muted" />
+        ) : customerData.customers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No customers yet.</p>
+        ) : (
+          <div className="overflow-hidden rounded-md border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">Customer</th>
+                  <th className="px-3 py-2">Email</th>
+                  <th className="px-3 py-2">Account</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {customerData.customers.map((customer) => (
+                  <tr key={customer.id}>
+                    <td className="px-3 py-2 font-medium">
+                      {[customer.firstName, customer.lastName]
+                        .filter(Boolean)
+                        .join(" ") || "—"}
+                    </td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {customer.email ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {customer.hasAccount ? "Yes" : "No"}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditing(customer)}
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label="Edit customer"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCustomer(customer.id)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label="Delete customer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </span>
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {customerData.customers.map((customer) => (
-                    <tr key={customer.id}>
-                      <td className="px-3 py-2 font-medium">
-                        {[customer.firstName, customer.lastName]
-                          .filter(Boolean)
-                          .join(" ") || "—"}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {customer.email ?? "—"}
-                      </td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {customer.hasAccount ? "Yes" : "No"}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <span className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditing(customer)}
-                            className="text-muted-foreground hover:text-foreground"
-                            aria-label="Edit customer"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeCustomer(customer.id)}
-                            className="text-muted-foreground hover:text-destructive"
-                            aria-label="Delete customer"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {customerData ? (
-            <ListPagination
-              count={customerData.count}
-              offset={customerData.offset ?? customerOffset}
-              limit={customerData.limit ?? CUSTOMER_PAGE_SIZE}
-              onOffsetChange={setCustomerOffset}
-              label="customers"
-            />
-          ) : null}
-        </section>
-
-        <section className="space-y-4 rounded-lg border bg-card p-5">
-          <h2 className="text-base font-semibold">Customer groups</h2>
-          <form onSubmit={addGroup} className="flex items-end gap-2">
-            <label className="flex flex-1 flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Name</span>
-              <input
-                value={groupName}
-                onChange={(event) => setGroupName(event.target.value)}
-                required
-                className="h-8 rounded-md border bg-transparent px-2"
-              />
-            </label>
-            <button
-              type="submit"
-              className="inline-flex h-8 items-center gap-1 rounded-md border px-3 text-sm"
-            >
-              <Plus className="h-4 w-4" /> Add
-            </button>
-          </form>
-          <div className="divide-y rounded-md border">
-            {!groupData ? (
-              <div className="h-20 animate-pulse rounded-md bg-muted" />
-            ) : groupData.customerGroups.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">
-                No groups yet.
-              </p>
-            ) : (
-              groupData.customerGroups.map((group) => (
-                <div
-                  key={group.id}
-                  className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">{group.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {group.customersCount} member
-                      {group.customersCount === 1 ? "" : "s"}
-                    </p>
-                  </div>
-                  <span className="inline-flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setManagingGroup(group)}
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                      aria-label={`Manage members of ${group.name}`}
-                    >
-                      <Users className="h-3.5 w-3.5" /> Members
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeGroup(group.id)}
-                      className="text-muted-foreground hover:text-destructive"
-                      aria-label={`Delete ${group.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </span>
-                </div>
-              ))
-            )}
+                ))}
+              </tbody>
+            </table>
           </div>
-          {groupData ? (
-            <ListPagination
-              count={groupData.count}
-              offset={groupData.offset ?? groupOffset}
-              limit={groupData.limit ?? CUSTOMER_GROUP_PAGE_SIZE}
-              onOffsetChange={setGroupOffset}
-              label="groups"
-            />
-          ) : null}
-        </section>
-      </div>
+        )}
+        {customerData ? (
+          <ListPagination
+            count={customerData.count}
+            offset={customerData.offset ?? customerOffset}
+            limit={customerData.limit ?? CUSTOMER_PAGE_SIZE}
+            onOffsetChange={setCustomerOffset}
+            label="customers"
+          />
+        ) : null}
+      </section>
+
+      {creating && api ? (
+        <CustomerCreateDialog
+          onClose={() => setCreating(false)}
+          onCreate={async (input) => {
+            await api.customers.create(input);
+            setCustomerOffset(0);
+            await mutateCustomers();
+          }}
+        />
+      ) : null}
 
       {editing && api ? (
         <CustomerEditDialog
@@ -410,16 +243,6 @@ function CustomersPage() {
           api={api}
           onClose={() => setEditing(null)}
           onSaved={mutateCustomers}
-        />
-      ) : null}
-      {managingGroup && api ? (
-        <CustomerGroupMembersDialog
-          key={managingGroup.id}
-          group={managingGroup}
-          storeId={currentStoreId}
-          api={api}
-          onClose={() => setManagingGroup(null)}
-          onChanged={mutateGroups}
         />
       ) : null}
     </div>
@@ -433,29 +256,71 @@ function CustomerInsights({ customerId }: { customerId: string }) {
       ? ["admin-customer-orders", storeId, customerId]
       : null,
     () => api!.orders.list({ customerId, limit: 5 }),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
+  );
+  const groups = useSWR<CustomerGroupDTO[]>(
+    api && storeId
+      ? ["admin-customer-groups-for-customer", storeId, customerId]
+      : null,
+    () => api!.customers.groups(customerId),
+    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
   );
   const segments = useSWR<CustomerSegmentDTO[]>(
     api && storeId
       ? ["admin-customer-segments", storeId, customerId]
       : null,
     () => api!.customers.segments(customerId),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
   );
   const giftCards = useSWR<{ giftCards: GiftCardDTO[]; count: number }>(
     api && storeId
       ? ["admin-customer-gift-cards", storeId, customerId]
       : null,
     () => api!.giftCards.list({ customerId, limit: 5 }),
-    { revalidateOnFocus: false }
+    { revalidateOnFocus: false, revalidateOnMount: true, dedupingInterval: 0 }
   );
 
   const orderRows = orders.data?.orders ?? [];
+  const groupRows = groups.data ?? [];
   const segmentRows = segments.data ?? [];
   const cardRows = giftCards.data?.giftCards ?? [];
 
   return (
     <div className="space-y-3">
+      <section className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">Groups</h3>
+          <Link
+            to="/admin/customers/groups"
+            className="text-xs underline underline-offset-4"
+          >
+            Manage
+          </Link>
+        </div>
+        {groups.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {adminErrorMessage(groups.error)}
+          </p>
+        ) : groups.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading…</p>
+        ) : groupRows.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            This customer is not in any static customer group.
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {groupRows.map((group) => (
+              <span
+                key={group.id}
+                className="rounded-full border px-2 py-0.5 text-xs"
+              >
+                {group.name}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="space-y-2 rounded-md border p-3">
         <h3 className="text-sm font-medium">Segments</h3>
         {segments.error ? (
@@ -574,6 +439,148 @@ interface AddressMutationContext {
   addressId?: string;
   isDefaultShipping?: boolean;
   isDefaultBilling?: boolean;
+}
+
+function CustomerCreateDialog({
+  onClose,
+  onCreate,
+}: {
+  onClose: () => void;
+  onCreate: (input: CreateCustomerRequest) => Promise<void>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [email, setEmail] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty =
+    email.length > 0 || firstName.length > 0 || lastName.length > 0;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog?.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  function requestClose() {
+    if (saving) return;
+    if (dirty && !window.confirm("Discard unsaved changes and close?")) {
+      return;
+    }
+    onClose();
+  }
+
+  function handleCancel(event: SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault();
+    requestClose();
+  }
+
+  function handleBackdropClick(event: MouseEvent<HTMLDialogElement>) {
+    if (event.target === dialogRef.current) {
+      requestClose();
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Email is required.");
+      return;
+    }
+    setError(null);
+    setSaving(true);
+    try {
+      await onCreate({
+        email: trimmedEmail,
+        ...(firstName.trim() ? { firstName: firstName.trim() } : {}),
+        ...(lastName.trim() ? { lastName: lastName.trim() } : {}),
+      });
+      onClose();
+    } catch (cause) {
+      setError(adminErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={handleCancel}
+      onClick={handleBackdropClick}
+      className="m-auto max-h-[min(40rem,calc(100dvh-2rem))] w-[min(28rem,calc(100vw-2rem))] rounded-lg border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col">
+        <div className="border-b p-5">
+          <h2 id={titleId} className="text-base font-semibold">
+            New customer
+          </h2>
+        </div>
+        <div className="space-y-3 p-5">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Email</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              required
+              autoFocus
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">First name</span>
+            <input
+              value={firstName}
+              onChange={(event) => setFirstName(event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">Last name</span>
+            <input
+              value={lastName}
+              onChange={(event) => setLastName(event.target.value)}
+              className="h-8 rounded-md border bg-transparent px-2"
+            />
+          </label>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex justify-end gap-2 border-t p-4">
+          <button
+            type="button"
+            onClick={requestClose}
+            disabled={saving}
+            className="h-8 rounded-md border px-3 text-sm disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="h-8 rounded-md border bg-primary px-3 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {saving ? "Creating…" : "Create customer"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
 }
 
 function CustomerEditDialog({

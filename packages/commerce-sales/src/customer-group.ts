@@ -321,6 +321,38 @@ function chunkIds(ids: string[]): string[][] {
   return parts;
 }
 
+export async function listCustomerGroupsForCustomerForStore(
+  db: CommerceDatabase,
+  storeId: string,
+  customerId: string
+): Promise<CustomerGroupDTO[]> {
+  const rows = await db
+    .select({ group: customerGroup })
+    .from(customerGroup)
+    .innerJoin(
+      customerGroupCustomer,
+      eq(customerGroup.id, customerGroupCustomer.customerGroupId)
+    )
+    .where(
+      and(
+        eq(customerGroup.storeId, storeId),
+        eq(customerGroupCustomer.customerId, customerId),
+        isNull(customerGroup.deletedAt)
+      )
+    )
+    .orderBy(asc(customerGroup.name));
+
+  const groups = rows.map((row) => row.group);
+  const counts = await loadCustomerCounts(
+    db,
+    storeId,
+    groups.map((group) => group.id)
+  );
+  return groups.map((group) =>
+    toCustomerGroupDTO(group, counts.get(group.id) ?? 0)
+  );
+}
+
 export async function listCustomerGroupCustomerIdsForStore(
   db: CommerceDatabase,
   storeId: string,

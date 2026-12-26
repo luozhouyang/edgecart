@@ -396,6 +396,14 @@ describe("admin customer HTTP API", () => {
       count: 2,
     });
 
+    const adaGroups = await adminRequest(`/customers/${ada.id}/groups`);
+    expect(adaGroups.status).toBe(200);
+    expect(await adaGroups.json()).toMatchObject({
+      customerGroups: [
+        { id: wholesale.id, name: "Wholesale", customersCount: 2 },
+      ],
+    });
+
     const idempotent = await postJson(
       `/customer-groups/${wholesale.id}/customers`,
       { add: [ada.id] }
@@ -421,6 +429,10 @@ describe("admin customer HTTP API", () => {
       customerIds: [grace.id],
       count: 1,
     });
+
+    expect(
+      await (await adminRequest(`/customers/${ada.id}/groups`)).json()
+    ).toEqual({ customerGroups: [] });
 
     const missingMember = await postJson(
       `/customer-groups/${wholesale.id}/customers`,

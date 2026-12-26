@@ -35,6 +35,7 @@ import { Route as StorefrontOrderIdRouteImport } from './routes/_storefront/orde
 import { Route as StorefrontProductsHandleRouteImport } from './routes/_storefront/products/$handle'
 import { Route as AdminCategoriesIndexRouteImport } from './routes/admin/categories/index'
 import { Route as AdminCustomersIndexRouteImport } from './routes/admin/customers/index'
+import { Route as AdminCustomersGroupsRouteImport } from './routes/admin/customers/groups'
 import { Route as AdminCustomersSegmentsRouteImport } from './routes/admin/customers/segments'
 import { Route as AdminFulfillmentIndexRouteImport } from './routes/admin/fulfillment/index'
 import { Route as AdminGiftCardsIndexRouteImport } from './routes/admin/gift-cards/index'
@@ -184,6 +185,11 @@ const AdminCustomersIndexRoute = AdminCustomersIndexRouteImport.update({
   path: '/customers/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminCustomersGroupsRoute = AdminCustomersGroupsRouteImport.update({
+  id: '/customers/groups',
+  path: '/customers/groups',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminCustomersSegmentsRoute = AdminCustomersSegmentsRouteImport.update({
   id: '/customers/segments',
   path: '/customers/segments',
@@ -290,6 +296,7 @@ export interface FileRoutesByFullPath {
   '/collections/$handle': typeof StorefrontCollectionsHandleRoute
   '/order/$id': typeof StorefrontOrderIdRoute
   '/products/$handle': typeof StorefrontProductsHandleRoute
+  '/admin/customers/groups': typeof AdminCustomersGroupsRoute
   '/admin/customers/segments': typeof AdminCustomersSegmentsRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
@@ -332,6 +339,7 @@ export interface FileRoutesByTo {
   '/collections/$handle': typeof StorefrontCollectionsHandleRoute
   '/order/$id': typeof StorefrontOrderIdRoute
   '/products/$handle': typeof StorefrontProductsHandleRoute
+  '/admin/customers/groups': typeof AdminCustomersGroupsRoute
   '/admin/customers/segments': typeof AdminCustomersSegmentsRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
@@ -377,6 +385,7 @@ export interface FileRoutesById {
   '/_storefront/collections/$handle': typeof StorefrontCollectionsHandleRoute
   '/_storefront/order/$id': typeof StorefrontOrderIdRoute
   '/_storefront/products/$handle': typeof StorefrontProductsHandleRoute
+  '/admin/customers/groups': typeof AdminCustomersGroupsRoute
   '/admin/customers/segments': typeof AdminCustomersSegmentsRoute
   '/admin/orders/$id': typeof AdminOrdersIdRoute
   '/admin/products/$id': typeof AdminProductsIdRoute
@@ -422,6 +431,7 @@ export interface FileRouteTypes {
     | '/collections/$handle'
     | '/order/$id'
     | '/products/$handle'
+    | '/admin/customers/groups'
     | '/admin/customers/segments'
     | '/admin/orders/$id'
     | '/admin/products/$id'
@@ -464,6 +474,7 @@ export interface FileRouteTypes {
     | '/collections/$handle'
     | '/order/$id'
     | '/products/$handle'
+    | '/admin/customers/groups'
     | '/admin/customers/segments'
     | '/admin/orders/$id'
     | '/admin/products/$id'
@@ -508,6 +519,7 @@ export interface FileRouteTypes {
     | '/_storefront/collections/$handle'
     | '/_storefront/order/$id'
     | '/_storefront/products/$handle'
+    | '/admin/customers/groups'
     | '/admin/customers/segments'
     | '/admin/orders/$id'
     | '/admin/products/$id'
@@ -723,6 +735,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminCustomersIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/customers/groups': {
+      id: '/admin/customers/groups'
+      path: '/customers/groups'
+      fullPath: '/admin/customers/groups'
+      preLoaderRoute: typeof AdminCustomersGroupsRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/customers/segments': {
       id: '/admin/customers/segments'
       path: '/customers/segments'
@@ -873,6 +892,7 @@ interface AdminRouteChildren {
   AdminStoresRoute: typeof AdminStoresRoute
   AdminThemesRoute: typeof AdminThemesRoute
   AdminIndexRoute: typeof AdminIndexRoute
+  AdminCustomersGroupsRoute: typeof AdminCustomersGroupsRoute
   AdminCustomersSegmentsRoute: typeof AdminCustomersSegmentsRoute
   AdminOrdersIdRoute: typeof AdminOrdersIdRoute
   AdminProductsIdRoute: typeof AdminProductsIdRoute
@@ -902,6 +922,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminStoresRoute: AdminStoresRoute,
   AdminThemesRoute: AdminThemesRoute,
   AdminIndexRoute: AdminIndexRoute,
+  AdminCustomersGroupsRoute: AdminCustomersGroupsRoute,
   AdminCustomersSegmentsRoute: AdminCustomersSegmentsRoute,
   AdminOrdersIdRoute: AdminOrdersIdRoute,
   AdminProductsIdRoute: AdminProductsIdRoute,

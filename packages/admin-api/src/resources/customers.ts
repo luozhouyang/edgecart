@@ -1,4 +1,4 @@
-import type { AdminCustomerGroupsResource, AdminCustomerSegmentsResource, AdminCustomerStatsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CreateCustomerSegmentRequest, CustomerAddressRequest, CustomerStatsRebuildResult, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, UpdateCustomerSegmentRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse, CustomerSegmentEntityResponse, CustomerSegmentListResponse, CustomerSegmentMembersResult, CustomerSegmentPreviewDTO } from "@edgecart/contract";
+import type { AdminCustomerGroupsResource, AdminCustomerSegmentsResource, AdminCustomerStatsResource, AdminCustomersResource, CreateCustomerGroupRequest, CreateCustomerRequest, CreateCustomerSegmentRequest, CustomerAddressRequest, CustomerGroupDTO, CustomerStatsRebuildResult, DeletedResponse, UpdateCustomerGroupMembersRequest, UpdateCustomerGroupRequest, UpdateCustomerRequest, UpdateCustomerSegmentRequest, CustomerEntityResponse, CustomerListResponse, CustomerGroupListResponse, CustomerGroupEntityResponse, CustomerAddressEntityResponse, CustomerSegmentEntityResponse, CustomerSegmentListResponse, CustomerSegmentMembersResult, CustomerSegmentPreviewDTO } from "@edgecart/contract";
 import type { AdminRequest } from "../client";
 import { segment, withQuery } from "./_query";
 
@@ -46,6 +46,13 @@ export function createCustomersResource(
       return await request<DeletedResponse>(`/customers/${segment(id)}`, {
         method: "DELETE",
       });
+    },
+
+    async groups(id: string) {
+      const body = await request<{ customerGroups: CustomerGroupDTO[] }>(
+        `/customers/${segment(id)}/groups`
+      );
+      return body.customerGroups;
     },
 
     async segments(id: string) {

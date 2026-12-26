@@ -342,6 +342,11 @@ describe("admin-api", () => {
           limit: 10,
         });
       }
+      if (url.endsWith("/customers/cus_1/groups")) {
+        return jsonResponse({
+          customerGroups: [{ id: "cgrp_1", name: "VIP", customersCount: 1 }],
+        });
+      }
       if (url.endsWith("/customer-groups/cgrp_1/customers")) {
         if (method === "POST") {
           const body = JSON.parse(String(init?.body)) as {
@@ -447,17 +452,24 @@ describe("admin-api", () => {
       JSON.stringify({ remove: ["cus_1"] })
     );
 
+    await expect(api.customers.groups("cus_1")).resolves.toEqual([
+      { id: "cgrp_1", name: "VIP", customersCount: 1 },
+    ]);
+    expect(fake.calls[9].input).toBe(
+      "https://shop.test/api/customers/cus_1/groups"
+    );
+
     await expect(api.customers.segments("cus_1")).resolves.toEqual([
       { id: "cseg_1", name: "VIP" },
     ]);
-    expect(fake.calls[9].input).toBe(
+    expect(fake.calls[10].input).toBe(
       "https://shop.test/api/customers/cus_1/segments"
     );
 
     await expect(
       api.giftCards.list({ customerId: "cus_1", orderId: "ord_1", limit: 5 })
     ).resolves.toMatchObject({ count: 0 });
-    expect(fake.calls[10].input).toBe(
+    expect(fake.calls[11].input).toBe(
       "https://shop.test/api/gift-cards?customerId=cus_1&orderId=ord_1&limit=5"
     );
   });

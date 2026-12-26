@@ -38,6 +38,7 @@ import {
   Puzzle,
   ReceiptText,
   Users,
+  UsersRound,
   Warehouse,
   type LucideIcon,
 } from "lucide-react";
@@ -65,6 +66,7 @@ type AdminNavTo =
   | "/admin/categories"
   | "/admin/inventory"
   | "/admin/customers"
+  | "/admin/customers/groups"
   | "/admin/customers/segments"
   | "/admin/promotions"
   | "/admin/discount-rules"
@@ -103,6 +105,11 @@ function getMainNavSections(isPlatformAdmin: boolean): AdminNavSection[] {
     label: "Customers",
     items: [
       { to: "/admin/customers", label: "Customers", icon: Users, exact: true },
+      {
+        to: "/admin/customers/groups",
+        label: "Groups",
+        icon: UsersRound,
+      },
       {
         to: "/admin/customers/segments",
         label: "Segments",

@@ -3,7 +3,7 @@ import { createCustomerSchema, customerAddressSchema, updateCustomerSchema } fro
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import type { HonoRuntimeContext } from "@/types/hono-runtime";
-import { createCustomerAddress, createCustomerForStore, deletedResponse, deleteCustomerAddress, deleteCustomerForStore, entityResponse, getCustomerAddressById, getCustomerById, listCustomerSegmentsForCustomerForStore, listCustomersForStore, listResponse, parseListParams, rebuildCustomerStatsForStore, updateCustomerAddress, updateCustomerForStore } from "@edgecart/commerce";
+import { createCustomerAddress, createCustomerForStore, deletedResponse, deleteCustomerAddress, deleteCustomerForStore, entityResponse, getCustomerAddressById, getCustomerById, listCustomerGroupsForCustomerForStore, listCustomerSegmentsForCustomerForStore, listCustomersForStore, listResponse, parseListParams, rebuildCustomerStatsForStore, updateCustomerAddress, updateCustomerForStore } from "@edgecart/commerce";
 import type { CreateCustomerRequest, CustomerAddressRequest, UpdateCustomerRequest } from "@edgecart/contract";
 import { Hono } from "hono";
 
@@ -105,6 +105,20 @@ router.get(
             c.req.param("id")
         );
         return c.json({ customerSegments });
+    }
+);
+
+router.get(
+    "/customers/:id/groups",
+    requireSession,
+    requireStore("header", "viewer"),
+    async (c) => {
+        const customerGroups = await listCustomerGroupsForCustomerForStore(
+            c.get("db"),
+            c.get("storeId")!,
+            c.req.param("id")
+        );
+        return c.json({ customerGroups });
     }
 );
 

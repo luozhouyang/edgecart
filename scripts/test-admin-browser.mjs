@@ -985,6 +985,34 @@ try {
   await page
     .getByRole("heading", { name: "Customers", exact: true, level: 1 })
     .waitFor();
+  console.log("• creating and deleting a customer from the list action");
+  await page.getByRole("button", { name: "New customer" }).click();
+  const createCustomerDialog = page.getByRole("dialog");
+  await createCustomerDialog
+    .getByRole("heading", { name: "New customer" })
+    .waitFor();
+  await createCustomerDialog
+    .getByLabel("Email", { exact: true })
+    .fill("temp-browser@example.net");
+  await createCustomerDialog
+    .getByLabel("First name", { exact: true })
+    .fill("Temp");
+  await createCustomerDialog
+    .getByLabel("Last name", { exact: true })
+    .fill("Customer");
+  await createCustomerDialog
+    .getByRole("button", { name: "Create customer" })
+    .click();
+  await createCustomerDialog.waitFor({ state: "hidden" });
+  const tempCustomerRow = page
+    .locator("tr")
+    .filter({ hasText: "temp-browser@example.net" });
+  await tempCustomerRow.waitFor();
+  await tempCustomerRow
+    .getByRole("button", { name: "Delete customer" })
+    .click();
+  await tempCustomerRow.waitFor({ state: "detached" });
+
   const aliceRow = page
     .locator("tr")
     .filter({ hasText: "alice@example.com" });
@@ -1086,22 +1114,47 @@ try {
     .click();
   await reopenedCustomerDialog.waitFor({ state: "hidden" });
 
-  console.log("• creating a customer group, adding and removing the seeded customer");
-  const groupsSection = page.locator("section").filter({
-    has: page.getByRole("heading", { name: "Customer groups", exact: true }),
-  });
-  await groupsSection.getByLabel("Name", { exact: true }).fill("VIP E2E");
-  await groupsSection.getByRole("button", { name: "Add" }).click();
-  await groupsSection.getByText("VIP E2E", { exact: true }).waitFor();
-  await groupsSection.getByText("0 members", { exact: true }).waitFor();
-  await groupsSection
-    .getByRole("button", { name: "Manage members of VIP E2E" })
+  console.log("• creating, renaming and managing a customer group");
+  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/admin/customers/groups"
+  );
+  await page
+    .getByRole("heading", { name: "Groups", exact: true, level: 1 })
+    .waitFor();
+  await page.getByRole("button", { name: "New group" }).click();
+  const createGroupDialog = page.getByRole("dialog");
+  await createGroupDialog
+    .getByRole("heading", { name: "New group" })
+    .waitFor();
+  await createGroupDialog.getByLabel("Name", { exact: true }).fill("VIP E2E");
+  await createGroupDialog
+    .getByRole("button", { name: "Create group" })
+    .click();
+  await createGroupDialog.waitFor({ state: "hidden" });
+  const createGroupRow = page
+    .locator("tr")
+    .filter({ hasText: "VIP E2E" });
+  await createGroupRow.getByText("VIP E2E", { exact: true }).waitFor();
+  await createGroupRow.getByText("0 members", { exact: true }).waitFor();
+  await createGroupRow
+    .getByRole("button", { name: "Rename VIP E2E" })
+    .click();
+  await page.getByLabel("New name for VIP E2E").fill("VIP Group E2E");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const groupRow = page
+    .locator("tr")
+    .filter({ hasText: "VIP Group E2E" });
+  await groupRow.getByText("VIP Group E2E", { exact: true }).waitFor();
+  await groupRow.getByText("0 members", { exact: true }).waitFor();
+  await groupRow
+    .getByRole("button", { name: "Manage members of VIP Group E2E" })
     .click();
   const membersDialog = page.getByRole("dialog");
   await membersDialog
     .getByRole("heading", { name: "Manage group members" })
     .waitFor();
-  await membersDialog.getByText(/VIP E2E · 0 members/).waitFor();
+  await membersDialog.getByText(/VIP Group E2E · 0 members/).waitFor();
   await membersDialog
     .getByText("No customers in this group yet. Add customers below.")
     .waitFor();
@@ -1109,23 +1162,71 @@ try {
     .getByPlaceholder("Search customers by email or name")
     .fill("alice@example.com");
   const addAliceButton = membersDialog.getByRole("button", {
-    name: "Add Alice Buyer to VIP E2E",
+    name: "Add Alice Buyer to VIP Group E2E",
   });
   await addAliceButton.waitFor();
   await addAliceButton.click();
-  const removeAliceButton = membersDialog.getByRole("button", {
-    name: "Remove Alice Buyer from VIP E2E",
-  });
-  await removeAliceButton.waitFor();
-  await membersDialog.getByText(/VIP E2E · 1 member/).waitFor();
-  await removeAliceButton.click();
   await membersDialog
-    .getByText("No customers in this group yet. Add customers below.")
+    .getByRole("button", { name: "Remove Alice Buyer from VIP Group E2E" })
     .waitFor();
-  await membersDialog.getByText(/VIP E2E · 0 members/).waitFor();
+  await membersDialog.getByText(/VIP Group E2E · 1 member/).waitFor();
   await membersDialog.getByRole("button", { name: "Done" }).click();
   await membersDialog.waitFor({ state: "hidden" });
-  await groupsSection.getByText("0 members", { exact: true }).waitFor();
+  await groupRow.getByText("1 member", { exact: true }).waitFor();
+
+  console.log("• checking customer groups in customer insights");
+  await page.getByRole("link", { name: "Customers", exact: true }).click();
+  await page.waitForURL(
+    (url) =>
+      url.pathname === "/admin/customers" ||
+      url.pathname === "/admin/customers/"
+  );
+  await page
+    .locator("tr")
+    .filter({ hasText: "alice@example.com" })
+    .getByRole("button", { name: "Edit customer" })
+    .click();
+  const customerGroupDialog = page.getByRole("dialog");
+  await customerGroupDialog
+    .getByRole("heading", { name: "Edit customer" })
+    .waitFor();
+  await customerGroupDialog
+    .getByRole("heading", { name: "Groups", exact: true })
+    .waitFor();
+  await customerGroupDialog
+    .getByText("VIP Group E2E", { exact: true })
+    .waitFor();
+  await customerGroupDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await customerGroupDialog.waitFor({ state: "hidden" });
+
+  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await page.waitForURL(
+    (url) => url.pathname === "/admin/customers/groups"
+  );
+  const groupRowWithMember = page
+    .locator("tr")
+    .filter({ hasText: "VIP Group E2E" });
+  await groupRowWithMember.getByText("1 member", { exact: true }).waitFor();
+  await groupRowWithMember
+    .getByRole("button", { name: "Manage members of VIP Group E2E" })
+    .click();
+  const removeMembersDialog = page.getByRole("dialog");
+  await removeMembersDialog
+    .getByRole("button", { name: "Remove Alice Buyer from VIP Group E2E" })
+    .click();
+  await removeMembersDialog
+    .getByText("No customers in this group yet. Add customers below.")
+    .waitFor();
+  await removeMembersDialog.getByText(/VIP Group E2E · 0 members/).waitFor();
+  await removeMembersDialog.getByRole("button", { name: "Done" }).click();
+  await removeMembersDialog.waitFor({ state: "hidden" });
+  await page
+    .locator("tr")
+    .filter({ hasText: "VIP Group E2E" })
+    .getByText("0 members", { exact: true })
+    .waitFor();
 
   console.log("• creating a customer segment, previewing and viewing matching members");
   await page.getByRole("link", { name: "Segments", exact: true }).click();

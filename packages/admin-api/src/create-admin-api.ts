@@ -23,6 +23,11 @@ import { createApiKeysResource, createCurrenciesResource, createRegionsResource,
 import { createTaxRateRulesResource, createTaxRatesResource, createTaxRegionsResource } from "./resources/tax";
 import { createTranslationsResource } from "./resources/translations";
 import { createWebhookDeliveriesResource, createWebhookEndpointsResource } from "./resources/webhooks";
+import { createMarketplaceResource } from "./resources/marketplace";
+import { createPluginRegistryResource } from "./resources/plugin-registry";
+import { createPluginsResource } from "./resources/plugins";
+import { createThemesResource } from "./resources/themes";
+import { createUploadsResource } from "./resources/uploads";
 
 /**
  * Resource-oriented Admin API client. The low-level `createAdminRequest`
@@ -81,5 +86,11 @@ export function createAdminApi(options: AdminApiClientOptions): AdminApi {
     webhookEndpoints: createWebhookEndpointsResource(request),
     webhookDeliveries: createWebhookDeliveriesResource(request),
     observability: createObservabilityResource(request),
+
+    plugins: createPluginsResource(request),
+    pluginRegistry: createPluginRegistryResource(request),
+    themes: createThemesResource(request),
+    marketplace: createMarketplaceResource(request),
+    uploads: createUploadsResource(request),
   };
 }

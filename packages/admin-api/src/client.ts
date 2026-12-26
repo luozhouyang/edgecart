@@ -33,6 +33,16 @@ export type AdminHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface AdminRequestOptions<TBody = object> {
   method?: AdminHttpMethod;
   body?: TBody;
+  /**
+   * Sends a raw body (for example a binary upload) instead of JSON-encoding
+   * `body`. The caller must set the matching `Content-Type` header.
+   */
+  rawBody?: BodyInit | null;
+  /**
+   * HTTP error statuses returned to the caller as parsed JSON instead of
+   * throwing `AdminApiError`, for endpoints that carry validation reports.
+   */
+  allowStatuses?: readonly number[];
   idempotencyKey?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -135,10 +145,11 @@ export function createAdminRequest(
       headers["x-store-id"] = options.storeId;
     }
 
+    const hasRawBody = requestOptions.rawBody !== undefined;
     const method =
       requestOptions.method ??
-      (requestOptions.body === undefined ? "GET" : "POST");
-    if (requestOptions.body !== undefined) {
+      (requestOptions.body === undefined && !hasRawBody ? "GET" : "POST");
+    if (!hasRawBody && requestOptions.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
     if (requestOptions.idempotencyKey) {
@@ -151,14 +162,18 @@ export function createAdminRequest(
         method,
         headers,
         credentials: requestOptions.credentials ?? credentials,
-        body:
-          requestOptions.body === undefined
+        body: hasRawBody
+          ? requestOptions.rawBody ?? undefined
+          : requestOptions.body === undefined
             ? undefined
             : JSON.stringify(requestOptions.body),
         signal: abort.signal,
       });
 
-      if (!response.ok) {
+      if (
+        !response.ok &&
+        !(requestOptions.allowStatuses?.includes(response.status) ?? false)
+      ) {
         throw await toApiError(response);
       }
       if (response.status === 204) {

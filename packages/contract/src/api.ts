@@ -32,6 +32,11 @@ import type { AdminStoresResource } from "./resources/stores";
 import type { AdminTaxRateRulesResource, AdminTaxRatesResource, AdminTaxRegionsResource } from "./resources/tax";
 import type { AdminTranslationsResource } from "./resources/translations";
 import type { AdminWebhookDeliveriesResource, AdminWebhookEndpointsResource } from "./resources/webhooks";
+import type { AdminMarketplaceResource } from "./resources/marketplace";
+import type { AdminPluginRegistryResource } from "./resources/plugin-registry";
+import type { AdminPluginsResource } from "./resources/plugins";
+import type { AdminThemesResource } from "./resources/themes";
+import type { AdminUploadsResource } from "./resources/uploads";
 import type {
   StorefrontCategoriesResource,
   StorefrontCollectionsResource,
@@ -98,6 +103,12 @@ export interface AdminApi {
   webhookEndpoints: AdminWebhookEndpointsResource;
   webhookDeliveries: AdminWebhookDeliveriesResource;
   observability: AdminObservabilityResource;
+
+  plugins: AdminPluginsResource;
+  pluginRegistry: AdminPluginRegistryResource;
+  themes: AdminThemesResource;
+  marketplace: AdminMarketplaceResource;
+  uploads: AdminUploadsResource;
 }
 
 export interface StorefrontApi {

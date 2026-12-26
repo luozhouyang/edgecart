@@ -7,7 +7,10 @@ import { join } from "node:path";
  * bundle. Run from the app directory after `vite build`.
  */
 const root = process.cwd();
-const assets = join(root, "dist/client/assets");
+const assets = join(
+  root,
+  ".cloudflare/output/v1/workers/default/assets/assets"
+);
 
 if (!existsSync(assets)) {
   console.error(

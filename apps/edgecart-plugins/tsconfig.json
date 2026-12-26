@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": []
   },
-  "include": ["src/**/*.ts", "worker-configuration.d.ts"]
+  "include": ["src/**/*.ts", "cloudflare.config.ts", "worker-config.ts", "vite.config.ts", ".cloudflare/types"]
 }

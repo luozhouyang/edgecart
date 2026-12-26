@@ -18,3 +18,8 @@ dist/
 # Removed framework artifacts (sandbox could not unlink)
 /.next-removed/
 /old-drizzle-sandboxed/
+
+.dev.vars*
+!.dev.vars.example
+!.env.example
+.cloudflare/

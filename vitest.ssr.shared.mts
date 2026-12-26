@@ -23,7 +23,7 @@ export function ssrSuite({ engine, include }: SsrSuiteOptions) {
       cloudflareTest(async () => {
         const migrations = await readD1Migrations(migrationsPath);
         return {
-          main: "./apps/edgecart/dist/server/index.js",
+          main: "./apps/edgecart/.cloudflare/output/v1/workers/default/bundle/index.js",
           miniflare: {
             compatibilityDate: "2026-11-24",
             compatibilityFlags: ["nodejs_compat"],

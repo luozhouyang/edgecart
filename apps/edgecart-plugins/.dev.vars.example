@@ -1,5 +1,5 @@
 # Copy to .dev.vars for local development (gitignored).
-# `wrangler dev` reads this file.
+# `cf dev` and `vite preview` read this file.
 
 # HMAC secret for plugin invocation tokens. The kernel signs and the kernel's
 # PluginHost entrypoint verifies with this same value, so any long random hex

@@ -1,5 +1,5 @@
 # Copy to .dev.vars for local development (gitignored).
-# `wrangler dev` / the Cloudflare Vite plugin reads this file.
+# `cf dev` and `vite preview` read this file through the Cloudflare Vite plugin.
 
 BETTER_AUTH_SECRET=replace-with-openssl-rand-base64-32
 BETTER_AUTH_URL=http://localhost:3000
@@ -12,22 +12,24 @@ GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
-# Leave SMTP_HOST empty for local dev: auth emails are logged and skipped
-# instead of failing sign-up.
+# Leave SMTP_HOST empty for local dev: Cloudflare Email Sending is used by
+# default (simulated locally). Fill SMTP_* to prefer your SMTP server instead.
 SMTP_HOST=
 SMTP_PORT=465
 SMTP_USER=
 SMTP_PASS=
 SMTP_SECURE=false
 
-# Order confirmation email (sent by workers/outbox, not the main app).
-# Locally the `send_email` binding is emulated: sent mail appears in the Local
-# Explorer. Set EMAIL_FROM to enable it, e.g. orders@yourdomain.com.
+# Auth and order email sender. Cloudflare Email Sending (`EMAIL` binding) is
+# the default when SMTP is not configured. Locally the binding is emulated and
+# sent mail is captured by the local runtime; local development falls back to
+# noreply@example.com when this is empty. For production, set an address on an
+# onboarded Email Sending domain, e.g. orders@yourdomain.com.
 EMAIL_FROM=
 # Optional origin for order links in email; falls back to the store domain.
 STOREFRONT_URL=
 # The outbox worker reads its own copy of the SMTP_* secrets when deployed;
-# locally `wrangler dev` uses this file for both workers.
+# locally copy this file to workers/outbox/.dev.vars for the outbox worker.
 
 # Required for POST /api/payments/webhooks/:provider (manual provider)
 PAYMENT_WEBHOOK_SECRET=
@@ -38,10 +40,15 @@ STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PUBLISHABLE_KEY=
 
-# Plugin platform (optional locally). The kernel and assets Workers read
-# their own .dev.vars files; this origin is only used by the app to resolve
-# relative iframe URLs in storefront slots.
+# Plugin platform (optional locally). `pnpm dev` starts the kernel as an
+# auxiliary Worker in the same local runtime; set TOKEN_SECRET here
+# (`openssl rand -hex 32`) for plugin invocations. Standalone `pnpm plugin:dev`
+# reads apps/edgecart-plugins/.dev.vars instead. The assets Worker still runs
+# separately with `pnpm plugin-assets:dev`.
 PLUGIN_ASSETS_ORIGIN=
+TOKEN_SECRET=
+PLUGIN_ENCRYPTION_KEY=
+PLUGIN_ENCRYPTION_KEY_PREVIOUS=
 
 # Plugin registry (platform-level). Only these Better Auth emails may manage
 # publishers and reviews. Unset fails the registry API

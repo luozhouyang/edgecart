@@ -39,8 +39,9 @@ export interface ThemePreviewSecretOptions {
 /**
  * Signing secret for storefront preview tokens. Missing configuration fails
  * closed; deployments must configure `THEME_PREVIEW_SECRET` (for example via
- * `wrangler secret put`). Tests opt into the fixed development value with
- * `NODE_ENV=test` or an explicit `allowDev: true`.
+ * `cf workers secrets update THEME_PREVIEW_SECRET --worker edgecart`). Tests
+ * opt into the fixed development value with `NODE_ENV=test` or an explicit
+ * `allowDev: true`.
  */
 export function themePreviewSecret(
   env: Env | undefined,
@@ -66,7 +67,7 @@ export function themePreviewSecret(
 }
 
 /**
- * Returns the typed plugin kernel service binding. `wrangler types` reads the
+ * Returns the typed plugin kernel service binding. `cf workers types` reads the
  * kernel's config together with the app's, so `Env["PLUGIN_KERNEL"]` already
  * exposes the WorkerEntrypoint RPC methods.
  *

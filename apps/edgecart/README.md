@@ -49,7 +49,7 @@ Commerce and Better Auth share one D1 database (`DB` binding).
 
 ```bash
 # create the remote database once (setup does this for you)
-pnpm --filter edgecart exec wrangler d1 create edgecart
+pnpm --filter edgecart exec cf d1 create --name edgecart
 
 # apply migrations locally / remotely
 pnpm db:migrate:local
@@ -400,7 +400,7 @@ object in the `UPLOADS` R2 bucket and returns a public
 `/api/uploads/:storeId/:file` URL with immutable caching. A deployment without
 the R2 binding returns `uploads_unavailable` instead of failing the product
 editor. Create the bucket once per account with
-`wrangler r2 bucket create edgecart-uploads`. Uploads are bookkeeping rows in
+`pnpm --filter edgecart exec cf r2 buckets create --name edgecart-uploads`. Uploads are bookkeeping rows in
 `upload_object`; the orphan sweep keeps any object still referenced by a live
 `product_image.url`, `product.thumbnail`, `product_variant.thumbnail`,
 `inventory_item.thumbnail` or `store.logo_url` in the same store, and
@@ -1181,13 +1181,14 @@ at-least-once and consumers must dedupe by the event `id`; the claim lease is
 five minutes so a slow delivery is not republished by the next tick. The cron
 also purges `processed`/`failed` rows older than 30 days in bounded batches.
 Unlike Medusa's post-workflow event bus, the outbox survives a crash between
-commit and publish. Run it locally with `pnpm --filter edgecart
-outbox:dev` (add `outbox:dev:scheduled` to trigger the cron via
-`/__scheduled`). The queue and DLQ must be created before deploying the worker;
-local Wrangler emulates them. For remote rollout, after the remote D1
-migration: `wrangler queues create edgecart-outbox`, `wrangler queues create
-edgecart-outbox-dlq`, then `pnpm --filter edgecart outbox:deploy` and deploy
-the main app. `GET /api/health` checks the database.
+commit and publish. Run it locally with `pnpm --filter edgecart outbox:dev`
+and trigger the cron handler from the Local Explorer at
+`/cdn-cgi/local/explorer`. The queue and DLQ must be created before deploying
+the worker; local `cf dev` emulates them. For remote rollout, after the remote
+D1 migration: `cf queues create --queue-name edgecart-outbox`,
+`cf queues create --queue-name edgecart-outbox-dlq`, then
+`pnpm --filter edgecart outbox:deploy` and deploy the main app.
+`GET /api/health` checks the database.
 
 ### Order confirmation email
 
@@ -1204,22 +1205,27 @@ purged; pending rows are kept. The email includes the order lines, totals,
 shipping address, and a link to `/order/:id` (guest tokens travel in
 the URL fragment, which never reaches the server).
 
-Transport selection happens once per tick:
+Transport selection is shared by Better Auth mail (verification/reset in the
+main app) and order confirmations (outbox worker), with this order:
 
-1. `send_email` binding (`EMAIL`) plus `EMAIL_FROM` — Cloudflare Email
-   Service. It is declared in `workers/outbox/wrangler.jsonc`; locally
-   Wrangler captures sent mail in the Local Explorer instead of delivering
-   it. A deployed worker needs the sender domain onboarded with
-   `wrangler email sending enable <domain>` and `EMAIL_FROM` set.
-2. `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_SECURE` — any SMTP
-   provider, for deployers who prefer it. Set these as secrets on the outbox
-   worker (`wrangler secret put SMTP_PASS --config workers/outbox/wrangler.jsonc`).
+1. `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_SECURE` — any SMTP
+   provider. When `SMTP_HOST`, `SMTP_USER` and `SMTP_PASS` are configured it
+   takes priority over Cloudflare Email Sending. Set these as secrets on the
+   main app and/or outbox worker (`cf workers secrets update SMTP_PASS --worker <worker-name>`).
+2. Cloudflare Email Sending (`send_email` binding `EMAIL`, plus `EMAIL_FROM`) —
+   the default when SMTP is not configured. Both `apps/edgecart/cloudflare.config.ts`
+   and `workers/outbox/cloudflare.config.ts` declare the binding. Locally
+   `cf dev` / `vite preview` simulates sending and captures mail in the Local
+   Explorer instead of delivering it; local development falls back to
+   `noreply@example.com` when `EMAIL_FROM` is empty and also prints the
+   verification/reset URL to the dev terminal. A deployed Worker needs the
+   sender domain onboarded with `cf email-sending subdomains create --name <domain>`
+   and `EMAIL_FROM` set.
 
 With neither configured, the tick logs `email.deliver.skipped` and leaves
 rows pending, so configuring email later does not lose earlier orders.
 `STOREFRONT_URL` (optional) sets the link origin; otherwise the store's
-`domain` is used, and emails omit the link when neither exists. Auth mail
-(Better Auth verification/reset) still uses the main app's SMTP settings.
+`domain` is used, and emails omit the link when neither exists.
 
 ### Plugins
 
@@ -1564,15 +1570,18 @@ Merchant customization:
   validation as plugins. Malformed storage fails checkout closed and is
   skipped on cart reads.
 
-Local development: copy
-`apps/edgecart-plugins/.dev.vars.example` to `.dev.vars` and set
-`TOKEN_SECRET`, then run `pnpm plugin:dev`, `pnpm plugin-assets:dev`, and
-`pnpm dev` (plus `pnpm --filter edgecart outbox:dev` for action hooks) in
-separate terminals. Set `PLUGIN_ASSETS_ORIGIN` in the app's environment to the
-assets Worker origin when testing iframe blocks. With no kernel bound or
-running, carts, checkout and the outbox continue to work; a bound kernel that
-cannot answer fails `cart:calculate`/`checkout:validate` closed, as their hook
-contracts require.
+Local development: `pnpm dev` starts the main app together with the
+`edgecart-plugins` kernel as an auxiliary dev Worker sharing the app's local
+D1/R2 state. Set `TOKEN_SECRET` (and optional `PLUGIN_ENCRYPTION_KEY*`) in
+`apps/edgecart/.dev.vars` to enable plugin invocations. Run
+`pnpm plugin-assets:dev` separately for the assets Worker, and
+`pnpm --filter edgecart outbox:dev` for action hooks. Standalone
+`pnpm plugin:dev` remains available for kernel-only work and reads
+`apps/edgecart-plugins/.dev.vars` (copy it from `.dev.vars.example`). Set
+`PLUGIN_ASSETS_ORIGIN` in the app's environment to the assets Worker origin
+when testing iframe blocks. With no kernel bound or running, carts, checkout
+and the outbox continue to work; a bound kernel that cannot answer fails
+`cart:calculate`/`checkout:validate` closed, as their hook contracts require.
 
 Remote deployment needs the Workers Paid plan for Dynamic Workers, R2 buckets
 `edgecart-plugin-bundles`, `edgecart-plugin-assets` and `edgecart-uploads`
@@ -1746,7 +1755,7 @@ are maintained as local operator notes.
   supported downstream integrations, and additional queue handlers should be
   added when other integrations need them. The outbox worker also needs its
   own email configuration (see "Order confirmation email"): the main app's
-  `SMTP_*` secrets are not shared with it automatically.
+  `SMTP_*` and `EMAIL_FROM` secrets are not shared with it automatically.
 - Remote D1 migrations are applied separately (`pnpm db:migrate:remote`).
 - The storefront checkout requires a Stripe publishable key
   (`STRIPE_PUBLISHABLE_KEY`) that belongs to the same Stripe account as
@@ -1792,10 +1801,10 @@ are maintained as local operator notes.
 ## Development
 
 ```bash
-pnpm dev      # vite dev on http://localhost:3000
-pnpm build    # production build
-pnpm preview  # preview the Worker build
-pnpm deploy   # build + wrangler deploy
+pnpm dev      # cf dev on http://localhost:3000
+pnpm build    # cf build + client bundle boundary check
+pnpm preview  # vite preview of the built Worker
+pnpm deploy   # build + cf deploy --prebuilt
 pnpm test              # pure logic (tests/unit) in workerd
 pnpm test:integration  # service + HTTP flows on real D1 in workerd
 pnpm test:browser      # build, then storefront + admin browser E2E in Chrome
@@ -1804,21 +1813,22 @@ pnpm test:browser:admin       # build + admin browser E2E only
 pnpm test:all          # unit, CLI, integration, boundaries, SSR and browser suites
 ```
 
-Browser E2E tests require the built Worker (`dist/server`) and a local Chrome
+Browser E2E tests require the built Worker (`pnpm build`) and a local Chrome
 (or `CHROME_PATH`). Each script migrates and seeds an isolated temporary local
-D1 database, writes an isolated temporary Wrangler config that strips the
-optional plugin kernel service binding, starts `wrangler dev` on a free port,
-and drives real Chrome through `playwright-core`, so it runs as a
-self-contained single Worker. Both monitors fail on page errors,
-hydration mismatches, unexpected console errors and failed JS/CSS assets scoped
-to the page origin. The admin monitor also fails on failed same-origin
-`/api/*` requests and unexpected same-origin `/api/*` non-2xx responses; its
-only allowlists are `GET /api/plugins` 400/500 when the plugin kernel is not
-configured and `GET /api/orders/:id/edits/current` 404 (the "no active edit"
-convention). The admin script runs on a clean checkout with no `.dev.vars`:
-it supplies fixed test-only `wrangler dev --var` values for
-`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `TRUSTED_ORIGINS` and
-`GIFT_CARD_ENCRYPTION_KEY`, ignoring the local `.dev.vars`.
+D1 database with `cf d1 migrations apply` / `cf d1 raw`, writes an isolated
+temporary Vite preview config with a temporary state directory, strips the
+optional plugin kernel service binding from the built Worker config for the
+run, starts `vite preview` on a free port, and drives real Chrome through
+`playwright-core`, so it runs as a self-contained single Worker. Both monitors
+fail on page errors, hydration mismatches, unexpected console errors and failed
+JS/CSS assets scoped to the page origin. The admin monitor also fails on failed
+same-origin `/api/*` requests and unexpected same-origin `/api/*` non-2xx
+responses; its only allowlists are `GET /api/plugins` 400/500 when the plugin
+kernel is not configured and `GET /api/orders/:id/edits/current` 404 (the "no
+active edit" convention). The admin script runs on a clean checkout with no
+`.dev.vars`: it writes fixed test-only values for `BETTER_AUTH_SECRET`,
+`BETTER_AUTH_URL`, `TRUSTED_ORIGINS` and `GIFT_CARD_ENCRYPTION_KEY` into an
+isolated Vite `envDir`, ignoring the local `.dev.vars`.
 
 The storefront suite covers SSR hydration, client routing and search,
 localized search and base fallback, public metafield API exposure, and

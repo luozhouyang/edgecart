@@ -5,6 +5,7 @@
 # Cloudflare files
 .dev.vars
 .env.*
+.cloudflare/
 
 # Dependencies
 node_modules
@@ -29,7 +30,7 @@ dist/
 build/
 .output/
 .next/
-out/
+.out/
 .wrangler/
 .tanstack/
 

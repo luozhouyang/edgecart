@@ -105,7 +105,7 @@ if (
 }
 
 for (const rel of [
-  "apps/edgecart/wrangler.jsonc",
+  "apps/edgecart/cloudflare.config.ts",
   "apps/edgecart/.dev.vars.example",
   "package.json",
 ]) {

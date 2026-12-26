@@ -55,20 +55,11 @@ import {
   importMarketplaceRelease as importMarketplaceReleaseRecord,
 } from "./marketplace";
 
-/**
- * The generated types declare this in the kernel's own program. Restating it
- * here keeps `ctx.exports` typed when the app's program compiles this module
- * through the generated service binding.
- */
-declare global {
-  namespace Cloudflare {
-    interface GlobalProps {
-      mainModule: typeof import("./index");
-    }
-  }
-}
-
 export { PluginHost } from "@edgecart/plugin-runtime";
+
+interface KernelExports {
+  PluginHost?: (options: { props: { pluginId: string } }) => Fetcher;
+}
 
 interface UpgradeInstallInput {
   storeId: string;
@@ -120,20 +111,18 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /**
- * Bindings this Worker owns: the generated `Env` (DB, R2, Worker Loader,
- * compatibility date) plus the secrets `wrangler types` cannot infer. The
- * app's program also compiles this entrypoint through the generated service
- * binding, so the interface states the kernel's contract explicitly instead
- * of relying on the importing program's global `Env`.
+ * Bindings this Worker owns. The app's program also compiles this entrypoint
+ * through the generated service binding, so state the kernel's contract
+ * explicitly instead of relying on the importing program's global `Env`.
  */
-interface PluginKernelEnv extends Env {
+type PluginKernelEnv = Env & {
   PLUGIN_BUNDLES: R2Bucket;
   LOADER: WorkerLoader;
   PLUGIN_COMPATIBILITY_DATE: "2026-11-24";
   TOKEN_SECRET: string;
   PLUGIN_ENCRYPTION_KEY?: string;
   PLUGIN_ENCRYPTION_KEY_PREVIOUS?: string;
-}
+};
 
 function db(env: PluginKernelEnv): CommerceDatabase {
   return createCommerceDatabase(env.DB);
@@ -716,7 +705,7 @@ export class PluginKernel extends WorkerEntrypoint<PluginKernelEnv> {
   }
 
   private runner(): DynamicWorkerRunner {
-    const exports = this.ctx.exports;
+    const exports = this.ctx.exports as unknown as KernelExports;
     if (!exports.PluginHost) {
       throw new CommerceError(
         "unexpected_state",

@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import {
+  removeIsolatedPreviewConfig,
+  writeIsolatedPreviewConfig,
+  writeTestDevVars,
+} from "./browser-dev-config.mjs";
+import {
+  applyMigrations,
+  queryLocalD1,
+  runLocalSql,
+} from "./cf-d1.mjs";
 
 /**
  * Browser hydration smoke test for the production storefront bundle.
@@ -19,7 +29,6 @@ import { chromium } from "playwright-core";
  */
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const wranglerConfig = "dist/server/wrangler.json";
 const storeId = "str_e2e";
 const localizedLocale = "fr-FR";
 const localizedTitle = "Sweat capuche hydratant";
@@ -131,18 +140,6 @@ INSERT INTO gift_card_transaction (
 VALUES ('gctx_e2e_issue', '${storeId}', 'gc_e2e', 'issue', 5000, 5000);
 `;
 
-function wrangler(args, options = {}) {
-  return execFileSync(
-    "pnpm",
-    ["--filter", "edgecart", "exec", "wrangler", ...args],
-    {
-      cwd: repoRoot,
-      encoding: "utf8",
-      stdio: options.stdio ?? "pipe",
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-    }
-  );
-}
 
 async function freePort() {
   const server = net.createServer();
@@ -238,138 +235,81 @@ async function launchBrowser() {
 
 async function stopDevServer(server) {
   if (!server || server.exitCode !== null) return;
-  server.kill("SIGTERM");
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    server.kill("SIGTERM");
+  }
   const deadline = Date.now() + 3_000;
   while (server.exitCode === null && Date.now() < deadline) {
     await delay(100);
   }
-  if (server.exitCode === null) server.kill("SIGKILL");
+  if (server.exitCode === null) {
+    try {
+      process.kill(-server.pid, "SIGKILL");
+    } catch {
+      server.kill("SIGKILL");
+    }
+  }
 }
 
 function queryD1(sql) {
-  const output = wrangler([
-    "d1",
-    "execute",
-    "edgecart",
-    "--local",
-    "--persist-to",
-    persistDir,
-    "-c",
-    wranglerConfig,
-    "--json",
-    "--command",
-    sql,
-  ]);
-  const start = output.indexOf("[");
-  assert.notEqual(start, -1, `unexpected wrangler d1 output: ${output}`);
-  const parsed = JSON.parse(output.slice(start));
-  const entries = Array.isArray(parsed) ? parsed : [parsed];
-  return entries.flatMap((entry) => entry.results ?? []);
-}
-
-function writeIsolatedDevConfig(directory) {
-  const sourcePath = resolve(repoRoot, "apps/edgecart", wranglerConfig);
-  const sourceDir = resolve(sourcePath, "..");
-  const config = JSON.parse(readFileSync(sourcePath, "utf8"));
-  delete config.configPath;
-  delete config.userConfigPath;
-  // The built config binds the optional plugin kernel Worker. The storefront
-  // falls back to no plugin hooks when that binding is absent, so strip it for
-  // this self-contained single-Worker run instead of requiring a second dev
-  // server.
-  delete config.services;
-  if (typeof config.main === "string") {
-    config.main = resolve(sourceDir, config.main);
-  }
-  if (typeof config.assets?.directory === "string") {
-    config.assets.directory = resolve(sourceDir, config.assets.directory);
-  }
-  for (const database of config.d1_databases ?? []) {
-    if (typeof database.migrations_dir === "string") {
-      database.migrations_dir = resolve(sourceDir, database.migrations_dir);
-    }
-  }
-  const configPath = join(directory, "wrangler.e2e.json");
-  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
-  return configPath;
+  return queryLocalD1(sql, persistDir);
 }
 
 const persistDir = mkdtempSync(join(tmpdir(), "edgecart-browser-"));
+const appDir = join(repoRoot, "apps/edgecart");
+let previewConfigPath = null;
 let devServer = null;
 let browser = null;
+let serverLogs = "";
 
 try {
   console.log("• migrating the browser test database");
-  wrangler(
-    [
-      "d1",
-      "migrations",
-      "apply",
-      "edgecart",
-      "--local",
-      "--persist-to",
-      persistDir,
-      "-c",
-      wranglerConfig,
-    ],
-    { stdio: "ignore" }
-  );
+  applyMigrations({ local: true, persistDir, dir: "drizzle/migrations" });
 
   console.log("• seeding the browser test catalog");
-  const seedFile = join(persistDir, "seed.sql");
-  writeFileSync(seedFile, seedSql, "utf8");
-  wrangler(
-    [
-      "d1",
-      "execute",
-      "edgecart",
-      "--local",
-      "--persist-to",
-      persistDir,
-      "-c",
-      wranglerConfig,
-      "--file",
-      seedFile,
-    ],
-    { stdio: "ignore" }
-  );
+  runLocalSql(seedSql, persistDir);
 
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const devConfigPath = writeIsolatedDevConfig(persistDir);
+  const envDir = join(persistDir, "env");
+  writeTestDevVars(envDir, {
+    BETTER_AUTH_SECRET: "edgecart-storefront-e2e-better-auth-secret-2026",
+    BETTER_AUTH_URL: baseUrl,
+    TRUSTED_ORIGINS: baseUrl,
+    GIFT_CARD_ENCRYPTION_KEY: "edgecart-storefront-e2e-gift-card-key",
+  });
+  previewConfigPath = writeIsolatedPreviewConfig({ persistDir, envDir });
   console.log(`• starting the built storefront on ${baseUrl}`);
   devServer = spawn(
     "pnpm",
     [
-      "--filter",
-      "edgecart",
       "exec",
-      "wrangler",
-      "dev",
-      "-c",
-      devConfigPath,
-      "--local",
-      "--persist-to",
-      persistDir,
-      "--ip",
+      "vite",
+      "preview",
+      "--config",
+      previewConfigPath,
+      "--host",
       "127.0.0.1",
       "--port",
       String(port),
+      "--strictPort",
     ],
     {
-      cwd: repoRoot,
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      cwd: appDir,
+      env: { ...process.env },
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
     }
   );
-  let logs = "";
   devServer.stdout.on("data", (chunk) => {
-    logs += chunk.toString();
+    serverLogs += chunk.toString();
   });
   devServer.stderr.on("data", (chunk) => {
-    logs += chunk.toString();
+    serverLogs += chunk.toString();
   });
-  await waitForServer(baseUrl, logs);
+  await waitForServer(baseUrl, serverLogs);
 
   console.log("• launching Chrome");
   browser = await launchBrowser();
@@ -729,12 +669,15 @@ try {
   );
 
   console.log("browser hydration ok");
+} catch (error) {
+  if (serverLogs) {
+    console.error("--- recent storefront server logs ---");
+    console.error(serverLogs.slice(-4_000));
+  }
+  throw error;
 } finally {
   await browser?.close().catch(() => {});
-  if (devServer && devServer.exitCode === null) {
-    devServer.kill("SIGTERM");
-    await delay(500);
-    if (devServer.exitCode === null) devServer.kill("SIGKILL");
-  }
+  if (devServer) await stopDevServer(devServer);
+  removeIsolatedPreviewConfig(previewConfigPath);
   rmSync(persistDir, { recursive: true, force: true });
 }

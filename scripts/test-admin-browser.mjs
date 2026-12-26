@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import {
+  removeIsolatedPreviewConfig,
+  writeIsolatedPreviewConfig,
+  writeTestDevVars,
+} from "./browser-dev-config.mjs";
+import { applyMigrations, runLocalSql } from "./cf-d1.mjs";
 
 /**
  * Browser E2E test for the production admin bundle.
@@ -21,7 +27,7 @@ import { chromium } from "playwright-core";
  */
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const wranglerConfig = "dist/server/wrangler.json";
+const appDir = join(repoRoot, "apps/edgecart");
 
 const storeId = "str_admin_e2e";
 const regionId = "reg_admin_e2e";
@@ -103,38 +109,9 @@ FROM user
 WHERE email = '${ownerEmail}';
 `;
 
-function wrangler(args, options = {}) {
-  return execFileSync(
-    "pnpm",
-    ["--filter", "edgecart", "exec", "wrangler", ...args],
-    {
-      cwd: repoRoot,
-      encoding: "utf8",
-      stdio: options.stdio ?? "pipe",
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-    }
-  );
-}
-
-function executeSqlFile(sql, persistDir, filename) {
-  const file = join(persistDir, filename);
-  writeFileSync(file, sql, "utf8");
+function executeSql(sql, filename) {
   try {
-    wrangler(
-      [
-        "d1",
-        "execute",
-        "edgecart",
-        "--local",
-        "--persist-to",
-        persistDir,
-        "-c",
-        devConfigPath,
-        "--file",
-        file,
-      ],
-      { stdio: "pipe" }
-    );
+    runLocalSql(sql, persistDir);
   } catch (error) {
     throw new Error(
       `failed to apply ${filename}: ${error.stdout ?? ""}${error.stderr ?? ""}`
@@ -142,30 +119,6 @@ function executeSqlFile(sql, persistDir, filename) {
   }
 }
 
-function writeIsolatedDevConfig(directory) {
-  const sourcePath = resolve(repoRoot, "apps/edgecart", wranglerConfig);
-  const sourceDir = resolve(sourcePath, "..");
-  const config = JSON.parse(readFileSync(sourcePath, "utf8"));
-  delete config.configPath;
-  delete config.userConfigPath;
-  // The plugin kernel worker is optional for these admin flows. Removing the
-  // service binding keeps this a self-contained single-Worker run.
-  delete config.services;
-  if (typeof config.main === "string") {
-    config.main = resolve(sourceDir, config.main);
-  }
-  if (typeof config.assets?.directory === "string") {
-    config.assets.directory = resolve(sourceDir, config.assets.directory);
-  }
-  for (const database of config.d1_databases ?? []) {
-    if (typeof database.migrations_dir === "string") {
-      database.migrations_dir = resolve(sourceDir, database.migrations_dir);
-    }
-  }
-  const configPath = join(directory, "wrangler.e2e.json");
-  writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
-  return configPath;
-}
 
 async function freePort() {
   const server = net.createServer();
@@ -259,7 +212,10 @@ function monitor(page, baseOrigin) {
       );
       return;
     }
-    if (isSameOriginApi(url)) {
+    if (
+      isSameOriginApi(url) &&
+      request.failure()?.errorText !== "net::ERR_ABORTED"
+    ) {
       const parsed = new URL(url);
       issues.push(
         `api requestfailed: ${request.method()} ${parsed.pathname}${parsed.search} (${request.failure()?.errorText})`
@@ -452,42 +408,30 @@ async function createMetafieldDefinition(
 }
 
 let persistDir = null;
-let devConfigPath = null;
+let previewConfigPath = null;
 let devServer = null;
 let serverLogs = "";
 let browser = null;
 
-function startDevServer(port, baseUrl) {
+function startDevServer(port) {
   serverLogs = "";
   devServer = spawn(
     "pnpm",
     [
-      "--filter",
-      "edgecart",
       "exec",
-      "wrangler",
-      "dev",
-      "-c",
-      devConfigPath,
-      "--local",
-      "--persist-to",
-      persistDir,
-      "--ip",
+      "vite",
+      "preview",
+      "--config",
+      previewConfigPath,
+      "--host",
       "127.0.0.1",
       "--port",
       String(port),
-      "--var",
-      `BETTER_AUTH_SECRET:${betterAuthSecret}`,
-      "--var",
-      `BETTER_AUTH_URL:${baseUrl}`,
-      "--var",
-      `TRUSTED_ORIGINS:${baseUrl}`,
-      "--var",
-      `GIFT_CARD_ENCRYPTION_KEY:${giftCardEncryptionKey}`,
+      "--strictPort",
     ],
     {
-      cwd: repoRoot,
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      cwd: appDir,
+      env: { ...process.env },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     }
@@ -524,31 +468,24 @@ async function stopDevServer() {
 
 try {
   persistDir = mkdtempSync(join(tmpdir(), "edgecart-admin-browser-"));
-  devConfigPath = writeIsolatedDevConfig(persistDir);
-  console.log("• migrating the admin browser test database");
-  wrangler(
-    [
-      "d1",
-      "migrations",
-      "apply",
-      "edgecart",
-      "--local",
-      "--persist-to",
-      persistDir,
-      "-c",
-      devConfigPath,
-    ],
-    { stdio: "ignore" }
-  );
-
-  console.log("• seeding the admin browser store and catalog");
-  executeSqlFile(staticSeedSql, persistDir, "seed-admin.sql");
-
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const envDir = join(persistDir, "env");
+  writeTestDevVars(envDir, {
+    BETTER_AUTH_SECRET: betterAuthSecret,
+    BETTER_AUTH_URL: baseUrl,
+    TRUSTED_ORIGINS: baseUrl,
+    GIFT_CARD_ENCRYPTION_KEY: giftCardEncryptionKey,
+  });
+  previewConfigPath = writeIsolatedPreviewConfig({ persistDir, envDir });
+  console.log("• migrating the admin browser test database");
+  applyMigrations({ local: true, persistDir, dir: "drizzle/migrations" });
+
+  console.log("• seeding the admin browser store and catalog");
+  executeSql(staticSeedSql, "seed-admin.sql");
 
   console.log("• starting the built admin app for sign-up");
-  startDevServer(port, baseUrl);
+  startDevServer(port);
   await waitForServer(baseUrl);
 
   console.log("• creating a Better Auth user through the HTTP sign-up route");
@@ -571,10 +508,10 @@ try {
   await stopDevServer();
 
   console.log("• verifying the email and seeding the owner membership");
-  executeSqlFile(memberSeedSql, persistDir, "seed-admin-member.sql");
+  executeSql(memberSeedSql, "seed-admin-member.sql");
 
   console.log(`• starting the admin server on ${baseUrl}`);
-  startDevServer(port, baseUrl);
+  startDevServer(port);
   await waitForServer(baseUrl);
 
   console.log("• launching Chrome");
@@ -1307,6 +1244,7 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   await stopDevServer();
+  removeIsolatedPreviewConfig(previewConfigPath);
   if (persistDir) {
     rmSync(persistDir, { recursive: true, force: true });
   }

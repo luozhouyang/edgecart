@@ -39,9 +39,9 @@ import { syncMarketplaceConnections } from "../../../src/server/marketplace/sync
  */
 
 /**
- * Generated Worker bindings plus the SMTP secrets `wrangler types` cannot
- * infer. `PLUGIN_KERNEL` is typed from the kernel Worker's entrypoint because
- * type generation reads both `wrangler.jsonc` files.
+ * Generated Worker bindings plus the email secrets declared in
+ * `cloudflare.config.ts`. `PLUGIN_KERNEL` is typed from the kernel Worker's
+ * entrypoint through the shared `defineWorker` definition.
  */
 /**
  * The slice of the kernel RPC used by outbox delivery. The generated
@@ -65,7 +65,7 @@ export type OutboxWorkerEnv = Omit<Env, "PLUGIN_KERNEL"> &
     /**
      * Product-image bucket swept for orphaned objects. Declared here (rather
      * than relying on generated types) so the worker also typechecks before
-     * `wrangler types` is rerun after adding the binding.
+     * `cf workers types` is rerun after adding the binding.
      */
     UPLOADS?: R2Bucket;
     /** When unset or not "false", cleanup counts candidates without deleting. */

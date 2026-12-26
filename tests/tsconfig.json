@@ -4,7 +4,6 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "types": ["node"],
-    "baseUrl": ".",
     "paths": {
       "@/*": ["../apps/edgecart/src/*"],
       "@edgecart/contract": ["../packages/contract/src/index.ts"]
@@ -13,8 +12,7 @@
   },
   "include": [
     "**/*.ts",
-    "../apps/edgecart/worker-configuration.d.ts",
-    "../apps/edgecart/src/env.d.ts",
-    "../apps/edgecart-plugins/src/env.d.ts"
+    "../apps/edgecart/.cloudflare/types",
+    "../apps/edgecart-plugins/.cloudflare/types"
   ]
 }

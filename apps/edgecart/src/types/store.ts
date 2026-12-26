@@ -9,6 +9,7 @@ export interface AdminBootstrapResponse {
   store: StoreDTO;
   role: StoreRole;
   created: boolean;
+  isPlatformAdmin: boolean;
 }
 
 export interface StoreState {

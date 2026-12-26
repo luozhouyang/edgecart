@@ -11,14 +11,23 @@ import type { HonoRuntimeContext } from "@/types/hono-runtime";
  * admin on a multi-tenant deployment from approving releases used by every
  * other store.
  */
+export function isPlatformAdminEmail(
+  env: { PLATFORM_ADMIN_EMAILS?: string } | undefined,
+  email: string | null | undefined
+): boolean {
+  const normalizedEmail = email?.trim().toLowerCase();
+  const allowed = (env?.PLATFORM_ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  return Boolean(
+    normalizedEmail && allowed.length > 0 && allowed.includes(normalizedEmail)
+  );
+}
+
 export const requirePlatformAdmin: MiddlewareHandler<HonoRuntimeContext> =
   async (c, next) => {
-    const email = c.get("session")?.user.email?.trim().toLowerCase();
-    const allowed = (c.env.PLATFORM_ADMIN_EMAILS ?? "")
-      .split(",")
-      .map((entry) => entry.trim().toLowerCase())
-      .filter(Boolean);
-    if (!email || allowed.length === 0 || !allowed.includes(email)) {
+    if (!isPlatformAdminEmail(c.env, c.get("session")?.user.email)) {
       // 403 rather than the generic not_allowed 400: the session is valid,
       // it just lacks the platform role.
       return c.json(

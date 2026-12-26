@@ -1,5 +1,6 @@
 import { readJsonWithSchema } from "@/server/http";
 import { createStoreSchema, updateStoreSchema } from "@edgecart/api-schemas";
+import { isPlatformAdminEmail } from "@/server/middlewares/platform-admin";
 import { requireSession } from "@/server/middlewares/session";
 import { requireStore } from "@/server/middlewares/store";
 import { ensureDeploymentStoreForUser } from "@/server/store-bootstrap";
@@ -59,7 +60,13 @@ router.post("/stores/bootstrap", requireSession, async (c) => {
             c.get("db"),
             c.get("session")!.user.id
         );
-        return c.json(result);
+        return c.json({
+            ...result,
+            isPlatformAdmin: isPlatformAdminEmail(
+                c.env,
+                c.get("session")?.user.email
+            ),
+        });
     } catch (error) {
         // `not_allowed` maps to 400 in the shared error table, but this state
         // is an authorization failure: the store exists and the user is not a

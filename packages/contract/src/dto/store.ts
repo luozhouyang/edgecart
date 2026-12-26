@@ -8,6 +8,7 @@ export interface StoreBootstrapResponse {
   store: StoreDTO;
   role: StoreRole;
   created: boolean;
+  isPlatformAdmin: boolean;
 }
 
 export interface StoreCurrencyDTO {

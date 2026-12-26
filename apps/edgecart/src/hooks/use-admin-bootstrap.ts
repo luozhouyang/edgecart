@@ -75,6 +75,7 @@ export function useAdminBootstrap() {
   return {
     store: data?.store ?? null,
     role: data?.role ?? null,
+    isPlatformAdmin: data?.isPlatformAdmin ?? false,
     isLoading,
     ready,
     error,

@@ -5,6 +5,8 @@ export interface EmailTransportEnv {
   /** Cloudflare Email Service `send_email` binding (typed by workers-types). */
   EMAIL?: SendEmail;
   EMAIL_FROM?: string;
+  /** Used only to supply a local-development default sender when unset. */
+  BETTER_AUTH_URL?: string;
   SMTP_HOST?: string;
   SMTP_PORT?: string;
   SMTP_USER?: string;
@@ -12,12 +14,29 @@ export interface EmailTransportEnv {
   SMTP_SECURE?: string;
 }
 
+const LOCAL_EMAIL_FROM = "noreply@example.com";
+
+export function isLocalAuthUrl(value: string | undefined): boolean {
+  if (!value) return false;
+  try {
+    const hostname = new URL(value).hostname;
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Picks a transport from the environment, in order of preference:
+ * Picks a transport from the environment:
  *
- * 1. Cloudflare Email Service (`send_email` binding) — the native Workers
- *    path, recommended for production and emulated locally by wrangler.
- * 2. SMTP (nodemailer) — for deployers who already have an SMTP provider.
+ * 1. SMTP (nodemailer) when `SMTP_HOST`, `SMTP_USER` and `SMTP_PASS` are set.
+ * 2. Cloudflare Email Service (`send_email` binding) otherwise, including
+ *    local development where the binding is simulated.
  *
  * Returns `null` when neither is configured; callers then log and leave
  * queued emails pending instead of failing checkout or burning retries.
@@ -25,17 +44,22 @@ export interface EmailTransportEnv {
 export function createEmailTransportFromEnv(
   env: EmailTransportEnv
 ): EmailTransport | null {
-  const fromAddress = env.EMAIL_FROM?.trim() || env.SMTP_USER?.trim();
-  if (!fromAddress) {
-    return null;
+  const configuredFrom = env.EMAIL_FROM?.trim() || env.SMTP_USER?.trim();
+  const smtpConfigured = Boolean(
+    env.SMTP_HOST?.trim() && env.SMTP_USER?.trim() && env.SMTP_PASS
+  );
+
+  if (smtpConfigured && configuredFrom) {
+    return smtpTransport(env, configuredFrom);
   }
 
   if (env.EMAIL) {
-    return cloudflareEmailTransport(env.EMAIL, fromAddress);
-  }
-
-  if (env.SMTP_HOST?.trim() && env.SMTP_USER?.trim() && env.SMTP_PASS) {
-    return smtpTransport(env, fromAddress);
+    const fromAddress =
+      configuredFrom ||
+      (isLocalAuthUrl(env.BETTER_AUTH_URL) ? LOCAL_EMAIL_FROM : "");
+    if (fromAddress) {
+      return cloudflareEmailTransport(env.EMAIL, fromAddress);
+    }
   }
 
   return null;

@@ -8,6 +8,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 
+import { createEmailTransportFromEnv } from "../../apps/edgecart/src/lib/emails/transport.ts";
 import worker, {
   type OutboxWorkerEnv,
 } from "../../apps/edgecart/workers/outbox/src/index.ts";
@@ -50,6 +51,34 @@ async function captureConsole(
     console.error = originalError;
   }
 }
+
+test("email transport prefers SMTP and defaults to Cloudflare Email Sending", () => {
+  const smtp = createEmailTransportFromEnv({
+    EMAIL: env.EMAIL,
+    EMAIL_FROM: "orders@example.com",
+    SMTP_HOST: "smtp.example.com",
+    SMTP_PORT: "465",
+    SMTP_USER: "smtp-user",
+    SMTP_PASS: "smtp-pass",
+    SMTP_SECURE: "true",
+  });
+  expect(smtp?.provider).toBe("smtp");
+
+  const cloudflare = createEmailTransportFromEnv({
+    EMAIL: env.EMAIL,
+    EMAIL_FROM: "orders@example.com",
+    SMTP_HOST: "smtp.example.com",
+  });
+  expect(cloudflare?.provider).toBe("cloudflare_email");
+
+  const localDefault = createEmailTransportFromEnv({
+    EMAIL: env.EMAIL,
+    BETTER_AUTH_URL: "http://localhost:3000",
+  });
+  expect(localDefault?.provider).toBe("cloudflare_email");
+
+  expect(createEmailTransportFromEnv({})).toBeNull();
+});
 
 test("queue consumer acks valid and unknown event types with one log line each", async () => {
   const batch = createMessageBatch<MetadataValue>("edgecart-outbox", [

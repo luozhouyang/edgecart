@@ -15,10 +15,10 @@
     "@edgecart/commerce-cart": "workspace:*",
     "@edgecart/commerce-core": "workspace:*",
     "@edgecart/contract": "workspace:*",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261123.1",
-    "typescript": "^5"
+    "@cloudflare/workers-types": "catalog:",
+    "typescript": "catalog:"
   }
 }

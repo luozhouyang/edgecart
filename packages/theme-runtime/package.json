@@ -12,10 +12,10 @@
     "@edgecart/infra": "workspace:*",
     "@edgecart/theme-package": "workspace:*",
     "@edgecart/theme-sdk": "workspace:*",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261123.1",
-    "typescript": "^5"
+    "@cloudflare/workers-types": "catalog:",
+    "typescript": "catalog:"
   }
 }

@@ -1,17 +1,79 @@
 packages:
   - apps/edgecart
+  - apps/edgecart/workers/outbox
   - apps/edgecart-plugins
   - apps/edgecart-plugin-assets
-  - packages/**
+  - packages/*
 
-onlyBuiltDependencies:
-  - better-sqlite3
-  - esbuild
-  - lightningcss
-  - sharp
-  - workerd
+# Single source of truth for every external dependency version in the
+# workspace. Packages reference these entries with the `catalog:` protocol.
+catalog:
+  '@base-ui/react': ^1.10.0
+  '@better-auth/stripe': ^1.7.32
+  '@cloudflare/vite-plugin': ^2.2.3
+  '@cloudflare/vitest-plugin': ^1.13.2
+  '@cloudflare/workers-types': ^5.20261223.1
+  '@react-email/render': ^2.3.2
+  '@stripe/react-stripe-js': ^8.0.1
+  '@stripe/stripe-js': ^10.5.1
+  '@tailwindcss/vite': ^4.3.5
+  '@tanstack/react-router': ^1.172.1
+  '@tanstack/react-start': ^1.170.3
+  '@types/better-sqlite3': ^9.6.0
+  '@types/node': ^26.6.12
+  '@types/nodemailer': ^8.0.2
+  '@types/react': ^19.3.4
+  '@types/react-dom': ^19.3.0
+  '@vitejs/plugin-react': ^6.4.0
+  auth: ^1.7.32
+  better-auth: ^1.7.32
+  better-sqlite3: ^13.2.0
+  cf: ^1.4.0
+  class-variance-authority: ^0.7.1
+  cn: ^0.5.2
+  decimal.js: ^10.6.0
+  drizzle-kit: ^0.31.11
+  drizzle-orm: ^0.45.4
+  fflate: ^0.8.4
+  hono: ^5.0.6
+  lucide-react: ^1.96.0
+  nodemailer: ^11.3.0
+  playwright-core: ^1.66.1
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  stripe: ^23.4.0
+  swr: ^2.5.1
+  tailwindcss: ^4.3.5
+  tw-animate-css: ^1.5.0
+  typescript: ^7.1.2
+  ulid: ^3.0.2
+  uuid: ^14.0.3
+  vite: ^8.4.6
+  vite-plus: ^1.12.0
+  vitest: ^5.1.2
+  zod: ^4.6.7
+  zustand: ^5.1.1
 
-# Better Auth 1.3.x peers better-sqlite3 ^12.4.1, which does not build on
-# Node 26. 13.x keeps the same API and supports current Node.
+# pnpm 12 supply-chain release-age exceptions for newly published versions.
+minimumReleaseAgeExclude:
+  - hono@5.0.6
+  - nodemailer@11.3.0
+
+# pnpm 12 requires explicit approval for dependency build scripts.
+allowBuilds:
+  '@pnpm/exe': true
+  better-sqlite3: true
+  esbuild: true
+  lightningcss: true
+  sharp: true
+  workerd: true
+
+# Toolchain pins: the Cloudflare packages require esbuild 0.28.2, while
+# drizzle-kit and @esbuild-kit/core-utils pull older esbuild copies; Cloudflare
+# packages also pin miniflare/workerd. Force one copy of each so only one
+# native binary is downloaded. Older better-sqlite3 does not build on Node 26.
 overrides:
   better-sqlite3: 13.2.0
+  esbuild: 0.28.2
+  miniflare: 5.20261217.1
+  workerd: 1.20261217.1

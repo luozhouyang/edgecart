@@ -4,15 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --config wrangler.jsonc",
-    "deploy": "wrangler deploy --config wrangler.jsonc",
-    "dry-run": "wrangler deploy --dry-run --config wrangler.jsonc",
-    "typecheck": "tsc --noEmit",
-    "cf-typegen": "wrangler types"
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "dry-run": "cf deploy --dry-run",
+    "typecheck": "cf workers types && tsc --noEmit",
+    "cf-typegen": "cf workers types"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261123.1",
-    "typescript": "^5",
-    "wrangler": "^4.167.0"
+    "@cloudflare/vite-plugin": "catalog:",
+    "cf": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
   }
 }

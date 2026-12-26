@@ -11,7 +11,7 @@
     "@edgecart/infra": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261123.1",
-    "typescript": "^5"
+    "@cloudflare/workers-types": "catalog:",
+    "typescript": "catalog:"
   }
 }
